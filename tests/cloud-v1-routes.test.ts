@@ -242,6 +242,14 @@ describe("GET /v1/usage with a project key", () => {
     expect(response.body).toEqual({ ok: false, error: "month must look like 2026-11." });
   });
 
+  it("refuses a month older than the 13 kept, instead of reporting it empty", async () => {
+    const now = new Date();
+    const expired = monthOf(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 13, 1));
+    const response = await call("GET", `/v1/usage?month=${expired}`, { token: KEY_A });
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({ ok: false, error: "Usage is kept for 13 months." });
+  });
+
   it("shows another project's key nothing of this one", async () => {
     const response = await call("GET", `/v1/usage?month=${MONTH}`, { token: KEY_B });
     expect(response.status).toBe(200);

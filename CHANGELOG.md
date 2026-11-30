@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-30 — Per-user usage retention and GitLab dependency audit
+
+- Max Cloud keeps per-user usage for 13 months, the current one and the 12 before it. The relay deletes older months
+  every hour, `GET /v1/usage` and the console's usage route refuse them with `400` ("Usage is kept for 13 months.")
+  instead of reporting them empty, and the Studio's **Usage** tab lists 13 months instead of 24. The ledger, and the
+  customer's own usage and bill, are unaffected.
+- GitLab's pipeline runs the same `osv-scanner` dependency audit as GitHub's, over every lockfile, on each push.
+
 ## 2026-11-27 — Per-user limits on Max Cloud
 
 - Max Cloud now counts usage per end user as well as per project. A session is booked to the `userId` on its session

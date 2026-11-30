@@ -84,6 +84,7 @@ import {
   cloudConversationEnded,
   settleConversationAnalyses,
   pruneOldConversations,
+  pruneOldUserUsage,
   projectServerTools,
   projectKeyValid,
   projectRuntime,
@@ -2379,16 +2380,22 @@ const cloudBookingTimer = setInterval(() => {
   if (cloudEnabled()) recoverCloudSessions();
 }, 15_000);
 cloudBookingTimer.unref();
-// Conversation transcripts expire after 30 days even for projects nobody talks to any more.
-const conversationPruneTimer = setInterval(() => {
+// Conversation transcripts expire after 30 days, and per-user usage after 13 months, even for projects nobody uses
+// any more.
+const cloudPruneTimer = setInterval(() => {
   if (!cloudEnabled()) return;
-  try {
-    pruneOldConversations();
-  } catch (error) {
-    log.warn("conversation pruning failed", { message: error instanceof Error ? error.message : String(error) });
+  for (const [what, prune] of [
+    ["conversation", pruneOldConversations],
+    ["per-user usage", pruneOldUserUsage]
+  ] as const) {
+    try {
+      prune();
+    } catch (error) {
+      log.warn(`${what} pruning failed`, { message: error instanceof Error ? error.message : String(error) });
+    }
   }
 }, 3_600_000);
-conversationPruneTimer.unref();
+cloudPruneTimer.unref();
 // A top-up whose payment notification never arrived is asked of its provider until it is settled.
 startTopupSweep();
 

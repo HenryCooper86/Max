@@ -400,7 +400,9 @@ than was used. The owner reads it in three places:
   `session.userId`, so an owner can bill by conversation. Its `session.seconds` is how long the conversation was open;
   the minutes the customer is billed, per user, are the report's.
 
-The rows are kept for every month until the project is deleted, and go with it when it is (below).
+The rows are kept for 13 months, the current one and the 12 before it; the relay deletes older months every hour, and
+the report refuses them (`400`) rather than show them empty. The console lists the months kept. A project's rows go
+with it when it is deleted (below).
 
 ## Backup and restore
 

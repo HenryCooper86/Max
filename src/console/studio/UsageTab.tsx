@@ -1,26 +1,25 @@
 import { useEffect, useState } from "react";
+import { USER_USAGE_MONTHS } from "../../../shared/cloud-usage";
 import { useLanguage } from "../../components/LanguageToggle";
 import { type ProjectUsage } from "../api";
 import { formatMinutes } from "../format";
 import { useSay } from "../hooks";
 import type { StudioTabProps } from "./types";
 
-/** How far back the month list goes at most. */
-const MAX_USAGE_MONTHS = 24;
 /** What the report calls the sessions that named no user. */
 const ANONYMOUS = "anonymous";
 
 /** "2026-11" for a time: the UTC calendar month Max Cloud books usage to. */
 const monthOf = (at: number) => new Date(at).toISOString().slice(0, 7);
 
-/** The months a project's usage can be shown for, the current one first: back to the month it was created in, at most 24. */
+/** The months a project's usage can be shown for, the current one first: back to the month it was created in, at most the months Max Cloud keeps. */
 export function usageMonths(createdAt: number, at: number): string[] {
   const first = monthOf(createdAt);
   const months: string[] = [];
   // On the first of the month: a 31st stepped back into a 30-day month would land in the month after it.
   const date = new Date(at);
   date.setUTCDate(1);
-  while (months.length < MAX_USAGE_MONTHS) {
+  while (months.length < USER_USAGE_MONTHS) {
     const month = monthOf(date.getTime());
     months.push(month);
     if (month === first) break;

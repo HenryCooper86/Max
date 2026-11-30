@@ -15,6 +15,7 @@ export { studioActivation } from "./store";
 export { cloudEnabled } from "./context";
 export { registerCloudPaymentRoutes, registerCloudRoutes, registerEmbedRoutes } from "./routes";
 export { conversationRecorder, pruneOldConversations } from "./conversations";
+export { pruneOldUserUsage } from "./usage";
 export { projectServerTools } from "./tools";
 export { projectWebhooks } from "./conversation-webhook";
 export { projectTraces } from "./traces";

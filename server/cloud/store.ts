@@ -1420,8 +1420,9 @@ export function projectSecondsIn(projectId: string, month: string): number {
 // `userId` their session tokens named, or '' for a session that named none
 // (the public embed, a Studio test), which no userId can be. Written with a
 // session's ledger entries, in the same transaction and to the same month, so
-// a month's rows add up to the project's usage in the ledger. Deleted with
-// the project (softDeleteProject), and never written for a deleted one.
+// a month's rows add up to the project's usage in the ledger. Kept for
+// USER_USAGE_MONTHS (pruneUserUsage), deleted with the project
+// (softDeleteProject), and never written for a deleted one.
 
 /** Adds a booked entry to its user's usage of the month, in the transaction `db` is in. A session is one session there, with its first entry. */
 function addUserUsageIn(
@@ -1504,6 +1505,11 @@ export function userUsageRows(
        ORDER BY seconds DESC, user_id LIMIT ? OFFSET ?`
     )
     .all(projectId, month, page.limit, page.offset) as UserUsageRow[];
+}
+
+/** Deletes every project's per-user usage of the months before `month` ("2025-11"); returns how many rows. */
+export function pruneUserUsage(month: string): number {
+  return Number(database().prepare("DELETE FROM user_usage WHERE month < ?").run(month).changes);
 }
 
 /** The owner's monthly minutes limit on each end user of a live project; null for none (or no such project). */

@@ -4,13 +4,15 @@
 // (server/cloud/live.ts), and a month's rows add up to the project's minutes
 // in the ledger. The report has the shape of the relay's own
 // (server/usage.ts), without tool calls, which Max Cloud does not count.
+// Months are kept for USER_USAGE_MONTHS, then deleted.
 
 import { monthOf } from "./billing";
 import type { Result } from "./customers";
 import { now } from "./context";
 import { projectForApiKey } from "./keys";
 import { allowed } from "./sessions";
-import { ANONYMOUS_USER, perUserMinutesCap, userUsageRows, userUsageTotals } from "./store";
+import { USER_USAGE_MONTHS } from "../../shared/cloud-usage";
+import { ANONYMOUS_USER, perUserMinutesCap, pruneUserUsage, userUsageRows, userUsageTotals } from "./store";
 
 const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 /** As long as a userId may be (server/session-tokens.ts). */
@@ -49,6 +51,17 @@ function wholeNumber(raw: unknown, fallback: number, min: number, max: number): 
   return Number.isInteger(value) && value >= min && value <= max ? value : undefined;
 }
 
+/** The oldest month kept at `at`: the current month and the USER_USAGE_MONTHS - 1 before it. */
+function oldestKeptMonth(at: number): string {
+  const date = new Date(at);
+  return monthOf(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - (USER_USAGE_MONTHS - 1), 1));
+}
+
+/** Deletes every project's per-user usage of the months past retention; the relay calls it hourly. */
+export function pruneOldUserUsage(at = now()): number {
+  return pruneUserUsage(oldestKeptMonth(at));
+}
+
 /**
  * A project's usage of a month per user. `month` is the current one unless
  * sent, as "2026-11". `userId` asks for one user ("anonymous" for the sessions
@@ -58,6 +71,8 @@ function wholeNumber(raw: unknown, fallback: number, min: number, max: number): 
 export function userUsageReport(projectId: string, query: UsageQuery, at = now()): Result<UserUsageReport> {
   const month = query.month ?? monthOf(at);
   if (typeof month !== "string" || !MONTH.test(month)) return fail(400, "month must look like 2026-11.");
+  // Refused rather than reported empty: an owner billing by an empty report would bill nothing.
+  if (month < oldestKeptMonth(at)) return fail(400, `Usage is kept for ${USER_USAGE_MONTHS} months.`);
   let userId: string | undefined;
   if (query.userId !== undefined) {
     if (typeof query.userId !== "string" || query.userId.length > MAX_USER_ID_CHARS) {

@@ -79,7 +79,7 @@ async function mount(projectUsageCall: ProjectUsageCall) {
 }
 
 describe("the Usage tab", () => {
-  it("offers the current month back to the month the project was created in, at most 24", () => {
+  it("offers the current month back to the month the project was created in, at most the 13 Max Cloud keeps", () => {
     expect(usageMonths(Date.UTC(2026, 2, 5), NOW)).toEqual([
       "2026-11",
       "2026-10",
@@ -92,10 +92,10 @@ describe("the Usage tab", () => {
       "2026-03"
     ]);
     expect(usageMonths(Date.UTC(2026, 10, 27), NOW)).toEqual(["2026-11"]);
-    const twoYears = usageMonths(Date.UTC(2020, 0, 1), NOW);
-    expect(twoYears).toHaveLength(24);
-    expect(twoYears.at(0)).toBe("2026-11");
-    expect(twoYears.at(-1)).toBe("2024-12");
+    const longAgo = usageMonths(Date.UTC(2020, 0, 1), NOW);
+    expect(longAgo).toHaveLength(13);
+    expect(longAgo.at(0)).toBe("2026-11");
+    expect(longAgo.at(-1)).toBe("2025-11");
     // A creation time ahead of the clock still offers the current month first.
     expect(usageMonths(Date.UTC(2027, 0, 1), NOW)[0]).toBe("2026-11");
     // From a 31st: stepping back into a shorter month must not land in the same month again.

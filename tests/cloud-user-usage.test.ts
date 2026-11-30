@@ -36,7 +36,7 @@ import {
   resetCloudDatabase,
   usageSummary
 } from "../server/cloud/store";
-import { userUsageReport } from "../server/cloud/usage";
+import { pruneOldUserUsage, userUsageReport } from "../server/cloud/usage";
 import { cloudSessionTokens } from "../server/session-tokens";
 
 const START = Date.UTC(2026, 10, 18, 12, 0, 0);
@@ -194,6 +194,37 @@ describe("usage per user", () => {
     expect(report(project.projectId)).toMatchObject({ month: "2026-12", totals: { sessions: 1, seconds: 30 } });
     // Earlier months can still be read.
     expect(report(project.projectId, { month: "2026-11" })).toMatchObject({ totals: { sessions: 1, seconds: 60 } });
+  });
+
+  it("is kept for 13 months: older months are deleted for every project and refused by the report", async () => {
+    const shop = await setup("Shop");
+    const kiosk = await setup("Kiosk");
+    // November 2025 is the oldest month kept in November 2026; October 2025 is past it.
+    for (const [project, endedAt] of [
+      [shop, Date.UTC(2025, 9, 31, 23, 59)],
+      [shop, Date.UTC(2025, 10, 1, 0, 1)],
+      [kiosk, Date.UTC(2025, 9, 15)],
+      [kiosk, START]
+    ] as const) {
+      expect(chargeSession(booking(project)(`s${endedAt}`, 60, "u1", endedAt))).toBe("booked");
+    }
+    expect(pruneOldUserUsage()).toBe(2);
+    expect(pruneOldUserUsage()).toBe(0);
+    expect(userRows().n).toBe(2);
+    expect(report(shop.projectId, { month: "2025-11" })).toMatchObject({ totals: { sessions: 1, seconds: 60 } });
+    expect(report(kiosk.projectId)).toMatchObject({ totals: { sessions: 1, seconds: 60 } });
+    expect(userUsageReport(shop.projectId, { month: "2025-10" })).toEqual({
+      ok: false,
+      status: 400,
+      error: "Usage is kept for 13 months."
+    });
+    // The ledger, which the customer's own bill comes from, keeps those sessions.
+    expect(usageSummary(shop.customerId, "2025-10").projects[0]!.seconds).toBe(60);
+
+    // A month later November 2025 goes too, across a year boundary in the arithmetic.
+    clock = Date.UTC(2026, 11, 1, 0, 0, 1);
+    expect(pruneOldUserUsage()).toBe(1);
+    expect(userUsageReport(shop.projectId, { month: "2025-11" })).toMatchObject({ ok: false, status: 400 });
   });
 });
 

@@ -162,15 +162,20 @@ export default defineTools([
 ```
 
 ```js
-// In the page: tools only the client can run
-agent.tools = [
-  {
-    name: "add_to_cart",
-    description: "Add a product to the shopping cart.",
-    parameters: { type: "object", properties: { sku: { type: "string" } }, required: ["sku"] },
-    handler: ({ sku }) => cart.add(sku)
-  }
-];
+// In the page: tools only the client can run. Pass them when you create the agent
+// (with the widget, assign the same list: document.querySelector("voice-agent").tools = [...]).
+const agent = new VoiceAgent({
+  url: "https://voice.example.com",
+  token: fetchToken,
+  tools: [
+    {
+      name: "add_to_cart",
+      description: "Add a product to the shopping cart.",
+      parameters: { type: "object", properties: { sku: { type: "string" } }, required: ["sku"] },
+      handler: ({ sku }) => cart.add(sku)
+    }
+  ]
+});
 ```
 
 The [tools guide](docs/tools.md) covers arguments, errors, timeouts, signatures and how to write tools a model uses

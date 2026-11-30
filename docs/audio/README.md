@@ -21,7 +21,9 @@ from, and a way to measure whether the hardware is good enough.
 ```
 
 Everything to the left of the relay is the device's job. **The relay does not
-clean audio**: it does not cancel echo, suppress noise, or adjust gain. It
+clean audio**: it does not cancel echo or adjust gain, and it suppresses noise
+only when you turn on `NOISE_SUPPRESSION` (see
+[configuration](../configuration.md#noise-suppression)). Otherwise it
 forwards what it is sent. So the questions for a hardware builder are which
 of those jobs the device does, and whether it does them well enough.
 

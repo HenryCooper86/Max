@@ -1,8 +1,9 @@
 # Phone calls
 
 Let people phone the assistant, and let the assistant phone them. A call reaches the assistant exactly as a web session
-does, so every backend, tool and [conversation setting](conversations.md) that works on a web page works on the
-phone, with nothing phone-specific to build.
+does, so every backend, every tool that runs outside the page and every [conversation setting](conversations.md) that
+works on a web page works on the phone, with nothing phone-specific to build. (A call has no page, so client tools do
+not exist on it; see [Limits](#limits).)
 
 ## What you need
 

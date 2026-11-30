@@ -8,9 +8,9 @@ Everything on this page is off until you configure it. The conversation, agent, 
 `assistant.config.json`, the rest in environment variables. [Configuration](configuration.md) lists every key and
 variable in one place.
 
-These features belong to the relay's own assistant. A Max Cloud project runs with the defaults: no check-ins, no time
-limit, no agents, no analysis, no webhook and no traces (its history is in the console instead, see
-[Max Cloud](cloud.md)).
+These features belong to the relay's own assistant. A Max Cloud project has no check-ins and no time limit, and its
+agents, analysis, conversation webhook and traces are set in its Studio rather than with the keys on this page (its
+history is in the console too, see [Max Cloud](cloud.md#the-studio)).
 
 Admin → Studio does not edit the keys on this page, and keeps them when it saves: `conversation`, `agents`, `analysis`,
 `privacy` and `guardrails` (and `knowledge` and `mcpServers`) are copied into the Studio's own file from the config the relay is
@@ -445,8 +445,8 @@ On the backends that can, the model sees only the current agent's tools, and the
 handover. On Gemini Live the relay declares every agent's tools when the session starts. If the model calls a tool that
 belongs to another agent, the call is refused with an error ("... is not available to the agent handling this
 conversation") that the model sees, and it carries on without it. The agent's instructions also come back in the result
-of `transfer_to_agent`, which every backend reads, so the new instructions reach the model either way. Doubao and the
-keyless demo have no tools and ignore `agents`.
+of `transfer_to_agent`, which every backend reads, so the new instructions reach the model either way. Doubao has no
+tools and ignores `agents`, and the keyless demo calls only the tools you type to it, so it never hands over by itself.
 
 ## Carrying a conversation across a dropped connection
 

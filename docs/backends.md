@@ -3,7 +3,7 @@
 A backend is the service that listens, thinks and speaks. The relay hides the differences: your client, your tools and
 your assistant configuration stay the same whichever one you pick.
 
-Choose the default with `VOICE_PROVIDER` in `.env`. The relay knows eight backends:
+Choose the default with `VOICE_PROVIDER` in `.env`. The relay knows eight voice backends and the keyless demo:
 
 | `VOICE_PROVIDER` | Kind     | What it is                                                     | Key needed                             |
 | ---------------- | -------- | -------------------------------------------------------------- | -------------------------------------- |
@@ -247,6 +247,7 @@ GEMINI_API_KEY=...
 | `GEMINI_LIVE_MODEL` | `gemini-3.8-live` |
 | `GEMINI_VOICE`      | `Aoede` (female)  |
 | `GEMINI_VOICE_MALE` | `Puck`            |
+| `GEMINI_LIVE_URL`   | Google's Live API |
 
 `GOOGLE_API_KEY` is accepted in place of `GEMINI_API_KEY`.
 

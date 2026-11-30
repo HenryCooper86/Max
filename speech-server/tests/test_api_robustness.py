@@ -53,6 +53,27 @@ class Counting(FakeTts):
             yield np.zeros(self.chunk_samples, dtype=np.float32)
 
 
+class Gated(FakeTts):
+    """Synthesis blocks on a `threading.Event`, so a test holds the engine lock until it releases the gate."""
+
+    def __init__(self, gate: threading.Event):
+        self.gate = gate
+        self.entered = threading.Event()  # a synthesis has started and is parked on the gate
+        self.started: list[str] = []
+
+    def synthesize(self, text, voice, *, speed=1.0, language=None):
+        self.started.append(text)
+        self.entered.set()
+        self.gate.wait()
+        yield np.zeros(100, dtype=np.float32)
+
+
+def _read_eof(sock: socket.socket) -> None:
+    """Block until the peer closes its side (EOF): the server acknowledges a client disconnect this way."""
+    while sock.recv(4096):
+        pass
+
+
 async def test_stalled_streaming_client_does_not_block_other_requests(live):
     tts = Counting(chunk_samples=24000)
     port = live(tts=tts)
@@ -89,15 +110,32 @@ async def test_disconnect_cancels_running_synthesis_and_frees_engine(live):
 
 
 async def test_request_cancelled_while_queued_never_runs(live):
-    tts = Counting(delay=0.1)
+    gate = threading.Event()
+    tts = Gated(gate)
     port = live(tts=tts)
     async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as c:
         first = asyncio.create_task(c.post("/v1/audio/speech", json={"input": "first. " * 5}, timeout=5))
-        await asyncio.sleep(0.1)
-        with pytest.raises(httpx.ReadTimeout):
-            await c.post("/v1/audio/speech", json={"input": "queued"}, timeout=0.3)
+        # The first request now holds the engine lock, parked on the gate until we release it.
+        assert await asyncio.to_thread(tts.entered.wait, 5), "first synthesis never started"
+
+        # A second client queues behind it and leaves while the engine is still busy. The server closes its
+        # side once it has seen the disconnect, so reading EOF proves the leave was observed before the
+        # engine is released; the queued job must then re-check the disconnect as it takes the lock.
+        sock = socket.socket()
+        sock.settimeout(5)
+        sock.connect(("127.0.0.1", port))
+        body = b'{"input":"queued","response_format":"pcm","stream_format":"audio"}'
+        sock.sendall(
+            b"POST /v1/audio/speech HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+            + f"Content-Length: {len(body)}\r\n\r\n".encode()
+            + body
+        )
+        sock.shutdown(socket.SHUT_WR)
+        await asyncio.to_thread(_read_eof, sock)
+        sock.close()
+
+        gate.set()  # free the engine: the queued job now takes the lock and must re-check the disconnect
         assert (await first).status_code == 200
-        await asyncio.sleep(0.2)
     assert not any(t == "queued" for t in tts.started)
 
 

@@ -7,6 +7,9 @@
   instead of reporting them empty, and the Studio's **Usage** tab lists 13 months instead of 24. The ledger, and the
   customer's own usage and bill, are unaffected.
 - GitLab's pipeline runs the same `osv-scanner` dependency audit as GitHub's, over every lockfile, on each push.
+- The speech server no longer starts speaking a `/v1/audio/speech` sentence for a client that left while it waited
+  for the voice engine. It checks for the disconnect when the engine becomes free, not only every 50 ms, so a
+  request the relay dropped on barge-in cannot take the engine from the next one.
 
 ## 2026-11-27 — Per-user limits on Max Cloud
 

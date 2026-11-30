@@ -101,6 +101,63 @@ async def test_request_cancelled_while_queued_never_runs(live):
     assert not any(t == "queued" for t in tts.started)
 
 
+async def test_queued_request_observes_disconnect_before_running(make_app):
+    """The engine lock is held, then a queued request's client disconnects, then the lock is freed. The queued sentence
+    must re-check the disconnect at the moment it takes the lock; a watcher that only polls cannot, because the job is
+    next in the lock's FIFO queue and starts before the next poll. This is the same race as the live test above, but
+    the disconnect and the lock handover are ordered by the test rather than by wall-clock sleeps."""
+    tts = Counting(delay=0.0)
+    app = make_app(Settings(), tts=tts)
+    lock = app.state.slots.speech_lock("default")
+    await lock.acquire()
+    body = b'{"input": "queued", "response_format": "pcm"}'
+    state = {"body_sent": False, "disconnected": False}
+
+    async def receive():
+        if not state["body_sent"]:
+            state["body_sent"] = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        if state["disconnected"]:
+            return {"type": "http.disconnect"}
+        await asyncio.sleep(3600)  # the client is still connected: nothing more arrives
+
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/v1/audio/speech",
+        "raw_path": b"/v1/audio/speech",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [
+            (b"host", b"localhost"),
+            (b"content-type", b"application/json"),
+            (b"content-length", str(len(body)).encode()),
+        ],
+        "client": ("127.0.0.1", 5000),
+        "server": ("127.0.0.1", 8790),
+    }
+    handler = asyncio.create_task(app(scope, receive, send))
+    deadline = asyncio.get_running_loop().time() + 5
+    while lock._waiters is None:  # the queued job is parked on the engine lock
+        assert asyncio.get_running_loop().time() < deadline, "queued job never waited for the lock"
+        await asyncio.sleep(0)
+
+    # The client leaves, then the engine frees up in the same turn: only a re-check at lock acquisition can see it.
+    state["disconnected"] = True
+    lock.release()
+    await asyncio.wait_for(handler, 5)
+
+    assert not any(t == "queued" for t in tts.started)
+
+
 async def test_content_length_over_cap_rejected_before_handler(make_app, monkeypatch):
     monkeypatch.setattr(openai_routes, "MAX_UPLOAD_BYTES", 1000)
     app = make_app()

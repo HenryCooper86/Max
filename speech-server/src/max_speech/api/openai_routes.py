@@ -7,7 +7,7 @@ import json
 import logging
 import weakref
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
@@ -140,11 +140,19 @@ class SynthJob:
     in current thread"), which happens as soon as other sessions keep the shared pool busy.
     """
 
-    def __init__(self, lock: asyncio.Lock, gen: Iterator[bytes], *, realtime: bool = True) -> None:
+    def __init__(
+        self,
+        lock: asyncio.Lock,
+        gen: Iterator[bytes],
+        *,
+        realtime: bool = True,
+        disconnected: Callable[[], Awaitable[bool]] | None = None,
+    ) -> None:
         self._lock = lock
         self._gen = gen
         self._ticket = Ticket(realtime=realtime)
         self._thread = _thread_for(lock)
+        self._disconnected = disconnected
         self._cancelled = False
         self._running = False
         self.queue: asyncio.Queue = asyncio.Queue()
@@ -178,21 +186,21 @@ class SynthJob:
 
     async def _run(self) -> None:
         try:
-            if self._cancelled:
-                return
-            async with self._lock:
-                if self._cancelled:
-                    return
-                self._running = True
-                try:
-                    while not self._cancelled:
-                        chunk = await self._on_thread(self._next)
-                        if chunk is _END:
-                            break
-                        self.queue.put_nowait(chunk)
-                finally:
-                    # The worker thread is idle here (we never cancel mid-chunk), so close is safe.
-                    await self._on_thread(self._gen.close)
+            if not self._cancelled:
+                async with self._lock:
+                    # A queued job that lost its client while waiting must not take the engine: re-check the
+                    # disconnect after the lock is ours, not only when the watcher happens to poll it.
+                    if not self._cancelled and (self._disconnected is None or not await self._disconnected()):
+                        self._running = True
+                        try:
+                            while not self._cancelled:
+                                chunk = await self._on_thread(self._next)
+                                if chunk is _END:
+                                    break
+                                self.queue.put_nowait(chunk)
+                        finally:
+                            # The worker thread is idle here (we never cancel mid-chunk), so close is safe.
+                            await self._on_thread(self._gen.close)
             self.queue.put_nowait(_END)
         except asyncio.CancelledError:
             self.queue.put_nowait(_END)
@@ -230,9 +238,11 @@ class SentenceJobs:
         speed: float = 1.0,
         language: str | None = None,
         realtime: bool = True,
+        disconnected: Callable[[], Awaitable[bool]] | None = None,
     ) -> None:
         self._tts, self._lock, self._voice = tts, lock, voice
         self._speed, self._language, self._realtime = speed, language, realtime
+        self._disconnected = disconnected
         # A bare engine (not the VoiceRouter, which every server installs) is spoken in one job, as it is given.
         self._routed = hasattr(tts, "sentences")
         self._down = tts.down_resampler(voice) if self._routed else None
@@ -256,7 +266,12 @@ class SentenceJobs:
             and not self._cancelled
             and sum(not j.finished for j in self._jobs) < MAX_IN_FLIGHT
         ):
-            job = SynthJob(self._lock, self._pcm(self._sentences.popleft()), realtime=self._realtime)
+            job = SynthJob(
+                self._lock,
+                self._pcm(self._sentences.popleft()),
+                realtime=self._realtime,
+                disconnected=self._disconnected,
+            )
             job.on_finished(self._pump)
             self._jobs.append(job)
 
@@ -349,7 +364,15 @@ async def speech(request: Request, body: SpeechRequest):
     headers = {"X-Max-Speech-Engine": speech_engine_id(tts, voice)}
     # The language is an optional hint, so an unknown value is ignored rather than rejected.
     hint = whisper_language(body.language)
-    job = SentenceJobs(tts, slots.speech_lock(voice), body.input, voice, speed=body.speed, language=hint)
+    job = SentenceJobs(
+        tts,
+        slots.speech_lock(voice),
+        body.input,
+        voice,
+        speed=body.speed,
+        language=hint,
+        disconnected=request.is_disconnected,
+    )
 
     if body.stream_format is None:
         # The relay aborts a request on barge-in, so watch for the client leaving and stop synthesizing.

@@ -19,10 +19,12 @@ web:check:
         - package-lock.json
     paths:
       - node_modules/
+  # The runner's npm is set to a mirror (registry.npmmirror.com). Both commands ask npm's own registry instead: the
+  # mirror can lag a new release, and npm ci then skips a missing optional package (a native binding) without failing,
+  # and the mirror has no audit service.
   script:
-    - npm ci
+    - npm ci --registry=https://registry.npmjs.org
     - npm run check
-    # The runner installs through a mirror that has no audit service, so the audit asks npm's own registry.
     - npm audit --omit=dev --audit-level=low --registry=https://registry.npmjs.org
 
 # The same osv-scanner scan as GitHub's .github/workflows/dependency-audit.yml, with the arm64 build for this runner.

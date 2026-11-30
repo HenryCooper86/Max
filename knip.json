@@ -10,9 +10,8 @@
     "tests/fixtures/broken-tools.ts",
     "tests/fixtures/not-array-tools.ts",
     "tests/fixtures/mcp-stdio-server.mjs",
-    "examples/web-embed/agent-tools.ts",
-    "examples/web-embed/server.mjs"
+    "examples/web-embed/agent-tools.ts"
   ],
-  "ignore": ["public/pcm-worklet.js", "public/wav-capture-worklet.js", "rdk/**"],
+  "ignore": ["public/wav-capture-worklet.js", "rdk/**"],
   "ignoreBinaries": ["rsvg-convert", "magick", "say", "ffmpeg", "uv", "shellcheck"]
 }

@@ -250,3 +250,19 @@ speaks the WebSocket protocol. Android `AgentSessionRelayLifecycleTest` runs a r
 against the same kind of relay, with an injected capture that runs nothing; `DeviceActionsExecuteTest` covers the
 answers to commands the app cannot carry out, and `AgentProtocolTest` and `FinalRelayCloseTest` the parsers and the
 classification. None of this has been tried against a live relay that resumes a conversation.
+
+## Android camera on an emulator, 2026-11-30
+
+The 0.2.1 debug build (`44c6772`) on an Android 17 (API 37) emulator, with the virtual-scene back camera, against an
+isolated scripted relay (no account or provider):
+
+- `camera.photo` answers `ok` in about 0.6 s and saves a JPEG; `gallery.describe` of it uploads one `vision.frames`
+  JPEG.
+- `camera.record` start shows "Recording (no sound)"; stop answers `ok` with a 30 s 1280×720 H.264 file that has no
+  audio stream. `gallery.describe` of it uploads eight frames in order.
+- Mic frames kept arriving during both (longest gap 174 ms during the photo, 138 ms during 30 s of video).
+- `gallery.open` shows the photo and the video. A first try answered `device.locked` because the emulator's Recents
+  view had sent the app to the background; with the app back in front it answered `ok`.
+
+This does not cover a real camera sensor, orientation on a phone, microphone quality or echo cancellation, or
+camera and microphone sharing hardware on a real device.

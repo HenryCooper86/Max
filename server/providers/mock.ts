@@ -262,6 +262,11 @@ export function createMockProvider(
   // 650 ms reply timer fires — the mock's stand-in for "a rider turn is
   // mid-flight", since the mock has no real ASR/TTS state machine to read.
   let replyPending = false;
+  // The device command the current scripted turn issued. When the device has
+  // already answered it (its success or failure has been spoken) by the time
+  // the scripted reply is due, that answer is the reply: the scripted line
+  // would repeat it, or claim a success the device just refused.
+  let turnCommand: { id: string; answered: boolean } | undefined;
   let rideContext: RideContext = {
     mode: "navigation",
     scenario,
@@ -325,9 +330,9 @@ export function createMockProvider(
    *  feature be demonstrated and QA'd with no Doubao credentials. Gated by
    *  sessionPlatform the same way server/providers/doubao.ts is — see
    *  DeviceActivityContext.commandFor's platform gate. */
-  function dispatchDeviceCommand(text: string): void {
+  function dispatchDeviceCommand(text: string): string | undefined {
     const command = deviceActivity.commandFor(text, sessionPlatform);
-    if (!command) return;
+    if (!command) return undefined;
     const activity = deviceActivity.track(command);
     const issued = pendingDeviceCommands.issue(
       command.action,
@@ -345,20 +350,22 @@ export function createMockProvider(
       args: command.args,
       tier: DEVICE_ACTION_TIERS[command.action]
     });
+    return issued.commandId;
   }
 
   // The mock has no upstream conversation, so there is nothing to truncate —
-  // only the corrective line is sent.
+  // only the corrective line is sent. Returns whether a line was spoken.
   function applyDeviceReconciliation(
     action: DeviceActionName,
     result: { status: DeviceActionStatus; reason?: string; detail?: string },
     okSpeech?: string
-  ): void {
+  ): boolean {
     const decision = reconcileDeviceResult(action, result, okSpeech);
-    if (!decision.truncate || !decision.speech) return;
+    if (!decision.truncate || !decision.speech) return false;
     send(
       transcriptEvent(createTranscriptDelivery(), "agent", decision.speech, { final: true, useBrowserSpeech: true })
     );
+    return true;
   }
 
   function emitRideContext(hazardOverride?: AdasSeverity) {
@@ -419,7 +426,9 @@ export function createMockProvider(
     replyPending = true;
     send({ type: "status", state: "hearing", detail: "正在聆听骑手讲话" });
     send(transcriptEvent(riderDelivery, "rider", turn.rider, { final: true }));
-    dispatchDeviceCommand(turn.rider);
+    const commandId = dispatchDeviceCommand(turn.rider);
+    const command = commandId ? { id: commandId, answered: false } : undefined;
+    turnCommand = command;
     memory = updateSessionMemory(memory, turn.rider, rideContext.mode);
     emitMemory();
     send({ type: "status", state: "thinking", detail: "Max 正在思考" });
@@ -428,7 +437,7 @@ export function createMockProvider(
       setTimeout(() => {
         replyPending = false;
         send({ type: "status", state: "speaking", detail: "Max 正在回答" });
-        send(transcriptEvent(agentDelivery, "agent", turn.agent, { final: true }));
+        if (!command?.answered) send(transcriptEvent(agentDelivery, "agent", turn.agent, { final: true }));
         send({ type: "metric", latencyMs: firstAudioMs });
         send({
           type: "telemetry",
@@ -607,7 +616,8 @@ export function createMockProvider(
       if (issued.action === "vision.watch" && event.status === "ok") {
         visionGovernor.setEnabled(issued.watchOn === true);
       }
-      applyDeviceReconciliation(issued.action, event, issued.okSpeech);
+      const spoke = applyDeviceReconciliation(issued.action, event, issued.okSpeech);
+      if (spoke && turnCommand?.id === issued.commandId) turnCommand.answered = true;
     },
     async hazardReport() {
       visionGovernor.noteHazard();

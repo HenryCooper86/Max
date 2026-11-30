@@ -212,6 +212,7 @@ Max Cloud also meters per end user, so a customer can cap and bill the people wh
   **Usage** tab in the console. See [Max Cloud](cloud.md#usage-per-user).
 - **Per conversation**: the conversation webhook the project's server receives carries the user as `session.userId`.
 
-The rows are kept for every month until the project is deleted. Counting began with the release that brought it:
-sessions booked before it are in the ledger and in no user's row, so in the month of the upgrade the report and the
-per-user limit see less than the ledger holds.
+The rows are kept for 13 months, the current one and the 12 before it: older months are deleted every hour, and the
+report refuses them (`400`). Counting began with the release that brought it: sessions booked before it are in the
+ledger and in no user's row, so in the month of the upgrade the report and the per-user limit see less than the ledger
+holds.

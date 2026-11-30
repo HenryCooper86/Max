@@ -1509,7 +1509,12 @@ export function userUsageRows(
 
 /** Deletes every project's per-user usage of the months before `month` ("2025-11"); returns how many rows. */
 export function pruneUserUsage(month: string): number {
-  return Number(database().prepare("DELETE FROM user_usage WHERE month < ?").run(month).changes);
+  // Project by project, so each delete is a range of the primary key (project_id, month) rather than a scan of the
+  // table. A month index would serve it too, but the planner then picks it for the report and sorts the month.
+  return Number(
+    database().prepare("DELETE FROM user_usage WHERE project_id IN (SELECT id FROM projects) AND month < ?").run(month)
+      .changes
+  );
 }
 
 /** The owner's monthly minutes limit on each end user of a live project; null for none (or no such project). */

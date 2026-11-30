@@ -365,7 +365,8 @@ Dependabot is off; dependencies are upgraded by hand, and two checks say when on
   each push to `main`, each pull request and every Monday, so an advisory published after the last commit still turns
   up. It covers npm (`package-lock.json`), the speech server (`speech-server/uv.lock`), the Python requirement files,
   the iOS tooling gems (`ios/Gemfile.lock`) and the Android app (its Gradle `gradle.lockfile` files). A vulnerability
-  is accepted only in `osv-scanner.toml`, with a reason and a date to look again.
+  is accepted only in `osv-scanner.toml`, with a reason and a date to look again. GitLab's pipeline runs the same scan
+  (`dependency-audit` in `.gitlab-ci.yml`) on each push.
 
 CocoaPods has no trustworthy audit: OSV and GitHub's advisory database hold no CocoaPods data. The iOS pods (the AMap
 SDKs) are checked by hand when upgrading: `bundle exec pod outdated` in `ios/`, and the vendor's release notes for

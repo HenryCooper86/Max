@@ -25,6 +25,27 @@ web:check:
     # The runner installs through a mirror that has no audit service, so the audit asks npm's own registry.
     - npm audit --omit=dev --audit-level=low --registry=https://registry.npmjs.org
 
+# The same osv-scanner scan as GitHub's .github/workflows/dependency-audit.yml, with the arm64 build for this runner.
+# osv-scanner skips gitignored paths, so the runner's caches (node_modules/, .venv/) are not scanned.
+dependency-audit:
+  stage: test
+  variables:
+    OSV_SCANNER_VERSION: "2.7.1"
+  # In a subshell, so its shell options and trap stay out of the runner's own script.
+  script:
+    - |
+      (
+        set -euo pipefail
+        bin="$(mktemp -d)"
+        trap 'rm -rf "$bin"' EXIT
+        base="https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}"
+        curl -fsSLo "$bin/osv-scanner_linux_arm64" "$base/osv-scanner_linux_arm64"
+        curl -fsSLo "$bin/SHA256SUMS" "$base/osv-scanner_SHA256SUMS"
+        (cd "$bin" && grep ' osv-scanner_linux_arm64$' SHA256SUMS | sha256sum -c -)
+        chmod 0755 "$bin/osv-scanner_linux_arm64"
+        "$bin/osv-scanner_linux_arm64" scan source --config=osv-scanner.toml -r .
+      )
+
 rdk:vision-gate:
   stage: test
   cache:

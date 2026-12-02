@@ -420,7 +420,7 @@ export function TestTab({
             value={text}
             maxLength={2000}
             disabled={!active}
-            placeholder={say("开始测试后可以打字", "Available once the test has started")}
+            placeholder={active ? undefined : say("开始测试后可以打字", "Available once the test has started")}
             onChange={(event) => setText(event.target.value)}
           />
         </label>

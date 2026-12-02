@@ -1,5 +1,5 @@
 import type { LedgerEntry, Usage } from "./api";
-import { formatMinutes, formatYuan, wholeMinutes } from "./format";
+import { formatMinutes, formatYuan } from "./format";
 import { useSay } from "./hooks";
 
 export function UsageSection({ usage }: { usage: Usage | null }) {
@@ -18,7 +18,7 @@ export function UsageSection({ usage }: { usage: Usage | null }) {
             </div>
             <div>
               <dt>{say("已用免费分钟", "Free minutes used")}</dt>
-              <dd>{wholeMinutes(usage.freeSecondsUsed).toLocaleString("en-US")}</dd>
+              <dd>{formatMinutes(usage.freeSecondsUsed / 60)}</dd>
             </div>
             <div>
               <dt>{say("已扣费", "Charged")}</dt>

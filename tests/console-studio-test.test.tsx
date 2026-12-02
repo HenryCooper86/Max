@@ -339,6 +339,23 @@ describe("a running Studio test", () => {
     expect(refreshRelease).toHaveBeenCalledTimes(2);
   });
 
+  it("drops the not-started placeholder from the text box once the test is running", async () => {
+    vi.stubGlobal("window", { setInterval, clearInterval });
+    let deliver!: (status: VoiceAgentEvents["status"]) => void;
+    vi.spyOn(VoiceAgent.prototype, "start").mockResolvedValue();
+    vi.spyOn(VoiceAgent.prototype, "on").mockImplementation((type, callback) => {
+      if (type === "status") deliver = callback as typeof deliver;
+      return () => undefined;
+    });
+    const page = await mount(props({}));
+    const textBox = () => page.findByProps({ maxLength: 2000 });
+    expect(textBox().props.placeholder).toBe("开始测试后可以打字");
+    await act(async () => page.findByProps({ className: "cxsTestMic" }).props.onClick());
+    await act(async () => deliver("listening"));
+    expect(textBox().props.disabled).toBe(false);
+    expect(textBox().props.placeholder).toBeUndefined();
+  });
+
   it("keeps cleared transcript lines out of the next SDK update", async () => {
     let deliver!: (event: VoiceAgentEvents["transcript"]) => void;
     vi.spyOn(VoiceAgent.prototype, "start").mockResolvedValue();

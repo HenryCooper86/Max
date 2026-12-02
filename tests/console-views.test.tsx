@@ -686,6 +686,15 @@ describe("overview pieces", () => {
     expect(activity.indexOf("-¥0.30")).toBeLessThan(activity.indexOf("+¥50.00"));
   });
 
+  it("shows free minutes used to the same tenth as the minutes beside them", () => {
+    const usage = wrap(
+      <UsageSection
+        usage={{ month: "2026-11", seconds: 48, minutes: 0.8, freeSecondsUsed: 48, chargedFen: 0, projects: [] }}
+      />
+    );
+    expect(usage.match(/<dd>0\.8<\/dd>/g)).toHaveLength(2);
+  });
+
   it("explains when Max Cloud is off", () => {
     expect(wrap(<NotEnabled />)).toContain("没有启用 Max Cloud");
   });

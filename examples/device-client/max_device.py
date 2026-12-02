@@ -391,7 +391,13 @@ class Device:
                 url = relay_url(self.settings.relay, self.settings.token)
                 async with websockets.connect(url, ping_interval=15, ping_timeout=15, max_size=None) as socket:
                     attempt = 0  # a successful connection resets the backoff
-                    await self._session(socket)
+                    try:
+                        await self._session(socket)
+                    except asyncio.CancelledError:
+                        # A planned stop (--seconds, Ctrl-C) ends the conversation; leaving it to
+                        # `async with` would close with 1011, which the relay records as a dropped link.
+                        await socket.close()
+                        raise
                     close_code, close_reason = socket.close_code, socket.close_reason
             except asyncio.CancelledError:
                 raise

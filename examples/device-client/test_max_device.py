@@ -102,6 +102,7 @@ class ScriptedRelay:
         self.audio_started = 0
         self.frames = 0
         self.connections = 0
+        self.close_codes = []  # what each client said when it hung up
 
     async def __aenter__(self):
         self.server = await websockets.serve(self._serve, "127.0.0.1", 0)
@@ -113,6 +114,12 @@ class ScriptedRelay:
         await self.server.wait_closed()
 
     async def _serve(self, socket, *_):
+        try:
+            await self._converse(socket)
+        finally:
+            self.close_codes.append(socket.close_code)
+
+    async def _converse(self, socket):
         self.connections += 1
         first = self.drop_first and self.connections == 1
         async for message in socket:
@@ -171,6 +178,21 @@ class Sessions(unittest.IsolatedAsyncioTestCase):
             self.assertGreaterEqual(relay.frames, 50)
             self.assertEqual(device.speaker.bytes_played, 9600)
             self.assertEqual(device.plan["bargeIn"], "relay")
+
+    async def test_a_planned_stop_hangs_up_normally(self):
+        async def until(condition):
+            while not condition():
+                await asyncio.sleep(0.01)
+
+        async with ScriptedRelay() as relay:
+            device, _ = self.device(relay)
+            running = asyncio.ensure_future(device.run())
+            await asyncio.wait_for(until(lambda: relay.audio_started), timeout=5)
+            running.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await running
+            await asyncio.wait_for(until(lambda: relay.close_codes), timeout=5)
+            self.assertEqual(relay.close_codes, [1000])
 
     async def test_an_interruption_cuts_the_reply(self):
         async def hear(socket):

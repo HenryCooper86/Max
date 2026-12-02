@@ -704,7 +704,10 @@ function credentialDecision(request: IncomingMessage): UpgradeDecision {
         Boolean(sessionUser(provided))
     );
     if (!accepted) {
-      return { ok: false, code: 401, reason: "Login, relay token or session token required" };
+      const reason = tokens.length
+        ? "Login, relay token or session token invalid or expired"
+        : "Login, relay token or session token required";
+      return { ok: false, code: 401, reason };
     }
   }
 

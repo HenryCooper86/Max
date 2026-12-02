@@ -68,6 +68,19 @@ describe("authorizeUpgrade", () => {
     expect(authorizeUpgrade(fakeRequest())).toEqual({ ok: true });
   });
 
+  it("says whether a refused credential was missing or not accepted", () => {
+    config.relayAuthToken = "relay-token";
+    config.allowedOrigins = [];
+    expect(authorizeUpgrade(fakeRequest())).toMatchObject({
+      code: 401,
+      reason: "Login, relay token or session token required"
+    });
+    expect(authorizeUpgrade(fakeRequest({ url: "/agent?token=vst_stale" }))).toMatchObject({
+      code: 401,
+      reason: "Login, relay token or session token invalid or expired"
+    });
+  });
+
   it("rejects an invalid Studio draft token even on an open relay", () => {
     config.relayAuthToken = "";
     config.allowedOrigins = [];

@@ -354,7 +354,8 @@ Limits that keep one account from affecting everyone else:
 Sessions are checkpointed every 5 seconds while they run, so a crash or restart cannot lose their charge: once the relay
 process that ran a session has not checkpointed it for a minute, the relay (the restarted one, or any other sharing the
 data folder) books it up to its last checkpoint. A relay never books a session another running relay is still
-checkpointing, so two relays on one data folder, or a rolling restart, are safe. If a session is booked this way while
+checkpointing, so a rolling restart never charges a session twice. Billing is the only part that tolerates two relays
+on one data folder: run one relay per data folder (see [scaling](deployment.md#scaling)). If a session is booked this way while
 its relay was only stalled, the rest is booked when it closes, as a second ledger entry whose reference ends in
 `:rest:1`. A booking that fails (a full disk, a locked database) is kept and retried every 15 seconds; bookings are
 idempotent, so nothing is charged twice.

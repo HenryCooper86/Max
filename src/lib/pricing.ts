@@ -128,8 +128,8 @@ export const PRICING_FAQ: readonly Question[] = [
   {
     question: { zh: "怎么计算分钟？", en: "What counts as a minute?" },
     answer: {
-      zh: "语音会话连接着的时间，按秒计费。一次 90 秒的会话算 1.5 分钟。",
-      en: "The time a voice session is connected, billed by the second. A 90-second session counts as 1.5 minutes."
+      zh: "语音模型在会话中连接着的时间，按秒计费：模型就绪时开始计时，中继重新连接模型时暂停。模型连接 90 秒算 1.5 分钟。",
+      en: "The time the voice model is connected during a session, billed by the second: the clock starts when the model is ready and pauses while the relay reconnects to it. 90 seconds with the model connected is 1.5 minutes."
     }
   },
   {

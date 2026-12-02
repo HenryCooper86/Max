@@ -4,7 +4,9 @@ How the relay runs a conversation beyond what the assistant says: checking in on
 handing it between specialist agents, carrying it across a dropped connection, and what happens to the record
 afterwards (analysis, a webhook, a log file, redaction and traces).
 
-Everything on this page is off until you configure it. The conversation, agent, analysis and privacy settings go in
+Apart from [carrying a conversation across a dropped connection](#carrying-a-conversation-across-a-dropped-connection),
+which is on by default, everything on this page is off until you configure it. The conversation, agent, analysis and
+privacy settings go in
 `assistant.config.json`, the rest in environment variables. [Configuration](configuration.md) lists every key and
 variable in one place.
 
@@ -1328,7 +1330,8 @@ live config. When a secret must go, replace it where it is issued, and remove th
 kept as paths. So is an uploaded logo: restoring a config whose logo file was since replaced keeps the logo there is
 now, and one from before any logo goes back to the device's mark. A voice that was deleted is taken out of every kept
 config, so no restore brings back a voice that does not exist. API keys and backend settings are not part of the
-assistant config and are not in the history. Max Cloud projects do not keep a history of their settings yet.
+assistant config and are not in the history. A Max Cloud project keeps less: its live settings, the previous ones and a
+draft, with a way back to the previous ones (see [restoring a revision](cloud.md#testing-publishing-and-restoring-a-revision)).
 
 **What was tested.** On a local relay: a config file with a webhook tool and guardrails, a save from the Studio, the
 list, a restore, an edit of the file by hand followed by a restart (kept as a new entry), a restart with nothing

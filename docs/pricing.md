@@ -20,8 +20,10 @@ is locked or time-limited, and the paid plans add services, not features.
 
 ## Questions
 
-**What counts as a minute?** The time a voice session is connected, billed by the second. A 90-second session is 1.5
-minutes. Typed messages and tool calls in that session are included.
+**What counts as a minute?** The time the voice model is connected during a session, billed by the second: the clock
+starts when the model is ready and pauses while the relay reconnects to it. 90 seconds with the model connected is 1.5
+minutes. Typed messages and tool calls in that session are included. Details in
+[usage and billing](usage-and-billing.md#max-cloud-billing).
 
 **Why bring my own model key?** Your model costs go straight to your provider at their prices. Our fee covers hosting
 only: no markup, no surprises, and switching models never changes our price.

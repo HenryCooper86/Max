@@ -57,6 +57,9 @@ export default defineConfig({
     // reads mock calls accumulated by earlier tests in the same file. Keep the
     // behaviour the tests were written for.
     clearMocks: false,
+    // node:sqlite is still marked experimental on Node 22, so every worker printed the same
+    // warning ahead of the summary. Other kinds of warning still print.
+    execArgv: ["--disable-warning=ExperimentalWarning"],
     // Git worktrees are full checkouts of another branch sitting inside this
     // one. Vitest walks them, so their copy of tests/ ran alongside the real
     // suite: measured 2026-08-11, .claude/worktrees/nav-ios-plan-b supplied
@@ -76,7 +79,11 @@ export default defineConfig({
       "/health": {
         target: "http://localhost:8787"
       },
-      "/brand": {
+      // The relay serves only /brand/logo under /brand/; any other path gets its
+      // index.html fallback, which is not a module. The brand files the sources
+      // import (../../brand/hummingbird.svg?url) are Vite's to serve, so proxy the
+      // logo route and nothing broader.
+      "/brand/logo": {
         target: "http://localhost:8787"
       },
       "/testing": {
@@ -87,7 +94,12 @@ export default defineConfig({
       },
       "/cloud": { target: "http://localhost:8787" },
       "/nav": { target: "http://localhost:8787" },
-      "/sdk": { target: "http://localhost:8787" },
+      // The relay serves the built SDK (dist/sdk). The SDK's own sources, which
+      // src/console imports, live under /sdk/src/ and are Vite's to serve.
+      "/sdk": {
+        target: "http://localhost:8787",
+        bypass: (req) => (req.url?.startsWith("/sdk/src/") ? req.url : undefined)
+      },
       "/v1": { target: "http://localhost:8787" },
       "/_AMapService": { target: "http://localhost:8787" },
       "/agent": {

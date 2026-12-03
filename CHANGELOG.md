@@ -1,5 +1,36 @@
 # Changelog
 
+## 2026-12-03 — Doubao instructions, a working dev server and documentation that matches the code
+
+- The Doubao backend now gets the assistant's `instructions` from `assistant.config.json`. It was the only backend
+  that dropped them; every other engine adds them after the persona. On Doubao they follow the relay's own sections,
+  come ahead of remembered conversation text, and are kept when `DOUBAO_SYSTEM_ROLE` replaces the persona.
+- `npm run dev` works again. Since 0.2.0 the Vite dev server proxied every `/brand/` request to the relay, and the
+  relay answered Vite's own module requests with `index.html` or `404`, so the landing page and the helmet HUD
+  crashed on load with "Failed to fetch dynamically imported module"; from 0.2.1 the console too, through the
+  `/sdk/` proxy. The relay now receives `/brand/logo` and the built SDK, and Vite serves the brand files and SDK
+  sources its own modules import.
+- The relay image takes a `GIT_COMMIT` build argument. Built with
+  `docker build --build-arg GIT_COMMIT=$(git rev-parse --short=12 HEAD)`, `/health` and the web client report that
+  commit; a plain `docker build` reports `local`, and the deployment guide says so. CI builds its image with the
+  argument and checks the answer of `/health`. The build context no longer includes `deploy.local.env` (the deploy
+  host and key), `tests/`, or the speech server with its virtualenv.
+- `.env.example` matches the relay: 35 settings it reads were missing (`PORT`, `MAX_SPEECH`, the per-stage deadlines,
+  the self-hosted endpoint overrides and others), six lines that held several settings each are one setting per line,
+  the weather, Telnyx and Alipay comments say what the code does, and `DOUBAO_BOT_NAME` and `DOUBAO_SYSTEM_ROLE` are
+  commented out: set, they replaced the assistant's name and persona on Doubao for anyone who copied the file.
+- READMEs and docs: the Chinese README has the phone calls, the whole conversations, the MCP and knowledge-base tools
+  and the four guides the English one lists. Both name the key the local Docker stack needs, the endpoints that need
+  none, Apple silicon for `start-speech.command`, and which copy of the configuration the Studio writes. The
+  documentation index lists all 26 guides, and two broken `embedding.md` links point at the session-token section.
+  `start-speech.command` runs uv with `--frozen` like every other caller, so starting it can no longer rewrite
+  `uv.lock`.
+- Tooling: `vite.config.ts`, `vite.sdk.config.ts`, `examples/` and the Android QA scripts are type-checked, the two
+  AudioWorklet processors are linted, the test run no longer prints a `node:sqlite` experimental warning from every
+  worker, and CI pins uv 0.13.10, the version the speech image builds with. vite 8.4.1, @vitejs/plugin-react 6.3.1,
+  @playwright/test 1.65.2, concurrently 10.1.0, knip 6.50.0, prettier 3.10.2, and `@types/node` 22.20.7 to match the
+  Node 22 the relay runs on (it was 26).
+
 ## 2026-11-30 — Per-user usage retention and GitLab dependency audit
 
 - Max Cloud keeps per-user usage for 13 months, the current one and the 12 before it. The relay deletes older months
@@ -2268,7 +2299,7 @@ big animated orb at the center, a single status caption, and minimal controls.
   keeping the relay open so Max can keep speaking (`AgentSession.toggleMute()` on
   both clients).
 
-## 2026-06-10
+## 2026-06-10 — Relay hardening, HUD polish and production-clean mobile screens
 
 Relay hardening, web HUD accessibility/design polish, an iOS mic-tap fix, and a
 production-clean redesign of the iOS and Android main screens.
@@ -2322,7 +2353,7 @@ production-clean redesign of the iOS and Android main screens.
   - Transcript list scrolls smoothly; `prefers-reduced-motion` now also disables
     the visor visualizer bar transitions, message hover transition, and smooth scroll.
 
-## 2026-06-08
+## 2026-06-08 — Audio fixes on every client and a "Max" wake word
 
 Audio fixes across all clients, plus a "Max" wake word on the live agent.
 

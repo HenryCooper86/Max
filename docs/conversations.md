@@ -1169,8 +1169,8 @@ dropped from the counts.
 
 **Who gets which.** The same person gets the same variant every time, so nobody hears the assistant change between two
 calls. The relay decides by the user's id when it has one (a signed-in user, or the `userId` of a
-[session token](embedding.md) or an outbound call), otherwise by the other party's phone number on a call, and
-otherwise by the visitor's network address. Only a user id is exact:
+[session token](security.md#session-tokens) or an outbound call), otherwise by the other party's phone number on a call,
+and otherwise by the visitor's network address. Only a user id is exact:
 
 - People behind one address get the same variant, and a visitor whose address changes (a phone leaving Wi-Fi) may get
   another, also when a dropped conversation is [resumed](#carrying-a-conversation-across-a-dropped-connection) from
@@ -1181,7 +1181,7 @@ otherwise by the visitor's network address. Only a user id is exact:
 - Changing the weights moves some people to another variant. Changing the list of ids starts a new test: everyone is
   shared out anew.
 
-For a test you want to rely on, give users an id with a [session token](embedding.md).
+For a test you want to rely on, give users an id with a [session token](security.md#session-tokens).
 
 **The Studio.** Admin → Studio does not show `variants` or `version` in its form and keeps both as they are when it saves. So an
 edit there to a key that a variant replaces (the greeting, say) changes the config and every variant that does not

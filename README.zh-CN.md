@@ -16,7 +16,9 @@ Max 是一套开源工具包，帮你把能说会听的 AI 智能体放进自己
 ```
 
 - **任意语音模型，同一套接口。** 支持 OpenAI Realtime、Google Gemini Live、xAI Grok Voice、字节跳动豆包，也支持级联的语音转文字 → 任意聊天模型 → 文字转语音流水线，或完全本地运行的开源权重模型。改一个环境变量即可切换，客户端无需改动。
-- **工具调用。** 智能体可以在说话途中查询信息、执行操作：可以是中继里的函数，也可以是任意语言后端的 webhook（带 HMAC 签名），还可以是页面本身的函数（滚动、填表、加入购物车）。
+- **工具调用。** 智能体可以在说话途中查询信息、执行操作：可以是中继里的函数，任意语言后端的 webhook（带 HMAC 签名），远程 MCP 服务器，基于你自己文件的内置知识库，也可以是页面本身的函数（滚动、填表、加入购物车）。
+- **电话通话。** 同一个助手可以通过 Twilio 或 Telnyx 接听和拨打电话，能转接给人工，事情办完后自行挂断。
+- **整段对话，而不只是单个轮次。** 支持多个智能体交接、用户沉默时主动询问，并在每段对话结束后把摘要、结果和你指定的字段发到你的 webhook。
 - **生产环境的细节都已处理。** 语音打断、回声消除、无间隙播放、保留对话的断线重连、文字输入、实时字幕、时延遥测、让浏览器永远接触不到密钥的短期会话令牌、来源白名单与限流。
 - **覆盖所有平台。** 带现成组件的 Web SDK、原生 iOS 与 Android 客户端、Python 参考设备客户端和嵌入式 Linux 客户端，全部使用同一套[公开协议](docs/protocol.md)。
 - **无需密钥即可试用。** 免密钥的演示后端可以跑通完整流程（包括工具调用），不必先注册任何服务。
@@ -106,8 +108,9 @@ talkButton.onclick = () => agent.start(); // from a click: browsers need a gestu
 工具是智能体真正干活的方式。声明一次，所有支持函数调用的语音后端都能使用。
 
 ```ts
-// agent-tools.ts: runs inside the relay ("toolsModule" in assistant.config.json)
-import { defineTool, defineTools } from "./server/tools";
+// agent-tools.ts：在中继里运行（即 assistant.config.json 里的 "toolsModule"）。
+// 请把它保存在本仓库的根目录、与 assistant.config.json 并列：下面的导入路径是相对于这个文件的。
+import { defineTool, defineTools } from "./server/tools/index";
 
 export default defineTools([
   defineTool<{ orderId: string }>({
@@ -160,21 +163,21 @@ const agent = new VoiceAgent({
 
 ## 选择语音后端
 
-| `VOICE_PROVIDER` | 后端                                                               | 需要                                   | 工具 |
-| ---------------- | ------------------------------------------------------------------ | -------------------------------------- | ---- |
-| `mock`           | 免密钥演示（语音检测、文字轮次、真实工具调用）                     | 无                                     | 是¹  |
-| `openai`         | OpenAI Realtime，语音到语音                                        | `OPENAI_API_KEY`                       | 是   |
-| `gemini`         | Google Gemini Live，语音到语音                                     | `GEMINI_API_KEY`                       | 是   |
-| `grok`           | xAI Grok Voice，语音到语音                                         | `XAI_API_KEY`                          | 是   |
-| `doubao`         | 字节跳动豆包实时语音，中文表现最强                                 | `DOUBAO_API_KEY`                       | 否   |
-| `pipeline`       | 语音转文字 → 任意 OpenAI 兼容聊天模型 → 文字转语音                 | `PIPELINE_API_KEY` 或 `OPENAI_API_KEY` | 是   |
-| `local`          | 同一条流水线跑在你自己的硬件上（Whisper、Ollama、Kokoro）          | `LOCAL_VOICE=on`                       | 是   |
-| `local-realtime` | 自托管、兼容 OpenAI Realtime 协议的服务器                          | `LOCAL_REALTIME_URL`                   | 是   |
-| `max-speech`     | 我们自研的本地语音服务器：实时转写、智能轮次判断、任意本地聊天模型 | `MAX_SPEECH_URL` 或 `MAX_SPEECH=on`    | 是   |
+| `VOICE_PROVIDER` | 后端                                                               | 需要                                                       | 工具 |
+| ---------------- | ------------------------------------------------------------------ | ---------------------------------------------------------- | ---- |
+| `mock`           | 免密钥演示（语音检测、文字轮次、真实工具调用）                     | 无                                                         | 是¹  |
+| `openai`         | OpenAI Realtime，语音到语音                                        | `OPENAI_API_KEY`                                           | 是   |
+| `gemini`         | Google Gemini Live，语音到语音                                     | `GEMINI_API_KEY`                                           | 是   |
+| `grok`           | xAI Grok Voice，语音到语音                                         | `XAI_API_KEY`                                              | 是   |
+| `doubao`         | 字节跳动豆包实时语音，中文表现最强                                 | `DOUBAO_API_KEY`                                           | 否   |
+| `pipeline`       | 语音转文字 → 任意 OpenAI 兼容聊天模型 → 文字转语音                 | `PIPELINE_API_KEY` 或 `OPENAI_API_KEY`（本地端点无需密钥） | 是   |
+| `local`          | 同一条流水线跑在你自己的硬件上（Whisper、Ollama、Kokoro）          | `LOCAL_VOICE=on`，或用 `LOCAL_*` 变量设置了本地端点或模型  | 是   |
+| `local-realtime` | 自托管、兼容 OpenAI Realtime 协议的服务器                          | `LOCAL_REALTIME_URL`                                       | 是   |
+| `max-speech`     | 我们自研的本地语音服务器：实时转写、智能轮次判断、任意本地聊天模型 | `MAX_SPEECH_URL` 或 `MAX_SPEECH=on`                        | 是   |
 
 ¹ 适用于 `"device": "app"` 的助手。默认头盔助手的演示是一段预设的骑行脚本。
 
-**完全本地运行。** `docker compose -f docker-compose.local-voice.yml up` 会启动 Max Speech 和 Ollama；在 Mac 上，`start-speech.command` 可以原生运行 Max Speech。不需要云账号，也不需要模型密钥。见[本地运行](docs/local-models.md)和[部署 Max Speech](docs/speech-server-deployment.md)。
+**完全本地运行。** compose 需要先设置一个密钥：`echo "SPEECH_API_KEY=$(openssl rand -hex 24)" >> .env`。之后 `docker compose -f docker-compose.local-voice.yml up` 会启动 Max Speech 和 Ollama；在 Apple 芯片的 Mac 上，`start-speech.command` 可以原生运行 Max Speech。不需要云账号，也不需要模型密钥。见[本地运行](docs/local-models.md)和[部署 Max Speech](docs/speech-server-deployment.md)。
 
 模型、音色和端点都可以覆盖，见[语音后端](docs/backends.md)和[本地运行](docs/local-models.md)。中继允许时，客户端可以按会话选择后端。
 
@@ -198,7 +201,7 @@ const agent = new VoiceAgent({
 
 ## 打造你自己的助手
 
-助手的一切都写在一个文件 `assistant.config.json` 里：名称、用途（软件助手用 `"device": "app"`）、指令、问候语、语言、音色、外观和工具。运行 `npm run setup` 启动交互式向导，或在浏览器里通过 Admin → Studio 编辑。每个配置项见[配置参考](docs/configuration.md)。
+助手的一切都写在一个文件 `assistant.config.json` 里：名称、用途（软件助手用 `"device": "app"`）、指令、问候语、语言、音色、外观和工具。运行 `npm run setup` 启动交互式向导，或在浏览器里通过 Admin → Studio 编辑。在 Studio 里保存的内容会写进 `ASSISTANT_CONFIG` 指向的文件；未设置时写进 Studio 自己的那份 `~/.max-relay/assistant.config.json`（目录由 `STUDIO_DIR` 指定），此后以它为准，优先于仓库里的这个文件。每个配置项见[配置参考](docs/configuration.md)。
 
 ```json
 {
@@ -227,43 +230,48 @@ Max 在 MIT 许可下免费开源，商业产品同样适用。付费方案增�
 
 ## 文档
 
-| 指南                                    | 内容                                                  |
-| --------------------------------------- | ----------------------------------------------------- |
-| [快速上手](docs/getting-started.md)     | 从克隆仓库到在自己的应用里跑起语音智能体，再到上线    |
-| [Web SDK](sdk/README.md)                | 组件、`VoiceAgent`、React Hook、事件、客户端工具      |
-| [工具](docs/tools.md)                   | 代码、webhook 和客户端工具；签名；如何写好工具        |
-| [配置](docs/configuration.md)           | 每个 `assistant.config.json` 配置项和主要环境变量     |
-| [语音后端](docs/backends.md)            | 每个后端及其设置，以及如何添加自己的后端              |
-| [协议](docs/protocol.md)                | `/agent` WebSocket 协议，供任意语言的自定义客户端使用 |
-| [安全](docs/security.md)                | 会话令牌、来源、webhook 签名、提示词注入防范建议      |
-| [部署](docs/deployment.md)              | Docker、TLS 反向代理、扩容、健康检查                  |
-| [用量与计费](docs/usage-and-billing.md) | 按用户统计分钟数、月度额度、计费 webhook、Stripe      |
-| [定价与许可](docs/pricing.md)           | MIT 许可、Max Cloud 与 Enterprise                     |
-| [运营 Max Cloud](docs/cloud.md)         | 账号、项目、预付费充值、微信支付与支付宝              |
-| [硬件与音频](docs/audio/README.md)      | 把智能体装进你自己的设备：音频规范与测试台            |
-| [本地运行](docs/local-models.md)        | 在自己的机器上运行开源权重的语音和聊天模型            |
-| [示例](examples/README.md)              | 网上商店示例与 Python 设备客户端                      |
+| 指南                                       | 内容                                                        |
+| ------------------------------------------ | ----------------------------------------------------------- |
+| [快速上手](docs/getting-started.md)        | 从克隆仓库到在自己的应用里跑起语音智能体，再到上线          |
+| [Web SDK](sdk/README.md)                   | 组件、`VoiceAgent`、React Hook、事件、客户端工具            |
+| [工具](docs/tools.md)                      | 代码、webhook、MCP 和客户端工具；知识库；签名；如何写好工具 |
+| [运行一段对话](docs/conversations.md)      | 多个智能体与交接、结束、恢复、分析、webhook、追踪           |
+| [电话通话](docs/telephony.md)              | 呼入与呼出电话（Twilio、Telnyx）、转接、按键输入            |
+| [测试你的智能体](docs/testing-agents.md)   | 脚本化与模拟对话、LLM 评审、CI 报告                         |
+| [Max 与同类产品的对比](docs/comparison.md) | 各智能体平台做什么、Max 的定位，以及尚未实现的部分          |
+| [配置](docs/configuration.md)              | 每个 `assistant.config.json` 配置项和主要环境变量           |
+| [语音后端](docs/backends.md)               | 每个后端及其设置，以及如何添加自己的后端                    |
+| [协议](docs/protocol.md)                   | `/agent` WebSocket 协议，供任意语言的自定义客户端使用       |
+| [安全](docs/security.md)                   | 会话令牌、来源、webhook 签名、提示词注入防范建议            |
+| [部署](docs/deployment.md)                 | Docker、TLS 反向代理、扩容、健康检查                        |
+| [用量与计费](docs/usage-and-billing.md)    | 按用户统计分钟数、月度额度、计费 webhook、Stripe            |
+| [定价与许可](docs/pricing.md)              | MIT 许可、Max Cloud 与 Enterprise                           |
+| [运营 Max Cloud](docs/cloud.md)            | 账号、项目、预付费充值、微信支付与支付宝                    |
+| [硬件与音频](docs/audio/README.md)         | 把智能体装进你自己的设备：音频规范与测试台                  |
+| [本地运行](docs/local-models.md)           | 在自己的机器上运行开源权重的语音和聊天模型                  |
+| [示例](examples/README.md)                 | 网上商店示例与 Python 设备客户端                            |
 
 ## 项目结构
 
 ```text
-server/            The relay: auth, session core, voice engines, tools, Studio
-  providers/live/  One file per voice engine, plus the shared session core
-  tools/           Tool definitions, webhook runner, per-session broker
-sdk/               Browser SDK: VoiceAgent, React hook, <voice-agent> widget
-shared/            Protocol types shared by the relay and the web clients
-protocol/          JSON Schema of the protocol; generates TS, Kotlin and Swift constants
-src/               The relay's own web app: landing page, Studio, admin, helmet HUD
-examples/          Runnable examples
-ios/ android/ rdk/ Native and embedded clients of the reference helmet assistant
+server/            中继：鉴权、会话核心、语音引擎、工具、Studio
+  providers/       语音后端目录与工厂，以及豆包、mock 和 app-demo 引擎
+  providers/live/  OpenAI Realtime、Gemini Live、pipeline 和 Max Speech 引擎，外加共享的会话核心
+  tools/           工具定义、webhook 执行器、按会话的工具代理
+sdk/               浏览器 SDK：VoiceAgent、React Hook、<voice-agent> 组件
+shared/            中继和 Web 客户端共享的协议类型
+protocol/          协议的 JSON Schema；据此生成 TS、Kotlin 和 Swift 常量
+src/               中继自己的 Web 应用：落地页、Studio、管理后台、头盔 HUD
+examples/          可运行的示例
+ios/ android/ rdk/ 参考头盔助手的原生客户端和嵌入式客户端
 ```
 
 ## 开发
 
 ```bash
-npm run dev     # relay on :8787 and the web app on :5173 with hot reload
-npm test        # unit tests
-npm run check   # everything CI runs: protocol, format, lint, dead code, types, tests, build
+npm run dev     # 中继在 :8787，Web 应用在 :5173，均支持热重载
+npm test        # 单元测试和集成测试
+npm run check   # 主 CI 检查：协议、格式、lint、死代码、类型、测试、构建
 ```
 
 欢迎贡献代码。请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)，安全问题请按 [SECURITY.md](SECURITY.md) 的说明私下报告。

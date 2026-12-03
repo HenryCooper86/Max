@@ -24,14 +24,24 @@
 
 ## Devices and audio
 
-| Guide                                              | Read it when                                                 |
-| -------------------------------------------------- | ------------------------------------------------------------ |
-| [Hardware and audio](audio/README.md)              | You are putting the agent on your own microphone and speaker |
-| [Running locally](local-models.md)                 | You want open-weight models on your own machine, offline     |
-| [Python device client](../examples/device-client/) | You want a working reference client for a Linux device       |
+| Guide                                               | Read it when                                                                                |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| [Hardware and audio](audio/README.md)               | You are putting the agent on your own microphone and speaker                                |
+| [Running locally](local-models.md)                  | You want open-weight models on your own machine, offline                                    |
+| [Deploying Max Speech](speech-server-deployment.md) | You want Max Speech, the local speech server, on a Mac, in Docker or behind a reverse proxy |
+| [Python device client](../examples/device-client/)  | You want a working reference client for a Linux device                                      |
 
 ## The reference assistant
 
 [Max helmet](max-helmet.md) documents the motorcycle-helmet assistant the kit grew out of: its iOS, Android and
 embedded clients, navigation, camera, hazard alerts, and the QA framework used to release it. Its design notes are in
 [superpowers/](superpowers/).
+
+| Guide                                                                 | Read it when                                                                                 |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| [Live agent testing](live-agent-testing.md)                           | You are testing the helmet agent function by function, on the mock relay or with live Doubao |
+| [Voice test plan](voice-test-plan.md) ([中文](voice-test-plan.zh.md)) | You want to speak every utterance yourself through the live Doubao provider                  |
+| [iOS / Android feature parity](mobile-parity.md)                      | You change one of the helmet's mobile apps and want to know how the other one behaves        |
+| [QQ Music](qq-music.md)                                               | You are changing music playback in the Android, iOS or web app                               |
+| [Phone navigation on the RDK display](rdk-hud-casting.md)             | You are casting the phone's navigation onto the helmet's display                             |
+| [RDK + iOS companion acceptance](rdk-ios-companion-acceptance.md)     | You are releasing the RDK and iOS pair and need the evidence record                          |

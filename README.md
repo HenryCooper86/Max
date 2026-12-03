@@ -183,22 +183,23 @@ well.
 
 ## Choose a voice backend
 
-| `VOICE_PROVIDER` | Backend                                                                                | Needs                                  | Tools |
-| ---------------- | -------------------------------------------------------------------------------------- | -------------------------------------- | ----- |
-| `mock`           | Keyless demo (speech detection, typed turns, real tool calls)                          | nothing                                | yes¹  |
-| `openai`         | OpenAI Realtime, speech to speech                                                      | `OPENAI_API_KEY`                       | yes   |
-| `gemini`         | Google Gemini Live, speech to speech                                                   | `GEMINI_API_KEY`                       | yes   |
-| `grok`           | xAI Grok Voice, speech to speech                                                       | `XAI_API_KEY`                          | yes   |
-| `doubao`         | ByteDance Doubao realtime voice, strongest in Chinese                                  | `DOUBAO_API_KEY`                       | no    |
-| `pipeline`       | Speech-to-text → any OpenAI-compatible chat model → text-to-speech                     | `PIPELINE_API_KEY` or `OPENAI_API_KEY` | yes   |
-| `local`          | The same pipeline on your own hardware (Whisper, Ollama, Kokoro)                       | `LOCAL_VOICE=on`                       | yes   |
-| `local-realtime` | A self-hosted server that speaks the OpenAI Realtime protocol                          | `LOCAL_REALTIME_URL`                   | yes   |
-| `max-speech`     | Our own local speech server: live transcripts, smart turn-taking, any local chat model | `MAX_SPEECH_URL` or `MAX_SPEECH=on`    | yes   |
+| `VOICE_PROVIDER` | Backend                                                                                | Needs                                                                       | Tools |
+| ---------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ----- |
+| `mock`           | Keyless demo (speech detection, typed turns, real tool calls)                          | nothing                                                                     | yes¹  |
+| `openai`         | OpenAI Realtime, speech to speech                                                      | `OPENAI_API_KEY`                                                            | yes   |
+| `gemini`         | Google Gemini Live, speech to speech                                                   | `GEMINI_API_KEY`                                                            | yes   |
+| `grok`           | xAI Grok Voice, speech to speech                                                       | `XAI_API_KEY`                                                               | yes   |
+| `doubao`         | ByteDance Doubao realtime voice, strongest in Chinese                                  | `DOUBAO_API_KEY`                                                            | no    |
+| `pipeline`       | Speech-to-text → any OpenAI-compatible chat model → text-to-speech                     | `PIPELINE_API_KEY` or `OPENAI_API_KEY` (none for local endpoints)           | yes   |
+| `local`          | The same pipeline on your own hardware (Whisper, Ollama, Kokoro)                       | `LOCAL_VOICE=on`, or local endpoints or models set with `LOCAL_*` variables | yes   |
+| `local-realtime` | A self-hosted server that speaks the OpenAI Realtime protocol                          | `LOCAL_REALTIME_URL`                                                        | yes   |
+| `max-speech`     | Our own local speech server: live transcripts, smart turn-taking, any local chat model | `MAX_SPEECH_URL` or `MAX_SPEECH=on`                                         | yes   |
 
 ¹ For `"device": "app"` assistants. The stock helmet assistant's demo is a scripted ride.
 
-**Run everything locally.** `docker compose -f docker-compose.local-voice.yml up` starts Max Speech and Ollama, and on a
-Mac `start-speech.command` runs Max Speech natively. No cloud account or model key. See
+**Run everything locally.** Compose needs one key set first: `echo "SPEECH_API_KEY=$(openssl rand -hex 24)" >> .env`.
+`docker compose -f docker-compose.local-voice.yml up` then starts Max Speech and Ollama, and on an Apple silicon Mac
+`start-speech.command` runs Max Speech natively. No cloud account or model key. See
 [running locally](docs/local-models.md) and [deploying Max Speech](docs/speech-server-deployment.md).
 
 Models, voices and endpoints are all overridable; see [voice backends](docs/backends.md) and
@@ -228,8 +229,10 @@ session core, so it behaves the same whichever model is plugged in.
 
 Everything about the assistant lives in one file, `assistant.config.json`: its name, what it is for (`"device": "app"`
 for a software assistant), its instructions, greeting, languages, voice, look and tools. Run `npm run setup` for an
-interactive wizard, or edit it in the browser at Admin → Studio. The [configuration reference](docs/configuration.md)
-lists every key.
+interactive wizard, or edit it in the browser at Admin → Studio. What you save there goes to the file named by
+`ASSISTANT_CONFIG`, or when that is unset to the Studio's own copy, `~/.max-relay/assistant.config.json` (the default
+`STUDIO_DIR`), which then takes precedence over this file. The [configuration reference](docs/configuration.md) lists
+every key.
 
 ```json
 {
@@ -289,7 +292,8 @@ minutes per user, can cap them, and can send each session to your billing system
 
 ```text
 server/            The relay: auth, session core, voice engines, tools, Studio
-  providers/live/  One file per voice engine, plus the shared session core
+  providers/       The voice backend catalog and factory, plus the Doubao, mock and app-demo engines
+  providers/live/  The OpenAI Realtime, Gemini Live, pipeline and Max Speech engines, plus the shared session core
   tools/           Tool definitions, webhook runner, per-session broker
 sdk/               Browser SDK: VoiceAgent, React hook, <voice-agent> widget
 shared/            Protocol types shared by the relay and the web clients
@@ -303,8 +307,8 @@ ios/ android/ rdk/ Native and embedded clients of the reference helmet assistant
 
 ```bash
 npm run dev     # relay on :8787 and the web app on :5173 with hot reload
-npm test        # unit tests
-npm run check   # everything CI runs: protocol, format, lint, dead code, types, tests, build
+npm test        # unit and integration tests
+npm run check   # the main CI gate: protocol, format, lint, dead code, types, tests, build
 ```
 
 Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and report security issues privately as

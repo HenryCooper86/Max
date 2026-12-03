@@ -8,6 +8,7 @@ build-info.json
 .env.*
 !.env.example
 assistant.config.json
+deploy.local.env
 
 # Native apps, hardware code and research material the relay does not use
 ios
@@ -18,6 +19,12 @@ research_notes
 examples
 docs
 design-qa.md
+# Not read by `npm run build`: the root tsconfig leaves tests/ out, and the speech
+# server builds from its own context. Its .venv is tens of thousands of files.
+tests
+speech-server
+test-results
+playwright-report
 
 # Tooling and local state
 .git

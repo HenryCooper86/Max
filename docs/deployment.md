@@ -57,6 +57,8 @@ Notes:
 - `docker run --env-file` does not strip quotes the way `.env` loaders do. Write values without quotes.
 - The image sets `HOME=/data` and `STUDIO_DIR=/data/.max-relay`. Mount a volume at `/data` or you lose
   accounts, history and Studio settings when the container is replaced.
+- `/health` reports `local` as its commit unless the build is given it: build with
+  `--build-arg GIT_COMMIT=$(git rev-parse --short=12 HEAD)` and the web client is stamped with the same commit.
 - To use your own assistant identity, mount the file and point at it:
 
   ```bash
@@ -322,7 +324,9 @@ Minted session tokens (`vst_...`) are never written to disk. Login session token
    that overlap both write the same files, and whichever writes last silently undoes the other (see
    [Scaling](#scaling)). `SIGTERM` makes the old process close sessions with 1001 and flush its files before it exits;
    wait for it to exit. Clients reconnect.
-3. Check `/ready` and `/health`. `build.gitCommit` in the answer tells you which version is running.
+3. Check `/ready` and `/health`. `build.gitCommit` in the answer tells you which version is running. An image built with
+   a plain `docker build` has no `.git` and reports `local`; built with
+   `--build-arg GIT_COMMIT=$(git rev-parse --short=12 HEAD)` it reports that commit.
 
 In Docker Compose this is the default (`docker compose up -d` stops the old container first). In Kubernetes use the
 `Recreate` strategy with one replica. With pm2, `pm2 restart` stops before it starts; do not use `pm2 reload` or cluster

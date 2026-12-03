@@ -93,6 +93,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.0
         with:
+          # The version the speech image builds with (speech-server/Dockerfile), so CI
+          # resolves the lockfile with the same uv as production.
+          version: "0.13.10"
           enable-cache: true
           cache-dependency-glob: speech-server/uv.lock
       - run: uv sync --frozen
@@ -139,6 +142,9 @@ jobs:
           push: false
           load: true
           tags: max-relay:ci
+          # Without it /health reports "local" as its commit (see the Dockerfile).
+          build-args: |
+            GIT_COMMIT=${{ github.sha }}
           cache-from: type=gha,scope=relay
           cache-to: type=gha,scope=relay,mode=max
       - name: The image starts healthy and ready
@@ -158,6 +164,8 @@ jobs:
           test "$status" = healthy
           curl --fail --silent http://localhost:8787/ready
           curl --fail --silent --output /dev/null http://localhost:8787/sdk/voice-agent.iife.js
+          # The commit the build was given is the one the relay reports (first 12 characters).
+          curl --fail --silent http://localhost:8787/health | grep -Fq "\"gitCommit\":\"${GITHUB_SHA::12}\""
           test "$(docker exec relay id -un)" = node
 
   # The Python reference client in examples/device-client, against a scripted relay.

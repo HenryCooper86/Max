@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from adas.threat import CLOSING_RATE_MIN, evaluate, in_corridor
+from adas.threat import evaluate, in_corridor
 from adas.tuning import DEFAULT
 from perception.tracker import Tracker
 from perception.types import BoxSample, Detection, EgoState, Track

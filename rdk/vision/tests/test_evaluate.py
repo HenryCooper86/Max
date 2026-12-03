@@ -256,7 +256,6 @@ def test_orphan_fingerprint_records_are_reported_not_silently_dropped(tmp_path, 
 
     alt_tuning = replace(DEFAULT, ttc_forward_collision_s=2.1)
     fp_default = fingerprint(DEFAULT)
-    fp_alt = fingerprint(alt_tuning)
 
     shadow_path = ride / "shadow-front.jsonl"
     with ShadowLog(shadow_path, tuning=DEFAULT) as log:

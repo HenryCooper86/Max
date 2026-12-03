@@ -2337,6 +2337,9 @@ export function createDoubaoProvider(
           : (context?.previousConversation?.turns ?? [])
       );
       const speakingStyle = buildPersonalityPrompt(event.voicePersonality ?? "concise");
+      // The owner's instructions survive a DOUBAO_SYSTEM_ROLE override, which
+      // replaces the persona only, and come before remembered conversation text.
+      const instructions = assistant().instructions;
       if (promptAudience(assistant()) === "rider") {
         systemRole +=
           `\n\n${buildIdentityPrompt()}` +
@@ -2349,6 +2352,7 @@ export function createDoubaoProvider(
             rideContext,
             memory
           )}\n${buildIntentGuidancePrompt(memory.lastIntent)}\n${speakingStyle}\n[短期记忆] ${buildSessionMemoryPrompt(memory)}。` +
+          (instructions ? `\n\n${instructions}` : "") +
           (previousConversationPrompt ? `\n\n${previousConversationPrompt}` : "");
       } else {
         // Glasses and headsets: the same actions and honesty rules, with no
@@ -2364,6 +2368,7 @@ export function createDoubaoProvider(
           `\n${buildSafetyPrompt(rideContext, memory, "wearer")}` +
           (intentGuidance ? `\n${intentGuidance}` : "") +
           `\n${speakingStyle}\n[短期记忆] ${buildSessionMemoryPrompt(memory, { languagePreference: false })}。` +
+          (instructions ? `\n\n${instructions}` : "") +
           (previousConversationPrompt ? `\n\n${previousConversationPrompt}` : "");
       }
       if (earlier.length)

@@ -42,10 +42,11 @@ const { MockWebSocket, upstreamInstances } = vi.hoisted(() => {
 
 vi.mock("ws", () => ({ WebSocket: MockWebSocket }));
 
-import { assistantProfileFrom, setAssistantProfileForTests } from "../server/assistant";
+import { assistantProfileFrom, DEFAULT_ASSISTANT_PROFILE, setAssistantProfileForTests } from "../server/assistant";
 import { createDoubaoProvider } from "../server/providers/doubao";
 import type { ProviderSessionContext, SessionStartEvent } from "../server/providers/types";
 import type { ResumeState } from "../server/session-resume";
+import type { AssistantProfile } from "../server/assistant";
 
 // Doubao server-response event codes the provider reacts to during startup.
 // (EventReceive is a non-exported const enum, so mirror the two we need here.)
@@ -546,6 +547,49 @@ describe("createDoubaoProvider — carrying a conversation across a dropped conn
     expect(started.dialog).not.toHaveProperty("dialog_context");
     expect(started.dialog.system_role).not.toContain("会话恢复");
     await provider.close();
+  });
+
+  it("adds the assistant's instructions to the system role, and nothing at all without them", async () => {
+    const instructions = "Always mention the free plan before a paid one.";
+    const remembered = "The rider asked about tyre pressure.";
+    // What the backend of a signed-in user remembers of earlier conversations.
+    const context: ProviderSessionContext = {
+      previousConversation: { updatedAt: 0, turns: [], facts: [], summary: remembered }
+    };
+    const systemRoleOf = async (profile: AssistantProfile) => {
+      setAssistantProfileForTests(profile);
+      const { provider, upstream } = await open(context, {}, false);
+      const systemRole = metadataOf(upstream.sent.at(-1) as Buffer).dialog.system_role;
+      await provider.close();
+      return systemRole;
+    };
+    // A helmet speaks to the rider and an app to the wearer: both branches carry it.
+    for (const profile of [DEFAULT_ASSISTANT_PROFILE, APP]) {
+      const withInstructions = await systemRoleOf({ ...profile, instructions });
+      const without = await systemRoleOf(profile);
+      expect(withInstructions).toContain(`\n\n${instructions}`);
+      // Taking the instructions back out leaves exactly the stock role, which has
+      // no separator left over where they would have gone.
+      expect(withInstructions.replace(`\n\n${instructions}`, "")).toBe(without);
+      expect(without).not.toContain("\n\n\n\n");
+      // The owner's word comes before what was said in earlier conversations.
+      expect(withInstructions.indexOf(instructions)).toBeLessThan(withInstructions.indexOf(remembered));
+    }
+  });
+
+  it("keeps the assistant's instructions when DOUBAO_SYSTEM_ROLE replaces the persona", async () => {
+    const persona = "你是测试头盔的语音助手。";
+    vi.stubEnv("DOUBAO_SYSTEM_ROLE", persona);
+    try {
+      setAssistantProfileForTests({ ...DEFAULT_ASSISTANT_PROFILE, instructions: "Always mention the free plan." });
+      const { provider, upstream } = await open({}, {}, false);
+      const systemRole = metadataOf(upstream.sent.at(-1) as Buffer).dialog.system_role;
+      await provider.close();
+      expect(systemRole.startsWith(persona)).toBe(true);
+      expect(systemRole).toContain("\n\nAlways mention the free plan.");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

@@ -429,7 +429,6 @@ Doubao realtime voice mode:
 VOICE_PROVIDER=doubao
 DOUBAO_AGENT_WS_URL=wss://openspeech.bytedance.com/api/v3/realtime/dialogue
 DOUBAO_RESOURCE_ID=volc.speech.dialog
-DOUBAO_API_KEY_ID=
 DOUBAO_API_KEY=
 DOUBAO_APP_ID=
 DOUBAO_APP_KEY=
@@ -452,7 +451,7 @@ DOUBAO_VOICE_MALE=zh_male_yunzhou_jupiter_bigtts
 
 `DOUBAO_VOICE` and `DOUBAO_VOICE_MALE` are realtime speaker IDs from the Doubao 音色列表. The `女声 / 男声` toggle in the UI sends the chosen gender with `session.start`, so the live Doubao session uses the matching speaker; switching mid-session reconnects the relay to apply the new speaker. Verify both IDs are enabled for your speech-dialog resource.
 
-With the newer Speech console, set `DOUBAO_API_KEY`; the key ID can be stored in `DOUBAO_API_KEY_ID` for reference but is not sent. Legacy app credentials (`DOUBAO_APP_ID` / `DOUBAO_APP_KEY` / `DOUBAO_ACCESS_KEY`) are used only when `DOUBAO_API_KEY` is empty.
+With the newer Speech console, set `DOUBAO_API_KEY`. Legacy app credentials (`DOUBAO_APP_ID` / `DOUBAO_APP_KEY` / `DOUBAO_ACCESS_KEY`) are used only when `DOUBAO_API_KEY` is empty.
 
 ### Weather
 

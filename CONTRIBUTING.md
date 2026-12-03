@@ -7,7 +7,8 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). To
 
 ## Set up
 
-You need Node 22.13 or newer.
+You need Node 22.13 or newer. `.nvmrc` names the major release that CI and the relay image build with, so `nvm use`
+selects it.
 
 ```bash
 git clone <your fork>

@@ -826,6 +826,8 @@ export type VoiceProviderSummary = {
   /** True when the relay has the credentials this backend needs. */
   configured: boolean;
   description?: string;
+  /** The same line in Chinese, for a client whose interface is Chinese. */
+  descriptionZh?: string;
   /** True when the backend runs on the owner's own hardware (open-weight models). */
   local?: boolean;
 };

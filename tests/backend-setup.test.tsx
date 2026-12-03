@@ -20,6 +20,7 @@ function backends(overrides: Partial<StudioBackends> = {}): StudioBackends {
         label: "Demo",
         kind: "demo",
         description: "Scripted.",
+        descriptionZh: "脚本对话。",
         local: false,
         configured: true,
         requires: "",
@@ -139,6 +140,10 @@ describe("Studio voice backend setup", () => {
     expect(textOf(card("OpenAI Realtime"))).toContain("来自服务器的 .env");
     expect(input(card("OpenAI Realtime"), "text").props.value).toBe("gpt-realtime");
     expect(textOf(card("Demo"))).toContain("不需要任何设置");
+    // The interface is Chinese: a backend's line is the Chinese one when the relay sent it, the English one otherwise.
+    expect(textOf(card("Demo"))).toContain("脚本对话。");
+    expect(textOf(card("Demo"))).not.toContain("Scripted.");
+    expect(textOf(card("OpenAI Realtime"))).toContain("Live speech.");
     expect(html).not.toContain("sk-");
   });
 

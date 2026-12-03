@@ -677,7 +677,7 @@ private struct VoiceProviderRow: View {
         Button(action: action) {
             VisorRow(
                 title: provider.label,
-                subtitle: provider.configured ? provider.description : L("set.needsKey"),
+                subtitle: provider.configured ? provider.description(in: VisorTheme.shared.language) : L(provider.missingLineKey()),
                 divider: divider
             ) {
                 HStack(spacing: Visor.Space.s2) {
@@ -694,7 +694,7 @@ private struct VoiceProviderRow: View {
         .disabled(!provider.configured)
         .opacity(provider.configured ? 1 : Visor.disabledOpacity)
         .accessibilityLabel(provider.label)
-        .accessibilityValue(provider.configured ? (selected ? L("common.selected") : "") : L("set.needsKey"))
+        .accessibilityValue(provider.configured ? (selected ? L("common.selected") : "") : L(provider.missingLineKey()))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

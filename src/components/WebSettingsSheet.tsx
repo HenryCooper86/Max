@@ -8,7 +8,7 @@ import { TemplatePicker, TemplateSwatch, type AppearanceControls } from "./Templ
 import { BrandMark } from "./VisorVisual";
 import { VisualizerBadge, VisualizerPicker } from "./VisualizerPicker";
 import { VoiceEqualizerPanel } from "./VoiceEqualizerPanel";
-import { deviceAssistantCopy, deviceCopyKey, localized } from "../lib/i18n";
+import { backendMissingKey, deviceAssistantCopy, deviceCopyKey, localized, relayLine } from "../lib/i18n";
 import type { AmapConsentControls } from "../hooks/useAmapConsent";
 import type { HelmetAgent } from "../hooks/useHelmetAgent";
 import {
@@ -185,6 +185,7 @@ export function WebSettingsSheet({
 
   const backendOption = (provider: VoiceProviderSummary) => {
     const selected = provider.id === selectedBackend;
+    const description = relayLine(language, provider.description, provider.descriptionZh);
     return (
       <button
         type="button"
@@ -205,8 +206,8 @@ export function WebSettingsSheet({
               </span>
             ) : null}
           </span>
-          {provider.description ? <span className="backendDescription">{provider.description}</span> : null}
-          {!provider.configured ? <span className="backendMissing">{t("settings.needsKey")}</span> : null}
+          {description ? <span className="backendDescription">{description}</span> : null}
+          {!provider.configured ? <span className="backendMissing">{t(backendMissingKey(provider))}</span> : null}
         </span>
       </button>
     );

@@ -31,6 +31,48 @@ class BrandingTest {
     }
 
     @Test
+    fun `provider descriptionZh is read when present and null when absent or empty`() {
+        val providers = parseHealth(
+            """{"voice":{"providers":[
+                {"id":"live","kind":"live","description":"Realtime","descriptionZh":"实时"},
+                {"id":"demo","kind":"demo","description":"Demo"},
+                {"id":"pipeline","kind":"pipeline","description":"Queued","descriptionZh":""}]}}"""
+        )!!.voice!!.providers
+        assertEquals("实时", providers[0].descriptionZh)
+        assertNull(providers[1].descriptionZh)
+        assertNull(providers[2].descriptionZh)
+    }
+
+    @Test
+    fun `provider description follows the interface language and falls back to English`() {
+        val both = VoiceProviderInfo("live", "Live", "live", true, description = "Realtime", descriptionZh = "实时")
+        val englishOnly = VoiceProviderInfo("demo", "Demo", "demo", true, description = "Demo")
+        assertEquals("实时", both.localizedDescription(AppLanguage.ZH))
+        assertEquals("Realtime", both.localizedDescription(AppLanguage.EN))
+        assertEquals("Demo", englishOnly.localizedDescription(AppLanguage.ZH))
+        assertEquals("Demo", englishOnly.localizedDescription(AppLanguage.EN))
+    }
+
+    @Test
+    fun `provider local flag is true when sent and false when absent`() {
+        val providers = parseHealth(
+            """{"voice":{"providers":[
+                {"id":"local","kind":"local","local":true},
+                {"id":"live","kind":"live"}]}}"""
+        )!!.voice!!.providers
+        assertTrue(providers[0].local)
+        assertFalse(providers[1].local)
+    }
+
+    @Test
+    fun `unconfigured local backend shows not set up instead of needs key`() {
+        val local = VoiceProviderInfo("local", "Local", "local", configured = false, local = true)
+        val remote = VoiceProviderInfo("live", "Live", "live", configured = false)
+        assertEquals(Str.NEEDS_SETUP, local.missingLine())
+        assertEquals(Str.NEEDS_KEY, remote.missingLine())
+    }
+
+    @Test
     fun `absent optional parts leave defaults alone`() {
         val info = parseHealth("""{"ok":true}""")!!
         assertNull(info.assistant)

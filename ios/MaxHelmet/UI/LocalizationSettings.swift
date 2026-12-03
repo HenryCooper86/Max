@@ -115,5 +115,6 @@ extension LocalizationTable {
         ("set.kind.pipeline", "管线", "Pipeline"),
         ("set.kind.live", "实时", "Live"),
         ("set.needsKey", "需要 API Key", "Needs API key"),
+        ("set.needsSetup", "尚未配置", "Not set up yet"),
     ]
 }

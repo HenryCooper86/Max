@@ -299,7 +299,7 @@ private fun AssistantSection(viewModel: MainViewModel) {
                     val configured = provider.configured
                     SettingsRow(
                         title = provider.label,
-                        supporting = if (!configured) tr(Str.NEEDS_KEY) else provider.description,
+                        supporting = if (!configured) tr(provider.missingLine()) else provider.localizedDescription(Localization.language),
                         supportingColor = if (!configured) c.warn else c.textSecondary,
                         enabled = configured,
                         onClick = { if (provider.id != selectedId) viewModel.selectVoiceProvider(provider.id) }

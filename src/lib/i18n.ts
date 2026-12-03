@@ -20,6 +20,7 @@ const DICTIONARIES = {
     "settings.liveBackend": "当前会话使用",
     "settings.liveBackendNone": "会话未开启",
     "settings.needsKey": "需要 API 密钥",
+    "settings.needsSetup": "尚未配置",
     "settings.backendKind.demo": "演示",
     "settings.backendKind.live": "实时",
     "settings.backendKind.pipeline": "管线",
@@ -182,6 +183,7 @@ const DICTIONARIES = {
     "settings.liveBackend": "Session is using",
     "settings.liveBackendNone": "No session",
     "settings.needsKey": "Needs API key",
+    "settings.needsSetup": "Not set up yet",
     "settings.backendKind.demo": "Demo",
     "settings.backendKind.live": "Live",
     "settings.backendKind.pipeline": "Pipeline",
@@ -394,6 +396,23 @@ export function deviceAssistantCopy(
 
 export function localized(language: Language, chinese: string, english: string): string {
   return language === "en-US" ? english : chinese;
+}
+
+/**
+ * A line the relay sends in English and, when it has one, in Chinese (a backend's description): the viewer's
+ * language when the relay has that one, otherwise the English. Neither: undefined.
+ */
+export function relayLine(
+  language: Language,
+  english: string | undefined,
+  chinese: string | undefined
+): string | undefined {
+  return language === "zh-CN" && chinese ? chinese : english;
+}
+
+/** The key of the line an unconfigured backend shows: a local backend needs its settings, any other a key. */
+export function backendMissingKey(backend: { local?: boolean }): "settings.needsSetup" | "settings.needsKey" {
+  return backend.local ? "settings.needsSetup" : "settings.needsKey";
 }
 
 export function readStoredLanguage(

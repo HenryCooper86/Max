@@ -20,7 +20,9 @@ export type VoiceProviderEntry = {
   id: VoiceProviderId;
   label: string;
   kind: VoiceProviderKind;
+  /** One line for the settings screens, in English and in Chinese; a client shows the one its interface uses. */
   description: string;
+  descriptionZh: string;
   capabilities: ProviderCapabilities;
   /** Whether pictures reach a model that can see them with the current
    *  settings. Absent: never. Read through `voiceCapabilities`. */
@@ -43,6 +45,7 @@ export const VOICE_PROVIDERS: readonly VoiceProviderEntry[] = [
     label: "Demo",
     kind: "demo",
     description: "Scripted conversation, no account or key needed.",
+    descriptionZh: "脚本对话，不需要账号或密钥。",
     capabilities: MOCK_CAPABILITIES,
     configured: () => true,
     requires: ""
@@ -52,6 +55,7 @@ export const VOICE_PROVIDERS: readonly VoiceProviderEntry[] = [
     label: "Doubao Realtime",
     kind: "live",
     description: "ByteDance Doubao live voice. Strongest in Chinese.",
+    descriptionZh: "字节跳动豆包实时语音，中文最强。",
     capabilities: DOUBAO_CAPABILITIES,
     configured: doubaoConfigured,
     requires: "DOUBAO_API_KEY"
@@ -61,6 +65,7 @@ export const VOICE_PROVIDERS: readonly VoiceProviderEntry[] = [
     label: "OpenAI Realtime",
     kind: "live",
     description: "ChatGPT-style live speech-to-speech.",
+    descriptionZh: "ChatGPT 式的实时语音到语音。",
     capabilities: LIVE_CAPABILITIES,
     imageInput: openAiImageInputEnabled,
     configured: () => Boolean(env("OPENAI_API_KEY")),
@@ -71,6 +76,7 @@ export const VOICE_PROVIDERS: readonly VoiceProviderEntry[] = [
     label: "Grok Voice",
     kind: "live",
     description: "xAI Grok live voice.",
+    descriptionZh: "xAI Grok 实时语音。",
     capabilities: LIVE_CAPABILITIES,
     configured: () => Boolean(env("XAI_API_KEY", "GROK_API_KEY")),
     requires: "XAI_API_KEY"
@@ -80,6 +86,7 @@ export const VOICE_PROVIDERS: readonly VoiceProviderEntry[] = [
     label: "Gemini Live",
     kind: "live",
     description: "Google Gemini live voice.",
+    descriptionZh: "Google Gemini 实时语音。",
     capabilities: LIVE_CAPABILITIES,
     imageInput: () => true,
     configured: geminiConfigured,
@@ -90,6 +97,7 @@ export const VOICE_PROVIDERS: readonly VoiceProviderEntry[] = [
     label: "Whisper pipeline",
     kind: "pipeline",
     description: "Whisper speech-to-text, any chat model, any text-to-speech. Works with local models.",
+    descriptionZh: "Whisper 语音转文字，任意对话模型，任意文字转语音。也可使用本地模型。",
     capabilities: LIVE_CAPABILITIES,
     imageInput: () => pipelineSettings().llm.images === true,
     configured: () => pipelineConfigured(),
@@ -100,6 +108,7 @@ export const VOICE_PROVIDERS: readonly VoiceProviderEntry[] = [
     label: "Local models",
     kind: "pipeline",
     description: "Open-weight models on your own hardware: Whisper, an Ollama chat model, Kokoro speech.",
+    descriptionZh: "开放权重模型运行在你自己的硬件上：Whisper 语音识别、Ollama 对话模型、Kokoro 语音合成。",
     capabilities: LIVE_CAPABILITIES,
     imageInput: () => localPipelineSettings().llm.images === true,
     configured: localPipelineEnabled,
@@ -111,6 +120,7 @@ export const VOICE_PROVIDERS: readonly VoiceProviderEntry[] = [
     label: "Local realtime",
     kind: "live",
     description: "A self-hosted server that speaks the OpenAI Realtime protocol.",
+    descriptionZh: "自托管、兼容 OpenAI Realtime 协议的服务。",
     capabilities: LIVE_CAPABILITIES,
     configured: localRealtimeEnabled,
     requires: "LOCAL_REALTIME_URL",
@@ -122,6 +132,7 @@ export const VOICE_PROVIDERS: readonly VoiceProviderEntry[] = [
     kind: "pipeline",
     description:
       "Max's own speech server: voice detection, turn-taking, transcription and speech, with an Ollama chat model.",
+    descriptionZh: "Max 自带的语音服务：语音检测、轮次判断、语音识别与合成，对话使用 Ollama 模型。",
     capabilities: LIVE_CAPABILITIES,
     // Its chat model is the local pipeline's.
     imageInput: () => localPipelineSettings().llm.images === true,
@@ -177,6 +188,7 @@ export function voiceProviderSummaries(): VoiceProviderSummary[] {
     kind: entry.kind,
     configured: entry.configured(),
     description: entry.description,
+    descriptionZh: entry.descriptionZh,
     ...(entry.local ? { local: true } : {})
   }));
 }

@@ -8,6 +8,22 @@ struct VoiceProviderInfo: Equatable, Identifiable {
     let kind: String
     let configured: Bool
     let description: String?
+    /// The same line in Chinese; nil when the relay predates it or sends it empty.
+    let descriptionZh: String?
+    /// True for a backend that runs locally and needs no API key, only a relay setting.
+    let local: Bool
+
+    /// The relay's own line for this backend in the app's language: the Chinese
+    /// one when the interface is Chinese and the relay sent one, the English one
+    /// otherwise (a relay that predates `descriptionZh` sends only that).
+    func description(in language: AppLanguage) -> String? {
+        language == .zh ? (descriptionZh ?? description) : description
+    }
+
+    /// The line an unconfigured backend shows: a local one needs no API key.
+    func missingLineKey() -> String {
+        local ? "set.needsSetup" : "set.needsKey"
+    }
 }
 
 /// `/health.voice`: which backend is active and whether the rider may switch.
@@ -131,7 +147,9 @@ final class RelayHealthClient: NSObject {
                     label: (item["label"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? id,
                     kind: item["kind"] as? String ?? "live",
                     configured: item["configured"] as? Bool ?? false,
-                    description: (item["description"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                    description: (item["description"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                    descriptionZh: (item["descriptionZh"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                    local: item["local"] as? Bool ?? false
                 )
             }
             health.voice = VoiceHealth(

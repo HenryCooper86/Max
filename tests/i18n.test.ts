@@ -4,9 +4,11 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_LANGUAGE,
   LANGUAGE_STORAGE_KEY,
+  backendMissingKey,
   createTranslator,
   localized,
-  readStoredLanguage
+  readStoredLanguage,
+  relayLine
 } from "../src/lib/i18n";
 
 function storage(values: Record<string, string> = {}): Storage {
@@ -52,5 +54,24 @@ describe("UI language core", () => {
     expect(audioProcessingLabel(false, "en-US")).toBe("Off");
     expect(audioProcessingLabel("unknown", "en-US")).toBe("Unknown");
     expect(audioProcessingLabel("unknown", "zh-CN")).toBe("未知");
+  });
+
+  it("shows a line from the relay in the viewer's language when the relay has that one", () => {
+    expect(relayLine("zh-CN", "ByteDance Doubao live voice.", "字节跳动豆包实时语音。")).toBe("字节跳动豆包实时语音。");
+    expect(relayLine("en-US", "ByteDance Doubao live voice.", "字节跳动豆包实时语音。")).toBe(
+      "ByteDance Doubao live voice."
+    );
+    // A relay that predates the Chinese line still reads, in English.
+    expect(relayLine("zh-CN", "Scripted conversation.", undefined)).toBe("Scripted conversation.");
+    expect(relayLine("zh-CN", undefined, undefined)).toBeUndefined();
+  });
+
+  it("tells a local backend that is not set up from one that needs a key, in both languages", () => {
+    expect(backendMissingKey({ local: true })).toBe("settings.needsSetup");
+    expect(backendMissingKey({})).toBe("settings.needsKey");
+    expect(createTranslator("zh-CN")(backendMissingKey({ local: true }))).toBe("尚未配置");
+    expect(createTranslator("en-US")(backendMissingKey({ local: true }))).toBe("Not set up yet");
+    expect(createTranslator("zh-CN")(backendMissingKey({}))).toBe("需要 API 密钥");
+    expect(createTranslator("en-US")(backendMissingKey({}))).toBe("Needs API key");
   });
 });

@@ -136,6 +136,7 @@ export type BackendSetupState = {
   label: string;
   kind: "demo" | "live" | "pipeline";
   description: string;
+  descriptionZh?: string;
   local: boolean;
   configured: boolean;
   requires: string;

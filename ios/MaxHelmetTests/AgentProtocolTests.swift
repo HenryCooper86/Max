@@ -386,6 +386,10 @@ final class VoiceProviderProtocolTests: XCTestCase {
         return (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
     }
 
+    private func provider(description: String? = nil, descriptionZh: String? = nil, local: Bool = false) -> VoiceProviderInfo {
+        VoiceProviderInfo(id: "x", label: "X", kind: "live", configured: true, description: description, descriptionZh: descriptionZh, local: local)
+    }
+
     func testVoiceProviderIsOmittedWhenNilAndSentWhenSet() {
         XCTAssertNil(start(voiceProvider: nil)["voiceProvider"])
         XCTAssertEqual(start(voiceProvider: "openai")["voiceProvider"] as? String, "openai")
@@ -410,5 +414,48 @@ final class VoiceProviderProtocolTests: XCTestCase {
         XCTAssertEqual(theme.wakePhrase, "hey nova")
         XCTAssertEqual(VisorTheme.parseHex("#112233"), 0x112233)
         XCTAssertNil(VisorTheme.parseHex("nope"))
+    }
+
+    func testHealthParsesChineseProviderDescription() {
+        let json = """
+        {"voice":{"active":"a","providers":[
+          {"id":"a","label":"A","kind":"live","configured":true,"description":"en a","descriptionZh":"中文 a"},
+          {"id":"b","label":"B","kind":"live","configured":true,"description":"en b"},
+          {"id":"c","label":"C","kind":"live","configured":true,"description":"en c","descriptionZh":""},
+          {"id":"d","label":"D","kind":"live","configured":true,"descriptionZh":"中文 d"}]}}
+        """
+        let providers = RelayHealthClient.parse(data: Data(json.utf8))?.voice?.providers ?? []
+        XCTAssertEqual(providers.map(\.description), ["en a", "en b", "en c", nil])
+        XCTAssertEqual(providers.map(\.descriptionZh), ["中文 a", nil, nil, "中文 d"])
+    }
+
+    func testProviderDescriptionFollowsAppLanguage() {
+        XCTAssertEqual(provider(description: "English", descriptionZh: "中文").description(in: .zh), "中文")
+        XCTAssertEqual(provider(description: "English", descriptionZh: "中文").description(in: .en), "English")
+        // No Chinese line from the relay: the English one, as before.
+        XCTAssertEqual(provider(description: "English").description(in: .zh), "English")
+        // The English line is optional on the wire too.
+        XCTAssertEqual(provider(descriptionZh: "中文").description(in: .en), nil)
+        XCTAssertNil(provider().description(in: .zh))
+    }
+
+    func testHealthParsesLocalProviders() {
+        let json = """
+        {"voice":{"active":"a","providers":[
+          {"id":"local","label":"Local","kind":"live","configured":false,"local":true},
+          {"id":"openai","label":"OpenAI","kind":"live","configured":false,"local":false},
+          {"id":"max-speech","label":"Max Speech","kind":"live","configured":false}]}}
+        """
+        let providers = RelayHealthClient.parse(data: Data(json.utf8))?.voice?.providers ?? []
+        XCTAssertEqual(providers.map(\.local), [true, false, false])
+    }
+
+    func testUnconfiguredLineDependsOnLocalFlag() {
+        XCTAssertEqual(provider(local: true).missingLineKey(), "set.needsSetup")
+        XCTAssertEqual(provider().missingLineKey(), "set.needsKey")
+        XCTAssertEqual(Loc.string("set.needsSetup", .zh), "尚未配置")
+        XCTAssertEqual(Loc.string("set.needsSetup", .en), "Not set up yet")
+        XCTAssertEqual(Loc.string("set.needsKey", .zh), "需要 API Key")
+        XCTAssertEqual(Loc.string("set.needsKey", .en), "Needs API key")
     }
 }

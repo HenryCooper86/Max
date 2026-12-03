@@ -127,6 +127,7 @@ type BackendState = {
   label: string;
   kind: VoiceProviderKind;
   description: string;
+  descriptionZh: string;
   local: boolean;
   configured: boolean;
   requires: string;
@@ -229,6 +230,7 @@ export function studioBackendsState(): StudioBackendsState {
       label: entry.label,
       kind: entry.kind,
       description: entry.description,
+      descriptionZh: entry.descriptionZh,
       local: Boolean(entry.local),
       configured: entry.configured(),
       requires: entry.requires,

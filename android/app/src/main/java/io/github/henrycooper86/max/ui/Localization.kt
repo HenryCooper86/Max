@@ -272,6 +272,7 @@ enum class Str(val zh: String, val en: String) {
     NAME("名称", "Name"),
     DEVICE("设备", "Device"),
     NEEDS_KEY("需配置 API 密钥", "Needs an API key"),
+    NEEDS_SETUP("尚未配置", "Not set up yet"),
     CURRENT_BACKEND("当前语音后端", "Current voice backend"),
     VOICE_BACKEND("语音后端", "Voice backend"),
     KIND_DEMO("演示", "Demo"),

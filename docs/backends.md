@@ -433,8 +433,9 @@ bookkeeping) lives once in `server/providers/live/session.ts` and is shared.
    - `connect` should reject with a message fit for the person setting the kit up, such as "set MYVENDOR_API_KEY".
 
 2. **Register it in the catalog.** In `server/providers/catalog.ts`, add the id to `VoiceProviderId` and an entry to
-   `VOICE_PROVIDERS` with a label, a `kind`, a one-line description, its `capabilities` (`LIVE_CAPABILITIES` unless the
-   upstream lacks tools or typed input), a `configured()` check and a `requires` hint. Add aliases if useful.
+   `VOICE_PROVIDERS` with a label, a `kind`, a one-line description in English (`description`) and in Chinese
+   (`descriptionZh`), its `capabilities` (`LIVE_CAPABILITIES` unless the upstream lacks tools or typed input), a
+   `configured()` check and a `requires` hint. Add aliases if useful.
 
 3. **Create it in the factory.** In `server/providers/factory.ts`, add a `case` to `createVoiceProvider` that wraps your
    engine with `createLiveProvider(client, liveBackend(id, (engineLog) => createMyEngine(engineLog)), log, telemetry)`.

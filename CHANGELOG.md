@@ -33,6 +33,13 @@
   worker, and CI pins uv 0.13.10, the version the speech image builds with. vite 8.4.1, @vitejs/plugin-react 6.3.1,
   @playwright/test 1.65.2, concurrently 10.1.0, knip 6.50.0, prettier 3.10.2, and `@types/node` 22.20.7 to match the
   Node 22 the relay runs on (it was 26).
+- The settings screens show each voice backend's description in the language of the interface. The relay sends a
+  Chinese line (`descriptionZh`) next to `description` in `/health` and in the Studio's backends; the web helmet
+  settings, the Studio's backend setup, and the Android and iOS apps show the one their interface uses, and the
+  English one on a relay that predates the field. A local backend that is off (local models, local realtime, Max
+  Speech) says "not set up yet" (`尚未配置`) instead of "needs API key" in the web helmet settings and in both apps.
+- Tooling: `.nvmrc` names the Node 22 that CI and the release workflow build with, and both read it from there.
+  werift 0.29.3, typescript-eslint 8.74.0.
 
 ## 2026-11-30 — Per-user usage retention and GitLab dependency audit
 

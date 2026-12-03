@@ -33,8 +33,19 @@ data class VoiceProviderInfo(
     val label: String,
     val kind: String,
     val configured: Boolean,
-    val description: String? = null
+    val description: String? = null,
+    /** The same line in Chinese; null on a relay that does not send it. */
+    val descriptionZh: String? = null,
+    /** True for a backend that runs on the relay itself and needs no API key. */
+    val local: Boolean = false
 )
+
+/** The backend's description in the wearer's language; Chinese is used only when the relay sent it. */
+fun VoiceProviderInfo.localizedDescription(language: AppLanguage): String? =
+    if (language == AppLanguage.ZH) descriptionZh ?: description else description
+
+/** The line an unconfigured backend shows in place of its description. */
+fun VoiceProviderInfo.missingLine(): Str = if (local) Str.NEEDS_SETUP else Str.NEEDS_KEY
 
 data class VoiceBackends(
     val active: String,
@@ -100,7 +111,9 @@ fun parseHealth(body: String): HealthInfo? {
                         label = p.optString("label").ifEmpty { id },
                         kind = p.optString("kind"),
                         configured = p.optBoolean("configured", false),
-                        description = p.optString("description").takeIf { it.isNotEmpty() }
+                        description = p.optString("description").takeIf { it.isNotEmpty() },
+                        descriptionZh = p.optString("descriptionZh").takeIf { it.isNotEmpty() },
+                        local = p.optBoolean("local", false)
                     )
                 )
             }

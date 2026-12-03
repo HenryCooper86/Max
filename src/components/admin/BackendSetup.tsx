@@ -1,7 +1,7 @@
 import { CaretDown, CheckCircle, WarningCircle } from "@phosphor-icons/react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ApiResult } from "../../lib/api-client";
-import { localized } from "../../lib/i18n";
+import { localized, relayLine } from "../../lib/i18n";
 import {
   fetchStudioBackends,
   saveStudioBackends,
@@ -163,7 +163,7 @@ function BackendCard({
         <CaretDown className="backendCardCaret" size={16} aria-hidden="true" />
       </summary>
       <div className="backendCardBody">
-        <p className="studioHint">{backend.description}</p>
+        <p className="studioHint">{relayLine(language, backend.description, backend.descriptionZh)}</p>
         {backend.fields.length === 0 ? (
           <p className="studioHint">{say("不需要任何设置。", "Nothing to set up.")}</p>
         ) : (

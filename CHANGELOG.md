@@ -39,10 +39,13 @@
   English one on a relay that predates the field. A local backend that is off (local models, local realtime, Max
   Speech) says "not set up yet" (`尚未配置`) instead of "needs API key" in the web helmet settings and in both apps.
 - Tooling: `.nvmrc` names the Node 22 that CI and the release workflow build with, and both read it from there.
-  werift stays on 0.28.0 and typescript-eslint on 8.72.0. werift 0.29.3 rewrites its DTLS layer (143 files differ)
-  and, on Linux, fails a peer that finds no free UDP port while its answer is being written, so the relay answered
-  `400` instead of `503`. From typescript-eslint 8.74.0 its parser lists `@typescript/native` (tsgo) 7.1.0-dev or
-  later as an optional peer; the kit compiles with 7.0.2, and `npm ci` then fails as out of sync.
+  werift is 0.29.3. It now authenticates the other side of a DTLS 1.2 handshake, and Firefox connects to the relay
+  over WebRTC: with 0.28.0 the handshake stalled in 13 of 21 attempts, and the SDK, which waits 8 seconds for the
+  connection, ran those sessions over the WebSocket. werift now fails a peer that finds no free UDP port while its
+  answer is being written (on Linux), so the relay lets that answer be written and, on every platform, refuses the
+  offer with `503` as before rather than `400`. typescript-eslint is 8.74.0: its parser takes `@typescript/native`
+  (tsgo) from the 7.1.0 beta on as an optional peer, so the kit names `7.1.0-beta`, and the parser now requires
+  `minimatch` 11 itself, which makes the override that forced it unnecessary.
 
 ## 2026-11-30 — Per-user usage retention and GitLab dependency audit
 

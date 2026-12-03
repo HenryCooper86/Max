@@ -285,6 +285,8 @@ describe("offers", () => {
 
   it("says at once when no UDP port is free, so the client need not wait to fall back", async () => {
     // Other tests and other programs may hold ports: take a range of two, well out of the way.
+    // werift fails a peer that got no port: on Linux while its answer is still being made,
+    // elsewhere just after. Either way the third offer is refused as 503, not as a bad offer.
     const gateway = gatewayFor({ maxSessions: 50, portRange: [53_210, 53_211] }, 400);
     const peer = new RTCPeerConnection({});
     closers.push(() => peer.close());

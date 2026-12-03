@@ -51,7 +51,11 @@ const DEFAULT_MAX_SESSIONS = 100;
 const MAX_OFFER_BYTES = 20_000;
 /** A peer that has not connected and opened its events channel by then is dropped. */
 const CONNECT_TIMEOUT_MS = 15_000;
-/** How long a peer may stay "disconnected" (a network change) before it is given up. */
+/**
+ * How long a peer may stay "disconnected" (a network change) before it is given up. The browser SDK
+ * gives up 5 seconds after it sees "disconnected" and closes, which the relay hears at once, so this
+ * grace runs only for a browser that is still waiting.
+ */
 const DISCONNECT_GRACE_MS = 8_000;
 /** 20 ms of what the relay sends: 24 kHz mono PCM16. */
 const OUT_RATE = 24_000;
@@ -601,10 +605,14 @@ export function createWebRtcGateway(
     };
     let socket: RtcSocket | undefined;
     let dropped = false;
+    /** Until the answer has been made: a failure seen meanwhile is dealt with once it exists. */
+    let answering = true;
+    let failedWhileAnswering = false;
     let graceTimer: NodeJS.Timeout | undefined;
     const drop = (why: string) => {
       if (dropped) return;
       dropped = true;
+      answering = false;
       settled();
       clearTimeout(connectTimer);
       if (graceTimer) clearTimeout(graceTimer);
@@ -670,7 +678,11 @@ export function createWebRtcGateway(
       peer.connectionStateChange.subscribe((state) => {
         if (graceTimer) clearTimeout(graceTimer);
         graceTimer = undefined;
-        if (state === "failed" || state === "closed") drop(state);
+        // werift fails a peer that could bind no port while its answer is still being made, and
+        // that answer, with no candidate in it, is what tells the port was the problem. Closing
+        // the peer here would only keep the answer from being made.
+        if (state === "failed" && answering) failedWhileAnswering = true;
+        else if (state === "failed" || state === "closed") drop(state);
         // A phone moving between networks is "disconnected" for a moment and comes back.
         else if (state === "disconnected") {
           graceTimer = setTimeout(() => drop("disconnected"), DISCONNECT_GRACE_MS);
@@ -693,6 +705,14 @@ export function createWebRtcGateway(
         log.warn("webrtc offer refused: no UDP port is free. Widen WEBRTC_UDP_PORTS or lower WEBRTC_MAX_SESSIONS.");
         return { ok: false, status: 503, error: "The relay has no free UDP port for another WebRTC session." };
       }
+      if (failedWhileAnswering) {
+        // It has a port, yet the connection failed before the answer was made: nothing this
+        // relay can answer would have connected.
+        drop("failed");
+        log.info("webrtc offer refused", { message: "the connection failed while it was answered" });
+        return { ok: false, status: 400, error: "The offer could not be answered." };
+      }
+      answering = false;
       return { ok: true, sdp: told };
     } catch (error) {
       drop("bad offer");

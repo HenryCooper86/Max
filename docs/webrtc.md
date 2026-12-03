@@ -138,11 +138,15 @@ relay under that load for hours, or on a small cloud server.
   a page on another origin, typed and spoken turns, the agent's voice played and metered, `interrupt()`, a relay token
   in the header, a refused token, an origin outside the allowlist, and fallback to a relay with WebRTC off. Chrome
   reported the negotiated codec as Opus with in-band error correction and a jitter buffer of about 35 ms.
+- Firefox and WebKit (Playwright's builds, headless, on the same machine as the relay) through the built SDK: a
+  session over WebRTC from a page on another origin with a typed turn answered, the agent's speech arriving, and
+  fallback to the WebSocket, with the `webrtc_unavailable` warning, when every UDP port of the relay's range is taken.
 - The relay side in automated tests with real peer connections: pacing, barge-in, reordering of late packets, closing
   with a reason, limits, shutdown, offers that ask for more than one transport, a flood of microphone audio, and 300
   calls' worth of Opus codecs working at the same time.
 
-Not tested yet: Firefox and Safari, a real lossy mobile network, and a TURN server. Tell us what you find.
+Not tested yet: Safari, spoken turns and `interrupt()` in Firefox and WebKit, a real lossy mobile network, and a TURN
+server. Tell us what you find.
 
 ## For client authors
 

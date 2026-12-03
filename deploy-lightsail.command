@@ -155,7 +155,7 @@ echo "==> Build stamp: $GIT_COMMIT"
 # names: a clean install, not this checkout's node_modules, which may belong to
 # another commit. The Lightsail instance is deliberately small and can be
 # OOM-killed by TypeScript/Vite; it only needs runtime packages.
-echo "==> 1/4 Installing the archived commit's packages"
+echo "==> Installing the archived commit's packages"
 (
   cd "$DEPLOY_STAGE"
   npm ci --no-audit --no-fund --prefer-offline

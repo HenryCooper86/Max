@@ -25,7 +25,8 @@ if ! command -v uv >/dev/null 2>&1; then
   exit 1
 fi
 
-uv sync --extra mlx || exit 1
+# --frozen as everywhere else: starting the server must never rewrite uv.lock.
+uv sync --frozen --extra mlx || exit 1
 
 echo "──────────────────────────────────────────────"
 echo " Max Speech → http://localhost:8790  (profile: ${SPEECH_PROFILE:-mlx, detected})"
@@ -56,4 +57,4 @@ else
   echo "  needs SPEECH_API_KEY set before you start this.)"
 fi
 echo "──────────────────────────────────────────────"
-uv run --extra mlx max-speech serve
+uv run --frozen --extra mlx max-speech serve

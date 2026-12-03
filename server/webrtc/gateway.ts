@@ -52,9 +52,10 @@ const MAX_OFFER_BYTES = 20_000;
 /** A peer that has not connected and opened its events channel by then is dropped. */
 const CONNECT_TIMEOUT_MS = 15_000;
 /**
- * How long a peer may stay "disconnected" (a network change) before it is given up. The browser SDK
- * gives up 5 seconds after it sees "disconnected" and closes, which the relay hears at once, so this
- * grace runs only for a browser that is still waiting.
+ * How long a peer may stay "disconnected" (a network change) before it is given up. The browser
+ * SDK gives up 5 seconds after it sees "disconnected"; when it then closes, the relay hears that
+ * at once. After a crash or a silent network loss nothing is heard, and this grace is what gives
+ * the peer up.
  */
 const DISCONNECT_GRACE_MS = 8_000;
 /** 20 ms of what the relay sends: 24 kHz mono PCM16. */

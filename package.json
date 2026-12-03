@@ -82,7 +82,7 @@
   "optionalDependencies": {
     "@jitsi/rnnoise-wasm": "^0.2.1",
     "opusscript": "^0.1.1",
-    "werift": "^0.29.3"
+    "werift": "^0.28.0"
   },
   "overrides": {
     "@typescript-eslint/typescript-estree": {

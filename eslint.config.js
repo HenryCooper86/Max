@@ -11,8 +11,6 @@ export default tseslint.config(
       "**/.worktrees/**",
       "android/**/build/**",
       "ios/build/**",
-      "public/pcm-worklet.js",
-      "public/wav-capture-worklet.js",
       "**/.venv/**",
       "test-results/**",
       "playwright-report/**"
@@ -32,6 +30,18 @@ export default tseslint.config(
         console: "readonly",
         setTimeout: "readonly",
         clearTimeout: "readonly"
+      }
+    }
+  },
+  {
+    // The two AudioWorklet processors run in an audio worklet scope, not a browser window.
+    // No `globals` dependency: list what they use.
+    files: ["public/pcm-worklet.js", "public/wav-capture-worklet.js"],
+    languageOptions: {
+      globals: {
+        AudioWorkletProcessor: "readonly",
+        registerProcessor: "readonly",
+        sampleRate: "readonly"
       }
     }
   },

@@ -22,5 +22,14 @@
     "noEmit": true,
     "jsx": "react-jsx"
   },
-  "include": ["src", "server", "shared", "browser-tests", "playwright.config.ts"]
+  "include": [
+    "src",
+    "server",
+    "shared",
+    "browser-tests",
+    "examples",
+    "playwright.config.ts",
+    "vite.config.ts",
+    "vite.sdk.config.ts"
+  ]
 }

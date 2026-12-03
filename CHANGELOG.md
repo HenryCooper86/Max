@@ -39,7 +39,8 @@
   English one on a relay that predates the field. A local backend that is off (local models, local realtime, Max
   Speech) says "not set up yet" (`尚未配置`) instead of "needs API key" in the web helmet settings and in both apps.
 - Tooling: `.nvmrc` names the Node 22 that CI and the release workflow build with, and both read it from there.
-  werift 0.29.3, typescript-eslint 8.74.0.
+  werift 0.29.3. typescript-eslint stays on 8.72.0: from 8.74.0 its parser lists `@typescript/native` (tsgo) 7.1.0-dev
+  or later as an optional peer, the kit compiles with 7.0.2, and `npm ci` then fails as out of sync.
 
 ## 2026-11-30 — Per-user usage retention and GitLab dependency audit
 

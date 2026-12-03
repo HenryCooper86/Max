@@ -154,13 +154,13 @@ describe("callWebhook", () => {
   it("omits language and userId when absent", async () => {
     const request = vi.fn().mockResolvedValue(reply("{}"));
     await callWebhook("t", base, {}, { callId: "c", sessionId: "s", signal: context.signal }, request, {});
-    expect(JSON.parse((request.mock.calls[0][1] as RequestInit).body as string).session).toEqual({ id: "s" });
+    expect(JSON.parse((request.mock.calls[0]![1] as RequestInit).body as string).session).toEqual({ id: "s" });
   });
 
   it("signs the timestamp and body when a secret is set", async () => {
     const request = vi.fn().mockResolvedValue(reply("{}"));
     await callWebhook("t", { ...base, secret: "${SEC}" }, { a: 1 }, context, request, { SEC: "shh" }, () => 1234);
-    const init = request.mock.calls[0][1] as RequestInit & { headers: Record<string, string> };
+    const init = request.mock.calls[0]![1] as RequestInit & { headers: Record<string, string> };
     expect(init.headers["x-voice-agent-timestamp"]).toBe("1234");
     const expected = createHmac("sha256", "shh")
       .update(`1234.${init.body as string}`)

@@ -106,8 +106,8 @@ describe("specs", () => {
     });
     const specs = broker.specs();
     expect(specs.map((spec) => spec.name)).toEqual(["same", "bare", "only_client"]);
-    expect(specs[0].description).toBe("from server");
-    expect(specs[1].parameters).toEqual({ type: "object", properties: {} });
+    expect(specs[0]!.description).toBe("from server");
+    expect(specs[1]!.parameters).toEqual({ type: "object", properties: {} });
   });
 });
 

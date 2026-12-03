@@ -36,7 +36,14 @@ beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), "studio-replay-cases-"));
   resetCloudDatabase(join(directory, "cloud.db"));
   for (const id of [owner, other]) {
-    insertCustomer({ id, email: id + "@example.com", password_hash: "", password_salt: "", created_at: 1 });
+    insertCustomer({
+      id,
+      email: id + "@example.com",
+      password_hash: "",
+      password_salt: "",
+      created_at: 1,
+      balance_fen: 0
+    });
   }
   project = unwrap(createProject(owner, { name: "Desk" })).project.id;
   sibling = unwrap(createProject(owner, { name: "Other desk" })).project.id;

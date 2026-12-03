@@ -150,6 +150,8 @@ describe("createArkVisionProvider (single frame, migrated from createDescriber)"
 const FRAME = "aGVsbG8="; // any base64 string; the provider never decodes it
 const ARK_OK = JSON.stringify({ choices: [{ message: { content: "前方有一个蓝色路牌。" } }] });
 
+type ArkRequest = { messages: Array<{ content: Array<Record<string, unknown>> }> };
+
 function fetchCapturing(body: string, captured: { url?: string; body?: unknown }): typeof fetch {
   return (async (url: unknown, init?: RequestInit) => {
     captured.url = String(url);
@@ -168,11 +170,11 @@ describe("createArkVisionProvider", () => {
     });
     const answer = await provider.describe([FRAME, FRAME], "路牌写的什么");
     expect(answer).toBe("前方有一个蓝色路牌。");
-    const content = (captured.body as { messages: Array<{ content: Array<Record<string, unknown>> }> }).messages[0]
-      .content;
+    const body = captured.body as ArkRequest;
+    const content = body.messages[0]!.content;
     expect(content).toHaveLength(3);
-    expect(content[0].type).toBe("image_url");
-    expect(content[1].type).toBe("image_url");
+    expect(content[0]!.type).toBe("image_url");
+    expect(content[1]!.type).toBe("image_url");
     expect(content[2]).toEqual({ type: "text", text: "路牌写的什么" });
   });
 
@@ -180,8 +182,8 @@ describe("createArkVisionProvider", () => {
     const captured: { url?: string; body?: unknown } = {};
     const provider = createArkVisionProvider({ apiKey: "k", model: "m", fetchImpl: fetchCapturing(ARK_OK, captured) });
     await provider.describe([FRAME]);
-    const content = (captured.body as { messages: Array<{ content: Array<Record<string, unknown>> }> }).messages[0]
-      .content;
+    const body = captured.body as ArkRequest;
+    const content = body.messages[0]!.content;
     expect(content).toHaveLength(2);
     expect((content[1] as { text: string }).text).toContain("描述");
   });

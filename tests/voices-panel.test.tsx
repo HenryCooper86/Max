@@ -54,10 +54,9 @@ function fakeApi(overrides: Partial<VoicesApi> = {}) {
       good({ ...CUSTOM, id: "v_bbbbbbbbbb", name: body.name, origin: "designed" as const })
     ),
     getLexicon: vi.fn(async () => good({ GPU: "gee pee you" })),
-    putLexicon: vi.fn(async (entries: Record<string, string>) => good(entries)),
-    ...overrides
-  };
-  return api satisfies VoicesApi;
+    putLexicon: vi.fn(async (entries: Record<string, string>) => good(entries))
+  } satisfies VoicesApi;
+  return Object.assign(api, overrides);
 }
 
 function textOf(node: ReactTestInstance): string {
@@ -125,7 +124,9 @@ const rowOf = (name: string) =>
 describe("VoicesPanel states", () => {
   it("shows loading until the library answers", async () => {
     let finish: (value: VoiceResult<VoicesOverview>) => void = () => undefined;
-    const api = fakeApi({ listVoices: vi.fn(() => new Promise((resolve) => (finish = resolve))) });
+    const api = fakeApi({
+      listVoices: vi.fn(() => new Promise<VoiceResult<VoicesOverview>>((resolve) => (finish = resolve)))
+    });
     await mount(api);
     expect(text()).toContain("正在读取声音库");
     await act(async () => finish(good(ready())));

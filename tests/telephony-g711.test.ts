@@ -47,7 +47,7 @@ function chunked(input: Buffer, feed: (chunk: Buffer) => Buffer, seed: number): 
 }
 
 function snrDb(original: number[], decoded: number[]): number {
-  const noise = original.map((v, i) => v - decoded[i]);
+  const noise = original.map((v, i) => v - decoded[i]!);
   return 20 * Math.log10(rms(original) / rms(noise));
 }
 

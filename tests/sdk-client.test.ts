@@ -26,7 +26,7 @@ class FakeSocket implements WebSocketLike {
   }
 
   addEventListener<K extends keyof SocketEventMap>(type: K, listener: (event: SocketEventMap[K]) => void): void {
-    (this.handlers[type] ??= []).push(listener);
+    ((this.handlers[type] ??= []) as Array<(event: SocketEventMap[K]) => void>).push(listener);
   }
   send(data: string | ArrayBuffer): void {
     this.sent.push(data);
@@ -345,7 +345,7 @@ describe("tool calls", () => {
       ],
       internals: { toolTimeoutMs: undefined }
     });
-    expect(socket.json()[0].tools).toEqual([
+    expect(socket.json()[0]!.tools).toEqual([
       { name: "export_page", description: "d", background: true },
       { name: "quick", description: "d" }
     ]);
@@ -851,7 +851,7 @@ describe("webrtc transport", () => {
       FakeRtcSocket.instances.push(this);
     }
     addEventListener<K extends keyof SocketEventMap>(type: K, listener: (event: SocketEventMap[K]) => void): void {
-      (this.handlers[type] ??= []).push(listener);
+      ((this.handlers[type] ??= []) as Array<(event: SocketEventMap[K]) => void>).push(listener);
     }
     send(data: string | ArrayBuffer): void {
       this.sent.push(data);
@@ -942,7 +942,7 @@ describe("webrtc transport", () => {
   });
 
   it("opens the WebRTC transport at the relay's /agent/webrtc URL with the resolved token", async () => {
-    const { agent, factory } = make({ token: () => "tok_fn" });
+    const { agent, factory } = make({ token: async () => "tok_fn" });
     expect(agent.transport).toBeUndefined();
     const promise = agent.start();
     await vi.advanceTimersByTimeAsync(0);
@@ -975,7 +975,7 @@ describe("webrtc transport", () => {
   });
 
   it("falls back to the WebSocket with a warning when WebRTC reports it is unavailable", async () => {
-    const tokens = vi.fn(() => "tok");
+    const tokens = vi.fn(async () => "tok");
     const { agent, factory } = make({ token: tokens });
     const warnings: Array<{ code: string }> = [];
     agent.on("warning", (w) => warnings.push(w));

@@ -111,12 +111,6 @@ function uint32(value: number) {
   return buffer;
 }
 
-function defer<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => (resolve = done));
-  return { promise, resolve };
-}
-
 function jsonFrame(event: number, payload: Record<string, unknown>, sessionId = "s") {
   const header = Buffer.from([0x11, (FULL_SERVER_RESPONSE << 4) | 0b0100, 0b0001 << 4, 0x00]);
   const session = Buffer.from(sessionId);
@@ -176,7 +170,7 @@ async function startSession(platform: string, voiceGender: "male" | "female" = "
     Buffer.from(JSON.stringify({ type: "session.start", sampleRate: 16000, channels: 1, platform, voiceGender })),
     false
   );
-  const upstream = upstreamInstances[upstreamInstances.length - 1];
+  const upstream = upstreamInstances[upstreamInstances.length - 1]!;
   upstream.emit("open");
   await upstream.emit("message", jsonFrame(CONNECTION_STARTED, {}));
   upstream.emit("message", jsonFrame(SESSION_STARTED, { dialog_id: "dialog-live" }));
@@ -334,7 +328,7 @@ describe("doubao provider speakNavPrompt", () => {
 
   it("rechecks a newer ordinary reply when a prompt reaches the generated-speech queue head", async () => {
     stubWeatherFetch();
-    const occupied = defer<Buffer>();
+    const occupied = Promise.withResolvers<Buffer>();
     synthesisGates.set("占用生成语音。", occupied.promise);
     const { controller, send, upstream, provider } = await startSession("embedded");
 
@@ -356,7 +350,7 @@ describe("doubao provider speakNavPrompt", () => {
 
   it("serializes multiple re-waiting prompts and drops one that expires at the start boundary", async () => {
     stubWeatherFetch();
-    const occupied = defer<Buffer>();
+    const occupied = Promise.withResolvers<Buffer>();
     synthesisGates.set("占用生成语音。", occupied.promise);
     const { controller, send, upstream, provider } = await startSession("embedded");
     const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
@@ -556,7 +550,7 @@ describe("session navigation prompt wiring", () => {
       ],
       steps: [{ instruction: "右转", lat: 31.24, lon: 121.49, alongRouteMeters: 1_000 }]
     };
-    const reroutePlan = defer<typeof planned | null>();
+    const reroutePlan = Promise.withResolvers<typeof planned | null>();
     let planCalls = 0;
     routeProviderOverride.current = {
       mode: "amap" as const,

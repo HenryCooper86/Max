@@ -23,8 +23,8 @@ describe("createRideSimulator", () => {
     vi.advanceTimersByTime(3000);
     sim.stop();
     expect(emitted.length).toBe(3);
-    const gcj = wgs84ToGcj02(emitted[0]);
-    const start = MOCK_ROUTE.polyline[0];
+    const gcj = wgs84ToGcj02(emitted[0]!);
+    const start = MOCK_ROUTE.polyline[0]!;
     expect(haversineMeters(gcj, start)).toBeLessThan(30);
     vi.useRealTimers();
   });
@@ -41,7 +41,7 @@ describe("createRideSimulator", () => {
     sim.start(true);
     vi.advanceTimersByTime(6000);
     sim.stop();
-    const detourPoint = wgs84ToGcj02(emitted[4]);
+    const detourPoint = wgs84ToGcj02(emitted[4]!);
     const nearestVertex = Math.min(...MOCK_ROUTE.polyline.map((v) => haversineMeters(detourPoint, v)));
     expect(nearestVertex).toBeGreaterThan(50);
     vi.useRealTimers();
@@ -58,7 +58,7 @@ describe("createRideSimulator", () => {
     sim.start(true);
     vi.advanceTimersByTime(60_000);
     expect(onPosition).toHaveBeenCalledTimes(1);
-    expect(haversineMeters(wgs84ToGcj02(onPosition.mock.calls[0][0]), destination)).toBeLessThan(2);
+    expect(haversineMeters(wgs84ToGcj02(onPosition.mock.calls[0]![0]), destination)).toBeLessThan(2);
     expect(vi.getTimerCount()).toBe(0);
   });
 

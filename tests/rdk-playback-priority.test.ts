@@ -10,10 +10,13 @@ function fakeChild() {
     stdin,
     kill,
     child: {
+      stdout: null,
       stdin,
       kill,
-      on(event: string, listener: (...args: unknown[]) => void) {
-        listeners.set(event, [...(listeners.get(event) ?? []), listener]);
+      // `exit` and `error` carry different listener shapes, and `never` rest parameters are the one
+      // type that fits both. Stored listeners take whatever arguments emit() is given.
+      on(event: string, listener: (...args: never[]) => void) {
+        listeners.set(event, [...(listeners.get(event) ?? []), listener as (...args: unknown[]) => void]);
       },
       emit(event: string, ...args: unknown[]) {
         for (const listener of listeners.get(event) ?? []) listener(...args);

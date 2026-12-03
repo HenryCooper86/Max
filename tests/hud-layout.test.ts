@@ -25,7 +25,7 @@ const route: NavRouteEvent = {
   steps: MOCK_ROUTE.steps
 };
 
-const position = MOCK_ROUTE.polyline[0];
+const position = MOCK_ROUTE.polyline[0]!;
 const guiding: NavPhase = {
   phase: "guiding",
   route,

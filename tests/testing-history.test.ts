@@ -81,7 +81,7 @@ describe("testing history replay", () => {
     });
     const file = historyFile([tampered]);
     const { testingSnapshot } = await loadMetricsWithHistory(file);
-    expect(testingSnapshot(10_000).sessions[0].evidenceIntegrity).toBe("mismatch");
+    expect(testingSnapshot(10_000).sessions[0]!.evidenceIntegrity).toBe("mismatch");
   });
 
   it("keeps signed turn identities verified across archive replay and note writes", async () => {
@@ -118,7 +118,7 @@ describe("testing history replay", () => {
 
     const replay = await loadMetricsWithHistory(file);
     const snapshot = replay.testingSnapshot(6_000);
-    expect(snapshot.sessions[0].evidenceIntegrity).toBe("verified");
+    expect(snapshot.sessions[0]!.evidenceIntegrity).toBe("verified");
     expect(snapshot.totals.validTestSessions).toBe(1);
     expect(snapshot.totals.invalidTestSessions).toBe(0);
     expect(replay.testingSessionDetail("signed-history")?.turns).toMatchObject([
@@ -206,7 +206,7 @@ describe("testing history replay", () => {
     const file = historyFile([stalePass]);
     const { testingSnapshot } = await loadMetricsWithHistory(file);
 
-    const [session] = testingSnapshot(10_000).sessions;
+    const session = testingSnapshot(10_000).sessions[0]!;
     expect(session.quality).toBe("fail");
     expect(session.validity).toMatchObject({ status: "invalid", reasons: ["missing-mic-audio"] });
     expect(session.flags).toContain("mic-audio");

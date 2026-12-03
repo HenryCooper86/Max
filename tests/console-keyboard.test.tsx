@@ -194,7 +194,7 @@ describe("the top-up dialog", () => {
     // The request is pending: Continue is disabled, so the payment choices
     // are the last thing to reach, and only the chosen one is reachable.
     expect(proceed.disabled).toBe(true);
-    await focus(alipay);
+    await focus(alipay!);
     await press("Tab");
     expect(document.activeElement).toBe(close);
     await press("Tab", { shiftKey: true });

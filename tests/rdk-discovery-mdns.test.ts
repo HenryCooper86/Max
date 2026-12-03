@@ -35,7 +35,7 @@ describe("mdns discovery transport", () => {
     await transport.start(TOKEN);
     fake.ask(SERVICE, "PTR");
     expect(fake.responses.length).toBe(1);
-    const answers = fake.responses[0].answers;
+    const answers = fake.responses[0]!.answers;
     const ptr = answers.find((answer) => answer.type === "PTR");
     const srv = answers.find((answer) => answer.type === "SRV");
     const txt = answers.find((answer) => answer.type === "TXT");

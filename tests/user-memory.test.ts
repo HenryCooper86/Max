@@ -56,7 +56,7 @@ describe("per-user conversation memory", () => {
 
     const alice = userConversationMemory(aliceId.toUpperCase());
     expect(alice?.turns).toHaveLength(24);
-    expect(alice?.turns[0].text).toBe("turn 6");
+    expect(alice?.turns[0]!.text).toBe("turn 6");
     expect(alice?.turns.at(-1)?.text).toBe("turn 29");
     expect(alice?.turns.some((turn) => turn.text === "partial")).toBe(false);
     expect(userConversationMemory(bobId)?.turns.map((turn) => turn.text)).toEqual(["private to bob"]);

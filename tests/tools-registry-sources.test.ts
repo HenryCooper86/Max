@@ -96,7 +96,7 @@ function context(): ToolContext {
   return { callId: "c1", sessionId: "s1", signal: new AbortController().signal, log: { info() {}, warn() {} } };
 }
 
-type Found = { results: { text: string }[] };
+type Found = { results: { text: string; heading: string }[] };
 const names = (tools: ToolDefinition[]) => tools.map((tool) => tool.name).sort();
 const echo = { name: "echo", description: "Echo text", inputSchema: { type: "object", properties: {} } };
 const other = { name: "other", description: "Other", inputSchema: { type: "object", properties: {} } };

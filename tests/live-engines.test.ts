@@ -15,7 +15,8 @@ import {
   createVad,
   localPipelineSettings,
   pipelineConfigured,
-  pipelineSettings
+  pipelineSettings,
+  type PipelineSettings
 } from "../server/providers/live/pipeline";
 
 // Each engine is exercised against a scripted upstream: what it sends must
@@ -224,13 +225,13 @@ describe("OpenAI realtime engine", () => {
 
   it("speaks exact lines out of band and reports later errors without dying", async () => {
     const { engine, socket, seen } = await connect();
-    engine.say("前方右转");
+    engine.say!("前方右转");
     const said = socket.ofType("response.create")[0]!.response as Record<string, any>;
     expect(said.conversation).toBe("none");
     expect(said.instructions).toContain("前方右转");
-    engine.addContext("[设备结果] ok");
+    engine.addContext!("[设备结果] ok");
     expect((socket.ofType("conversation.item.create")[0]!.item as Record<string, any>).role).toBe("system");
-    engine.updateInstructions("new");
+    engine.updateInstructions!("new");
     expect(socket.ofType("session.update")[1]!.session).toEqual({ type: "realtime", instructions: "new" });
 
     socket.receive({ type: "error", error: { message: "rate limited" } });
@@ -311,7 +312,7 @@ describe("Grok voice engine", () => {
       ["response"]
     ]);
 
-    engine.say("好的");
+    engine.say!("好的");
     expect(socket.ofType("conversation.item.create").at(-1)!.item).toMatchObject({
       type: "force_message",
       content: [{ type: "output_text", text: "好的" }]

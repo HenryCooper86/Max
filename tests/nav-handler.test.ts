@@ -11,12 +11,6 @@ function collector() {
   return { sent, send: (p: NavRouteEvent | NavErrorEvent) => sent.push(p) };
 }
 
-function defer<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => (resolve = r));
-  return { promise, resolve };
-}
-
 describe("createNavHandler", () => {
   it("answers start with nav.route from the provider", async () => {
     const { sent, send } = collector();
@@ -367,7 +361,7 @@ describe("createNavHandler", () => {
       // that reroute's eventual completion a total no-op.
       const destA = { lat: 1, lon: 1 }; // the reroute's (deferred) destination
       const destB = { lat: 2, lon: 2 }; // the new start's destination
-      const planA = defer<{
+      const planA = Promise.withResolvers<{
         distanceMeters: number;
         etaSeconds: number;
         polyline: (typeof origin)[];
@@ -436,15 +430,15 @@ describe("createNavHandler", () => {
       // "start" requests can run concurrently in the same handler. The rider
       // re-starts to B before A's (slower) provider round trip returns; B
       // must win — A's late completion must be a total no-op.
-      const resolveA = defer<{ name: string; location: typeof origin } | null>();
-      const resolveB = defer<{ name: string; location: typeof origin } | null>();
-      const planA = defer<{
+      const resolveA = Promise.withResolvers<{ name: string; location: typeof origin } | null>();
+      const resolveB = Promise.withResolvers<{ name: string; location: typeof origin } | null>();
+      const planA = Promise.withResolvers<{
         distanceMeters: number;
         etaSeconds: number;
         polyline: (typeof origin)[];
         steps: never[];
       } | null>();
-      const planB = defer<{
+      const planB = Promise.withResolvers<{
         distanceMeters: number;
         etaSeconds: number;
         polyline: (typeof origin)[];
@@ -501,8 +495,8 @@ describe("createNavHandler", () => {
     });
 
     it("also drops a superseded start that resolves to nav.error after being superseded", async () => {
-      const resolveA = defer<{ name: string; location: typeof origin } | null>();
-      const resolveB = defer<{ name: string; location: typeof origin } | null>();
+      const resolveA = Promise.withResolvers<{ name: string; location: typeof origin } | null>();
+      const resolveB = Promise.withResolvers<{ name: string; location: typeof origin } | null>();
 
       const provider = {
         mode: "amap" as const,
@@ -549,7 +543,7 @@ it("reports provider outages as unavailable and ignores superseded failures", as
   await failed(start);
   expect(sent).toEqual([{ type: "nav.error", commandId: "c1", code: "route.unavailable" }]);
   sent.length = 0;
-  const gate = defer<void>();
+  const gate = Promise.withResolvers<void>();
   const provider = createMockRouteProvider();
   const handle = createNavHandler({
     provider: {
@@ -573,7 +567,7 @@ it("reports provider outages as unavailable and ignores superseded failures", as
 });
 
 it.each(["start", "reroute"] as const)("clearRoute invalidates an in-flight %s", async (reason) => {
-  const gate = defer<void>();
+  const gate = Promise.withResolvers<void>();
   const mock = createMockRouteProvider();
   const { sent, send } = collector();
   const spoken: string[] = [];

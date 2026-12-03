@@ -1156,11 +1156,11 @@ describe("loadOrCreateDeviceId", () => {
     expect(() =>
       loadOrCreateDeviceId({
         path,
-        readFile: (target, options) => {
+        readFile: ((target, options) => {
           unlinkSync(path);
           symlinkSync(external, path);
           return readFileSync(target, options);
-        }
+        }) as typeof readFileSync
       })
     ).toThrow(/changed|regular|symlink/i);
   });

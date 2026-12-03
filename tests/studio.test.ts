@@ -305,7 +305,8 @@ describe("the Studio's history", () => {
     );
     saveStudioConfig({ name: "Iris", greeting: "Hello." }, "nora");
     const withPrograms = studioHistory().versions[0]!;
-    expect(studioVersion(withPrograms.id)!.config.mcpServers).toEqual([{ name: "files", command: "old-server" }]);
+    const savedConfig = studioVersion(withPrograms.id)!.config as { mcpServers: unknown };
+    expect(savedConfig.mcpServers).toEqual([{ name: "files", command: "old-server" }]);
     // Then took both out again, and named another server.
     fs.writeFileSync(
       studioConfigPath(),

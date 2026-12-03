@@ -35,8 +35,8 @@ describe("buildServerTools", () => {
   it("loads code tools from a module, trimming names and skipping bad entries", async () => {
     const { tools, problems } = await buildServerTools({ modulePath: fixture("agent-tools.ts") });
     expect(tools.map((tool) => tool.name)).toEqual(["echo_tool", "spaced_ok"]);
-    expect(tools[1].description).toBe("Name gets trimmed.");
-    expect(tools[0].parameters).toEqual({ type: "object", properties: { text: { type: "string" } } });
+    expect(tools[1]!.description).toBe("Name gets trimmed.");
+    expect(tools[0]!.parameters).toEqual({ type: "object", properties: { text: { type: "string" } } });
     expect(problems).toHaveLength(2);
     expect(problems.join("\n")).toContain("invalid tool name");
     expect(problems.join("\n")).toContain("needs a name and a handler");
@@ -46,7 +46,7 @@ describe("buildServerTools", () => {
       signal: new AbortController().signal,
       log: { info() {}, warn() {} }
     };
-    expect(await tools[0].handler({ text: "hi" }, context)).toEqual({ echoed: "hi" });
+    expect(await tools[0]!.handler({ text: "hi" }, context)).toEqual({ echoed: "hi" });
   });
 
   it("merges module and webhook tools; the first definition of a name wins", async () => {
@@ -55,7 +55,7 @@ describe("buildServerTools", () => {
       tools: [hook("echo_tool"), hook("remote")]
     });
     expect(tools.map((tool) => tool.name)).toEqual(["echo_tool", "spaced_ok", "remote"]);
-    expect(tools[0].description).toBe("Echoes its arguments.");
+    expect(tools[0]!.description).toBe("Echoes its arguments.");
     expect(problems.some((problem) => problem.includes("echo_tool is defined twice"))).toBe(true);
   });
 

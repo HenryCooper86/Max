@@ -180,17 +180,17 @@ function forwardedAudio(send: Mock): Buffer[] {
 async function startLiveSession(
   client: unknown,
   context?: ProviderSessionContext
-): Promise<{ provider: AgentProvider; upstream: MockWebSocket }> {
+): Promise<{ provider: AgentProvider; upstream: InstanceType<typeof MockWebSocket> }> {
   const provider = createDoubaoProvider(client as never, silentLog);
   await provider.start(START_EVENT, context);
-  const upstream = upstreamInstances[upstreamInstances.length - 1];
+  const upstream = upstreamInstances[upstreamInstances.length - 1]!;
   upstream.emit("open");
   await upstream.emit("message", jsonFrame(CONNECTION_STARTED, {}));
   upstream.emit("message", jsonFrame(SESSION_STARTED, { dialog_id: "dialog-live" }));
   return { provider, upstream };
 }
 
-async function riderTurn(upstream: MockWebSocket, text: string) {
+async function riderTurn(upstream: InstanceType<typeof MockWebSocket>, text: string) {
   await upstream.emit("message", jsonFrame(ASR_INFO, {}));
   await upstream.emit("message", jsonFrame(ASR_RESPONSE, { results: [{ text }] }));
   await upstream.emit("message", jsonFrame(ASR_ENDED, {}));
@@ -481,7 +481,7 @@ describe("doubao provider — honest-line selection reads the supplied route sta
       Buffer.from(JSON.stringify({ type: "session.start", sampleRate: 16000, channels: 1, platform: "ios" })),
       false
     );
-    const upstream = upstreamInstances[upstreamInstances.length - 1];
+    const upstream = upstreamInstances[upstreamInstances.length - 1]!;
     upstream.emit("open");
     await upstream.emit("message", jsonFrame(CONNECTION_STARTED, {}));
     upstream.emit("message", jsonFrame(SESSION_STARTED, { dialog_id: "dialog-live" }));

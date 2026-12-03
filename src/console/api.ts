@@ -223,7 +223,7 @@ export function createCloudApi(fetcher?: FetchLike) {
       input: { version: number; revision: string },
       signal?: AbortSignal
     ) => call<{ run: ReplayRun }>(fetcher, token, "POST", `${replayPath(projectId)}/${id(caseId)}/run`, input, signal),
-    signup: (email: string, password: string, invite: string) =>
+    signup: (email: string, password: string, invite?: string) =>
       send<{ token: string; customer: Customer }>(null, "POST", "/signup", { email, password, invite }),
     login: (email: string, password: string) =>
       send<{ token: string; customer: Customer }>(null, "POST", "/login", { email, password }),

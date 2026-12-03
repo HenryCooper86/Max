@@ -142,7 +142,7 @@ describe("testing operations store", () => {
     );
 
     // Not credited: re-evaluated validity is invalid, matching the release gate.
-    expect(getTestingRun(run.id)?.assignments[0].completedSessionIds).toEqual([]);
+    expect(getTestingRun(run.id)?.assignments[0]!.completedSessionIds).toEqual([]);
 
     // The durable page shows the re-evaluated classification, not the stale payload…
     const shown = storedTestingSessionPage({ testCaseId: "baseline-live-session" }).items.find(
@@ -293,7 +293,7 @@ describe("testing operations store", () => {
     if (!assignment) return;
 
     saveTestingSession(sessionEvidence("wrong-build", run.id, assignment.id, { gitCommit: "other-build" }));
-    expect(getTestingRun(run.id)?.assignments[0].completedSessionIds).toEqual([]);
+    expect(getTestingRun(run.id)?.assignments[0]!.completedSessionIds).toEqual([]);
 
     saveTestingSession(sessionEvidence("matching-one", run.id, assignment.id));
     expect(getTestingRun(run.id)?.assignments[0]).toMatchObject({
@@ -390,7 +390,7 @@ describe("testing operations store", () => {
     expect(annotated?.approvedAt).toBe(41_000);
     expect(listTestingAudit().filter((event) => event.action === "baseline.approved")).toHaveLength(1);
     expect(
-      createTestingAssignment(run.id, { requirementId: run.requirements[0].id, assignee: "rider" }, "admin")
+      createTestingAssignment(run.id, { requirementId: run.requirements[0]!.id, assignee: "rider" }, "admin")
     ).toBeNull();
   });
 
@@ -404,7 +404,7 @@ describe("testing operations store", () => {
     expect(assignment).toBeTruthy();
     if (!assignment) return;
     saveTestingSession(sessionEvidence("deletable-evidence", run.id, assignment.id, { gitCommit: "deletion-build" }));
-    expect(getTestingRun(run.id)?.assignments[0].completedSessionIds).toEqual(["deletable-evidence"]);
+    expect(getTestingRun(run.id)?.assignments[0]!.completedSessionIds).toEqual(["deletable-evidence"]);
 
     updateTestingRun(run.id, { status: "approved" }, "admin", 51_000);
     expect(getApprovedBaselineBuild()).toBe("deletion-build");

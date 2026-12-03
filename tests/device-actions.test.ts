@@ -790,7 +790,7 @@ describe("gallery.describe", () => {
     expect(command?.args).toHaveProperty("question");
     const question = (command?.args as Record<string, unknown>)?.question;
     expect(Buffer.byteLength(question as string)).toBeLessThanOrEqual(500);
-    expect(question).toBe(padded.substring(0, question?.length));
+    expect(question).toBe(padded.substring(0, (question as string).length));
   });
 
   it("truncated question round-trips parseClientEvent", () => {

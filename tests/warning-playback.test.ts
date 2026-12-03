@@ -40,7 +40,7 @@ class Context {
       sampleRate,
       duration: length / sampleRate,
       getChannelData: () => new Float32Array(length)
-    } as AudioBuffer;
+    } as unknown as AudioBuffer;
   }
   decodeAudioData = vi.fn(async () => this.createBuffer(1, 72000, 24000));
   createGain() {

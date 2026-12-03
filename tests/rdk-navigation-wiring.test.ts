@@ -251,7 +251,7 @@ beforeAll(async () => {
   restoreProcessExit = () => exit.mockRestore();
   process.argv[1] = "/virtual/rdk/agent/src/main.ts";
   main = await import("../rdk/agent/src/main");
-  process.argv[1] = argv1;
+  process.argv[1] = argv1!;
 });
 
 afterAll(() => {

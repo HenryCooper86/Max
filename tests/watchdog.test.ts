@@ -63,7 +63,7 @@ describe("relay session watchdog", () => {
 
     expect(result.idled).toBe(1);
     expect(client.close).toHaveBeenCalledWith(IDLE_CLOSE_CODE, "idle timeout");
-    const status = JSON.parse(String(client.send.mock.calls[0][0])) as { type: string; state: string };
+    const status = JSON.parse(String(client.send.mock.calls[0]![0])) as { type: string; state: string };
     expect(status).toMatchObject({ type: "status", state: "closed" });
   });
 

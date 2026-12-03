@@ -218,7 +218,7 @@ function qualityCardStrong(renderer: ReactTestRenderer, tone: "good" | "warn" | 
   const card = renderer.root.findAll(
     (node) => node.type === "button" && node.props.className === `testingQualityCard ${tone}`
   )[0];
-  return text(card.findByType("strong"));
+  return text(card!.findByType("strong"));
 }
 
 function navTargets(root: ReactTestInstance): string[] {
@@ -588,7 +588,7 @@ describe("OperationsWorkspace", () => {
     expect(navTargets(root())).toEqual(QA_TESTING_NAV);
     expect(root().findAll((node) => node.type === "button" && text(node).startsWith("复制令牌"))).toHaveLength(0);
 
-    await act(async () => root().findAllByProps({ className: "workspaceSwitch" })[0].props.onClick(plainClick));
+    await act(async () => root().findAllByProps({ className: "workspaceSwitch" })[0]!.props.onClick(plainClick));
     expect(locationStub.hash()).toBe("#/admin/overview");
     expect(navTargets(root())).toEqual([
       "#/admin/overview",
@@ -599,7 +599,7 @@ describe("OperationsWorkspace", () => {
     ]);
     expect(root().findAll((node) => node.type === "button" && text(node).startsWith("复制令牌"))).toHaveLength(1);
 
-    await act(async () => root().findAllByProps({ className: "workspaceSwitch" })[0].props.onClick(plainClick));
+    await act(async () => root().findAllByProps({ className: "workspaceSwitch" })[0]!.props.onClick(plainClick));
     expect(locationStub.hash()).toBe("#/testing/overview");
     expect(navTargets(root())).toEqual(QA_TESTING_NAV);
     expect(root().findAll((node) => node.type === "button" && text(node).startsWith("复制令牌"))).toHaveLength(0);

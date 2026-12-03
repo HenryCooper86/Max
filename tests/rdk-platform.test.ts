@@ -27,7 +27,7 @@ describe("embedded platform", () => {
 
 describe("session.start platform acceptance", () => {
   function sessionStart(platform: string) {
-    return JSON.stringify({ type: "session.start", sampleRate: 16000, channels: 1, platform });
+    return Buffer.from(JSON.stringify({ type: "session.start", sampleRate: 16000, channels: 1, platform }));
   }
 
   it("accepts an embedded session.start", () => {

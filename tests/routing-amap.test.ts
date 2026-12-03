@@ -76,8 +76,8 @@ describe("AmapRouteProvider.planRoute", () => {
     const provider = createAmapRouteProvider({ apiKey: "k", fetchImpl: fetchReturning(DRIVING_OK) });
     const route = await provider.planRoute(origin, destination);
     expect(route).not.toBeNull();
-    expect(route!.steps[0].alongRouteMeters).toBeGreaterThan(615);
-    expect(route!.steps[0].alongRouteMeters).toBeLessThan(630);
+    expect(route!.steps[0]!.alongRouteMeters).toBeGreaterThan(615);
+    expect(route!.steps[0]!.alongRouteMeters).toBeLessThan(630);
     expect(route!.distanceMeters).toBeGreaterThan(748);
     expect(route!.distanceMeters).toBeLessThan(764);
     expect(route!.steps.at(-1)!.alongRouteMeters).toBe(route!.distanceMeters);
@@ -88,9 +88,9 @@ describe("AmapRouteProvider.planRoute", () => {
     for (const step of route!.steps) {
       while (
         index < route!.polyline.length - 1 &&
-        (route!.polyline[index].lat !== step.lat || route!.polyline[index].lon !== step.lon)
+        (route!.polyline[index]!.lat !== step.lat || route!.polyline[index]!.lon !== step.lon)
       ) {
-        cumulative += haversineMeters(route!.polyline[index], route!.polyline[index + 1]);
+        cumulative += haversineMeters(route!.polyline[index]!, route!.polyline[index + 1]!);
         index += 1;
       }
       expect(Math.abs(step.alongRouteMeters - cumulative)).toBeLessThanOrEqual(1);

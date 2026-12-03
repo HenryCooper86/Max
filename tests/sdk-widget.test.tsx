@@ -129,6 +129,7 @@ interface Fake {
   images: Array<{ source: unknown; options: { text?: string; maxSide?: number } }>;
   emit(type: string, payload?: unknown): void;
   setStatus(status: VoiceAgentStatus): void;
+  stopVideo(): void;
 }
 const agents = () => fake.agents as Fake[];
 const lastAgent = () => agents().at(-1)!;

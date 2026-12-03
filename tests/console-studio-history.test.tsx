@@ -100,7 +100,9 @@ describe("HistoryTab", () => {
       goTo: () => undefined,
       onProjectChanged: () => undefined
     } as unknown as StudioTabProps;
-    const html = renderToStaticMarkup(createElement(LanguageProvider, null, createElement(HistoryTab, props)));
+    const html = renderToStaticMarkup(
+      createElement(LanguageProvider, null, createElement(HistoryTab, { ...props, onCreateTest: () => undefined }))
+    );
     expect(html).toContain("aria-live");
     expect(html).toContain('type="checkbox"');
     expect(html).toContain("cxsHistory");
@@ -119,7 +121,13 @@ describe("HistoryTab", () => {
         createElement(
           LanguageProvider,
           null,
-          createElement(HistoryTab, { ...props, project: withAddress, draft, dirty: savedAddress !== typed })
+          createElement(HistoryTab, {
+            ...props,
+            project: withAddress,
+            draft,
+            dirty: savedAddress !== typed,
+            onCreateTest: () => undefined
+          })
         )
       );
     };

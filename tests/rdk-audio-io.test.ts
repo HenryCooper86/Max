@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { PassThrough } from "node:stream";
 import { FRAME_SAMPLES } from "../rdk/agent/src/audio/dsp";
-import { aecArgs, captureArgs, createCapture } from "../rdk/agent/src/audio/capture";
+import { aecArgs, captureArgs, createCapture, type ChildProcessLike } from "../rdk/agent/src/audio/capture";
 import { createPlayback, playbackArgs } from "../rdk/agent/src/audio/playback";
+
+/** A spawned child as the audio modules see it, plus `emit` so a test can fire its events. */
+type FakeChild = ChildProcessLike & { emit(event: string, ...args: unknown[]): void };
 
 function fakeChild() {
   const stdout = new PassThrough();
@@ -10,14 +13,17 @@ function fakeChild() {
   const reference = new PassThrough();
   const kill = vi.fn();
   const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
-  const child = {
+  // `exit` and `error` carry different listener shapes, and `never` rest parameters are the one
+  // type that fits both. Stored listeners take whatever arguments emit() is given.
+  function on(event: string, listener: (...args: never[]) => void) {
+    listeners.set(event, [...(listeners.get(event) ?? []), listener as (...args: unknown[]) => void]);
+  }
+  const child: FakeChild = {
     stdout,
     stdin,
     stdio: [null, stdout, null, reference],
     kill,
-    on(event: string, listener: (...args: unknown[]) => void) {
-      listeners.set(event, [...(listeners.get(event) ?? []), listener]);
-    },
+    on,
     emit(event: string, ...args: unknown[]) {
       for (const listener of listeners.get(event) ?? []) listener(...args);
     }

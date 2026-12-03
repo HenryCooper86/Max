@@ -32,8 +32,10 @@ class FakeSocket implements StreamSocket {
   private listeners = new Map<string, Listener[]>();
   send(): void {}
   close(): void {}
-  on(event: string, listener: Listener): this {
-    this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener]);
+  // StreamSocket.on gives each event its own listener shape, and `never` rest parameters are the
+  // one type that fits every one. Stored listeners take whatever arguments emit() is given.
+  on(event: string, listener: (...args: never[]) => void): this {
+    this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener as Listener]);
     return this;
   }
   emit(event: string, ...args: unknown[]): void {

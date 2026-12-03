@@ -9,6 +9,7 @@ type HudServer = ReturnType<typeof createHudServer>;
 
 const livePairingState: HudState = {
   connection: "ready",
+  discovery: "on",
   turnState: "speaking",
   transcript: [{ speaker: "agent", text: "继续直行", final: true, turnId: "turn-7" }],
   latencyMs: 42,

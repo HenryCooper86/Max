@@ -1426,12 +1426,12 @@ describe("what the relay does itself when a conversation starts", () => {
     expect(said).toEqual([]);
     expect(client.ofType("transcript")).toEqual([]);
     expect(configs[0]!.instructions).toContain('"saidToTheUser":"I am checking your account."');
-    await provider.textInput("Hi, what do I get?");
+    await provider.textInput!("Hi, what do I get?");
     const lines = client.ofType("transcript").map((event) => [event.speaker, event.text]);
     expect(lines[0]).toEqual(["agent", "I am checking your account."]);
     // Once: a second message does not bring it back, and the microphone coming on says only the greeting.
-    await provider.textInput("And delivery?");
-    await provider.startAudio();
+    await provider.textInput!("And delivery?");
+    await provider.startAudio!();
     expect(client.ofType("transcript").filter((event) => event.text === "I am checking your account.")).toHaveLength(1);
     expect(said).toEqual(["Hello, this is Ava."]);
     await provider.close();

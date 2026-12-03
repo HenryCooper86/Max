@@ -50,6 +50,7 @@ It runs these steps in order and stops at the first failure:
 | `check:rdk`         | Type check of the embedded board agent in `rdk/agent`.                                                                               |
 | `check:sdk`         | Type check of the browser SDK in `sdk/`.                                                                                             |
 | `check:scripts`     | Type check of the operational scripts in `scripts/` (setup, packing, release gate, agent tests, browser QA harness).                 |
+| `check:tests`       | Type check of the tests in `tests/`, under the relay's strict flags and with the lib of Node 22, where they run.                     |
 | `test`              | The vitest suite.                                                                                                                    |
 | `test:fault-matrix` | The testing evaluator's verdicts on altered golden sessions (latency, relay errors, unsafe replies). It starts no relay.             |
 | `build`             | `tsc`, the web app build and the SDK build.                                                                                          |
@@ -71,6 +72,8 @@ fixtures are in `tests/fixtures/`. Look at the tests for the code you change and
   tools through the broker (`tests/tools-broker.test.ts`).
 - Add a test with every bug fix and every new behaviour. A test that fails before your change and passes after it is
   the best evidence.
+- Test files are type-checked by `npm run check:tests`. Where a test knows a value is there, write `!`; for a double
+  that has only the pieces the test needs, cast it `as unknown as RealType`. `any` and `@ts-ignore` are not used.
 - Do not call real model APIs from tests.
 
 ## Changing the protocol

@@ -754,8 +754,8 @@ describe("Gemini Live with the relay's turn detector", () => {
     expect(hand.state.closed).toBe(1);
     // An engine that is gone hears nothing and reports nothing more.
     const before = socket.sent.length;
-    engine.sendAudio(audio(20));
-    engine.sendText("hello?");
+    engine.sendAudio!(audio(20));
+    engine.sendText!("hello?");
     expect(socket.sent).toHaveLength(before);
     engine.close();
     expect(seen).toHaveLength(1);
@@ -766,7 +766,7 @@ describe("Gemini Live with the relay's turn detector", () => {
     const { socket, engine } = await gemini(hand);
     const since = (from: number) => socket.sent.slice(from);
     let from = socket.sent.length;
-    engine.sendText("Where is my order?");
+    engine.sendText!("Where is my order?");
     expect(since(from)).toEqual([
       { realtimeInput: { activityStart: {} } },
       { realtimeInput: { text: "Where is my order?" } },
@@ -795,7 +795,7 @@ describe("Gemini Live with the relay's turn detector", () => {
     // Typed while the user is speaking: it goes with the turn that is open, which ends when they stop.
     hand.start();
     from = socket.sent.length;
-    engine.sendText("and gift wrap it");
+    engine.sendText!("and gift wrap it");
     expect(since(from)).toEqual([{ realtimeInput: { text: "and gift wrap it" } }]);
     hand.end();
     expect(socket.sent.at(-1)).toEqual({ realtimeInput: { activityEnd: {} } });
@@ -805,7 +805,7 @@ describe("Gemini Live with the relay's turn detector", () => {
     const hand = handWatcher({ fail: "connect ECONNREFUSED" });
     const { socket, engine } = await gemini(hand);
     const from = socket.sent.length;
-    engine.sendText("Where is my order?");
+    engine.sendText!("Where is my order?");
     engine.say!("Goodbye!");
     expect(socket.sent.slice(from).every((message) => "text" in message.realtimeInput)).toBe(true);
     expect(socket.sent.slice(from)).toHaveLength(2);

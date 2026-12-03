@@ -91,14 +91,6 @@ function loadStatus(): string | undefined {
   return section ? String(section.props["data-load-status"]) : undefined;
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((next) => {
-    resolve = next;
-  });
-  return { promise, resolve };
-}
-
 async function flush() {
   await act(async () => {
     await Promise.resolve();
@@ -325,7 +317,7 @@ describe("AdminOverview (administration home)", () => {
 
   it("discards a previous admin's late result after the account identity changes", async () => {
     const onAuthenticationExpired = vi.fn();
-    const staleFetch = deferred<ApiResult<AccountOverviewData>>();
+    const staleFetch = Promise.withResolvers<ApiResult<AccountOverviewData>>();
     vi.mocked(adminAccountApi.fetchOverview).mockImplementationOnce(() => staleFetch.promise);
     vi.mocked(adminAccountApi.fetchOverview).mockResolvedValueOnce(success(accountOverview([accountUser("brad")], [])));
 
@@ -455,7 +447,7 @@ describe("useAdminTestingData pause/resume (enabled option)", () => {
   });
 
   it("commits an in-flight QA load that completes after pausing", async () => {
-    const pendingSummary = deferred<ApiResult<TestingStats>>();
+    const pendingSummary = Promise.withResolvers<ApiResult<TestingStats>>();
     vi.mocked(testingApi.fetchSummary).mockImplementationOnce(() => pendingSummary.promise);
     const hook = await mountHookHarness(accountUser("admin"), true);
     expect(hook.current.testing).toBeNull();

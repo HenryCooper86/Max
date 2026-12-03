@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { StrictMode, createElement } from "react";
-import type { ReactNode } from "react";
+import type { ReactElement } from "react";
 import { act, create } from "react-test-renderer";
 import type { ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -94,7 +94,7 @@ function Probe({ options }: { options: VoiceAgentOptions }) {
 }
 
 let renderer: ReactTestRenderer | undefined;
-async function render(options: VoiceAgentOptions, wrap?: (children: ReactNode) => ReactNode) {
+async function render(options: VoiceAgentOptions, wrap?: (children: ReactElement) => ReactElement) {
   const tree = createElement(Probe, { options });
   await act(async () => {
     if (renderer) renderer.update(wrap ? wrap(tree) : tree);

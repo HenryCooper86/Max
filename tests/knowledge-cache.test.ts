@@ -71,7 +71,11 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-const run = (endpoint: Fake, texts: string[], extra: Partial<Parameters<typeof embedKnowledgePassages>[0]> = {}) => {
+const run = (
+  endpoint: Pick<Fake, "request">,
+  texts: string[],
+  extra: Partial<Parameters<typeof embedKnowledgePassages>[0]> = {}
+) => {
   const log = logger();
   const done = embedKnowledgePassages({
     model,

@@ -38,7 +38,7 @@ describe("amapCameraPlan", () => {
   // A single point is a position, not a route: fitting it would zoom to a
   // degenerate bounding box.
   it("centres rather than fits a one-point polyline", () => {
-    expect(amapCameraPlan([bund[0]], null)).toEqual({
+    expect(amapCameraPlan([bund[0]!], null)).toEqual({
       kind: "center",
       at: [121.4737, 31.2304]
     });

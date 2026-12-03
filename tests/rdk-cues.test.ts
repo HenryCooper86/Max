@@ -26,8 +26,8 @@ describe("cuePcm", () => {
   it("starts and ends at silence so chunk boundaries cannot click", () => {
     for (const kind of KINDS) {
       const pcm = cuePcm(kind);
-      expect(Math.abs(pcm[0])).toBeLessThan(500);
-      expect(Math.abs(pcm[pcm.length - 1])).toBeLessThan(500);
+      expect(Math.abs(pcm[0]!)).toBeLessThan(500);
+      expect(Math.abs(pcm[pcm.length - 1]!)).toBeLessThan(500);
     }
   });
 });

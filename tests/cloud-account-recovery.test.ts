@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setCloudClock } from "../server/cloud/context";
@@ -71,7 +71,7 @@ async function newCustomer(email = `dev${randomBytes(3).toString("hex")}@example
 }
 
 /** What a second connection reads from the database file: only what is committed. */
-function rows(sql: string, ...params: unknown[]): Record<string, unknown>[] {
+function rows(sql: string, ...params: SQLInputValue[]): Record<string, unknown>[] {
   const opened = new DatabaseSync(file, { readOnly: true });
   try {
     return opened
@@ -220,12 +220,12 @@ describe("a login racing a change or reset", () => {
     }>;
     // A login read the customer and verified the old password, then a reset committed before it inserted its session.
     expect(
-      insertSessionIfPasswordMatches(hashToken(`mcs_${"b".repeat(43)}`), customer.id, clock + 60_000, clock, verified)
+      insertSessionIfPasswordMatches(hashToken(`mcs_${"b".repeat(43)}`), customer.id, clock + 60_000, clock, verified!)
     ).toBe(true);
     await resetPassword(createPasswordReset(customer.id).token, "a brand new password");
     // The same stale password must no longer mint a session: the late login is refused, and none survives the revoke.
     expect(
-      insertSessionIfPasswordMatches(hashToken(`mcs_${"c".repeat(43)}`), customer.id, clock + 60_000, clock, verified)
+      insertSessionIfPasswordMatches(hashToken(`mcs_${"c".repeat(43)}`), customer.id, clock + 60_000, clock, verified!)
     ).toBe(false);
     expect(rows("SELECT token_hash FROM customer_sessions")).toEqual([]);
   });
@@ -264,7 +264,7 @@ describe("the reset script", () => {
     expect(link).not.toBeNull();
     expect(first.stdout).toContain(`Password reset link for ${customer.email}, for one use until `);
     expect(first.stdout).toContain("The relay sends no email");
-    const token1 = link![1].split("token=")[1]!;
+    const token1 = link![1]!.split("token=")[1]!;
     expect(rows("SELECT token_hash FROM password_resets")).toEqual([{ token_hash: hashToken(token1) }]);
 
     // A second run replaces the first link, which then refuses while the new one works.

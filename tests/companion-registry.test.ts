@@ -17,24 +17,11 @@ import { matchPairConfirmReply } from "../server/device-actions";
 
 type HelmetEvent = CompanionPairingEvent | CompanionDiscoveryEvent | PhoneLocationEvent | PhoneLocationStatusEvent;
 
-type Deferred = {
-  promise: Promise<void>;
-  resolve(): void;
-};
-
-function deferred(): Deferred {
-  let resolve!: () => void;
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
 function gatedBindingStore() {
   const base = createCompanionBindingStore({ filePath: null });
-  const bindEntered = deferred();
-  const bindGate = deferred();
-  const unbindGate = deferred();
+  const bindEntered = Promise.withResolvers<void>();
+  const bindGate = Promise.withResolvers<void>();
+  const unbindGate = Promise.withResolvers<void>();
   let unbindStarted = false;
   const store: CompanionBindingStore = {
     ...base,
@@ -112,8 +99,8 @@ function harness(
     randomCode: () => codes.shift() ?? "999999",
     randomToken: () => tokens.shift() ?? "ffffffffffffffffffffffffffffffff",
     minFixIntervalMs: options.minFixIntervalMs ?? 1_000,
-    setTimer: countingSetTimer,
-    clearTimer: countingClearTimer,
+    setTimer: countingSetTimer as typeof setTimeout,
+    clearTimer: countingClearTimer as typeof clearTimeout,
     log: {
       info: (message, fields) => logs.push(`${message} ${JSON.stringify(fields ?? {})}`),
       warn: (message, fields) => logs.push(`${message} ${JSON.stringify(fields ?? {})}`)

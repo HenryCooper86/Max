@@ -3,7 +3,12 @@ import type { DeviceActionName } from "../server/device-actions";
 import { DEVICE_ACTION_TIERS, deviceFailureSpeech } from "../server/device-actions";
 import { EMBEDDED_CAPABILITIES, capabilityFor } from "../rdk/agent/src/device/capabilities";
 import { createDeviceDispatcher, nextVolumeLevel } from "../rdk/agent/src/device/dispatch";
+import type { DispatcherOptions } from "../rdk/agent/src/device/dispatch";
 import type { VisionClient, VisionResponse } from "../rdk/agent/src/vision-client";
+
+function createDispatcher(options: Omit<DispatcherOptions, "previewPort"> & { previewPort?: number }) {
+  return createDeviceDispatcher({ previewPort: 8080, ...options });
+}
 
 function fakeVision(
   response: VisionResponse
@@ -110,7 +115,7 @@ describe("nextVolumeLevel", () => {
 describe("createDeviceDispatcher", () => {
   it("refuses an unsupported action without touching the sidecar", async () => {
     const vision = fakeVision({ id: "v1", status: "ok" });
-    const dispatch = createDeviceDispatcher({ vision, getVolume: async () => 1, setVolume: async () => true });
+    const dispatch = createDispatcher({ vision, getVolume: async () => 1, setVolume: async () => true });
     const result = await dispatch({ commandId: "c1", action: "gallery.open", args: {} });
     expect(result).toEqual({
       type: "device.result",
@@ -123,7 +128,7 @@ describe("createDeviceDispatcher", () => {
 
   it("forwards a photo to the sidecar and echoes the command id", async () => {
     const vision = fakeVision({ id: "v1", status: "ok", detail: "pair-20260725-142233" });
-    const dispatch = createDeviceDispatcher({ vision, getVolume: async () => 1, setVolume: async () => true });
+    const dispatch = createDispatcher({ vision, getVolume: async () => 1, setVolume: async () => true });
     const result = await dispatch({ commandId: "c2", action: "camera.photo", args: {} });
     expect(vision.calls).toEqual(["camera.photo"]);
     expect(result).toEqual({
@@ -136,7 +141,7 @@ describe("createDeviceDispatcher", () => {
 
   it("passes a sidecar refusal through verbatim", async () => {
     const vision = fakeVision({ id: "v1", status: "failed", reason: "storage.full" });
-    const dispatch = createDeviceDispatcher({ vision, getVolume: async () => 1, setVolume: async () => true });
+    const dispatch = createDispatcher({ vision, getVolume: async () => 1, setVolume: async () => true });
     const result = await dispatch({ commandId: "c3", action: "camera.record", args: { start: true } });
     expect(result.status).toBe("failed");
     expect(result.reason).toBe("storage.full");
@@ -149,7 +154,7 @@ describe("createDeviceDispatcher", () => {
     // so every spoken volume change on the helmet failed.
     const vision = fakeVision({ id: "v1", status: "ok" });
     const applied: number[] = [];
-    const dispatch = createDeviceDispatcher({
+    const dispatch = createDispatcher({
       vision,
       getVolume: async () => 0.43,
       setVolume: async (level) => {
@@ -173,7 +178,7 @@ describe("createDeviceDispatcher", () => {
       level = Math.round(next * 100) / 100;
       return true;
     });
-    const dispatch = createDeviceDispatcher({
+    const dispatch = createDispatcher({
       vision: fakeVision({ id: "v1", status: "ok" }),
       getVolume: async () => level,
       setVolume
@@ -194,8 +199,8 @@ describe("createDeviceDispatcher", () => {
   it("reports failure, not a phantom change, when already at the end asked for", async () => {
     const vision = fakeVision({ id: "v1", status: "ok" });
     const setVolume = vi.fn(async () => true);
-    const atCeiling = createDeviceDispatcher({ vision, getVolume: async () => 1, setVolume });
-    const atFloor = createDeviceDispatcher({ vision, getVolume: async () => 0.14, setVolume });
+    const atCeiling = createDispatcher({ vision, getVolume: async () => 1, setVolume });
+    const atFloor = createDispatcher({ vision, getVolume: async () => 0.14, setVolume });
     const louder = await atCeiling({ commandId: "c8", action: "volume.set", args: { direction: "up" } });
     const quieter = await atFloor({ commandId: "c9", action: "volume.set", args: { direction: "down" } });
     expect(louder).toEqual({ type: "device.result", commandId: "c8", status: "failed" });
@@ -205,7 +210,7 @@ describe("createDeviceDispatcher", () => {
 
   it("does not raise a mixer left below the quietest level when asked for quieter", async () => {
     const setVolume = vi.fn(async () => true);
-    const dispatch = createDeviceDispatcher({
+    const dispatch = createDispatcher({
       vision: fakeVision({ id: "v1", status: "ok" }),
       getVolume: async () => 0.07,
       setVolume
@@ -217,14 +222,14 @@ describe("createDeviceDispatcher", () => {
 
   it("reports failure when the mixer will not move", async () => {
     const vision = fakeVision({ id: "v1", status: "ok" });
-    const dispatch = createDeviceDispatcher({ vision, getVolume: async () => 1, setVolume: async () => false });
+    const dispatch = createDispatcher({ vision, getVolume: async () => 1, setVolume: async () => false });
     const result = await dispatch({ commandId: "c5", action: "volume.set", args: { direction: "down" } });
     expect(result.status).toBe("failed");
   });
 
   it("reports failure when the mixer cannot be read, without writing a guessed level", async () => {
     const setVolume = vi.fn(async () => true);
-    const dispatch = createDeviceDispatcher({
+    const dispatch = createDispatcher({
       vision: fakeVision({ id: "v1", status: "ok" }),
       getVolume: async () => null,
       setVolume
@@ -237,7 +242,7 @@ describe("createDeviceDispatcher", () => {
   it("refuses a command with no direction without touching the mixer", async () => {
     const getVolume = vi.fn(async () => 1);
     const setVolume = vi.fn(async () => true);
-    const dispatch = createDeviceDispatcher({
+    const dispatch = createDispatcher({
       vision: fakeVision({ id: "v1", status: "ok" }),
       getVolume,
       setVolume
@@ -255,7 +260,7 @@ describe("createDeviceDispatcher", () => {
     // "vision.watch" handler (Task 4) and EMBEDDED_CAPABILITIES marks it
     // supported (Task 5).
     const vision = fakeVision({ id: "v1", status: "ok" });
-    const dispatch = createDeviceDispatcher({ vision, getVolume: async () => 1, setVolume: async () => true });
+    const dispatch = createDispatcher({ vision, getVolume: async () => 1, setVolume: async () => true });
     const result = await dispatch({ commandId: "w1", action: "vision.watch", args: { on: true } });
     expect(result).toEqual({ type: "device.result", commandId: "w1", status: "ok" });
     expect(vision.requests).toContainEqual({ op: "vision.watch", args: { on: true } });
@@ -269,7 +274,7 @@ describe("createDeviceDispatcher", () => {
       handleChunk: () => {},
       failAllPending: () => {}
     };
-    const dispatch = createDeviceDispatcher({ vision, getVolume: async () => 1, setVolume: async () => true });
+    const dispatch = createDispatcher({ vision, getVolume: async () => 1, setVolume: async () => true });
     const result = await dispatch({ commandId: "c6", action: "camera.photo", args: {} });
     expect(result).toEqual({
       type: "device.result",
@@ -291,7 +296,7 @@ describe("createDeviceDispatcher — camera.look", () => {
     );
     const onFrame = vi.fn();
     const vision = fakeVision({ id: "v1", status: "ok" });
-    const dispatch = createDeviceDispatcher({
+    const dispatch = createDispatcher({
       vision,
       getVolume: async () => 1,
       setVolume: async () => true,
@@ -325,7 +330,7 @@ describe("createDeviceDispatcher — camera.look", () => {
     vi.stubGlobal("fetch", fetchMock);
     const onFrame = vi.fn();
     const vision = fakeVision({ id: "v1", status: "ok" });
-    const dispatch = createDeviceDispatcher({
+    const dispatch = createDispatcher({
       vision,
       getVolume: async () => 1,
       setVolume: async () => true,
@@ -346,7 +351,7 @@ describe("createDeviceDispatcher — camera.look", () => {
     // I2b: a hung sidecar must never leave this fetch pending for minutes —
     // confirm an abort signal is actually wired to the call, not just
     // documented in a comment.
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toContain(":8081/frame/front");
     expect(init.signal).toBeInstanceOf(AbortSignal);
   });
@@ -360,7 +365,7 @@ describe("createDeviceDispatcher — camera.look", () => {
     );
     const onFrame = vi.fn();
     const vision = fakeVision({ id: "v1", status: "ok" });
-    const dispatch = createDeviceDispatcher({
+    const dispatch = createDispatcher({
       vision,
       getVolume: async () => 1,
       setVolume: async () => true,
@@ -401,7 +406,7 @@ describe("system.shutdown dispatch", () => {
   it("schedules the countdown and answers the relay immediately", async () => {
     const stub = poweroffStub("scheduled", false);
     const vision = fakeVision({ id: "v1", status: "ok" });
-    const dispatch = createDeviceDispatcher({
+    const dispatch = createDispatcher({
       vision,
       getVolume: async () => 1,
       setVolume: async () => true,
@@ -418,7 +423,7 @@ describe("system.shutdown dispatch", () => {
   it("cancel of a pending countdown is ok; of nothing, a truthful failure", async () => {
     const pending = poweroffStub("scheduled", true);
     const vision = fakeVision({ id: "v1", status: "ok" });
-    let dispatch = createDeviceDispatcher({
+    let dispatch = createDispatcher({
       vision,
       getVolume: async () => 1,
       setVolume: async () => true,
@@ -428,7 +433,7 @@ describe("system.shutdown dispatch", () => {
     expect(result).toEqual({ type: "device.result", commandId: "c11", status: "ok" });
 
     const idle = poweroffStub("scheduled", false);
-    dispatch = createDeviceDispatcher({
+    dispatch = createDispatcher({
       vision,
       getVolume: async () => 1,
       setVolume: async () => true,
@@ -445,7 +450,7 @@ describe("system.shutdown dispatch", () => {
 
   it("without a controller the action fails honestly instead of pretending", async () => {
     const vision = fakeVision({ id: "v1", status: "ok" });
-    const dispatch = createDeviceDispatcher({ vision, getVolume: async () => 1, setVolume: async () => true });
+    const dispatch = createDispatcher({ vision, getVolume: async () => 1, setVolume: async () => true });
     const result = await dispatch({ commandId: "c13", action: "system.shutdown", args: {} });
     expect(result.status).toBe("failed");
   });

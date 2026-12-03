@@ -153,7 +153,7 @@ describe("wearer wording of the shared rules", () => {
   });
 
   it("names the wearer, not a rider, in the location rule", () => {
-    const location = new RiderLocationContext(undefined);
+    const location = new RiderLocationContext("");
     expect(location.role("wearer")).toContain("不是用户位置");
     expect(location.role("wearer")).not.toContain("骑手");
     expect(location.role()).toContain("不是骑手位置");

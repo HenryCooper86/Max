@@ -14,7 +14,12 @@ import {
 } from "../server/tools/registry";
 
 const FIXTURE = path.resolve("tests/fixtures/mcp-stdio-server.mjs");
-const context: ToolContext = { sessionId: "s1", callId: "c1", signal: new AbortController().signal };
+const context: ToolContext = {
+  sessionId: "s1",
+  callId: "c1",
+  signal: new AbortController().signal,
+  log: { info() {}, warn() {} }
+};
 
 function entry(extra: Record<string, unknown> = {}, flags: string[] = []): McpServerConfig {
   const { server, problem } = mcpServerFrom({

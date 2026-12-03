@@ -64,10 +64,10 @@ describe("cloud api client", () => {
     const { fetcher, calls } = fake(201, { token: "mcs_1", customer: { id: "c", email: "a@b.c", createdAt: 1 } });
     const result = await createCloudApi(fetcher).signup("a@b.c", "longenough1");
     expect(result.token).toBe("mcs_1");
-    expect(calls[0].url).toBe("/cloud/api/signup");
-    expect(calls[0].init?.method).toBe("POST");
-    expect(headerOf(calls[0], "authorization")).toBeUndefined();
-    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ email: "a@b.c", password: "longenough1" });
+    expect(calls[0]!.url).toBe("/cloud/api/signup");
+    expect(calls[0]!.init?.method).toBe("POST");
+    expect(headerOf(calls[0]!, "authorization")).toBeUndefined();
+    expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({ email: "a@b.c", password: "longenough1" });
   });
 
   it("sends the bearer token with the right path and method for each call", async () => {
@@ -90,8 +90,8 @@ describe("cloud api client", () => {
       "GET /cloud/api/topups/o1"
     ]);
     for (const call of calls) expect(headerOf(call, "authorization")).toBe("Bearer mcs_t");
-    expect(JSON.parse(String(calls[1].init?.body))).toEqual({ modelKey: "" });
-    expect(JSON.parse(String(calls[5].init?.body))).toEqual({ pack: "cny50", provider: "wechat" });
+    expect(JSON.parse(String(calls[1]!.init?.body))).toEqual({ modelKey: "" });
+    expect(JSON.parse(String(calls[5]!.init?.body))).toEqual({ pack: "cny50", provider: "wechat" });
   });
 
   it("asks for a project's usage per user with the month and the console's page size", async () => {
@@ -114,15 +114,15 @@ describe("cloud api client", () => {
       "POST /cloud/api/logout-everywhere",
       "POST /cloud/api/reset-password"
     ]);
-    expect(headerOf(calls[0], "authorization")).toBe("Bearer mcs_t");
-    expect(headerOf(calls[1], "authorization")).toBe("Bearer mcs_t");
+    expect(headerOf(calls[0]!, "authorization")).toBe("Bearer mcs_t");
+    expect(headerOf(calls[1]!, "authorization")).toBe("Bearer mcs_t");
     // A reset link is not a session: it goes in the body, and that call is anonymous.
-    expect(headerOf(calls[2], "authorization")).toBeUndefined();
-    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+    expect(headerOf(calls[2]!, "authorization")).toBeUndefined();
+    expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({
       currentPassword: "old password",
       newPassword: "new password"
     });
-    expect(JSON.parse(String(calls[2].init?.body))).toEqual({ token: "mcr_link", newPassword: "new password" });
+    expect(JSON.parse(String(calls[2]!.init?.body))).toEqual({ token: "mcr_link", newPassword: "new password" });
   });
 
   it("maps 401, 503, other errors and network failures", async () => {

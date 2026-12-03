@@ -131,23 +131,25 @@ function forwardedAudio(send: Mock): Buffer[] {
   return send.mock.calls.filter(([data]) => Buffer.isBuffer(data)).map(([data]) => data as Buffer);
 }
 
-async function startLiveSession(client: unknown): Promise<{ provider: AgentProvider; upstream: MockWebSocket }> {
+async function startLiveSession(
+  client: unknown
+): Promise<{ provider: AgentProvider; upstream: InstanceType<typeof MockWebSocket> }> {
   const provider = createDoubaoProvider(client as never, silentLog);
   await provider.start(START_EVENT);
-  const upstream = upstreamInstances[upstreamInstances.length - 1];
+  const upstream = upstreamInstances[upstreamInstances.length - 1]!;
   upstream.emit("open");
   await upstream.emit("message", jsonFrame(CONNECTION_STARTED, {}));
   upstream.emit("message", jsonFrame(SESSION_STARTED, { dialog_id: "dialog-live" }));
   return { provider, upstream };
 }
 
-async function riderTurn(upstream: MockWebSocket, text: string) {
+async function riderTurn(upstream: InstanceType<typeof MockWebSocket>, text: string) {
   await upstream.emit("message", jsonFrame(ASR_INFO, {}));
   await upstream.emit("message", jsonFrame(ASR_RESPONSE, { results: [{ text }] }));
   await upstream.emit("message", jsonFrame(ASR_ENDED, {}));
 }
 
-async function agentReply(upstream: MockWebSocket, text: string) {
+async function agentReply(upstream: InstanceType<typeof MockWebSocket>, text: string) {
   await upstream.emit("message", jsonFrame(CHAT_RESPONSE, { content: text }));
   await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { content: text }));
   await upstream.emit("message", audioFrame(Buffer.from([1, 2, 3, 4])));

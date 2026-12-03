@@ -167,7 +167,7 @@ describe("project model keys", () => {
 describe("project session tokens", () => {
   it("carry the project and its customer", () => {
     const store = createSessionTokenStore(() => 1_000);
-    const minted = store.mint({ userId: "guest-7" }, { projectId: "p1", customerId: "c1" });
+    const minted = store.mint({ userId: "guest-7" }, { projectId: "p1", customerId: "c1", keyHash: "key-hash" });
     if (!minted.ok) throw new Error(minted.error);
     expect(store.grant(minted.token)).toMatchObject({
       userId: "guest-7",

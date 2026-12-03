@@ -262,7 +262,12 @@ describe("WeChat Pay Native order", () => {
     }));
     const error = await provider(server.request)
       .createQrOrder(order)
-      .catch((caught: unknown) => caught as Error);
+      .then(
+        () => {
+          throw new Error("expected WeChat Pay to reject the order");
+        },
+        (caught: unknown) => caught as Error
+      );
     expect(error.message).toBe("WeChat Pay 400 PARAM_ERROR: 参数错误");
     expect(error.message).not.toContain(API_V3_KEY);
   });

@@ -68,7 +68,11 @@ async function session(hooks?: AgentSessionHooks, start: Record<string, unknown>
   return { controller, context: () => context!, say, resumeId };
 }
 
-const asUser = (userId: string, extra: AgentSessionHooks = {}): AgentSessionHooks => ({
+const asUser = (
+  userId: string,
+  extra: Omit<AgentSessionHooks, "deviceRegistrationAuthorized"> = {}
+): AgentSessionHooks => ({
+  deviceRegistrationAuthorized: false,
   tokenGrant: { userId },
   ...extra
 });

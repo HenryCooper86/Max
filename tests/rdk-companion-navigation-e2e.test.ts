@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
+  CompanionDiscoveryEvent,
   CompanionPairingEvent,
   DeviceResultEvent,
   NavPromptEvent,
@@ -65,7 +66,7 @@ const EXPECTED_TIMELINE = [
   "ride.stopped"
 ] as const;
 
-type HelmetEvent = CompanionPairingEvent | PhoneLocationEvent | PhoneLocationStatusEvent;
+type HelmetEvent = CompanionDiscoveryEvent | CompanionPairingEvent | PhoneLocationEvent | PhoneLocationStatusEvent;
 type LoggerCall = { method: "info" | "warn"; message: string; fields?: Record<string, unknown> };
 
 const temporaryDirectories: string[] = [];
@@ -256,6 +257,7 @@ function buildHarness(options: { randomToken?: () => string } = {}) {
           if (event.state === "stopped" && !timeline.includes("ride.stopped")) timeline.push("ride.stopped");
           return;
         }
+        if (event.type === "companion.discovery") return;
         source.acceptLocation(event);
       },
       speak: (text) => helmetSpoken.push(text)

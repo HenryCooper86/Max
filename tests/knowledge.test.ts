@@ -119,7 +119,7 @@ describe("loadKnowledge", () => {
     expect(problems).toHaveLength(1);
     expect(problems[0]).toMatch(/big\.md.*larger than 2 MiB/);
     // Passages carry the path relative to the configured path's parent.
-    expect(index.search("shipping")[0].source).toBe("kb/nested/deep/shipping.txt");
+    expect(index.search("shipping")[0]!.source).toBe("kb/nested/deep/shipping.txt");
   });
 
   it("reports unsupported files named directly, missing paths and inline text", async () => {
@@ -132,8 +132,8 @@ describe("loadKnowledge", () => {
     expect(problems[0]).toMatch(/unsupported file type/);
     expect(problems[1]).toMatch(/cannot read/);
     expect(index.sources).toEqual(["single.txt", "config"]);
-    expect(index.search("parking")[0].source).toBe("config");
-    expect(index.search("hours")[0].source).toBe("single.txt");
+    expect(index.search("parking")[0]!.source).toBe("config");
+    expect(index.search("hours")[0]!.source).toBe("single.txt");
   });
 
   it("stops at 500 files and reports it once", async () => {
@@ -248,7 +248,7 @@ describe("chunking", () => {
         text: "# Returns\n\nIntro text.\n\n## International\n\nOverseas parcels take longer.\n\n### Customs\n\nDuties apply.\n\n## Domestic\n\nFree labels."
       }
     ]);
-    const heading = (query: string) => index.search(query)[0].heading;
+    const heading = (query: string) => index.search(query)[0]!.heading;
     expect(index.size).toBe(4);
     expect(heading("overseas")).toBe("Returns > International");
     expect(heading("duties")).toBe("Returns > International > Customs");
@@ -259,7 +259,7 @@ describe("chunking", () => {
   it("ignores # lines inside code fences", () => {
     const index = buildKnowledgeIndex([{ source: "c.md", text: "# Setup\n\n```\n# not a heading\nrun it\n```\n" }]);
     expect(index.size).toBe(1);
-    expect(index.search("run")[0].heading).toBe("Setup");
+    expect(index.search("run")[0]!.heading).toBe("Setup");
   });
 
   it("packs paragraphs near the target and never splits a paragraph that fits", () => {
@@ -302,11 +302,11 @@ describe("formats", () => {
       <h2>Contact <em>us</em></h2><div>Call &quot;us&quot;</div></body></html>`;
     const index = buildKnowledgeIndex([{ source: "s.html", text: html, format: "html" }]);
     const [first] = index.search("holidays");
-    expect(first.heading).toBe("Store & Shop");
-    expect(first.text).toContain("Open daily 9–5.");
-    expect(first.text).toContain("Closed 'holidays' <sometimes> 中文");
-    expect(first.text).not.toMatch(/&amp;|<\/?p>|<br/);
-    expect(index.search("call")[0].heading).toBe("Store & Shop > Contact us");
+    expect(first!.heading).toBe("Store & Shop");
+    expect(first!.text).toContain("Open daily 9–5.");
+    expect(first!.text).toContain("Closed 'holidays' <sometimes> 中文");
+    expect(first!.text).not.toMatch(/&amp;|<\/?p>|<br/);
+    expect(index.search("call")[0]!.heading).toBe("Store & Shop > Contact us");
     expect(index.search("zebra")).toEqual([]);
     expect(index.search("color")).toEqual([]);
     expect(index.search("ignored")).toEqual([]);
@@ -319,8 +319,8 @@ describe("formats", () => {
     ]);
     const index = buildKnowledgeIndex([{ source: "p.json", text: json, format: "json" }]);
     expect(index.size).toBe(2);
-    expect(index.search("toaster")[0].text).toBe("sku: A-2\nname: Toaster\nprice: 40");
-    expect(index.search("kettle")[0].text).toContain('tags: ["kitchen"]');
+    expect(index.search("toaster")[0]!.text).toBe("sku: A-2\nname: Toaster\nprice: 40");
+    expect(index.search("kettle")[0]!.text).toContain('tags: ["kitchen"]');
   });
 
   it("pretty-prints other JSON and treats invalid JSON as text", () => {
@@ -329,17 +329,17 @@ describe("formats", () => {
       { source: "b.json", text: "{ not json fourteen", format: "json" }
     ]);
     expect(index.size).toBe(2);
-    expect(index.search("refund")[0].text).toContain('"refund": "fourteen days"');
-    expect(index.search("not json")[0].source).toBe("b.json");
+    expect(index.search("refund")[0]!.text).toContain('"refund": "fourteen days"');
+    expect(index.search("not json")[0]!.source).toBe("b.json");
   });
 
   it("turns each CSV row into header: value lines, handling quotes", () => {
     const csv = 'item,price,notes\r\nWidget,5,"Small, round"\r\nGadget,9,"Says ""hi"""\r\n\r\nMulti,1,"two\nlines"\r\n';
     const index = buildKnowledgeIndex([{ source: "i.csv", text: csv, format: "csv" }]);
     expect(index.size).toBe(3);
-    expect(index.search("widget")[0].text).toBe("item: Widget\nprice: 5\nnotes: Small, round");
-    expect(index.search("gadget")[0].text).toContain('notes: Says "hi"');
-    expect(index.search("multi")[0].text).toContain("notes: two\nlines");
+    expect(index.search("widget")[0]!.text).toBe("item: Widget\nprice: 5\nnotes: Small, round");
+    expect(index.search("gadget")[0]!.text).toContain('notes: Says "hi"');
+    expect(index.search("multi")[0]!.text).toContain("notes: two\nlines");
   });
 });
 
@@ -394,8 +394,8 @@ describe("search", () => {
   it("returns the best passage first with a score, and honours the limit", () => {
     const results = corpus.search("days", 2);
     expect(results.length).toBeLessThanOrEqual(2);
-    expect(results[0].score).toBeGreaterThanOrEqual(results[results.length - 1].score);
-    expect(results[0].score).toBeGreaterThan(0);
+    expect(results[0]!.score).toBeGreaterThanOrEqual(results[results.length - 1]!.score);
+    expect(results[0]!.score).toBeGreaterThan(0);
   });
 
   it("returns [] when nothing matches or the query is empty", () => {
@@ -534,7 +534,7 @@ describe("knowledgeTool", () => {
     );
     expect(trimmed.results).toHaveLength(1);
     expect(JSON.stringify(trimmed).length).toBeLessThanOrEqual(6000);
-    expect(trimmed.results[0].text.endsWith("…")).toBe(true);
+    expect(trimmed.results[0]!.text.endsWith("…")).toBe(true);
   });
 });
 

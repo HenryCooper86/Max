@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { createAlertPlayer, readWavMono24k } from "../rdk/agent/src/audio/alert-player";
+import type { ChildProcessLike } from "../rdk/agent/src/audio/capture";
 import { createPlayback } from "../rdk/agent/src/audio/playback";
 
 function wav(samples: number, rate = 24000, channels = 1, bits = 16): Buffer {
@@ -98,6 +99,7 @@ function playbackChild() {
     stdin,
     kill,
     child: {
+      stdout: null,
       stdin,
       kill,
       on(event: string, listener: (...args: unknown[]) => void) {
@@ -124,7 +126,7 @@ async function nestedRealAlerts(cautionSamples: number, triggerReferenceWrite: n
     spawn: () => {
       const child = playbackChild();
       children.push(child);
-      return child.child;
+      return child.child as unknown as ChildProcessLike;
     },
     now: () => 0,
     schedule: (fn) => {

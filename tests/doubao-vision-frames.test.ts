@@ -124,7 +124,7 @@ async function startIosSession() {
     Buffer.from(JSON.stringify({ type: "session.start", sampleRate: 16000, channels: 1, platform: "ios" })),
     false
   );
-  const upstream = upstreamInstances[upstreamInstances.length - 1];
+  const upstream = upstreamInstances[upstreamInstances.length - 1]!;
   upstream.emit("open");
   await upstream.emit("message", jsonFrame(CONNECTION_STARTED, {}));
   upstream.emit("message", jsonFrame(SESSION_STARTED, { dialog_id: "dialog-live" }));
@@ -318,7 +318,7 @@ describe("gallery.describe frame sets in flight silence the generic expiry failu
       (event) => event.type === "transcript" && event.speaker === "agent"
     );
     expect(agentTranscripts).toHaveLength(1);
-    expect(agentTranscripts[0].text).toBe("我看不清。");
+    expect(agentTranscripts[0]!.text).toBe("我看不清。");
 
     await controller.close();
   });

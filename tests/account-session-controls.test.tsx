@@ -7,7 +7,7 @@ import type { AuthUser } from "../src/lib/auth";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-function user(role: AuthUser["role"], username = role): AuthUser {
+function user(role: AuthUser["role"], username: string = role): AuthUser {
   return {
     id: username,
     username,
@@ -31,14 +31,6 @@ async function flush() {
     await Promise.resolve();
     await Promise.resolve();
   });
-}
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((next) => {
-    resolve = next;
-  });
-  return { promise, resolve };
 }
 
 let renderer: ReactTestRenderer | null = null;
@@ -130,8 +122,8 @@ describe("AccountSessionControls", () => {
     act(() => button(renderer!, "修改密码").props.onClick());
     const passwordInputs = renderer!.root.findAllByType("input");
     act(() => {
-      passwordInputs[0].props.onChange({ target: { value: "current-password" } });
-      passwordInputs[1].props.onChange({ target: { value: "new-password" } });
+      passwordInputs[0]!.props.onChange({ target: { value: "current-password" } });
+      passwordInputs[1]!.props.onChange({ target: { value: "new-password" } });
     });
     await act(async () =>
       renderer!.root.findByProps({ "aria-label": "修改密码" }).props.onSubmit({
@@ -183,7 +175,7 @@ describe("AccountSessionControls", () => {
   });
 
   it("locks the app immediately while remote logout finishes after unmount", async () => {
-    const pendingLogout = deferred<void>();
+    const pendingLogout = Promise.withResolvers<void>();
     vi.mocked(auth.logoutAccount).mockReturnValueOnce(pendingLogout.promise);
     const onSignedOut = vi.fn();
     await mount("tester", onSignedOut);
@@ -209,13 +201,13 @@ describe("AccountSessionControls", () => {
       );
     });
     await flush();
-    expect(button(renderer, "记忆 4 段 · 1 条重点")).toBeDefined();
+    expect(button(renderer!, "记忆 4 段 · 1 条重点")).toBeDefined();
 
     act(() => button(renderer!, "修改密码").props.onClick());
     const passwordInputs = renderer!.root.findAllByType("input");
     act(() => {
-      passwordInputs[0].props.onChange({ target: { value: "current-password" } });
-      passwordInputs[1].props.onChange({ target: { value: "new-password" } });
+      passwordInputs[0]!.props.onChange({ target: { value: "current-password" } });
+      passwordInputs[1]!.props.onChange({ target: { value: "new-password" } });
     });
     await act(async () =>
       renderer!.root.findByProps({ "aria-label": "修改密码" }).props.onSubmit({
@@ -223,19 +215,19 @@ describe("AccountSessionControls", () => {
       })
     );
     await flush();
-    expect(text(renderer.root)).toContain("密码已修改 ✓");
+    expect(text(renderer!.root)).toContain("密码已修改 ✓");
   });
 
   it("remounts password state and ignores an old password completion when the user changes", async () => {
-    const pendingPassword = deferred<{ ok: boolean; error?: string }>();
+    const pendingPassword = Promise.withResolvers<{ ok: boolean; error?: string }>();
     vi.mocked(auth.changePasswordAccount).mockReturnValueOnce(pendingPassword.promise);
     await mount("admin");
 
     act(() => button(renderer!, "修改密码").props.onClick());
     const passwordInputs = renderer!.root.findAllByType("input");
     act(() => {
-      passwordInputs[0].props.onChange({ target: { value: "admin-current-secret" } });
-      passwordInputs[1].props.onChange({ target: { value: "admin-new-secret" } });
+      passwordInputs[0]!.props.onChange({ target: { value: "admin-current-secret" } });
+      passwordInputs[1]!.props.onChange({ target: { value: "admin-new-secret" } });
     });
     act(() =>
       renderer!.root.findByProps({ "aria-label": "修改密码" }).props.onSubmit({
@@ -277,7 +269,7 @@ describe("AccountSessionControls", () => {
   });
 
   it("does not let an old memory clear keep a replacement user busy or alter their summary", async () => {
-    const pendingClear = deferred<boolean>();
+    const pendingClear = Promise.withResolvers<boolean>();
     vi.mocked(auth.forgetUserMemory).mockReturnValueOnce(pendingClear.promise);
     await mount("admin");
     act(() => button(renderer!, "记忆 4 段 · 1 条重点").props.onClick());
@@ -308,8 +300,8 @@ describe("AccountSessionControls", () => {
     act(() => button(renderer!, "修改密码").props.onClick());
     const passwordInputs = renderer!.root.findAllByType("input");
     act(() => {
-      passwordInputs[0].props.onChange({ target: { value: "current-password" } });
-      passwordInputs[1].props.onChange({ target: { value: "new-password" } });
+      passwordInputs[0]!.props.onChange({ target: { value: "current-password" } });
+      passwordInputs[1]!.props.onChange({ target: { value: "new-password" } });
     });
     await act(async () =>
       renderer!.root.findByProps({ "aria-label": "修改密码" }).props.onSubmit({

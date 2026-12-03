@@ -58,14 +58,6 @@ function fix(sequence: number, lat: number, lon = 121.47): PhoneFix {
   };
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((settle) => {
-    resolve = settle;
-  });
-  return { promise, resolve };
-}
-
 type HarnessOptions = {
   initialFix?: PhoneFix;
   waitForFix?: () => Promise<PhoneFix | undefined>;
@@ -261,8 +253,8 @@ describe("RDK navigation command lifecycle", () => {
   });
 
   it("a second start cancels the first generation and late fixes cannot revive it", async () => {
-    const firstFix = deferred<PhoneFix | undefined>();
-    const secondFix = deferred<PhoneFix | undefined>();
+    const firstFix = Promise.withResolvers<PhoneFix | undefined>();
+    const secondFix = Promise.withResolvers<PhoneFix | undefined>();
     const waits = [firstFix, secondFix];
     const h = harness({ waitForFix: () => waits.shift()!.promise });
     const first = h.controller.handleCommand({
@@ -292,7 +284,7 @@ describe("RDK navigation command lifecycle", () => {
   });
 
   it.each(["fix", "route"] as const)("stop during the %s wait cancels start and succeeds once", async (stage) => {
-    const pendingFix = deferred<PhoneFix | undefined>();
+    const pendingFix = Promise.withResolvers<PhoneFix | undefined>();
     const h = harness({ waitForFix: stage === "fix" ? () => pendingFix.promise : undefined });
     const start = h.controller.handleCommand({
       commandId: "device-1",
@@ -449,7 +441,7 @@ describe("RDK navigation command lifecycle", () => {
   });
 
   it("close is idempotent, cancels a pending command, and ignores every late continuation", async () => {
-    const pendingFix = deferred<PhoneFix | undefined>();
+    const pendingFix = Promise.withResolvers<PhoneFix | undefined>();
     const h = harness({ waitForFix: () => pendingFix.promise });
     const result = h.controller.handleCommand({
       commandId: "device-1",
@@ -473,7 +465,7 @@ describe("RDK navigation command lifecycle", () => {
   });
 
   it("a synchronous stop from the starting callback cannot miss or resurrect the pending start", async () => {
-    const pendingFix = deferred<PhoneFix | undefined>();
+    const pendingFix = Promise.withResolvers<PhoneFix | undefined>();
     const owner: { controller?: ReturnType<typeof createRdkNavigationController> } = {};
     let stop: Promise<import("../shared/agent").DeviceResultEvent> | undefined;
     const h = harness({

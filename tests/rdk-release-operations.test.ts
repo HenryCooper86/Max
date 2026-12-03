@@ -47,7 +47,7 @@ function sectionBetween(document: string, startHeading: string, endHeading: stri
 }
 
 function bashBlocks(document: string): string[] {
-  return Array.from(document.matchAll(/```bash\n([\s\S]*?)```/g), (match) => match[1]);
+  return Array.from(document.matchAll(/```bash\n([\s\S]*?)```/g), (match) => match[1]!);
 }
 
 function remoteHeredoc(block: string): string {
@@ -1375,7 +1375,7 @@ describe("rdk/remote/activate.sh on a fake board", { timeout: 20_000 }, () => {
   });
 
   it.each([
-    ["a dead channel with no log redirect", true, "inherit"],
+    ["a dead channel with no log redirect", true, "inherit"] as const,
     ...(existsSync("/dev/full") ? [["a full disk (/dev/full)", false, "/dev/full"] as const] : [])
   ])("still rolls back and records the outcome when every write fails: %s", (_label, closedChannel, sink) => {
     const board = fakeBoard({ newReleaseBroken: true });

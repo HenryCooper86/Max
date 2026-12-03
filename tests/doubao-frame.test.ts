@@ -35,8 +35,8 @@ describe("parseDoubaoFrame", () => {
     const frame = buildFullClientRequest(EventSend.StartConnection);
 
     expect(frame[0]).toBe(0x11);
-    expect(frame[1] >> 4).toBe(0b0001);
-    expect(frame[2] >> 4).toBe(0b0001);
+    expect(frame[1]! >> 4).toBe(0b0001);
+    expect(frame[2]! >> 4).toBe(0b0001);
     expect(frame.readUInt32BE(4)).toBe(EventSend.StartConnection);
   });
 
@@ -44,8 +44,8 @@ describe("parseDoubaoFrame", () => {
     const audio = Buffer.from([9, 8, 7]);
     const frame = buildAudioRequest("abc", audio);
 
-    expect(frame[1] >> 4).toBe(0b0010);
-    expect(frame[2] >> 4).toBe(0b0000);
+    expect(frame[1]! >> 4).toBe(0b0010);
+    expect(frame[2]! >> 4).toBe(0b0000);
     expect(frame.readUInt32BE(4)).toBe(EventSend.TaskRequest);
     expect(frame.subarray(frame.length - audio.length).equals(audio)).toBe(true);
   });
@@ -79,7 +79,7 @@ describe("parseDoubaoFrame", () => {
 
   it("rejects compressed frames instead of failing later at JSON.parse", () => {
     const frame = buildServerFrame(550, "s", Buffer.from("{}"));
-    frame[2] |= 0b0001; // gzip compression flag
+    frame[2]! |= 0b0001; // gzip compression flag
     expect(() => parseDoubaoFrame(frame)).toThrow("compression");
   });
 

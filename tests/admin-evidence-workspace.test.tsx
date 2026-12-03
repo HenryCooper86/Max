@@ -1,4 +1,4 @@
-import { act, useState } from "react";
+import { act, useState, type ReactElement } from "react";
 import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TesterSessionSummary, TesterStats, TestingStats } from "../shared/agent";
@@ -338,7 +338,7 @@ function textarea(renderer: ReactTestRenderer, placeholder: string) {
 function reviewTitleInput(renderer: ReactTestRenderer) {
   return renderer.root
     .find((node) => node.type === "div" && node.props.className === "reviewComposer")
-    .findAllByType("input")[1];
+    .findAllByType("input")[1]!;
 }
 
 function reviewSubmitButton(renderer: ReactTestRenderer) {
@@ -352,14 +352,6 @@ async function flush() {
     await Promise.resolve();
     await Promise.resolve();
   });
-}
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((next) => {
-    resolve = next;
-  });
-  return { promise, resolve };
 }
 
 /** Minimal browser location/history for URL-state tests. */
@@ -415,6 +407,14 @@ function stubSessionStorage() {
 
 let renderer: ReactTestRenderer | null = null;
 
+/** The renderer mounted by the current test; throws when a test reads it before mounting. */
+function mounted(): ReactTestRenderer {
+  if (!renderer) {
+    throw new Error("No renderer is mounted in this test.");
+  }
+  return renderer;
+}
+
 beforeEach(() => {
   installWindowEventTarget();
   const originalConsoleError = console.error;
@@ -457,12 +457,14 @@ describe("EvidenceWorkspace navigation state", () => {
       );
     });
     const selectedTabs = () =>
-      renderer!.root
-        .findAll((node) => node.type === "button" && node.props.role === "tab" && node.props["aria-selected"] === true)
+      mounted()
+        .root.findAll(
+          (node) => node.type === "button" && node.props.role === "tab" && node.props["aria-selected"] === true
+        )
         .map(text);
     const press = (label: string, key: string) => {
       const preventDefault = vi.fn();
-      act(() => tabButton(renderer!, label).props.onKeyDown({ key, preventDefault }));
+      act(() => tabButton(mounted(), label).props.onKeyDown({ key, preventDefault }));
       return preventDefault;
     };
 
@@ -507,15 +509,15 @@ describe("EvidenceWorkspace navigation state", () => {
       );
     });
     await flush();
-    openReviewTab(renderer!);
+    openReviewTab(mounted());
 
     await act(async () => {
-      notesTextarea(renderer!).props.onChange({ target: { value: "审核员未保存备注" } });
-      reviewTitleInput(renderer!).props.onChange({ target: { value: "审核员未保存复核" } });
+      notesTextarea(mounted()).props.onChange({ target: { value: "审核员未保存备注" } });
+      reviewTitleInput(mounted()).props.onChange({ target: { value: "审核员未保存复核" } });
     });
 
     await act(async () => {
-      renderer!.update(
+      mounted().update(
         <EvidenceWorkspace
           active
           requestedSessionId={null}
@@ -529,11 +531,11 @@ describe("EvidenceWorkspace navigation state", () => {
     await flush();
 
     expect(
-      text(renderer!.root.find((node) => node.type === "button" && node.props.className === "sessionButton active"))
+      text(mounted().root.find((node) => node.type === "button" && node.props.className === "sessionButton active"))
     ).toContain("tester目标用例");
-    expect(text(renderer!.root)).not.toContain("审核员未保存备注");
-    expect(text(renderer!.root)).not.toContain("审核员未保存复核");
-    expect(text(renderer!.root)).not.toContain("reviewer目标用例");
+    expect(text(mounted().root)).not.toContain("审核员未保存备注");
+    expect(text(mounted().root)).not.toContain("审核员未保存复核");
+    expect(text(mounted().root)).not.toContain("reviewer目标用例");
   });
 
   it("invalidates a prior review save when the reviewer identity changes", async () => {
@@ -544,7 +546,7 @@ describe("EvidenceWorkspace navigation state", () => {
     oldScopeData.operations = operations([oldReview]);
     const newScopeData = data([selected], [tester("shared-key", "shared", { pass: 0, watch: 0, fail: 1 })]);
     newScopeData.operations = operations([newScopeReview]);
-    const pending = deferred<Awaited<ReturnType<AdminTestingData["saveReview"]>>>();
+    const pending = Promise.withResolvers<Awaited<ReturnType<AdminTestingData["saveReview"]>>>();
     oldScopeData.saveReview = vi.fn(() => pending.promise);
     newScopeData.saveReview = oldScopeData.saveReview;
     const sharedAgent = agent();
@@ -561,13 +563,13 @@ describe("EvidenceWorkspace navigation state", () => {
         />
       );
     });
-    openReviewTab(renderer!);
-    act(() => reviewTitleInput(renderer!).props.onChange({ target: { value: "旧作用域未保存复核" } }));
-    act(() => reviewSubmitButton(renderer!).props.onClick());
-    expect(reviewSubmitButton(renderer!).props.disabled).toBe(true);
+    openReviewTab(mounted());
+    act(() => reviewTitleInput(mounted()).props.onChange({ target: { value: "旧作用域未保存复核" } }));
+    act(() => reviewSubmitButton(mounted()).props.onClick());
+    expect(reviewSubmitButton(mounted()).props.disabled).toBe(true);
 
     await act(async () => {
-      renderer!.update(
+      mounted().update(
         <EvidenceWorkspace
           active
           requestedSessionId={null}
@@ -579,10 +581,10 @@ describe("EvidenceWorkspace navigation state", () => {
       );
     });
     await flush();
-    openReviewTab(renderer!);
+    openReviewTab(mounted());
 
-    expect(reviewTitleInput(renderer!).props.value).toBe("新作用域复核");
-    expect(reviewSubmitButton(renderer!).props.disabled).toBe(false);
+    expect(reviewTitleInput(mounted()).props.value).toBe("新作用域复核");
+    expect(reviewSubmitButton(mounted()).props.disabled).toBe(false);
 
     await act(async () => {
       pending.resolve({ ok: true, data: { ...oldReview, title: "旧作用域已保存", updatedAt: 3 } });
@@ -590,9 +592,9 @@ describe("EvidenceWorkspace navigation state", () => {
     });
     await flush();
 
-    expect(reviewTitleInput(renderer!).props.value).toBe("新作用域复核");
-    expect(reviewSubmitButton(renderer!).props.disabled).toBe(false);
-    expect(text(renderer!.root)).not.toContain("复核记录已保存并写入审计日志。");
+    expect(reviewTitleInput(mounted()).props.value).toBe("新作用域复核");
+    expect(reviewSubmitButton(mounted()).props.disabled).toBe(false);
+    expect(text(mounted().root)).not.toContain("复核记录已保存并写入审计日志。");
     expect(newScopeData.refresh).not.toHaveBeenCalled();
   });
 
@@ -620,7 +622,7 @@ describe("EvidenceWorkspace navigation state", () => {
           data={sharedData}
         />,
         {
-          createNodeMock: (element) =>
+          createNodeMock: (element: ReactElement<{ className?: string }>) =>
             element.type === "section" && element.props.className === "adminSectionCard testingPanel"
               ? { focus: focusEvidence }
               : null
@@ -630,13 +632,15 @@ describe("EvidenceWorkspace navigation state", () => {
     await flush();
 
     await act(async () => {
-      searchInput(renderer!).props.onChange({ target: { value: "不存在" } });
-      renderer!.root.find((node) => node.type === "button" && text(node) === "通过").props.onClick();
+      searchInput(mounted()).props.onChange({ target: { value: "不存在" } });
+      mounted()
+        .root.find((node) => node.type === "button" && text(node) === "通过")
+        .props.onClick();
     });
     expect(focusEvidence).not.toHaveBeenCalled();
 
     await act(async () => {
-      renderer!.update(
+      mounted().update(
         <EvidenceWorkspace
           active
           focusRequestKey={1}
@@ -654,21 +658,21 @@ describe("EvidenceWorkspace navigation state", () => {
     expect(onRequestedSessionHandled).toHaveBeenCalledWith("target-session");
     expect(focusEvidence).toHaveBeenCalledTimes(1);
     expect(
-      renderer!.root.find((node) => node.type === "section" && node.props.className === "adminSectionCard testingPanel")
+      mounted().root.find((node) => node.type === "section" && node.props.className === "adminSectionCard testingPanel")
         .props.tabIndex
     ).toBe(-1);
-    expect(searchInput(renderer!).props.value).toBe("");
-    expect(renderer!.root.find((node) => node.type === "button" && text(node) === "未通过").props["aria-pressed"]).toBe(
+    expect(searchInput(mounted()).props.value).toBe("");
+    expect(mounted().root.find((node) => node.type === "button" && text(node) === "未通过").props["aria-pressed"]).toBe(
       true
     );
-    expect(renderer!.root.find((node) => node.type === "button" && text(node) === "通过").props["aria-pressed"]).toBe(
+    expect(mounted().root.find((node) => node.type === "button" && text(node) === "通过").props["aria-pressed"]).toBe(
       false
     );
-    const activeSession = renderer!.root.find(
+    const activeSession = mounted().root.find(
       (node) => node.type === "button" && node.props.className === "sessionButton active"
     );
     expect(text(activeSession)).toContain("target目标用例");
-    expect(testerSelect(renderer!).props.value).toBe("target");
+    expect(testerSelect(mounted()).props.value).toBe("target");
   });
 
   it("acknowledges a pending requested session when ordinary navigation supersedes it", async () => {
@@ -688,7 +692,7 @@ describe("EvidenceWorkspace navigation state", () => {
       [requestedA, selectedB],
       [tester("shared-key", "shared-tester", { pass: 0, watch: 0, fail: 2 })]
     );
-    const loadA = deferred<TesterSessionSummary | null>();
+    const loadA = Promise.withResolvers<TesterSessionSummary | null>();
     vi.mocked(sharedData.loadSession).mockImplementation((sessionId: string) =>
       sessionId === requestedA.sessionId ? loadA.promise : Promise.resolve(selectedB)
     );
@@ -720,7 +724,7 @@ describe("EvidenceWorkspace navigation state", () => {
     expect(sharedData.loadSession).toHaveBeenCalledTimes(1);
     expect(sharedData.loadSession).toHaveBeenCalledWith(requestedA.sessionId);
 
-    const sessionBButton = renderer.root.find(
+    const sessionBButton = mounted().root.find(
       (node) =>
         node.type === "button" &&
         String(node.props.className).startsWith("sessionButton") &&
@@ -733,7 +737,7 @@ describe("EvidenceWorkspace navigation state", () => {
     expect(onRequestedSessionHandled).toHaveBeenCalledWith(requestedA.sessionId);
     expect(sharedData.loadSession).toHaveBeenCalledWith(selectedB.sessionId);
     expect(
-      text(renderer.root.find((node) => node.type === "button" && node.props.className === "sessionButton active"))
+      text(mounted().root.find((node) => node.type === "button" && node.props.className === "sessionButton active"))
     ).toContain("tester-b目标用例");
 
     await act(async () => {
@@ -741,16 +745,16 @@ describe("EvidenceWorkspace navigation state", () => {
       await loadA.promise;
     });
     expect(
-      text(renderer.root.find((node) => node.type === "button" && node.props.className === "sessionButton active"))
+      text(mounted().root.find((node) => node.type === "button" && node.props.className === "sessionButton active"))
     ).toContain("tester-b目标用例");
 
     await act(async () => {
-      renderer?.update(<RequestedEvidenceParent snapshot={{ ...sharedData, operations: operations([]) }} />);
+      mounted().update(<RequestedEvidenceParent snapshot={{ ...sharedData, operations: operations([]) }} />);
     });
     await flush();
     expect(sharedData.loadSession).toHaveBeenCalledTimes(2);
     expect(
-      text(renderer.root.find((node) => node.type === "button" && node.props.className === "sessionButton active"))
+      text(mounted().root.find((node) => node.type === "button" && node.props.className === "sessionButton active"))
     ).toContain("tester-b目标用例");
   });
 
@@ -773,15 +777,17 @@ describe("EvidenceWorkspace navigation state", () => {
       );
     });
     await flush();
-    openReviewTab(renderer!);
+    openReviewTab(mounted());
 
     await act(async () => {
-      renderer!.root.find((node) => node.type === "button" && text(node) === "全部").props.onClick();
-      searchInput(renderer!).props.onChange({ target: { value: "目标用例" } });
+      mounted()
+        .root.find((node) => node.type === "button" && text(node) === "全部")
+        .props.onClick();
+      searchInput(mounted()).props.onChange({ target: { value: "目标用例" } });
     });
     await flush();
     await act(async () => {
-      notesTextarea(renderer!).props.onChange({ target: { value: "未保存草稿" } });
+      notesTextarea(mounted()).props.onChange({ target: { value: "未保存草稿" } });
     });
 
     const background = session("background-session", "current-key", "current", "fail", "后台新会话");
@@ -791,7 +797,7 @@ describe("EvidenceWorkspace navigation state", () => {
       [tester("current-key", "current", { pass: 1, watch: 0, fail: 1 })]
     );
     await act(async () => {
-      renderer!.update(
+      mounted().update(
         <EvidenceWorkspace
           active={false}
           requestedSessionId={null}
@@ -802,14 +808,14 @@ describe("EvidenceWorkspace navigation state", () => {
         />
       );
     });
-    const hiddenWorkspace = renderer!.root.find(
+    const hiddenWorkspace = mounted().root.find(
       (node) => node.type === "section" && node.props.className === "adminSectionCard testingPanel"
     );
     expect(hiddenWorkspace.props.hidden).toBe(true);
     expect(hiddenWorkspace.props.inert).toBe(true);
 
     await act(async () => {
-      renderer!.update(
+      mounted().update(
         <EvidenceWorkspace
           active
           requestedSessionId={null}
@@ -820,18 +826,20 @@ describe("EvidenceWorkspace navigation state", () => {
         />
       );
     });
-    openReviewTab(renderer!);
+    openReviewTab(mounted());
 
-    expect(renderer!.root.find((node) => node.type === "button" && text(node) === "全部").props["aria-pressed"]).toBe(
+    expect(mounted().root.find((node) => node.type === "button" && text(node) === "全部").props["aria-pressed"]).toBe(
       true
     );
-    expect(searchInput(renderer!).props.value).toBe("目标用例");
-    expect(notesTextarea(renderer!).props.value).toBe("未保存草稿");
+    expect(searchInput(mounted()).props.value).toBe("目标用例");
+    expect(notesTextarea(mounted()).props.value).toBe("未保存草稿");
     expect(hiddenWorkspace.props.hidden).toBe(false);
     expect(hiddenWorkspace.props.inert).toBeUndefined();
 
     await act(async () => {
-      renderer!.root.find((node) => node.type === "button" && text(node) === "保存备注").props.onClick();
+      mounted()
+        .root.find((node) => node.type === "button" && text(node) === "保存备注")
+        .props.onClick();
       await Promise.resolve();
     });
     expect(changedData.saveNotes).toHaveBeenCalledWith("selected-session", "未保存草稿");
@@ -841,7 +849,7 @@ describe("EvidenceWorkspace navigation state", () => {
       [tester("current-key", "current", { pass: 1, watch: 0, fail: 1 })]
     );
     await act(async () => {
-      renderer!.update(
+      mounted().update(
         <EvidenceWorkspace
           active
           requestedSessionId={null}
@@ -852,7 +860,7 @@ describe("EvidenceWorkspace navigation state", () => {
         />
       );
     });
-    expect(notesTextarea(renderer!).props.value).toBe("服务端确认备注");
+    expect(notesTextarea(mounted()).props.value).toBe("服务端确认备注");
   });
 
   it("keeps the pinned pass draft while clearing the fail session and searching", async () => {
@@ -870,7 +878,7 @@ describe("EvidenceWorkspace navigation state", () => {
     // Deletion is an authorized technical action: exercise it in admin mode.
     const renderWith = async (nextData: AdminTestingData) => {
       await act(async () => {
-        renderer?.update(
+        mounted().update(
           <EvidenceWorkspace
             active
             technical
@@ -897,12 +905,12 @@ describe("EvidenceWorkspace navigation state", () => {
       );
     });
     await flush();
-    openReviewTab(renderer!);
+    openReviewTab(mounted());
 
     // Select the PASS session explicitly and confirm its notes load.
     await act(async () =>
-      renderer!.root
-        .find(
+      mounted()
+        .root.find(
           (node) =>
             node.type === "button" &&
             String(node.props.className).startsWith("sessionButton") &&
@@ -910,13 +918,13 @@ describe("EvidenceWorkspace navigation state", () => {
         )
         .props.onClick()
     );
-    expect(notesTextarea(renderer!).props.value).toBe("PASS 备注");
-    act(() => notesTextarea(renderer!).props.onChange({ target: { value: "PASS 未保存草稿" } }));
+    expect(notesTextarea(mounted()).props.value).toBe("PASS 备注");
+    act(() => notesTextarea(mounted()).props.onChange({ target: { value: "PASS 未保存草稿" } }));
 
     // Select the FAIL session and confirm its notes before deleting it.
     await act(async () =>
-      renderer!.root
-        .find(
+      mounted()
+        .root.find(
           (node) =>
             node.type === "button" &&
             String(node.props.className).startsWith("sessionButton") &&
@@ -924,14 +932,16 @@ describe("EvidenceWorkspace navigation state", () => {
         )
         .props.onClick()
     );
-    expect(notesTextarea(renderer!).props.value).toBe("FAIL 备注");
+    expect(notesTextarea(mounted()).props.value).toBe("FAIL 备注");
 
     await act(async () => {
-      renderer!.root.find((node) => node.type === "button" && text(node) === "删除会话").props.onClick();
+      mounted()
+        .root.find((node) => node.type === "button" && text(node) === "删除会话")
+        .props.onClick();
     });
     await act(async () => {
-      renderer!.root
-        .find((node) => node.type === "button" && String(node.props.className).includes("armed"))
+      mounted()
+        .root.find((node) => node.type === "button" && String(node.props.className).includes("armed"))
         .props.onClick();
       await Promise.resolve();
     });
@@ -940,8 +950,8 @@ describe("EvidenceWorkspace navigation state", () => {
     const afterDelete = data([pass], [tester("current-key", "current", { pass: 1, watch: 0, fail: 0 })]);
     await renderWith(afterDelete);
     await act(async () =>
-      renderer!.root
-        .find(
+      mounted()
+        .root.find(
           (node) =>
             node.type === "button" &&
             String(node.props.className).startsWith("sessionButton") &&
@@ -950,30 +960,32 @@ describe("EvidenceWorkspace navigation state", () => {
         .props.onClick()
     );
     await act(async () => {
-      searchInput(renderer!).props.onChange({ target: { value: "不存在" } });
+      searchInput(mounted()).props.onChange({ target: { value: "不存在" } });
     });
     // The server returns no matches, without removing the selected draft.
     await renderWith({ ...afterDelete, searchResults: [], searchTotal: 0 });
     await flush();
     // Free-text search never silently drops a selection: the server owns the
     // match, and the pinned session keeps its draft safety.
-    const queriedList = renderer!.root.find((node) => node.type === "div" && node.props.className === "sessionList");
+    const queriedList = mounted().root.find((node) => node.type === "div" && node.props.className === "sessionList");
     expect(text(queriedList)).not.toContain(pass.testCaseName);
-    expect(notesTextarea(renderer!).props.value).toBe("PASS 未保存草稿");
+    expect(notesTextarea(mounted()).props.value).toBe("PASS 未保存草稿");
 
     await act(async () => {
-      renderer!.root.find((node) => node.type === "button" && text(node) === "重置筛选").props.onClick();
+      mounted()
+        .root.find((node) => node.type === "button" && text(node) === "重置筛选")
+        .props.onClick();
     });
     await flush();
-    const restoredList = renderer!.root.find((node) => node.type === "div" && node.props.className === "sessionList");
+    const restoredList = mounted().root.find((node) => node.type === "div" && node.props.className === "sessionList");
     expect(text(restoredList)).toContain(pass.testCaseName);
-    expect(notesTextarea(renderer!).props.value).toBe("PASS 未保存草稿");
+    expect(notesTextarea(mounted()).props.value).toBe("PASS 未保存草稿");
   });
 
   it("keeps edits made during a deferred note save dirty and save-enabled", async () => {
     const selected = session("selected-session", "current-key", "current", "pass", "A");
     const sharedData = data([selected], [tester("current-key", "current", { pass: 1, watch: 0, fail: 0 })]);
-    const save = deferred<boolean>();
+    const save = Promise.withResolvers<boolean>();
     sharedData.saveNotes = vi.fn(() => save.promise);
     const sharedAgent = agent();
     const sharedUser = user();
@@ -990,29 +1002,31 @@ describe("EvidenceWorkspace navigation state", () => {
       );
     });
     await flush();
-    openReviewTab(renderer!);
+    openReviewTab(mounted());
 
     await act(async () => {
-      notesTextarea(renderer!).props.onChange({ target: { value: "B" } });
+      notesTextarea(mounted()).props.onChange({ target: { value: "B" } });
     });
     await act(async () => {
-      renderer!.root.find((node) => node.type === "button" && text(node) === "保存备注").props.onClick();
+      mounted()
+        .root.find((node) => node.type === "button" && text(node) === "保存备注")
+        .props.onClick();
       await Promise.resolve();
     });
     await act(async () => {
-      notesTextarea(renderer!).props.onChange({ target: { value: "C" } });
+      notesTextarea(mounted()).props.onChange({ target: { value: "C" } });
     });
 
-    const saveEditedDraft = renderer!.root.find((node) => node.type === "button" && text(node) === "保存备注");
-    expect(notesTextarea(renderer!).props.value).toBe("C");
+    const saveEditedDraft = mounted().root.find((node) => node.type === "button" && text(node) === "保存备注");
+    expect(notesTextarea(mounted()).props.value).toBe("C");
     expect(saveEditedDraft.props.disabled).toBe(false);
 
     await act(async () => {
       save.resolve(true);
       await save.promise;
     });
-    expect(notesTextarea(renderer!).props.value).toBe("C");
-    expect(renderer!.root.find((node) => node.type === "button" && text(node) === "保存备注").props.disabled).toBe(
+    expect(notesTextarea(mounted()).props.value).toBe("C");
+    expect(mounted().root.find((node) => node.type === "button" && text(node) === "保存备注").props.disabled).toBe(
       false
     );
 
@@ -1021,7 +1035,7 @@ describe("EvidenceWorkspace navigation state", () => {
       [tester("current-key", "current", { pass: 1, watch: 0, fail: 0 })]
     );
     await act(async () => {
-      renderer!.update(
+      mounted().update(
         <EvidenceWorkspace
           active
           requestedSessionId={null}
@@ -1032,7 +1046,7 @@ describe("EvidenceWorkspace navigation state", () => {
         />
       );
     });
-    expect(notesTextarea(renderer!).props.value).toBe("C");
+    expect(notesTextarea(mounted()).props.value).toBe("C");
   });
 
   it("focuses an untargeted overview handoff once without focusing ordinary navigation", async () => {
@@ -1054,7 +1068,7 @@ describe("EvidenceWorkspace navigation state", () => {
           data={sharedData}
         />,
         {
-          createNodeMock: (element) =>
+          createNodeMock: (element: ReactElement<{ className?: string }>) =>
             element.type === "section" && element.props.className === "adminSectionCard testingPanel"
               ? { focus: focusEvidence }
               : null
@@ -1063,7 +1077,7 @@ describe("EvidenceWorkspace navigation state", () => {
     });
 
     await act(async () => {
-      renderer!.update(
+      mounted().update(
         <EvidenceWorkspace
           active
           focusRequestKey={1}
@@ -1079,7 +1093,7 @@ describe("EvidenceWorkspace navigation state", () => {
     expect(onRequestedSessionHandled).not.toHaveBeenCalled();
 
     await act(async () => {
-      renderer!.update(
+      mounted().update(
         <EvidenceWorkspace
           active={false}
           focusRequestKey={1}
@@ -1090,7 +1104,7 @@ describe("EvidenceWorkspace navigation state", () => {
           data={sharedData}
         />
       );
-      renderer!.update(
+      mounted().update(
         <EvidenceWorkspace
           active
           focusRequestKey={1}
@@ -1124,23 +1138,29 @@ describe("EvidenceWorkspace navigation state", () => {
     await flush();
 
     await act(async () => {
-      input(renderer!, "ID、IP 或区域").props.onChange({ target: { value: "华东" } });
-      searchInput(renderer!).props.onChange({ target: { value: "目标用例" } });
-      renderer!.root.find((node) => node.type === "button" && text(node) === "通过").props.onClick();
+      input(mounted(), "ID、IP 或区域").props.onChange({ target: { value: "华东" } });
+      searchInput(mounted()).props.onChange({ target: { value: "目标用例" } });
+      mounted()
+        .root.find((node) => node.type === "button" && text(node) === "通过")
+        .props.onClick();
     });
     await act(async () => {
-      renderer!.root.find((node) => node.type === "button" && text(node) === "清除全部证据").props.onClick();
+      mounted()
+        .root.find((node) => node.type === "button" && text(node) === "清除全部证据")
+        .props.onClick();
     });
     await act(async () => {
-      renderer!.root.find((node) => node.type === "button" && text(node).includes("全部测试证据")).props.onClick();
+      mounted()
+        .root.find((node) => node.type === "button" && text(node).includes("全部测试证据"))
+        .props.onClick();
       await Promise.resolve();
       await Promise.resolve();
     });
 
     expect(sharedData.clearEvidence).toHaveBeenCalledWith({ scope: "all" });
-    expect(input(renderer!, "ID、IP 或区域").props.value).toBe("华东");
-    expect(searchInput(renderer!).props.value).toBe("目标用例");
-    expect(renderer!.root.find((node) => node.type === "button" && text(node) === "通过").props["aria-pressed"]).toBe(
+    expect(input(mounted(), "ID、IP 或区域").props.value).toBe("华东");
+    expect(searchInput(mounted()).props.value).toBe("目标用例");
+    expect(mounted().root.find((node) => node.type === "button" && text(node) === "通过").props["aria-pressed"]).toBe(
       true
     );
   });
@@ -1170,7 +1190,7 @@ describe("EvidenceWorkspace navigation state", () => {
     });
     await flush();
 
-    const active = renderer!.root.find(
+    const active = mounted().root.find(
       (node) => node.type === "button" && node.props.className === "sessionButton active"
     );
     expect(text(active)).toContain("tester-b目标用例");
@@ -1208,14 +1228,16 @@ describe("EvidenceWorkspace navigation state", () => {
     await flush();
 
     await act(async () => {
-      renderer!.root.find((node) => node.type === "button" && text(node) === "通过").props.onClick();
+      mounted()
+        .root.find((node) => node.type === "button" && text(node) === "通过")
+        .props.onClick();
     });
     await flush();
 
     expect(
-      renderer!.root.findAll((node) => node.type === "button" && node.props.className === "sessionButton active")
+      mounted().root.findAll((node) => node.type === "button" && node.props.className === "sessionButton active")
     ).toHaveLength(0);
-    expect(renderer!.root.find((node) => node.type === "button" && text(node) === "通过").props["aria-pressed"]).toBe(
+    expect(mounted().root.find((node) => node.type === "button" && text(node) === "通过").props["aria-pressed"]).toBe(
       true
     );
   });
@@ -1237,7 +1259,7 @@ describe("EvidenceWorkspace draft protection", () => {
     const sharedUser = user();
     const renderWith = async () => {
       await act(async () => {
-        renderer?.update(
+        mounted().update(
           <EvidenceWorkspace
             active
             requestedSessionId={null}
@@ -1264,7 +1286,7 @@ describe("EvidenceWorkspace draft protection", () => {
     await flush();
 
     const sessionButtons = () =>
-      renderer!.root.findAll(
+      mounted().root.findAll(
         (node) => node.type === "button" && String(node.props.className).startsWith("sessionButton")
       );
     const buttonFor = (sessionId: string) =>
@@ -1273,32 +1295,32 @@ describe("EvidenceWorkspace draft protection", () => {
       )!;
 
     await act(async () => buttonFor(first.sessionId).props.onClick());
-    openReviewTab(renderer!);
+    openReviewTab(mounted());
     await act(async () => {
-      notesTextarea(renderer!).props.onChange({ target: { value: "A 未保存备注" } });
-      reviewTitleInput(renderer!).props.onChange({ target: { value: "A 未保存复核" } });
+      notesTextarea(mounted()).props.onChange({ target: { value: "A 未保存备注" } });
+      reviewTitleInput(mounted()).props.onChange({ target: { value: "A 未保存复核" } });
     });
 
     await act(async () => buttonFor(second.sessionId).props.onClick());
-    expect(notesTextarea(renderer!).props.value).toBe("B 服务端备注");
-    expect(reviewTitleInput(renderer!).props.value).toBe("会话需要复核");
+    expect(notesTextarea(mounted()).props.value).toBe("B 服务端备注");
+    expect(reviewTitleInput(mounted()).props.value).toBe("会话需要复核");
 
     url.setHash("#/testing/evidence?session=session-first&tab=review");
     await flush();
     await renderWith();
-    expect(notesTextarea(renderer!).props.value).toBe("A 未保存备注");
-    expect(reviewTitleInput(renderer!).props.value).toBe("A 未保存复核");
+    expect(notesTextarea(mounted()).props.value).toBe("A 未保存备注");
+    expect(reviewTitleInput(mounted()).props.value).toBe("A 未保存复核");
 
     url.setHash("#/testing/evidence?session=session-second&tab=review");
     await flush();
     await renderWith();
-    expect(notesTextarea(renderer!).props.value).toBe("B 服务端备注");
+    expect(notesTextarea(mounted()).props.value).toBe("B 服务端备注");
 
     url.setHash("#/testing/evidence?session=session-first&tab=review");
     await flush();
     await renderWith();
-    expect(notesTextarea(renderer!).props.value).toBe("A 未保存备注");
-    expect(reviewTitleInput(renderer!).props.value).toBe("A 未保存复核");
+    expect(notesTextarea(mounted()).props.value).toBe("A 未保存备注");
+    expect(reviewTitleInput(mounted()).props.value).toBe("A 未保存复核");
   });
 
   it("deselects a session filtered out of view but restores its stashed draft", async () => {
@@ -1317,28 +1339,32 @@ describe("EvidenceWorkspace draft protection", () => {
       );
     });
     await flush();
-    openReviewTab(renderer!);
+    openReviewTab(mounted());
     await act(async () => {
-      notesTextarea(renderer!).props.onChange({ target: { value: "筛选期间的草稿" } });
+      notesTextarea(mounted()).props.onChange({ target: { value: "筛选期间的草稿" } });
     });
 
     await act(async () => {
-      renderer!.root.find((node) => node.type === "button" && text(node) === "未通过").props.onClick();
+      mounted()
+        .root.find((node) => node.type === "button" && text(node) === "未通过")
+        .props.onClick();
     });
     await flush();
     expect(
-      renderer!.root.findAll((node) => node.type === "button" && node.props.className === "sessionButton active")
+      mounted().root.findAll((node) => node.type === "button" && node.props.className === "sessionButton active")
     ).toHaveLength(0);
     expect(
-      renderer!.root.findAll((node) => node.type === "textarea" && node.props.placeholder === NOTES_PLACEHOLDER)
+      mounted().root.findAll((node) => node.type === "textarea" && node.props.placeholder === NOTES_PLACEHOLDER)
     ).toHaveLength(0);
 
     await act(async () => {
-      renderer!.root.find((node) => node.type === "button" && text(node) === "全部").props.onClick();
+      mounted()
+        .root.find((node) => node.type === "button" && text(node) === "全部")
+        .props.onClick();
     });
     await flush();
-    openReviewTab(renderer!);
-    expect(notesTextarea(renderer!).props.value).toBe("筛选期间的草稿");
+    openReviewTab(mounted());
+    expect(notesTextarea(mounted()).props.value).toBe("筛选期间的草稿");
   });
 
   it("confirms admin:beforeleave only while drafts are dirty and blocks reload", async () => {
@@ -1374,9 +1400,9 @@ describe("EvidenceWorkspace draft protection", () => {
     expect(dispatchLeave()).toBe(false);
     expect(confirmSpy).not.toHaveBeenCalled();
 
-    openReviewTab(renderer!);
+    openReviewTab(mounted());
     await act(async () => {
-      notesTextarea(renderer!).props.onChange({ target: { value: "离开前的草稿" } });
+      notesTextarea(mounted()).props.onChange({ target: { value: "离开前的草稿" } });
     });
 
     expect(dispatchUnload()).toBe(true);
@@ -1405,16 +1431,16 @@ describe("EvidenceWorkspace draft protection", () => {
       );
     });
     await flush();
-    openReviewTab(renderer!);
+    openReviewTab(mounted());
     await act(async () => {
-      notesTextarea(renderer!).props.onChange({ target: { value: "管理员的未保存草稿" } });
+      notesTextarea(mounted()).props.onChange({ target: { value: "管理员的未保存草稿" } });
     });
 
     const adminKey = "max-admin-evidence-drafts:admin:admin";
     expect(entries.get(adminKey)).toBeDefined();
 
     await act(async () => {
-      renderer!.update(
+      mounted().update(
         <EvidenceWorkspace
           active
           requestedSessionId={null}
@@ -1448,9 +1474,9 @@ describe("EvidenceWorkspace draft protection", () => {
       );
     });
     await flush();
-    openReviewTab(renderer!);
+    openReviewTab(mounted());
     await act(async () => {
-      notesTextarea(renderer!).props.onChange({ target: { value: "未保存草稿" } });
+      notesTextarea(mounted()).props.onChange({ target: { value: "未保存草稿" } });
     });
 
     const draftKey = "max-admin-evidence-drafts:admin:admin";
@@ -1467,7 +1493,7 @@ describe("EvidenceWorkspace draft protection", () => {
 
     expect(dispatchBeforeLeave()).toBe(true);
     expect(entries.get(draftKey)).toBeDefined();
-    expect(notesTextarea(renderer!).props.value).toBe("未保存草稿");
+    expect(notesTextarea(mounted()).props.value).toBe("未保存草稿");
 
     // Every guard accepts: the shell dispatches admin:didleave, which discards.
     window.removeEventListener("admin:beforeleave", cancelLeave);
@@ -1507,19 +1533,19 @@ describe("EvidenceWorkspace truthfulness and search", () => {
     });
     await flush();
 
-    const qualityChip = renderer!.root.find(
+    const qualityChip = mounted().root.find(
       (node) => node.type === "div" && String(node.props.className).startsWith("testQuality")
     );
     expect(text(qualityChip.findByType("strong"))).toBe("无数据");
-    const statGrid = renderer!.root.find((node) => node.type === "div" && node.props.className === "statGrid");
+    const statGrid = mounted().root.find((node) => node.type === "div" && node.props.className === "statGrid");
     const statText = text(statGrid);
     expect(statText).toContain("—");
     expect(statText).not.toContain("0ms");
-    expect(text(renderer!.root)).toContain("暂无测试证据");
+    expect(text(mounted().root)).toContain("暂无测试证据");
 
     const withSession = data([noLatency], [tester("current-key", "current", { pass: 1, watch: 0, fail: 0 })]);
     await act(async () => {
-      renderer!.update(
+      mounted().update(
         <EvidenceWorkspace
           active
           technical
@@ -1532,9 +1558,9 @@ describe("EvidenceWorkspace truthfulness and search", () => {
       );
     });
     await flush();
-    act(() => tabButton(renderer!, "诊断").props.onClick());
+    act(() => tabButton(mounted(), "诊断").props.onClick());
     const detailText = text(
-      renderer!.root.find((node) => node.type === "div" && node.props.className === "sessionDetail")
+      mounted().root.find((node) => node.type === "div" && node.props.className === "sessionDetail")
     );
     expect(detailText).toContain("— / —");
     expect(detailText).not.toContain("0ms");
@@ -1563,7 +1589,7 @@ describe("EvidenceWorkspace truthfulness and search", () => {
       const initialClears = vi.mocked(sharedData.clearSearch).mock.calls.length;
 
       await act(async () => {
-        searchInput(renderer!).props.onChange({ target: { value: "跨页关键词" } });
+        searchInput(mounted()).props.onChange({ target: { value: "跨页关键词" } });
       });
       await act(async () => {
         await vi.advanceTimersByTimeAsync(350);
@@ -1581,7 +1607,7 @@ describe("EvidenceWorkspace truthfulness and search", () => {
         searchStatus: "ready" as const
       };
       await act(async () => {
-        renderer!.update(
+        mounted().update(
           <EvidenceWorkspace
             active
             requestedSessionId={null}
@@ -1593,21 +1619,21 @@ describe("EvidenceWorkspace truthfulness and search", () => {
         );
       });
       const listText = text(
-        renderer!.root.find((node) => node.type === "div" && node.props.className === "sessionList")
+        mounted().root.find((node) => node.type === "div" && node.props.className === "sessionList")
       );
       expect(listText).toContain("distant目标用例");
       expect(listText).toContain("7");
       expect(listText).not.toContain("loaded目标用例");
 
       await act(async () => {
-        renderer!.root
-          .find((node) => node.type === "button" && String(node.props.className).startsWith("sessionButton"))
+        mounted()
+          .root.find((node) => node.type === "button" && String(node.props.className).startsWith("sessionButton"))
           .props.onClick();
       });
       expect(sharedData.loadSession).toHaveBeenCalledWith("distant-session");
 
       await act(async () => {
-        searchInput(renderer!).props.onChange({ target: { value: "" } });
+        searchInput(mounted()).props.onChange({ target: { value: "" } });
         await vi.advanceTimersByTimeAsync(350);
       });
       expect(vi.mocked(sharedData.clearSearch).mock.calls.length).toBeGreaterThan(initialClears);
@@ -1646,13 +1672,13 @@ describe("EvidenceWorkspace truthfulness and search", () => {
     await flush();
 
     expect(sharedData.loadSession).toHaveBeenCalledWith("deep-session");
-    expect(searchInput(renderer!).props.value).toBe("远程");
-    expect(renderer!.root.find((node) => node.type === "button" && text(node) === "未通过").props["aria-pressed"]).toBe(
+    expect(searchInput(mounted()).props.value).toBe("远程");
+    expect(mounted().root.find((node) => node.type === "button" && text(node) === "未通过").props["aria-pressed"]).toBe(
       true
     );
-    expect(tabButton(renderer!, "复核").props["aria-selected"]).toBe(true);
-    expect(reviewTitleInput(renderer!).props.value).toBe("深链复核");
-    expect(notesTextarea(renderer!).props.value).toBe("深链备注");
+    expect(tabButton(mounted(), "复核").props["aria-selected"]).toBe(true);
+    expect(reviewTitleInput(mounted()).props.value).toBe("深链复核");
+    expect(notesTextarea(mounted()).props.value).toBe("深链备注");
   });
 
   it("fetches a deep-linked session that is absent from the initial page load", async () => {
@@ -1691,9 +1717,9 @@ describe("EvidenceWorkspace truthfulness and search", () => {
     await flush();
 
     expect(testingApi.fetchSession).toHaveBeenCalledWith("old-session");
-    openReviewTab(renderer!);
-    expect(notesTextarea(renderer!).props.value).toBe("old historical notes");
-    const listText = text(renderer!.root.find((node) => node.type === "div" && node.props.className === "sessionList"));
+    openReviewTab(mounted());
+    expect(notesTextarea(mounted()).props.value).toBe("old historical notes");
+    const listText = text(mounted().root.find((node) => node.type === "div" && node.props.className === "sessionList"));
     expect(listText).toContain("old目标用例");
   });
 });
@@ -1734,8 +1760,8 @@ describe("EvidenceWorkspace review workflow", () => {
       await act(async () => {
         renderer = create(<HistoricalEvidence active />);
       });
-      openReviewTab(renderer!);
-      const notes = textarea(renderer!, NOTES_PLACEHOLDER);
+      openReviewTab(mounted());
+      const notes = textarea(mounted(), NOTES_PLACEHOLDER);
       expect(notes.props.value).toBe("old historical notes");
       vi.mocked(testingApi.fetchSession).mockResolvedValue({
         ok: true,
@@ -1747,7 +1773,7 @@ describe("EvidenceWorkspace review workflow", () => {
       expect(notes.props.value).toBe("updated historical notes");
       expect(testingApi.fetchSession).toHaveBeenLastCalledWith(historical.sessionId);
       await act(async () => {
-        renderer?.update(<HistoricalEvidence active={false} />);
+        mounted().update(<HistoricalEvidence active={false} />);
       });
       const visibleReads = vi.mocked(testingApi.fetchSession).mock.calls.length;
       await act(async () => {
@@ -1788,13 +1814,13 @@ describe("EvidenceWorkspace review workflow", () => {
           />
         );
       });
-      openReviewTab(renderer!);
+      openReviewTab(mounted());
       const newest = upsertTestingReview(
         { id: original.id, title: "New title", comment: "New comment", severity: "critical", owner: "second" },
         "second",
         2
       )!;
-      const statusSelect = renderer.root.find(
+      const statusSelect = mounted().root.find(
         (node) => node.type === "select" && node.props["aria-label"] === "复核状态 Old title"
       );
       await act(async () => statusSelect.props.onChange({ target: { value: "triaged" } }));
@@ -1840,22 +1866,22 @@ describe("EvidenceWorkspace review workflow", () => {
         />
       );
     });
-    openReviewTab(renderer!);
+    openReviewTab(mounted());
 
-    expect(text(renderer.root)).toContain("first目标用例 · first");
-    const queueLink = renderer.root.find(
+    expect(text(mounted().root)).toContain("first目标用例 · first");
+    const queueLink = mounted().root.find(
       (node) => node.type === "button" && node.props.className === "reviewEvidenceLink"
     );
     act(() => queueLink.props.onClick());
-    expect(text(renderer.root)).toContain("second目标用例 · second");
+    expect(text(mounted().root)).toContain("second目标用例 · second");
 
-    const openReview = renderer.root.find(
+    const openReview = mounted().root.find(
       (node) => node.type === "button" && (text(node) === "新建复核" || text(node) === "更新复核")
     );
     await act(async () => openReview.props.onClick());
     expect(sharedData.saveReview).toHaveBeenCalledWith(expect.objectContaining({ sessionId: second.sessionId }));
     expect(sharedData.refresh).toHaveBeenCalled();
-    expect(text(renderer.root)).toContain("复核记录已保存并写入审计日志。");
+    expect(text(mounted().root)).toContain("复核记录已保存并写入审计日志。");
   });
 
   it("shows typed review failures and uses target-specific queue busy state", async () => {
@@ -1864,7 +1890,7 @@ describe("EvidenceWorkspace review workflow", () => {
     const firstReview = review(first.sessionId);
     const secondReview = { ...review("session-other"), id: "review-other", title: "其他复核" };
     sharedData.operations = operations([firstReview, secondReview]);
-    const pending = deferred<Awaited<ReturnType<AdminTestingData["saveReview"]>>>();
+    const pending = Promise.withResolvers<Awaited<ReturnType<AdminTestingData["saveReview"]>>>();
     vi.mocked(sharedData.saveReview)
       .mockResolvedValueOnce({ ok: false, error: { kind: "conflict", message: "复核状态已被其他审核员更新。" } })
       .mockReturnValueOnce(pending.promise);
@@ -1880,26 +1906,26 @@ describe("EvidenceWorkspace review workflow", () => {
         />
       );
     });
-    openReviewTab(renderer!);
+    openReviewTab(mounted());
 
-    const composerButton = renderer.root.find(
+    const composerButton = mounted().root.find(
       (node) => node.type === "button" && (text(node) === "新建复核" || text(node) === "更新复核")
     );
     await act(async () => composerButton.props.onClick());
-    expect(text(renderer.root)).toContain("复核状态已被其他审核员更新。");
+    expect(text(mounted().root)).toContain("复核状态已被其他审核员更新。");
 
-    const queueSelects = renderer.root.findAll(
+    const queueSelects = mounted().root.findAll(
       (node) => node.type === "select" && node.props["aria-label"]?.startsWith("复核状态")
     );
-    act(() => queueSelects[0].props.onChange({ target: { value: "triaged" } }));
-    expect(queueSelects[0].props.disabled).toBe(true);
-    expect(queueSelects[1].props.disabled).toBe(false);
+    act(() => queueSelects[0]!.props.onChange({ target: { value: "triaged" } }));
+    expect(queueSelects[0]!.props.disabled).toBe(true);
+    expect(queueSelects[1]!.props.disabled).toBe(false);
     await act(async () => {
       pending.resolve({ ok: true, data: { ...firstReview, status: "triaged" } });
       await pending.promise;
     });
-    expect(text(renderer.root)).not.toContain("复核状态已被其他审核员更新。");
-    expect(text(renderer.root)).toContain("复核记录已保存并写入审计日志。");
+    expect(text(mounted().root)).not.toContain("复核状态已被其他审核员更新。");
+    expect(text(mounted().root)).toContain("复核记录已保存并写入审计日志。");
   });
 
   it("keeps concurrent queue status targets busy and gives the newest request notice ownership", async () => {
@@ -1908,8 +1934,8 @@ describe("EvidenceWorkspace review workflow", () => {
     const reviewA = review("session-a", { title: "队列 A" });
     const reviewB = review("session-b", { title: "队列 B" });
     sharedData.operations = operations([reviewA, reviewB]);
-    const pendingA = deferred<Awaited<ReturnType<AdminTestingData["saveReview"]>>>();
-    const pendingB = deferred<Awaited<ReturnType<AdminTestingData["saveReview"]>>>();
+    const pendingA = Promise.withResolvers<Awaited<ReturnType<AdminTestingData["saveReview"]>>>();
+    const pendingB = Promise.withResolvers<Awaited<ReturnType<AdminTestingData["saveReview"]>>>();
     vi.mocked(sharedData.saveReview).mockReturnValueOnce(pendingA.promise).mockReturnValueOnce(pendingB.promise);
     await act(async () => {
       renderer = create(
@@ -1923,31 +1949,31 @@ describe("EvidenceWorkspace review workflow", () => {
         />
       );
     });
-    openReviewTab(renderer!);
+    openReviewTab(mounted());
 
-    const queueSelects = renderer.root.findAll(
+    const queueSelects = mounted().root.findAll(
       (node) => node.type === "select" && node.props["aria-label"]?.startsWith("复核状态")
     );
-    act(() => queueSelects[0].props.onChange({ target: { value: "triaged" } }));
-    act(() => queueSelects[1].props.onChange({ target: { value: "resolved" } }));
-    expect(queueSelects[0].props.disabled).toBe(true);
-    expect(queueSelects[1].props.disabled).toBe(true);
+    act(() => queueSelects[0]!.props.onChange({ target: { value: "triaged" } }));
+    act(() => queueSelects[1]!.props.onChange({ target: { value: "resolved" } }));
+    expect(queueSelects[0]!.props.disabled).toBe(true);
+    expect(queueSelects[1]!.props.disabled).toBe(true);
 
     await act(async () => {
       pendingB.resolve({ ok: true, data: { ...reviewB, status: "resolved" } });
       await pendingB.promise;
     });
-    expect(queueSelects[0].props.disabled).toBe(true);
-    expect(queueSelects[1].props.disabled).toBe(false);
-    expect(text(renderer.root)).toContain("复核记录已保存并写入审计日志。");
+    expect(queueSelects[0]!.props.disabled).toBe(true);
+    expect(queueSelects[1]!.props.disabled).toBe(false);
+    expect(text(mounted().root)).toContain("复核记录已保存并写入审计日志。");
 
     await act(async () => {
       pendingA.resolve({ ok: false, error: { kind: "conflict", message: "队列 A 的旧失败。" } });
       await pendingA.promise;
     });
-    expect(queueSelects[0].props.disabled).toBe(false);
-    expect(text(renderer.root)).toContain("复核记录已保存并写入审计日志。");
-    expect(text(renderer.root)).not.toContain("队列 A 的旧失败。");
+    expect(queueSelects[0]!.props.disabled).toBe(false);
+    expect(text(mounted().root)).toContain("复核记录已保存并写入审计日志。");
+    expect(text(mounted().root)).not.toContain("队列 A 的旧失败。");
   });
 
   it("keys concurrent composer saves by session and keeps the newer session busy", async () => {
@@ -1963,8 +1989,8 @@ describe("EvidenceWorkspace review workflow", () => {
       ]
     );
     sharedData.operations = operations([firstReview, secondReview]);
-    const pendingA = deferred<Awaited<ReturnType<AdminTestingData["saveReview"]>>>();
-    const pendingB = deferred<Awaited<ReturnType<AdminTestingData["saveReview"]>>>();
+    const pendingA = Promise.withResolvers<Awaited<ReturnType<AdminTestingData["saveReview"]>>>();
+    const pendingB = Promise.withResolvers<Awaited<ReturnType<AdminTestingData["saveReview"]>>>();
     vi.mocked(sharedData.saveReview).mockReturnValueOnce(pendingA.promise).mockReturnValueOnce(pendingB.promise);
     await act(async () => {
       renderer = create(
@@ -1978,30 +2004,30 @@ describe("EvidenceWorkspace review workflow", () => {
         />
       );
     });
-    openReviewTab(renderer!);
+    openReviewTab(mounted());
 
-    act(() => reviewSubmitButton(renderer).props.onClick());
-    expect(reviewSubmitButton(renderer).props.disabled).toBe(true);
-    const queueB = renderer.root
-      .findAll((node) => node.type === "button" && node.props.className === "reviewEvidenceLink")
+    act(() => reviewSubmitButton(mounted()).props.onClick());
+    expect(reviewSubmitButton(mounted()).props.disabled).toBe(true);
+    const queueB = mounted()
+      .root.findAll((node) => node.type === "button" && node.props.className === "reviewEvidenceLink")
       .find((node) => text(node).includes("复核 B"));
     expect(queueB).toBeDefined();
     act(() => queueB?.props.onClick());
-    expect(reviewSubmitButton(renderer).props.disabled).toBe(false);
-    act(() => reviewSubmitButton(renderer).props.onClick());
-    expect(reviewSubmitButton(renderer).props.disabled).toBe(true);
+    expect(reviewSubmitButton(mounted()).props.disabled).toBe(false);
+    act(() => reviewSubmitButton(mounted()).props.onClick());
+    expect(reviewSubmitButton(mounted()).props.disabled).toBe(true);
 
     await act(async () => {
       pendingA.resolve({ ok: true, data: firstReview });
       await pendingA.promise;
     });
-    expect(reviewSubmitButton(renderer).props.disabled).toBe(true);
+    expect(reviewSubmitButton(mounted()).props.disabled).toBe(true);
     await act(async () => {
       pendingB.resolve({ ok: true, data: secondReview });
       await pendingB.promise;
     });
-    expect(reviewSubmitButton(renderer).props.disabled).toBe(false);
-    expect(text(renderer.root)).toContain("复核记录已保存并写入审计日志。");
+    expect(reviewSubmitButton(mounted()).props.disabled).toBe(false);
+    expect(text(mounted().root)).toContain("复核记录已保存并写入审计日志。");
   });
 
   it("lets the latest unloaded queue handoff own evidence, notes, filters, and review draft", async () => {
@@ -2019,8 +2045,8 @@ describe("EvidenceWorkspace review workflow", () => {
     const reviewA = review(unloadedA.sessionId, { title: "未加载复核 A" });
     const reviewB = review(unloadedB.sessionId, { title: "未加载复核 B" });
     sharedData.operations = operations([reviewA, reviewB]);
-    const loadA = deferred<TesterSessionSummary | null>();
-    const loadB = deferred<TesterSessionSummary | null>();
+    const loadA = Promise.withResolvers<TesterSessionSummary | null>();
+    const loadB = Promise.withResolvers<TesterSessionSummary | null>();
     vi.mocked(sharedData.loadSession).mockImplementation((sessionId: string) =>
       sessionId === unloadedA.sessionId ? loadA.promise : loadB.promise
     );
@@ -2028,7 +2054,7 @@ describe("EvidenceWorkspace review workflow", () => {
     const sharedUser = user();
     const renderWith = async (nextData: AdminTestingData) => {
       await act(async () => {
-        renderer?.update(
+        mounted().update(
           <EvidenceWorkspace
             active
             requestedSessionId={null}
@@ -2052,13 +2078,13 @@ describe("EvidenceWorkspace review workflow", () => {
         />
       );
     });
-    openReviewTab(renderer!);
+    openReviewTab(mounted());
 
-    const queueLinks = renderer.root.findAll(
+    const queueLinks = mounted().root.findAll(
       (node) => node.type === "button" && node.props.className === "reviewEvidenceLink"
     );
-    act(() => queueLinks[0].props.onClick());
-    act(() => queueLinks[1].props.onClick());
+    act(() => queueLinks[0]!.props.onClick());
+    act(() => queueLinks[1]!.props.onClick());
     await act(async () => {
       loadB.resolve(unloadedB);
       await loadB.promise;
@@ -2071,9 +2097,9 @@ describe("EvidenceWorkspace review workflow", () => {
       sessionTotal: 2
     };
     await renderWith(dataWithB);
-    expect(reviewTitleInput(renderer).props.value).toBe("未加载复核 B");
-    expect(textarea(renderer, NOTES_PLACEHOLDER).props.value).toBe("B 备注");
-    expect(renderer.root.find((node) => node.type === "button" && text(node) === "通过").props["aria-pressed"]).toBe(
+    expect(reviewTitleInput(mounted()).props.value).toBe("未加载复核 B");
+    expect(textarea(mounted(), NOTES_PLACEHOLDER).props.value).toBe("B 备注");
+    expect(mounted().root.find((node) => node.type === "button" && text(node) === "通过").props["aria-pressed"]).toBe(
       true
     );
 
@@ -2081,16 +2107,16 @@ describe("EvidenceWorkspace review workflow", () => {
       loadA.resolve(unloadedA);
       await loadA.promise;
     });
-    expect(testerSelect(renderer).props.value).toBe("tester-b");
-    const selectedSessionButton = renderer.root.find(
+    expect(testerSelect(mounted()).props.value).toBe("tester-b");
+    const selectedSessionButton = mounted().root.find(
       (node) => node.type === "button" && node.props.className === "sessionButton active"
     );
     expect(text(selectedSessionButton)).toContain("tester-b目标用例");
-    expect(renderer.root.find((node) => node.type === "button" && text(node) === "通过").props["aria-pressed"]).toBe(
+    expect(mounted().root.find((node) => node.type === "button" && text(node) === "通过").props["aria-pressed"]).toBe(
       true
     );
-    expect(textarea(renderer, NOTES_PLACEHOLDER).props.value).toBe("B 备注");
-    expect(reviewTitleInput(renderer).props.value).toBe("未加载复核 B");
+    expect(textarea(mounted(), NOTES_PLACEHOLDER).props.value).toBe("B 备注");
+    expect(reviewTitleInput(mounted()).props.value).toBe("未加载复核 B");
   });
 
   it.each(["ordinary session row", "overview requested session"] as const)(
@@ -2108,7 +2134,7 @@ describe("EvidenceWorkspace review workflow", () => {
       const reviewA = review(unloadedA.sessionId, { title: "未加载复核 A" });
       const reviewB = review(selectedB.sessionId, { title: "已选择复核 B" });
       sharedData.operations = operations([reviewA, reviewB]);
-      const loadA = deferred<TesterSessionSummary | null>();
+      const loadA = Promise.withResolvers<TesterSessionSummary | null>();
       vi.mocked(sharedData.loadSession).mockImplementation((sessionId: string) =>
         sessionId === unloadedA.sessionId ? loadA.promise : Promise.resolve(selectedB)
       );
@@ -2117,7 +2143,7 @@ describe("EvidenceWorkspace review workflow", () => {
       const onRequestedSessionHandled = vi.fn();
       const renderEvidence = async (requestedSessionId: string | null, focusRequestKey: number) => {
         await act(async () => {
-          renderer?.update(
+          mounted().update(
             <EvidenceWorkspace
               active
               focusRequestKey={focusRequestKey}
@@ -2143,15 +2169,15 @@ describe("EvidenceWorkspace review workflow", () => {
           />
         );
       });
-      openReviewTab(renderer!);
+      openReviewTab(mounted());
       await flush();
 
-      const queueA = renderer.root.find(
+      const queueA = mounted().root.find(
         (node) => node.type === "button" && node.props.className === "reviewEvidenceLink" && text(node).includes("A")
       );
       act(() => queueA.props.onClick());
       if (navigationKind === "ordinary session row") {
-        const sessionBButton = renderer.root.find(
+        const sessionBButton = mounted().root.find(
           (node) => node.type === "button" && String(node.props.className).startsWith("sessionButton")
         );
         expect(text(sessionBButton)).toContain("tester-b");
@@ -2161,9 +2187,9 @@ describe("EvidenceWorkspace review workflow", () => {
         await flush();
         // A requested session resets the detail tab to "conversation"; the
         // handoff keeps the review composer on the review tab.
-        openReviewTab(renderer!);
+        openReviewTab(mounted());
       }
-      expect(reviewTitleInput(renderer).props.value).toBe("已选择复核 B");
+      expect(reviewTitleInput(mounted()).props.value).toBe("已选择复核 B");
 
       await act(async () => {
         loadA.resolve(unloadedA);
@@ -2172,16 +2198,16 @@ describe("EvidenceWorkspace review workflow", () => {
       // The chosen session is asserted via its list button, notes, and review
       // draft; tester-row selection follows the explicit tester filter, which
       // "ordinary session row" navigation legitimately leaves on "All testers".
-      const selectedSessionButton = renderer.root.find(
+      const selectedSessionButton = mounted().root.find(
         (node) => node.type === "button" && node.props.className === "sessionButton active"
       );
       expect(text(selectedSessionButton)).toContain("tester-b目标用例");
       const expectedQuality = navigationKind === "ordinary session row" ? "全部" : "通过";
       expect(
-        renderer.root.find((node) => node.type === "button" && text(node) === expectedQuality).props["aria-pressed"]
+        mounted().root.find((node) => node.type === "button" && text(node) === expectedQuality).props["aria-pressed"]
       ).toBe(true);
-      expect(textarea(renderer, NOTES_PLACEHOLDER).props.value).toBe("B 备注");
-      expect(reviewTitleInput(renderer).props.value).toBe("已选择复核 B");
+      expect(textarea(mounted(), NOTES_PLACEHOLDER).props.value).toBe("B 备注");
+      expect(reviewTitleInput(mounted()).props.value).toBe("已选择复核 B");
     }
   );
 
@@ -2204,12 +2230,12 @@ describe("EvidenceWorkspace review workflow", () => {
         />
       );
     });
-    openReviewTab(renderer!);
-    expect(reviewTitleInput(renderer).props.value).toBe("服务端版本 1");
+    openReviewTab(mounted());
+    expect(reviewTitleInput(mounted()).props.value).toBe("服务端版本 1");
 
     const updatedReview = { ...firstReview, title: "服务端版本 2", updatedAt: 2 };
     await act(async () => {
-      renderer?.update(
+      mounted().update(
         <EvidenceWorkspace
           active
           requestedSessionId={null}
@@ -2220,7 +2246,7 @@ describe("EvidenceWorkspace review workflow", () => {
         />
       );
     });
-    expect(reviewTitleInput(renderer).props.value).toBe("服务端版本 2");
+    expect(reviewTitleInput(mounted()).props.value).toBe("服务端版本 2");
   });
 
   it("preserves a dirty review draft through hidden polling, resolution, and replacement", async () => {
@@ -2232,7 +2258,7 @@ describe("EvidenceWorkspace review workflow", () => {
     const sharedUser = user();
     const renderReviews = async (reviews: TestingReview[], active: boolean) => {
       await act(async () => {
-        renderer?.update(
+        mounted().update(
           <EvidenceWorkspace
             active={active}
             requestedSessionId={null}
@@ -2256,23 +2282,23 @@ describe("EvidenceWorkspace review workflow", () => {
         />
       );
     });
-    openReviewTab(renderer!);
-    act(() => reviewTitleInput(renderer).props.onChange({ target: { value: "未保存复核草稿" } }));
+    openReviewTab(mounted());
+    act(() => reviewTitleInput(mounted()).props.onChange({ target: { value: "未保存复核草稿" } }));
 
     await renderReviews([{ ...firstReview, title: "轮询版本", updatedAt: 2 }], false);
-    expect(reviewTitleInput(renderer).props.value).toBe("未保存复核草稿");
+    expect(reviewTitleInput(mounted()).props.value).toBe("未保存复核草稿");
     await renderReviews([{ ...firstReview, status: "resolved", title: "已解决版本", updatedAt: 3 }], false);
-    expect(reviewTitleInput(renderer).props.value).toBe("未保存复核草稿");
+    expect(reviewTitleInput(mounted()).props.value).toBe("未保存复核草稿");
     await renderReviews(
       [review(selected.sessionId, { id: "replacement-review", title: "替换复核", updatedAt: 4 })],
       false
     );
-    expect(reviewTitleInput(renderer).props.value).toBe("未保存复核草稿");
+    expect(reviewTitleInput(mounted()).props.value).toBe("未保存复核草稿");
     await renderReviews(
       [review(selected.sessionId, { id: "replacement-review", title: "替换复核", updatedAt: 4 })],
       true
     );
-    expect(reviewTitleInput(renderer).props.value).toBe("未保存复核草稿");
+    expect(reviewTitleInput(mounted()).props.value).toBe("未保存复核草稿");
   });
 
   it("cleans only the submitted current review draft after a successful save", async () => {
@@ -2280,7 +2306,7 @@ describe("EvidenceWorkspace review workflow", () => {
     const firstReview = review(selected.sessionId, { title: "初始标题", updatedAt: 1 });
     const sharedData = data([selected], [tester("selected-key", "selected", { pass: 0, watch: 0, fail: 1 })]);
     sharedData.operations = operations([firstReview]);
-    const pending = deferred<Awaited<ReturnType<AdminTestingData["saveReview"]>>>();
+    const pending = Promise.withResolvers<Awaited<ReturnType<AdminTestingData["saveReview"]>>>();
     vi.mocked(sharedData.saveReview).mockReturnValue(pending.promise);
     const sharedAgent = agent();
     const sharedUser = user();
@@ -2296,16 +2322,16 @@ describe("EvidenceWorkspace review workflow", () => {
         />
       );
     });
-    openReviewTab(renderer!);
-    act(() => reviewTitleInput(renderer).props.onChange({ target: { value: "提交版本" } }));
-    act(() => reviewSubmitButton(renderer).props.onClick());
-    act(() => reviewTitleInput(renderer).props.onChange({ target: { value: "保存期间的新编辑" } }));
+    openReviewTab(mounted());
+    act(() => reviewTitleInput(mounted()).props.onChange({ target: { value: "提交版本" } }));
+    act(() => reviewSubmitButton(mounted()).props.onClick());
+    act(() => reviewTitleInput(mounted()).props.onChange({ target: { value: "保存期间的新编辑" } }));
     await act(async () => {
       pending.resolve({ ok: true, data: { ...firstReview, title: "提交版本", updatedAt: 2 } });
       await pending.promise;
     });
     await act(async () => {
-      renderer?.update(
+      mounted().update(
         <EvidenceWorkspace
           active
           requestedSessionId={null}
@@ -2319,7 +2345,7 @@ describe("EvidenceWorkspace review workflow", () => {
         />
       );
     });
-    expect(reviewTitleInput(renderer).props.value).toBe("保存期间的新编辑");
+    expect(reviewTitleInput(mounted()).props.value).toBe("保存期间的新编辑");
   });
 
   it("clears a submitted review stash after switching sessions before the save resolves", async () => {
@@ -2334,7 +2360,7 @@ describe("EvidenceWorkspace review workflow", () => {
       ]
     );
     sharedData.operations = operations([reviewA]);
-    const pending = deferred<Awaited<ReturnType<AdminTestingData["saveReview"]>>>();
+    const pending = Promise.withResolvers<Awaited<ReturnType<AdminTestingData["saveReview"]>>>();
     vi.mocked(sharedData.saveReview).mockReturnValue(pending.promise);
     const sharedAgent = agent();
     const sharedUser = user();
@@ -2350,13 +2376,13 @@ describe("EvidenceWorkspace review workflow", () => {
         />
       );
     });
-    openReviewTab(renderer!);
+    openReviewTab(mounted());
 
-    act(() => reviewTitleInput(renderer).props.onChange({ target: { value: "A 提交版本" } }));
-    act(() => reviewSubmitButton(renderer).props.onClick());
+    act(() => reviewTitleInput(mounted()).props.onChange({ target: { value: "A 提交版本" } }));
+    act(() => reviewSubmitButton(mounted()).props.onClick());
     expect(sharedData.saveReview).toHaveBeenCalledWith(expect.objectContaining({ sessionId: first.sessionId }));
 
-    const sessionBButton = renderer.root.find(
+    const sessionBButton = mounted().root.find(
       (node) =>
         node.type === "button" &&
         String(node.props.className).startsWith("sessionButton") &&
@@ -2372,7 +2398,7 @@ describe("EvidenceWorkspace review workflow", () => {
     // A poll advances A's review further; returning to A must reconcile to the
     // server, proving the stale submitted stash was cleared while B was visible.
     await act(async () => {
-      renderer!.update(
+      mounted().update(
         <EvidenceWorkspace
           active
           requestedSessionId={null}
@@ -2384,14 +2410,14 @@ describe("EvidenceWorkspace review workflow", () => {
       );
     });
 
-    const sessionAButton = renderer.root.find(
+    const sessionAButton = mounted().root.find(
       (node) =>
         node.type === "button" &&
         String(node.props.className).startsWith("sessionButton") &&
         text(node).includes("tester-a目标用例")
     );
     act(() => sessionAButton.props.onClick());
-    expect(reviewTitleInput(renderer).props.value).toBe("服务器后续版本");
+    expect(reviewTitleInput(mounted()).props.value).toBe("服务器后续版本");
   });
 
   it("marks an unchanged submitted review draft clean so later polling can reconcile", async () => {
@@ -2415,13 +2441,13 @@ describe("EvidenceWorkspace review workflow", () => {
         />
       );
     });
-    openReviewTab(renderer!);
-    act(() => reviewTitleInput(renderer).props.onChange({ target: { value: "提交版本" } }));
-    await act(async () => reviewSubmitButton(renderer).props.onClick());
-    expect(reviewTitleInput(renderer).props.value).toBe("提交版本");
+    openReviewTab(mounted());
+    act(() => reviewTitleInput(mounted()).props.onChange({ target: { value: "提交版本" } }));
+    await act(async () => reviewSubmitButton(mounted()).props.onClick());
+    expect(reviewTitleInput(mounted()).props.value).toBe("提交版本");
 
     await act(async () => {
-      renderer?.update(
+      mounted().update(
         <EvidenceWorkspace
           active
           requestedSessionId={null}
@@ -2435,7 +2461,7 @@ describe("EvidenceWorkspace review workflow", () => {
         />
       );
     });
-    expect(reviewTitleInput(renderer).props.value).toBe("服务器后续版本");
+    expect(reviewTitleInput(mounted()).props.value).toBe("服务器后续版本");
   });
 
   it("blocks a dirty replaced review from mutating the replacement until the operator adopts it", async () => {
@@ -2459,10 +2485,10 @@ describe("EvidenceWorkspace review workflow", () => {
         />
       );
     });
-    openReviewTab(renderer!);
-    act(() => reviewTitleInput(renderer).props.onChange({ target: { value: "A 的未保存草稿" } }));
+    openReviewTab(mounted());
+    act(() => reviewTitleInput(mounted()).props.onChange({ target: { value: "A 的未保存草稿" } }));
     await act(async () => {
-      renderer?.update(
+      mounted().update(
         <EvidenceWorkspace
           active
           requestedSessionId={null}
@@ -2473,17 +2499,17 @@ describe("EvidenceWorkspace review workflow", () => {
         />
       );
     });
-    expect(reviewTitleInput(renderer).props.value).toBe("A 的未保存草稿");
+    expect(reviewTitleInput(mounted()).props.value).toBe("A 的未保存草稿");
 
-    await act(async () => reviewSubmitButton(renderer).props.onClick());
+    await act(async () => reviewSubmitButton(mounted()).props.onClick());
     expect(sharedData.saveReview).not.toHaveBeenCalled();
-    expect(text(renderer.root)).toContain("复核记录已变化");
-    const adoptLatest = renderer.root.find((node) => node.type === "button" && text(node) === "采用最新复核");
+    expect(text(mounted().root)).toContain("复核记录已变化");
+    const adoptLatest = mounted().root.find((node) => node.type === "button" && text(node) === "采用最新复核");
     act(() => adoptLatest.props.onClick());
-    expect(reviewTitleInput(renderer).props.value).toBe("复核 B");
+    expect(reviewTitleInput(mounted()).props.value).toBe("复核 B");
 
-    act(() => reviewTitleInput(renderer).props.onChange({ target: { value: "基于 B 的新草稿" } }));
-    await act(async () => reviewSubmitButton(renderer).props.onClick());
+    act(() => reviewTitleInput(mounted()).props.onChange({ target: { value: "基于 B 的新草稿" } }));
+    await act(async () => reviewSubmitButton(mounted()).props.onClick());
     expect(sharedData.saveReview).toHaveBeenCalledTimes(1);
     expect(sharedData.saveReview).toHaveBeenCalledWith(
       expect.objectContaining({ id: "review-b", status: "open", title: "基于 B 的新草稿" })
@@ -2518,16 +2544,16 @@ describe("EvidenceWorkspace review workflow", () => {
         />
       );
     });
-    openReviewTab(renderer!);
+    openReviewTab(mounted());
 
-    expect(reviewTitleInput(renderer).props.value).toBe("仍在处理的复核");
-    expect(text(reviewSubmitButton(renderer))).toBe("更新复核");
-    const resolvedQueueLink = renderer.root.find(
+    expect(reviewTitleInput(mounted()).props.value).toBe("仍在处理的复核");
+    expect(text(reviewSubmitButton(mounted()))).toBe("更新复核");
+    const resolvedQueueLink = mounted().root.find(
       (node) =>
         node.type === "button" && node.props.className === "reviewEvidenceLink" && text(node).includes("已解决复核")
     );
     act(() => resolvedQueueLink.props.onClick());
-    expect(reviewTitleInput(renderer).props.value).toBe("仍在处理的复核");
+    expect(reviewTitleInput(mounted()).props.value).toBe("仍在处理的复核");
   });
 });
 
@@ -2574,12 +2600,12 @@ describe("EvidenceWorkspace testing panel presentation", () => {
     await flush();
 
     // Conversation plus the reviewer/admin review tab — no raw diagnostics.
-    const tabLabels = renderer!.root
-      .findAll((node) => node.type === "button" && node.props.role === "tab")
+    const tabLabels = mounted()
+      .root.findAll((node) => node.type === "button" && node.props.role === "tab")
       .map((node) => text(node));
     expect(tabLabels).toEqual(["对话", "复核"]);
 
-    const rootText = text(renderer!.root);
+    const rootText = text(mounted().root);
     // No system identifiers, telemetry, hashes, versions, or addresses.
     expect(rootText).not.toContain("plain-session");
     expect(rootText).not.toContain("plain-key");
@@ -2596,7 +2622,7 @@ describe("EvidenceWorkspace testing panel presentation", () => {
 
     // Readable row and readable expanded result, including actionable reasons
     // derived from check ids/status — never the raw check detail.
-    const row = renderer!.root.find(
+    const row = mounted().root.find(
       (node) => node.type === "button" && node.props.className === "sessionButton active"
     );
     expect(text(row)).toContain("plain-tester目标用例");
@@ -2626,11 +2652,11 @@ describe("EvidenceWorkspace testing panel presentation", () => {
     });
     await flush();
 
-    const tabLabels = renderer!.root
-      .findAll((node) => node.type === "button" && node.props.role === "tab")
+    const tabLabels = mounted()
+      .root.findAll((node) => node.type === "button" && node.props.role === "tab")
       .map((node) => text(node));
     expect(tabLabels).toEqual(["对话"]);
-    const rootText = text(renderer!.root);
+    const rootText = text(mounted().root);
     expect(rootText).not.toContain("诊断");
     expect(rootText).not.toContain("导出统计");
     expect(rootText).not.toContain("清除全部证据");
@@ -2651,7 +2677,7 @@ describe("EvidenceWorkspace testing panel presentation", () => {
     // when the operator moves between the Sessions and Diagnostics sections.
     const renderWith = async (technical: boolean) => {
       await act(async () => {
-        renderer?.update(
+        mounted().update(
           <EvidenceWorkspace
             active
             technical={technical}
@@ -2677,10 +2703,10 @@ describe("EvidenceWorkspace testing panel presentation", () => {
       );
     });
     await flush();
-    openReviewTab(renderer!);
+    openReviewTab(mounted());
     await act(async () => {
-      notesTextarea(renderer!).props.onChange({ target: { value: "跨区块备注草稿" } });
-      reviewTitleInput(renderer!).props.onChange({ target: { value: "跨区块复核草稿" } });
+      notesTextarea(mounted()).props.onChange({ target: { value: "跨区块备注草稿" } });
+      reviewTitleInput(mounted()).props.onChange({ target: { value: "跨区块复核草稿" } });
     });
 
     // Switching to the advanced diagnostics section keeps this instance
@@ -2689,15 +2715,17 @@ describe("EvidenceWorkspace testing panel presentation", () => {
     url.setHash("#/testing/diagnostics");
     await renderWith(true);
     await flush();
-    openReviewTab(renderer!);
-    expect(notesTextarea(renderer!).props.value).toBe("跨区块备注草稿");
-    expect(reviewTitleInput(renderer!).props.value).toBe("跨区块复核草稿");
+    openReviewTab(mounted());
+    expect(notesTextarea(mounted()).props.value).toBe("跨区块备注草稿");
+    expect(reviewTitleInput(mounted()).props.value).toBe("跨区块复核草稿");
     expect(
-      text(renderer!.root.find((node) => node.type === "button" && node.props.className === "sessionButton active"))
+      text(mounted().root.find((node) => node.type === "button" && node.props.className === "sessionButton active"))
     ).toContain("first目标用例");
     expect(window.location.hash).toContain("#/testing/diagnostics?session=session-first");
     expect(
-      renderer!.root.findAll((node) => node.type === "button" && node.props.role === "tab").map((node) => text(node))
+      mounted()
+        .root.findAll((node) => node.type === "button" && node.props.role === "tab")
+        .map((node) => text(node))
     ).toEqual(["对话", "诊断", "复核"]);
 
     // Switching back to the plain Sessions section keeps the same drafts and
@@ -2705,12 +2733,14 @@ describe("EvidenceWorkspace testing panel presentation", () => {
     url.setHash("#/testing/evidence");
     await renderWith(false);
     await flush();
-    openReviewTab(renderer!);
-    expect(notesTextarea(renderer!).props.value).toBe("跨区块备注草稿");
-    expect(reviewTitleInput(renderer!).props.value).toBe("跨区块复核草稿");
+    openReviewTab(mounted());
+    expect(notesTextarea(mounted()).props.value).toBe("跨区块备注草稿");
+    expect(reviewTitleInput(mounted()).props.value).toBe("跨区块复核草稿");
     expect(window.location.hash).toContain("#/testing/evidence?session=session-first");
     expect(
-      renderer!.root.findAll((node) => node.type === "button" && node.props.role === "tab").map((node) => text(node))
+      mounted()
+        .root.findAll((node) => node.type === "button" && node.props.role === "tab")
+        .map((node) => text(node))
     ).toEqual(["对话", "复核"]);
   });
 
@@ -2735,11 +2765,11 @@ describe("EvidenceWorkspace testing panel presentation", () => {
 
     // The role gate ignores the forged technical prop and the forged section:
     // no diagnostics tab, no build filter, no raw identifiers or telemetry.
-    const tabLabels = renderer!.root
-      .findAll((node) => node.type === "button" && node.props.role === "tab")
+    const tabLabels = mounted()
+      .root.findAll((node) => node.type === "button" && node.props.role === "tab")
       .map((node) => text(node));
     expect(tabLabels).toEqual(["对话"]);
-    const rootText = text(renderer!.root);
+    const rootText = text(mounted().root);
     expect(rootText).not.toContain("构建");
     expect(rootText).not.toContain("abcdef123456");
     expect(rootText).not.toContain("评分");
@@ -2773,11 +2803,11 @@ describe("EvidenceWorkspace testing panel presentation", () => {
     await flush();
 
     expect(window.location.hash).toBe("#/testing/evidence?session=plain-session");
-    const tabLabels = renderer!.root
-      .findAll((node) => node.type === "button" && node.props.role === "tab")
+    const tabLabels = mounted()
+      .root.findAll((node) => node.type === "button" && node.props.role === "tab")
       .map((node) => text(node));
     expect(tabLabels).toEqual(["对话", "复核"]);
-    expect(text(renderer!.root)).not.toContain("评分");
+    expect(text(mounted().root)).not.toContain("评分");
   });
 });
 
@@ -2815,9 +2845,9 @@ describe("Quality overview release-gate guards", () => {
         />
       );
     });
-    const card = renderer!.root.find((node) => node.type === "button" && text(node).includes("发布门禁"));
+    const card = mounted().root.find((node) => node.type === "button" && text(node).includes("发布门禁"));
     expect(text(card.findByType("strong"))).toBe("受阻");
-    expect(text(renderer!.root)).toContain("本运行未完成的证据复核");
+    expect(text(mounted().root)).toContain("本运行未完成的证据复核");
   });
 
   it("keeps a manually blocked current run blocked even when numeric checks pass", async () => {
@@ -2835,7 +2865,7 @@ describe("Quality overview release-gate guards", () => {
         />
       );
     });
-    const card = renderer!.root.find((node) => node.type === "button" && text(node).includes("发布门禁"));
+    const card = mounted().root.find((node) => node.type === "button" && text(node).includes("发布门禁"));
     expect(text(card.findByType("strong"))).toBe("受阻");
   });
 
@@ -2853,7 +2883,7 @@ describe("Quality overview release-gate guards", () => {
         />
       );
     });
-    const card = renderer!.root.find((node) => node.type === "button" && text(node).includes("发布门禁"));
+    const card = mounted().root.find((node) => node.type === "button" && text(node).includes("发布门禁"));
     expect(text(card.findByType("strong"))).toBe("受阻");
   });
 
@@ -2871,9 +2901,9 @@ describe("Quality overview release-gate guards", () => {
         />
       );
     });
-    const card = renderer!.root.find((node) => node.type === "button" && text(node).includes("发布门禁"));
+    const card = mounted().root.find((node) => node.type === "button" && text(node).includes("发布门禁"));
     expect(text(card.findByType("strong"))).toBe("等待");
-    expect(text(renderer!.root)).toContain("等待发布复核信息");
+    expect(text(mounted().root)).toContain("等待发布复核信息");
   });
 
   it("requires current-run coverage before showing awaiting approval", async () => {
@@ -2904,9 +2934,9 @@ describe("Quality overview release-gate guards", () => {
         />
       );
     });
-    const card = renderer!.root.find((node) => node.type === "button" && text(node).includes("发布门禁"));
+    const card = mounted().root.find((node) => node.type === "button" && text(node).includes("发布门禁"));
     expect(text(card.findByType("strong"))).toBe("受阻");
-    expect(text(renderer!.root)).toContain("完成全部覆盖要求");
+    expect(text(mounted().root)).toContain("完成全部覆盖要求");
   });
 
   it("scopes overview blockers to the latest matching run and ignores resolved reviews", async () => {
@@ -2927,7 +2957,7 @@ describe("Quality overview release-gate guards", () => {
         />
       );
     });
-    const card = renderer!.root.find((node) => node.type === "button" && text(node).includes("发布门禁"));
+    const card = mounted().root.find((node) => node.type === "button" && text(node).includes("发布门禁"));
     expect(text(card.findByType("strong"))).toBe("待批准");
   });
 
@@ -2949,9 +2979,9 @@ describe("Quality overview release-gate guards", () => {
           />
         );
       });
-      const card = renderer!.root.find((node) => node.type === "button" && text(node).includes("发布门禁"));
+      const card = mounted().root.find((node) => node.type === "button" && text(node).includes("发布门禁"));
       expect(text(card.findByType("strong"))).toBe("等待");
-      expect(text(renderer!.root)).toContain("发布数据尚未同步");
+      expect(text(mounted().root)).toContain("发布数据尚未同步");
     }
   );
 
@@ -2977,10 +3007,10 @@ describe("Quality overview release-gate guards", () => {
         />
       );
     });
-    const card = renderer!.root.find((node) => node.type === "button" && text(node).includes("发布门禁"));
+    const card = mounted().root.find((node) => node.type === "button" && text(node).includes("发布门禁"));
     expect(text(card.findByType("strong"))).toBe("等待");
-    expect(text(renderer!.root)).not.toContain("已批准");
-    expect(text(renderer!.root)).toContain("证据构建与当前构建不一致");
+    expect(text(mounted().root)).not.toContain("已批准");
+    expect(text(mounted().root)).toContain("证据构建与当前构建不一致");
   });
 
   it("does not present a passed quality gate as release PASS when regression fails", async () => {
@@ -3003,9 +3033,9 @@ describe("Quality overview release-gate guards", () => {
         />
       );
     });
-    const card = renderer!.root.find((node) => node.type === "button" && text(node).includes("发布门禁"));
+    const card = mounted().root.find((node) => node.type === "button" && text(node).includes("发布门禁"));
     expect(text(card.findByType("strong"))).toBe("受阻");
-    expect(text(renderer!.root)).toContain("Latency increased by 259ms.");
+    expect(text(mounted().root)).toContain("Latency increased by 259ms.");
   });
 
   it("distinguishes awaiting approval from an approved passing release", async () => {
@@ -3024,12 +3054,12 @@ describe("Quality overview release-gate guards", () => {
         />
       );
     });
-    const card = () => renderer!.root.find((node) => node.type === "button" && text(node).includes("发布门禁"));
+    const card = () => mounted().root.find((node) => node.type === "button" && text(node).includes("发布门禁"));
     expect(text(card().findByType("strong"))).toBe("待批准");
     const approved = operations([]);
     approved.approvedBaselineBuild = snapshot.releaseGate.build;
     await act(async () =>
-      renderer!.update(
+      mounted().update(
         <QualityOverview
           agent={agent()}
           testing={snapshot}
@@ -3086,33 +3116,39 @@ describe("Quality overview release-gate guards", () => {
       await act(async () => {
         renderer = create(renderWorkspace(idleAgent));
       });
-      act(() => renderer!.root.find((node) => node.type === "button" && node.children.includes("EN")).props.onClick());
-      const header = renderer!.root.findByProps({ className: "adminWorkspaceContext" });
+      act(() =>
+        mounted()
+          .root.find((node) => node.type === "button" && node.children.includes("EN"))
+          .props.onClick()
+      );
+      const header = mounted().root.findByProps({ className: "adminWorkspaceContext" });
       expect(text(header)).toContain("Voice session inactive");
       expect(text(header)).not.toContain("Relay offline");
-      const gate = renderer!.root.find((node) => node.type === "button" && text(node).includes("Release gate"));
+      const gate = mounted().root.find((node) => node.type === "button" && text(node).includes("Release gate"));
       expect(text(gate.findByType("strong"))).toBe("Waiting");
 
       await act(async () => {
-        renderer?.update(renderWorkspace({ ...idleAgent, connectionState: "connecting", starting: true }));
+        mounted().update(renderWorkspace({ ...idleAgent, connectionState: "connecting", starting: true }));
       });
       expect(text(header)).toContain("Voice · Connecting");
       await act(async () => {
-        renderer?.update(renderWorkspace({ ...idleAgent, connected: true, connectionState: "degraded" }));
+        mounted().update(renderWorkspace({ ...idleAgent, connected: true, connectionState: "degraded" }));
       });
       expect(text(header)).toContain("Voice · Degraded");
       await act(async () => {
-        renderer?.update(renderWorkspace({ ...idleAgent, health: null }));
+        mounted().update(renderWorkspace({ ...idleAgent, health: null }));
       });
       await act(async () => {
-        renderer?.update(renderWorkspace({ ...idleAgent, listening: true }));
+        mounted().update(renderWorkspace({ ...idleAgent, listening: true }));
       });
       expect(text(header)).toContain("Voice · Offline");
       act(() =>
-        renderer!.root.find((node) => node.type === "button" && node.children.includes("中文")).props.onClick()
+        mounted()
+          .root.find((node) => node.type === "button" && node.children.includes("中文"))
+          .props.onClick()
       );
       await act(async () => {
-        renderer?.update(renderWorkspace(idleAgent));
+        mounted().update(renderWorkspace(idleAgent));
       });
       expect(text(header)).toContain("语音会话未开启");
       expect(text(gate.findByType("strong"))).toBe("等待");

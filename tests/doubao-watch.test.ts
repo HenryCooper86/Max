@@ -113,7 +113,7 @@ async function startEmbeddedSession() {
     Buffer.from(JSON.stringify({ type: "session.start", sampleRate: 16000, channels: 1, platform: "embedded" })),
     false
   );
-  const upstream = upstreamInstances[upstreamInstances.length - 1];
+  const upstream = upstreamInstances[upstreamInstances.length - 1]!;
   upstream.emit("open");
   await upstream.emit("message", jsonFrame(CONNECTION_STARTED, {}));
   upstream.emit("message", jsonFrame(SESSION_STARTED, { dialog_id: "dialog-live" }));
@@ -298,7 +298,7 @@ describe("vision.watch releases the speech gate when the upstream dies mid-reply
     // "revives a dropped upstream in place" uses — real timers, past the
     // ~500 ms first-retry backoff.
     await new Promise((resolve) => setTimeout(resolve, 600));
-    const resumedUpstream = upstreamInstances[upstreamInstances.length - 1];
+    const resumedUpstream = upstreamInstances[upstreamInstances.length - 1]!;
     expect(resumedUpstream).not.toBe(upstream);
     resumedUpstream.emit("open");
     await resumedUpstream.emit("message", jsonFrame(CONNECTION_STARTED, {}));

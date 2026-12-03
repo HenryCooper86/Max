@@ -134,7 +134,7 @@ describe("createDoubaoProvider — concurrent weather + audio buffering", () => 
       silentLog
     );
     await provider.start(START_EVENT);
-    const upstream = upstreamInstances[0];
+    const upstream = upstreamInstances[0]!;
 
     upstream.emit("open");
     const sentAfterOpen = upstream.sent.length; // StartConnection
@@ -176,7 +176,7 @@ describe("createDoubaoProvider — concurrent weather + audio buffering", () => 
         facts: [{ at: 1, text: "my destination is Busan" }]
       }
     });
-    const upstream = upstreamInstances[0];
+    const upstream = upstreamInstances[0]!;
     upstream.emit("open");
     await upstream.emit("message", serverFrame(EVENT_CONNECTION_STARTED));
 
@@ -201,7 +201,7 @@ describe("createDoubaoProvider — concurrent weather + audio buffering", () => 
       silentLog
     );
     await provider.start(START_EVENT);
-    const upstream = upstreamInstances[0];
+    const upstream = upstreamInstances[0]!;
 
     upstream.emit("open");
     await upstream.emit("message", serverFrame(EVENT_CONNECTION_STARTED));
@@ -240,7 +240,7 @@ describe("createDoubaoProvider — concurrent weather + audio buffering", () => 
       silentLog
     );
     await provider.start(START_EVENT);
-    const upstream = upstreamInstances[0];
+    const upstream = upstreamInstances[0]!;
 
     upstream.emit("open");
     await upstream.emit("message", serverFrame(EVENT_CONNECTION_STARTED));
@@ -274,7 +274,7 @@ describe("createDoubaoProvider — concurrent weather + audio buffering", () => 
       silentLog
     );
     await provider.start(START_EVENT);
-    const upstream = upstreamInstances[0];
+    const upstream = upstreamInstances[0]!;
     upstream.emit("open");
     await upstream.emit("message", serverFrame(EVENT_CONNECTION_STARTED));
     upstream.emit("message", serverFrame(EVENT_SESSION_STARTED));
@@ -298,7 +298,7 @@ describe("createDoubaoProvider — concurrent weather + audio buffering", () => 
       silentLog
     );
     await provider.start(START_EVENT);
-    const upstream = upstreamInstances[0];
+    const upstream = upstreamInstances[0]!;
     upstream.emit("open");
     await upstream.emit("message", serverFrame(EVENT_CONNECTION_STARTED));
     upstream.emit("message", serverFrame(EVENT_SESSION_STARTED));
@@ -327,7 +327,7 @@ describe("createDoubaoProvider — concurrent weather + audio buffering", () => 
       silentLog
     );
     await provider.start(START_EVENT);
-    const first = upstreamInstances[0];
+    const first = upstreamInstances[0]!;
 
     first.emit("open");
     await first.emit("message", serverFrame(EVENT_CONNECTION_STARTED));
@@ -341,7 +341,7 @@ describe("createDoubaoProvider — concurrent weather + audio buffering", () => 
     expect(upstreamInstances).toHaveLength(2);
 
     // The resumed StartSession replays the context with the resume addendum.
-    const second = upstreamInstances[1];
+    const second = upstreamInstances[1]!;
     second.emit("open");
     await second.emit("message", serverFrame(EVENT_CONNECTION_STARTED));
     const startSession = String(second.sent[second.sent.length - 1]);
@@ -369,18 +369,18 @@ describe("createDoubaoProvider — concurrent weather + audio buffering", () => 
     );
     await provider.start(START_EVENT);
 
-    upstreamInstances[0].emit("open");
-    await upstreamInstances[0].emit("message", serverFrame(EVENT_CONNECTION_STARTED));
-    upstreamInstances[0].emit("message", serverFrame(EVENT_SESSION_STARTED));
+    upstreamInstances[0]!.emit("open");
+    await upstreamInstances[0]!.emit("message", serverFrame(EVENT_CONNECTION_STARTED));
+    upstreamInstances[0]!.emit("message", serverFrame(EVENT_SESSION_STARTED));
 
     // Every reconnect attempt dies too (Doubao outage). Walk through the
     // backoff ladder until the retry budget is spent.
-    upstreamInstances[0].emit("close");
+    upstreamInstances[0]!.emit("close");
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       expect(clientClose).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(5000);
       expect(upstreamInstances).toHaveLength(attempt + 1);
-      upstreamInstances[attempt].emit("close");
+      upstreamInstances[attempt]!.emit("close");
     }
 
     // Out of retries: now the client socket is bounced so its own reconnect
@@ -406,7 +406,7 @@ describe("createDoubaoProvider — concurrent weather + audio buffering", () => 
       silentLog
     );
     await provider.start(START_EVENT);
-    const first = upstreamInstances[0];
+    const first = upstreamInstances[0]!;
     first.emit("open");
     await first.emit("message", serverFrame(EVENT_CONNECTION_STARTED));
 

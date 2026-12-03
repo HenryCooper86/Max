@@ -413,8 +413,9 @@ describe("a project's flow over HTTP", () => {
     expect(saved.status).toBe(200);
     expect(saved.body).toMatchObject({ ok: true, steps, tools: ["check_order"], problems: [] });
     // The project comes back too, for the rest of the Studio: its other settings are as they were.
-    expect(saved.body.project.studio.flow).toEqual(steps);
-    expect(saved.body.project.studio.tools).toEqual([tool]);
+    const savedProject = saved.body.project as { studio: { flow: unknown; tools: unknown } };
+    expect(savedProject.studio.flow).toEqual(steps);
+    expect(savedProject.studio.tools).toEqual([tool]);
     expect((await call("GET", route, { token: owner.token })).body.steps).toEqual(steps);
 
     // A request that names no steps changes nothing: it is not read as "no flow".
@@ -429,7 +430,8 @@ describe("a project's flow over HTTP", () => {
       token: owner.token,
       json: { studio: { tools: [tool], voice: "cedar" } }
     });
-    expect(patched.body.project.studio).toMatchObject({ voice: "cedar", flow: steps });
+    const patchedProject = patched.body.project as { studio: unknown };
+    expect(patchedProject.studio).toMatchObject({ voice: "cedar", flow: steps });
     const refused = await call("PUT", route, {
       token: owner.token,
       json: { steps: [{ id: "main", handoffs: [{ to: "nowhere" }] }] }

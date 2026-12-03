@@ -963,7 +963,7 @@ describe("relay process integration", () => {
       expect(sessions.status).toBe(200);
       const page = (await sessions.json()) as { items: Array<{ sessionId: string }> };
       expect(page.items).toHaveLength(1);
-      return page.items[0].sessionId;
+      return page.items[0]!.sessionId;
     }
 
     const originalRun = await createRun("review-original-build");

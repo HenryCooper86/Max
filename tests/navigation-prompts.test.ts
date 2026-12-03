@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { createNavPromptHandler, type NavPromptSpeech } from "../server/navigation-prompts";
+import { createNavPromptHandler } from "../server/navigation-prompts";
+import type { NavPromptSpeech } from "../server/routing";
 import type { NavPromptEvent, NavRouteEvent } from "../shared/agent";
 
 const route: NavRouteEvent = {

@@ -86,6 +86,11 @@ describe("ToolsTab", () => {
         createElement(ToolsTab, {
           session: { api: {}, token: "t", fail: () => "x" } as never,
           project,
+          savedProject: project,
+          release: null,
+          releaseBusy: false,
+          prepareTest: async () => null,
+          refreshRelease: async () => undefined,
           draft: draftFromProject(project),
           update: () => {},
           updateStudio: () => {},
@@ -121,6 +126,11 @@ describe("ToolsTab", () => {
           createElement(ToolsTab, {
             session: { api: {}, token: "t", fail: () => "x" } as never,
             project,
+            savedProject: project,
+            release: null,
+            releaseBusy: false,
+            prepareTest: async () => null,
+            refreshRelease: async () => undefined,
             draft: draftFromProject(project),
             update: () => {},
             updateStudio: () => {},

@@ -1,0 +1,6 @@
+{
+  "extends": "../tsconfig.json",
+  // Tests run on Node 22 only, so they may use what Node 22 has; the relay and the web client keep the root lib.
+  "compilerOptions": { "lib": ["DOM", "DOM.Iterable", "ES2024"] },
+  "include": ["./**/*.ts", "./**/*.tsx", "../server/**/*.d.ts"]
+}

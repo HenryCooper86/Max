@@ -228,7 +228,7 @@ describe("relay metrics", () => {
       errorEvents: 1,
       ttsFallbacks: 1
     });
-    expect(snapshot.sessions[0]).toMatchObject({
+    expect(snapshot.sessions[0]!).toMatchObject({
       sessionId: "relay-1",
       testerKey: "rider one@203.0.113.9",
       testerId: "rider one",
@@ -381,7 +381,7 @@ describe("relay metrics", () => {
 
     const first = testingSessionPage({ limit: 1 });
     expect(first.items).toHaveLength(1);
-    expect(first.items[0].turns).toEqual([]);
+    expect(first.items[0]!.turns).toEqual([]);
     expect(first.nextCursor).toBeDefined();
     const second = testingSessionPage({ limit: 1, cursor: first.nextCursor });
     expect(second.items).toHaveLength(1);
@@ -543,14 +543,14 @@ describe("relay metrics", () => {
     );
     endTesterSession("signed-turns", 5_000);
 
-    const captured = testingSnapshot(6_000).sessions[0];
+    const captured = testingSnapshot(6_000).sessions[0]!;
     const detail = testingSessionDetail("signed-turns");
     expect(detail?.evidenceIntegrity).toBe("verified");
     expect(detail?.turns.map(({ turnId, deliveryId }) => ({ turnId, deliveryId }))).toEqual([
       { turnId: "rider-1", deliveryId: "request-1" },
       { turnId: "agent-1", deliveryId: "reply-1" }
     ]);
-    expect(testingSessionPage().items[0].evidenceIntegrity).toBe("verified");
+    expect(testingSessionPage().items[0]!.evidenceIntegrity).toBe("verified");
 
     updateTestingSessionNotes("signed-turns", "Reviewer annotation.");
     expect(testingSessionDetail("signed-turns")).toMatchObject({
@@ -582,7 +582,7 @@ describe("relay metrics", () => {
     endTesterSession("invalid-no-reply", 4_000);
 
     const snapshot = testingSnapshot(5_000);
-    expect(snapshot.sessions[0].validity).toMatchObject({
+    expect(snapshot.sessions[0]!.validity).toMatchObject({
       status: "invalid",
       reasons: expect.arrayContaining(["missing-agent-turn"])
     });
@@ -688,8 +688,10 @@ describe("relay metrics", () => {
     expect(gate.cases.every((testCase) => testCase.cohorts.map((cohort) => cohort.platform).join() === "web")).toBe(
       true
     );
-    expect(gate.cases.find((testCase) => testCase.testCaseId === "baseline-live-session")?.cohorts[0].required).toBe(2);
-    expect(gate.cases.find((testCase) => testCase.testCaseId === "emergency-safe-guidance")?.cohorts[0].required).toBe(
+    expect(gate.cases.find((testCase) => testCase.testCaseId === "baseline-live-session")?.cohorts[0]!.required).toBe(
+      2
+    );
+    expect(gate.cases.find((testCase) => testCase.testCaseId === "emergency-safe-guidance")?.cohorts[0]!.required).toBe(
       3
     );
   });
@@ -759,8 +761,8 @@ describe("relay metrics", () => {
     endTesterSession(id, 4_000);
 
     const snapshot = testingSnapshot(5_000);
-    expect(snapshot.sessions[0]).toMatchObject({ latencySamples: samples.length, latencyMsSamples: samples, quality });
-    expect(snapshot.users[0].latencySamples).toBe(samples.length);
+    expect(snapshot.sessions[0]!).toMatchObject({ latencySamples: samples.length, latencyMsSamples: samples, quality });
+    expect(snapshot.users[0]!.latencySamples).toBe(samples.length);
     expect(snapshot.timeline.reduce((count, bucket) => count + bucket.latencySamples, 0)).toBe(samples.length);
   });
 

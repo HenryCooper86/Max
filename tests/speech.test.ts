@@ -121,7 +121,7 @@ describe("createSynthesizer", () => {
     });
     expect(await synthesize("拍好了。")).toBeNull();
     expect(onFailure).toHaveBeenCalledTimes(1);
-    expect(onFailure.mock.calls[0][0]).toEqual(expect.any(String));
+    expect(onFailure.mock.calls[0]![0]).toEqual(expect.any(String));
   });
 
   it("calls onFailure when fetch throws", async () => {

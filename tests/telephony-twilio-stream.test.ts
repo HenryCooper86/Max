@@ -121,7 +121,7 @@ describe("TwilioAudioBridge", () => {
     for (let i = 0; i < 5; i += 1) {
       const frames = bridge.inbound(payload(160), "inbound");
       expect(frames).toHaveLength(1);
-      expect(frames[0].length).toBe(640);
+      expect(frames[0]!.length).toBe(640);
     }
   });
 
@@ -170,7 +170,7 @@ describe("TwilioAudioBridge", () => {
     for (let i = 0; i < 1200; i += 1) loud.writeInt16LE(i % 2 ? 8000 : -8000, i * 2);
     expect(bridge.outbound(loud)).toHaveLength(2);
     const [last] = bridge.flush();
-    const bytes = decoded(last);
+    const bytes = decoded(last!);
     expect(bytes.length).toBe(160);
     expect([...bytes.subarray(80)].every((b) => b === 0xff)).toBe(true);
     expect(bridge.flush()).toEqual([]);
@@ -198,7 +198,7 @@ describe("TwilioAudioBridge", () => {
       tone.writeInt16LE(Math.round(8000 * Math.sin((2 * Math.PI * 1000 * n) / 24_000)), n * 2);
     const frames = bridge.outbound(tone).flatMap((m) => bridge.inbound(JSON.parse(m).media.payload));
     expect(frames.length).toBeGreaterThan(40);
-    const last = frames[frames.length - 2];
+    const last = frames[frames.length - 2]!;
     let sum = 0;
     for (let i = 0; i < last.length / 2; i += 1) sum += last.readInt16LE(i * 2) ** 2;
     const level = Math.sqrt(sum / (last.length / 2));

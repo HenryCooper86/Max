@@ -46,7 +46,14 @@ beforeEach(() => {
   vi.stubEnv("CLOUD_SECRET_KEY", "ac".repeat(32));
   directory = mkdtempSync(join(tmpdir(), "studio-runner-"));
   resetCloudDatabase(join(directory, "cloud.db"));
-  insertCustomer({ id: owner, email: "owner@example.com", password_hash: "", password_salt: "", created_at: 1 });
+  insertCustomer({
+    id: owner,
+    email: "owner@example.com",
+    password_hash: "",
+    password_salt: "",
+    created_at: 1,
+    balance_fen: 0
+  });
   project = value(createProject(owner, { name: "Desk" })).project.id;
 });
 afterEach(() => {

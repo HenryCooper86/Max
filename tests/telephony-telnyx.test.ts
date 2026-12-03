@@ -46,8 +46,10 @@ class FakeSocket implements StreamSocket {
   close(code?: number, reason?: string): void {
     this.closeCalls.push({ code, reason });
   }
-  on(event: string, listener: Listener): this {
-    this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener]);
+  // StreamSocket.on gives each event its own listener shape, and `never` rest parameters are the
+  // one type that fits every one. Stored listeners take whatever arguments emit() is given.
+  on(event: string, listener: (...args: never[]) => void): this {
+    this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener as Listener]);
     return this;
   }
   /** Delivers a JSON message from Telnyx. */

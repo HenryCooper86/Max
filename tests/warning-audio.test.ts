@@ -27,7 +27,7 @@ function context() {
         sampleRate,
         duration: length / sampleRate,
         getChannelData: () => channel
-      } as AudioBuffer;
+      } as unknown as AudioBuffer;
     }),
     decodeAudioData: vi.fn(async () => ({ duration: 3, length: 72000, sampleRate: 24000 }) as AudioBuffer),
     createBufferSource: vi.fn(() => {

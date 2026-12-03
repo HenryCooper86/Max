@@ -369,7 +369,7 @@ describe("admin Studio", () => {
       historyApi = fakeHistory([version("1800000000000-bbbbbbbb", { name: "Iris" })]);
       historyApi.restoreStudioVersion.mockResolvedValue({
         ok: false,
-        error: { kind: "http", status: 404, message: "There is no such version." }
+        error: { kind: "not-found", status: 404, message: "There is no such version." }
       });
       const { onSaved } = await mount(fakeApi(studioState({ name: "Nova" })));
       confirmAnswer = true;

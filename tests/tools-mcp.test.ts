@@ -164,7 +164,7 @@ describe.each([false, true])("loadMcpTools (sse: %s)", (sse) => {
     expect(tools.map((tool) => tool.name)).toEqual(["echo"]);
     expect(seen.map((item) => item.method)).toEqual(["initialize", "notifications/initialized", "tools/list"]);
     const [init, ack, list] = seen;
-    expect(init.body).toMatchObject({
+    expect(init!.body).toMatchObject({
       jsonrpc: "2.0",
       method: "initialize",
       params: {
@@ -173,12 +173,12 @@ describe.each([false, true])("loadMcpTools (sse: %s)", (sse) => {
         clientInfo: { name: "max-voice-agent-relay", version: "9.9.9" }
       }
     });
-    expect(init.headers["accept"]).toBe("application/json, text/event-stream");
-    expect(init.headers["content-type"]).toBe("application/json");
-    expect(init.headers["x-key"]).toBe("secret");
-    expect(init.headers["mcp-session-id"]).toBeUndefined();
-    expect(ack.body.id).toBeUndefined();
-    for (const later of [ack, list]) {
+    expect(init!.headers["accept"]).toBe("application/json, text/event-stream");
+    expect(init!.headers["content-type"]).toBe("application/json");
+    expect(init!.headers["x-key"]).toBe("secret");
+    expect(init!.headers["mcp-session-id"]).toBeUndefined();
+    expect(ack!.body.id).toBeUndefined();
+    for (const later of [ack!, list!]) {
       expect(later.headers["mcp-session-id"]).toBe("sess-1");
       expect(later.headers["mcp-protocol-version"]).toBe("2025-03-26");
     }
@@ -215,7 +215,7 @@ describe.each([false, true])("loadMcpTools (sse: %s)", (sse) => {
       }
     });
     const { tools } = await loadMcpTools(config(url, { prefix: "p" }));
-    expect(tools[0].timeoutMs).toBe(2000);
+    expect(tools[0]!.timeoutMs).toBe(2000);
     await expect(find(tools, "p_echo").handler({ t: "hi" }, context())).resolves.toBe("one\n[image]\ntwo");
     expect(seenCalls).toEqual([{ name: "echo", arguments: { t: "hi" } }]);
   });
@@ -223,7 +223,7 @@ describe.each([false, true])("loadMcpTools (sse: %s)", (sse) => {
   it("falls back to structuredContent when there is no text", async () => {
     const { url } = await fake({ sse, tools: [echo], call: () => ({ content: [], structuredContent: { n: 3 } }) });
     const { tools } = await loadMcpTools(config(url));
-    await expect(tools[0].handler({}, context())).resolves.toEqual({ n: 3 });
+    await expect(tools[0]!.handler({}, context())).resolves.toEqual({ n: 3 });
   });
 
   it("throws the text when isError is set, and the message of a JSON-RPC error", async () => {
@@ -233,7 +233,7 @@ describe.each([false, true])("loadMcpTools (sse: %s)", (sse) => {
       call: () => ({ isError: true, content: [{ type: "text", text: "no such order" }] })
     });
     const { tools } = await loadMcpTools(config(url));
-    await expect(tools[0].handler({}, context())).rejects.toThrow("no such order");
+    await expect(tools[0]!.handler({}, context())).rejects.toThrow("no such order");
 
     const rpcError = await fake({
       sse,
@@ -245,7 +245,7 @@ describe.each([false, true])("loadMcpTools (sse: %s)", (sse) => {
       }
     });
     const loaded = await loadMcpTools(config(rpcError.url));
-    await expect(loaded.tools[0].handler({}, context())).rejects.toThrow("bad arguments");
+    await expect(loaded.tools[0]!.handler({}, context())).rejects.toThrow("bad arguments");
   });
 
   it("re-initialises once when the session has expired", async () => {
@@ -269,7 +269,7 @@ describe.each([false, true])("loadMcpTools (sse: %s)", (sse) => {
       }
     });
     const { tools } = await loadMcpTools(config(url));
-    await expect(tools[0].handler({}, context())).resolves.toBe("fine");
+    await expect(tools[0]!.handler({}, context())).resolves.toBe("fine");
     expect(seen.map((item) => item.method)).toEqual([
       "initialize",
       "notifications/initialized",
@@ -279,8 +279,8 @@ describe.each([false, true])("loadMcpTools (sse: %s)", (sse) => {
       "notifications/initialized",
       "tools/call"
     ]);
-    expect(seen[3].headers["mcp-session-id"]).toBe("s1");
-    expect(seen[6].headers["mcp-session-id"]).toBe("s2");
+    expect(seen[3]!.headers["mcp-session-id"]).toBe("s1");
+    expect(seen[6]!.headers["mcp-session-id"]).toBe("s2");
   });
 
   it("does not retry twice", async () => {
@@ -297,7 +297,7 @@ describe.each([false, true])("loadMcpTools (sse: %s)", (sse) => {
       }
     });
     const { tools } = await loadMcpTools(config(url));
-    await expect(tools[0].handler({}, context())).rejects.toThrow("HTTP 404");
+    await expect(tools[0]!.handler({}, context())).rejects.toThrow("HTTP 404");
     expect(calls).toBe(2);
   });
 });
@@ -414,7 +414,7 @@ describe("loadMcpTools failures", () => {
     });
     const { tools } = await loadMcpTools(config(url));
     const controller = new AbortController();
-    const pending = tools[0].handler({}, context(controller.signal));
+    const pending = tools[0]!.handler({}, context(controller.signal));
     setTimeout(() => controller.abort(), 50);
     await expect(pending).rejects.toThrow("cancelled");
   });

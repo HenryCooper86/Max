@@ -190,13 +190,13 @@ export function probeHudLayout(options: ProbeOptions): ProbeResult {
 
   const dom = chrome.stdout ?? "";
   const match = /<pre id="probe-result">([\s\S]*?)<\/pre>/.exec(dom);
-  if (!match || !match[1].trim()) {
+  if (!match || !match[1]!.trim()) {
     throw new Error(
       `headless Chrome returned no measurements (status ${chrome.status}): ${chrome.stderr?.slice(0, 400) ?? ""}`
     );
   }
   // --dump-dom escapes the JSON's quotes into entities.
-  const json = match[1]
+  const json = match[1]!
     .replace(/&quot;/g, '"')
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")

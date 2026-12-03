@@ -6,7 +6,10 @@ import type { ToolDefinition } from "../server/tools";
 
 type Sent = Record<string, unknown>;
 
-function setup(hooks?: AgentSessionHooks, authenticatedUser?: { id: string; username: string }) {
+function setup(
+  hooks?: Omit<AgentSessionHooks, "deviceRegistrationAuthorized">,
+  authenticatedUser?: { id: string; username: string }
+) {
   const send = vi.fn();
   const close = vi.fn();
   const client = { readyState: 1, OPEN: 1, send, close } as never;
@@ -33,7 +36,7 @@ function setup(hooks?: AgentSessionHooks, authenticatedUser?: { id: string; user
     "127.0.0.1",
     undefined,
     authenticatedUser,
-    hooks
+    hooks ? { ...hooks, deviceRegistrationAuthorized: false } : undefined
   );
   const start = async (extra: Record<string, unknown> = {}) => {
     await controller.handleMessage(

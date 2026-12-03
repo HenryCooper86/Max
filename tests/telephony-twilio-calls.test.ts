@@ -190,8 +190,10 @@ class FakeSocket implements StreamSocket {
     this.closeCalls.push({ code, reason });
   }
 
-  on(event: string, listener: Listener): this {
-    this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener]);
+  // StreamSocket.on gives each event its own listener shape, and `never` rest parameters are the
+  // one type that fits every one. Stored listeners take whatever arguments emit() is given.
+  on(event: string, listener: (...args: never[]) => void): this {
+    this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener as Listener]);
     return this;
   }
 
@@ -619,7 +621,7 @@ describe("handleStream: audio and events", () => {
     const harness = setup();
     const { socket, session } = await connect(harness);
     const order: string[] = [];
-    session.handleMessage.mockImplementation(async (data: Buffer, isBinary: boolean) => {
+    session.handleMessage.mockImplementation(async (_data: Buffer, isBinary: boolean) => {
       if (isBinary) {
         order.push("audio-start");
         await new Promise((resolve) => setTimeout(resolve, 50));

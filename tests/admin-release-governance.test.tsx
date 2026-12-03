@@ -161,14 +161,6 @@ function auditEventsText(renderer: ReactTestRenderer): string {
     .join("\n");
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((next) => {
-    resolve = next;
-  });
-  return { promise, resolve };
-}
-
 async function flush() {
   await act(async () => {
     await Promise.resolve();
@@ -177,6 +169,13 @@ async function flush() {
 }
 
 let renderer: ReactTestRenderer | null = null;
+
+/** The renderer mounted by the current test. Tests only read it after their
+ * `renderer = create(...)`, so a missing renderer is a test bug, not a state. */
+function mounted(): ReactTestRenderer {
+  if (!renderer) throw new Error("No component is mounted.");
+  return renderer;
+}
 
 beforeEach(() => {
   const originalConsoleError = console.error;
@@ -303,7 +302,7 @@ describe("ReleaseValidation", () => {
       renderer = create(render());
     });
     const lifecycleSelect = () =>
-      renderer!.root.find((node) => node.type === "select" && node.props["aria-label"] === "发布运行状态");
+      mounted().root.find((node) => node.type === "select" && node.props["aria-label"] === "发布运行状态");
     // The generic lifecycle select must never approve.
     expect(
       lifecycleSelect()
@@ -312,30 +311,30 @@ describe("ReleaseValidation", () => {
     ).not.toContain("approved");
     await act(async () => lifecycleSelect().props.onChange({ target: { value: "approved" } }));
     expect(snapshot.updateRun).not.toHaveBeenCalled();
-    expect(text(renderer!.root)).toContain("请使用“批准发布”操作完成批准");
+    expect(text(mounted().root)).toContain("请使用“批准发布”操作完成批准");
 
     // Step one: explicit confirmation showing build and readiness.
-    await act(async () => button(renderer!, "批准发布…").props.onClick());
-    const dialog = renderer!.root.findByProps({ role: "dialog" });
+    await act(async () => button(mounted(), "批准发布…").props.onClick());
+    const dialog = mounted().root.findByProps({ role: "dialog" });
     expect(text(dialog)).toContain("build-1");
     expect(text(dialog)).toContain("2/2 · 100%");
-    expect(button(renderer!, "确认批准").props.disabled).toBe(false);
+    expect(button(mounted(), "确认批准").props.disabled).toBe(false);
 
     // Step two re-evaluates: stale builds, moved runs, stale data and open reviews all block.
     healthBuild = "build-new";
-    await act(async () => renderer!.update(render()));
-    expect(text(renderer!.root)).toContain("证据构建与当前构建不一致");
-    expect(button(renderer!, "确认批准").props.disabled).toBe(true);
+    await act(async () => mounted().update(render()));
+    expect(text(mounted().root)).toContain("证据构建与当前构建不一致");
+    expect(button(mounted(), "确认批准").props.disabled).toBe(true);
     healthBuild = "build-1";
     candidate.build = "build-moved";
-    await act(async () => renderer!.update(render()));
-    expect(text(renderer!.root)).toContain("构建在确认期间发生了变化");
-    expect(button(renderer!, "确认批准").props.disabled).toBe(true);
+    await act(async () => mounted().update(render()));
+    expect(text(mounted().root)).toContain("构建在确认期间发生了变化");
+    expect(button(mounted(), "确认批准").props.disabled).toBe(true);
     candidate.build = "build-1";
     snapshot.status = "stale";
-    await act(async () => renderer!.update(render()));
-    expect(text(renderer!.root)).toContain("发布数据尚未同步");
-    expect(button(renderer!, "确认批准").props.disabled).toBe(true);
+    await act(async () => mounted().update(render()));
+    expect(text(mounted().root)).toContain("发布数据尚未同步");
+    expect(button(mounted(), "确认批准").props.disabled).toBe(true);
     snapshot.status = "ready";
     snapshot.operations!.reviews = [
       {
@@ -352,19 +351,19 @@ describe("ReleaseValidation", () => {
         createdBy: "admin"
       }
     ];
-    await act(async () => renderer!.update(render()));
-    expect(text(renderer!.root)).toContain("解决本运行未完成的证据复核");
-    expect(button(renderer!, "确认批准").props.disabled).toBe(true);
+    await act(async () => mounted().update(render()));
+    expect(text(mounted().root)).toContain("解决本运行未完成的证据复核");
+    expect(button(mounted(), "确认批准").props.disabled).toBe(true);
     snapshot.operations!.reviews[0]!.runId = "another-run";
-    await act(async () => renderer!.update(render()));
-    expect(button(renderer!, "确认批准").props.disabled).toBe(false);
+    await act(async () => mounted().update(render()));
+    expect(button(mounted(), "确认批准").props.disabled).toBe(false);
 
     vi.mocked(snapshot.updateRun).mockResolvedValue({ ok: true, data: { ...candidate, status: "approved" } });
-    await act(async () => button(renderer!, "确认批准").props.onClick());
+    await act(async () => button(mounted(), "确认批准").props.onClick());
     await flush();
     expect(snapshot.updateRun).toHaveBeenCalledWith(candidate.id, { status: "approved" });
-    expect(text(renderer!.root)).toContain("已批准");
-    expect(renderer!.root.findAllByProps({ role: "dialog" })).toHaveLength(0);
+    expect(text(mounted().root)).toContain("已批准");
+    expect(mounted().root.findAllByProps({ role: "dialog" })).toHaveLength(0);
   });
 
   it.each(["fail", "watch", "insufficient"] as const)(
@@ -382,14 +381,14 @@ describe("ReleaseValidation", () => {
       await act(async () => {
         renderer = create(<ReleaseValidation agent={agent()} user={authUser("admin")} data={snapshot} />);
       });
-      const status = renderer!.root.find(
+      const status = mounted().root.find(
         (node) => node.type === "select" && node.props["aria-label"] === "发布运行状态"
       );
       expect(status.findAllByType("option").map((option) => option.props.value)).not.toContain("approved");
-      await act(async () => button(renderer!, "批准发布…").props.onClick());
-      const dialog = renderer!.root.findByProps({ role: "dialog" });
+      await act(async () => button(mounted(), "批准发布…").props.onClick());
+      const dialog = mounted().root.findByProps({ role: "dialog" });
       expect(text(dialog)).toContain("Latency increased by 259ms.");
-      expect(button(renderer!, "确认批准").props.disabled).toBe(true);
+      expect(button(mounted(), "确认批准").props.disabled).toBe(true);
     }
   );
 
@@ -406,88 +405,90 @@ describe("ReleaseValidation", () => {
         </LanguageProvider>
       );
     });
-    act(() => button(renderer!, "EN").props.onClick());
-    const runList = renderer.root.findByProps({ className: "releaseRunList" });
+    act(() => button(mounted(), "EN").props.onClick());
+    const runList = mounted().root.findByProps({ className: "releaseRunList" });
     expect(text(runList)).toContain("0/2 samples");
-    act(() => button(renderer!, "New release run").props.onClick());
-    await act(async () => button(renderer!, "Create release run").props.onClick());
-    expect(text(renderer.root)).toContain("Release run “候选发布” created with 2 coverage requirements.");
-    act(() => button(renderer!, "中文").props.onClick());
-    expect(text(renderer.root)).toContain("发布运行“候选发布”已创建，包含 2 项覆盖要求。");
-    act(() => button(renderer!, "EN").props.onClick());
-    expect(text(renderer.root)).toContain("Release run “候选发布” created with 2 coverage requirements.");
+    act(() => button(mounted(), "New release run").props.onClick());
+    await act(async () => button(mounted(), "Create release run").props.onClick());
+    expect(text(mounted().root)).toContain("Release run “候选发布” created with 2 coverage requirements.");
+    act(() => button(mounted(), "中文").props.onClick());
+    expect(text(mounted().root)).toContain("发布运行“候选发布”已创建，包含 2 项覆盖要求。");
+    act(() => button(mounted(), "EN").props.onClick());
+    expect(text(mounted().root)).toContain("Release run “候选发布” created with 2 coverage requirements.");
     await act(async () =>
-      renderer!.root
-        .find((node) => node.type === "select" && node.props["aria-label"] === "Release run status")
+      mounted()
+        .root.find((node) => node.type === "select" && node.props["aria-label"] === "Release run status")
         .props.onChange({ target: { value: "blocked" } })
     );
-    expect(text(renderer.root)).toContain("Release run status updated to Blocked.");
+    expect(text(mounted().root)).toContain("Release run status updated to Blocked.");
     await act(async () =>
-      renderer!.root.findAll((node) => node.type === "button" && text(node) === "Assign task")[0].props.onClick()
+      mounted()
+        .root.findAll((node) => node.type === "button" && text(node) === "Assign task")[0]!
+        .props.onClick()
     );
-    expect(text(renderer.root)).toContain("Coverage task assigned to admin.");
+    expect(text(mounted().root)).toContain("Coverage task assigned to admin.");
   });
 
   it("keeps the create draft collapsed by default, locks it while creating, and restores it after failure", async () => {
-    const pending = deferred<ApiResult<TestingRun>>();
+    const pending = Promise.withResolvers<ApiResult<TestingRun>>();
     const sharedData = adminData();
     vi.mocked(sharedData.createRun).mockReturnValueOnce(pending.promise);
     await act(async () => {
       renderer = create(<ReleaseValidation agent={agent()} user={authUser("admin")} data={sharedData} />);
     });
-    expect(renderer.root.findAllByProps({ className: "runCreateBar" })).toHaveLength(0);
-    await act(async () => button(renderer!, "新建发布运行").props.onClick());
-    const draft = renderer.root.findByProps({ className: "runCreateBar" });
-    act(() => draft.findAllByType("input")[0].props.onChange({ target: { value: "Keep this draft" } }));
+    expect(mounted().root.findAllByProps({ className: "runCreateBar" })).toHaveLength(0);
+    await act(async () => button(mounted(), "新建发布运行").props.onClick());
+    const draft = mounted().root.findByProps({ className: "runCreateBar" });
+    act(() => draft.findAllByType("input")[0]!.props.onChange({ target: { value: "Keep this draft" } }));
     await act(async () => {
-      void button(renderer!, "创建发布运行").props.onClick();
+      void button(mounted(), "创建发布运行").props.onClick();
     });
     expect(draft.findAllByType("input").every((field) => field.props.disabled)).toBe(true);
-    expect(button(renderer, "正在创建…").props.disabled).toBe(true);
+    expect(button(mounted(), "正在创建…").props.disabled).toBe(true);
     pending.resolve({ ok: false, error: { kind: "unavailable", message: "Try again" } });
     await flush();
     expect(draft.findAllByType("input").every((field) => !field.props.disabled)).toBe(true);
-    expect(draft.findAllByType("input")[0].props.value).toBe("Keep this draft");
-    act(() => button(renderer!, "收起创建表单").props.onClick());
-    expect(text(renderer.root.findByProps({ className: "releaseHeadActions" }))).toContain("草稿已保留");
+    expect(draft.findAllByType("input")[0]!.props.value).toBe("Keep this draft");
+    act(() => button(mounted(), "收起创建表单").props.onClick());
+    expect(text(mounted().root.findByProps({ className: "releaseHeadActions" }))).toContain("草稿已保留");
   });
 
   it("keeps unrelated assignment actions enabled and shows the typed server error", async () => {
-    const pending = deferred<ApiResult<TestingRun>>();
+    const pending = Promise.withResolvers<ApiResult<TestingRun>>();
     const sharedData = adminData();
     vi.mocked(sharedData.createAssignment).mockReturnValueOnce(pending.promise);
     await act(async () => {
       renderer = create(<ReleaseValidation agent={agent()} user={authUser("reviewer")} data={sharedData} />);
     });
 
-    const assignmentButtons = renderer.root.findAll((node) => node.type === "button" && text(node) === "分配任务");
-    act(() => assignmentButtons[0].props.onClick());
-    expect(assignmentButtons[0].props.disabled).toBe(true);
-    expect(assignmentButtons[1].props.disabled).toBe(false);
+    const assignmentButtons = mounted().root.findAll((node) => node.type === "button" && text(node) === "分配任务");
+    act(() => assignmentButtons[0]!.props.onClick());
+    expect(assignmentButtons[0]!.props.disabled).toBe(true);
+    expect(assignmentButtons[1]!.props.disabled).toBe(false);
 
     await act(async () => {
       pending.resolve({ ok: false, error: { kind: "conflict", message: "该覆盖任务已被分配。" } });
       await pending.promise;
     });
-    expect(text(renderer.root)).toContain("该覆盖任务已被分配。");
+    expect(text(mounted().root)).toContain("该覆盖任务已被分配。");
 
     vi.mocked(sharedData.createAssignment).mockResolvedValueOnce({ ok: true, data: run() });
-    await act(async () => assignmentButtons[1].props.onClick());
+    await act(async () => assignmentButtons[1]!.props.onClick());
     await flush();
-    expect(text(renderer.root)).not.toContain("该覆盖任务已被分配。");
-    expect(text(renderer.root)).toContain("覆盖任务已分配");
+    expect(text(mounted().root)).not.toContain("该覆盖任务已被分配。");
+    expect(text(mounted().root)).toContain("覆盖任务已分配");
   });
 
   it("owns concurrent assignment busy state and notices by run plus requirement", async () => {
-    const pendingA = deferred<ApiResult<TestingRun>>();
-    const pendingB = deferred<ApiResult<TestingRun>>();
+    const pendingA = Promise.withResolvers<ApiResult<TestingRun>>();
+    const pendingB = Promise.withResolvers<ApiResult<TestingRun>>();
     const runA = { ...run(), id: "run-a", name: "发布 A", requirements: [requirement("shared-requirement")] };
     const runB = { ...run(), id: "run-b", name: "发布 B", requirements: [requirement("shared-requirement")] };
     const sharedData = adminData(operations(policy("v1"), [runA]));
     vi.mocked(sharedData.createAssignment).mockReturnValueOnce(pendingA.promise).mockReturnValueOnce(pendingB.promise);
     const renderRun = async (selectedRun: TestingRun) => {
       await act(async () => {
-        renderer?.update(
+        mounted().update(
           <ReleaseValidation
             agent={agent()}
             user={authUser("reviewer")}
@@ -500,33 +501,33 @@ describe("ReleaseValidation", () => {
     await act(async () => {
       renderer = create(<ReleaseValidation agent={agent()} user={authUser("reviewer")} data={sharedData} />);
     });
-    act(() => button(renderer, "分配任务").props.onClick());
-    expect(button(renderer, "正在分配…").props.disabled).toBe(true);
+    act(() => button(mounted(), "分配任务").props.onClick());
+    expect(button(mounted(), "正在分配…").props.disabled).toBe(true);
 
     await renderRun(runB);
-    expect(button(renderer, "分配任务").props.disabled).toBe(false);
-    act(() => button(renderer, "分配任务").props.onClick());
-    expect(button(renderer, "正在分配…").props.disabled).toBe(true);
+    expect(button(mounted(), "分配任务").props.disabled).toBe(false);
+    act(() => button(mounted(), "分配任务").props.onClick());
+    expect(button(mounted(), "正在分配…").props.disabled).toBe(true);
 
     await renderRun(runA);
-    expect(button(renderer, "正在分配…").props.disabled).toBe(true);
+    expect(button(mounted(), "正在分配…").props.disabled).toBe(true);
     await act(async () => {
       pendingB.resolve({ ok: true, data: runB });
       await pendingB.promise;
     });
     await renderRun(runB);
-    expect(button(renderer, "分配任务").props.disabled).toBe(false);
-    expect(text(renderer.root)).toContain("覆盖任务已分配");
+    expect(button(mounted(), "分配任务").props.disabled).toBe(false);
+    expect(text(mounted().root)).toContain("覆盖任务已分配");
 
     await renderRun(runA);
-    expect(button(renderer, "正在分配…").props.disabled).toBe(true);
+    expect(button(mounted(), "正在分配…").props.disabled).toBe(true);
     await act(async () => {
       pendingA.resolve({ ok: false, error: { kind: "conflict", message: "A 的旧失败不应覆盖 B。" } });
       await pendingA.promise;
     });
-    expect(button(renderer, "分配任务").props.disabled).toBe(false);
-    expect(text(renderer.root)).toContain("覆盖任务已分配");
-    expect(text(renderer.root)).not.toContain("A 的旧失败不应覆盖 B。");
+    expect(button(mounted(), "分配任务").props.disabled).toBe(false);
+    expect(text(mounted().root)).toContain("覆盖任务已分配");
+    expect(text(mounted().root)).not.toContain("A 的旧失败不应覆盖 B。");
   });
 
   it("keeps approval admin-only while preserving tester assignment guidance", async () => {
@@ -534,11 +535,11 @@ describe("ReleaseValidation", () => {
     await act(async () => {
       renderer = create(<ReleaseValidation agent={agent()} user={authUser("reviewer")} data={reviewerData} />);
     });
-    const status = renderer.root.find((node) => node.type === "select" && node.props["aria-label"] === "发布运行状态");
+    const status = mounted().root.find((node) => node.type === "select" && node.props["aria-label"] === "发布运行状态");
     expect(status.findAllByType("option").map((option) => option.props.value)).not.toContain("approved");
-    expect(renderer.root.findAll((node) => node.type === "button" && text(node) === "批准发布…")).toHaveLength(0);
+    expect(mounted().root.findAll((node) => node.type === "button" && text(node) === "批准发布…")).toHaveLength(0);
 
-    await act(async () => renderer?.unmount());
+    await act(async () => mounted().unmount());
     const approvedRun = run();
     approvedRun.status = "approved";
     approvedRun.approvedBy = "admin";
@@ -546,20 +547,20 @@ describe("ReleaseValidation", () => {
     await act(async () => {
       renderer = create(<ReleaseValidation agent={agent()} user={authUser("reviewer")} data={approvedData} />);
     });
-    const approvedOption = renderer.root
-      .find((node) => node.type === "select" && node.props["aria-label"] === "发布运行状态")
+    const approvedOption = mounted()
+      .root.find((node) => node.type === "select" && node.props["aria-label"] === "发布运行状态")
       .find((node) => node.type === "option" && node.props.value === "approved");
     expect(approvedOption.props.disabled).toBe(true);
-    expect(renderer.root.findAll((node) => node.type === "button" && text(node) === "批准发布…")).toHaveLength(0);
+    expect(mounted().root.findAll((node) => node.type === "button" && text(node) === "批准发布…")).toHaveLength(0);
 
-    await act(async () => renderer?.unmount());
+    await act(async () => mounted().unmount());
     const nativeRun = run();
     nativeRun.assignments = [
       {
         id: "assignment-native",
         runId: nativeRun.id,
-        requirementId: nativeRun.requirements[0].id,
-        testCaseId: nativeRun.requirements[0].testCaseId,
+        requirementId: nativeRun.requirements[0]!.id,
+        testCaseId: nativeRun.requirements[0]!.testCaseId,
         assignee: "tester",
         platform: "ios",
         networkType: "wifi",
@@ -575,7 +576,7 @@ describe("ReleaseValidation", () => {
     await act(async () => {
       renderer = create(<ReleaseValidation agent={agent()} user={authUser("tester")} data={testerData} />);
     });
-    expect(text(renderer.root)).toContain("请打开 iPhone 客户端采集此任务");
+    expect(text(mounted().root)).toContain("请打开 iPhone 客户端采集此任务");
   });
 
   it("tracks the selected run in the URL across refresh, Back, and section switches", async () => {
@@ -587,8 +588,8 @@ describe("ReleaseValidation", () => {
       renderer = create(render);
     });
     const runButton = (name: string) =>
-      renderer!.root
-        .findByProps({ className: "releaseRunList" })
+      mounted()
+        .root.findByProps({ className: "releaseRunList" })
         .findAllByType("button")
         .find((node) => text(node).includes(name))!;
     act(() => runButton("发布 B").props.onClick());
@@ -596,7 +597,7 @@ describe("ReleaseValidation", () => {
     expect(runButton("发布 B").props.className).toBe("active");
 
     // A fresh mount reads the URL exactly like a page refresh.
-    await act(async () => renderer!.unmount());
+    await act(async () => mounted().unmount());
     await act(async () => {
       renderer = create(render);
     });
@@ -609,12 +610,12 @@ describe("ReleaseValidation", () => {
 
     // Section switches never rewrite the URL from the hidden releases panel,
     // and the mounted create draft survives them.
-    act(() => button(renderer!, "新建发布运行").props.onClick());
-    const draft = renderer.root.findByProps({ className: "runCreateBar" });
-    act(() => draft.findAllByType("input")[0].props.onChange({ target: { value: "Keep this draft" } }));
+    act(() => button(mounted(), "新建发布运行").props.onClick());
+    const draft = mounted().root.findByProps({ className: "runCreateBar" });
+    act(() => draft.findAllByType("input")[0]!.props.onChange({ target: { value: "Keep this draft" } }));
     act(() => setWorkspaceLocation("evidence"));
     expect(locationStub!.hash()).toBe("#/testing/evidence");
-    expect(draft.findAllByType("input")[0].props.value).toBe("Keep this draft");
+    expect(draft.findAllByType("input")[0]!.props.value).toBe("Keep this draft");
   });
 
   it("keeps a missing run's empty state from mutating the default run", async () => {
@@ -623,20 +624,20 @@ describe("ReleaseValidation", () => {
     await act(async () => {
       renderer = create(<ReleaseValidation agent={agent()} user={authUser("admin")} data={snapshot} />);
     });
-    expect(text(renderer!.root)).toContain("发布运行不可用");
+    expect(text(mounted().root)).toContain("发布运行不可用");
     // A stale URL must never fall back to runs[0] and expose its mutation controls.
     expect(
-      renderer!.root.findAll((node) => node.type === "select" && node.props["aria-label"] === "发布运行状态")
+      mounted().root.findAll((node) => node.type === "select" && node.props["aria-label"] === "发布运行状态")
     ).toHaveLength(0);
-    expect(renderer!.root.findAll((node) => node.type === "button" && text(node) === "批准发布…")).toHaveLength(0);
+    expect(mounted().root.findAll((node) => node.type === "button" && text(node) === "批准发布…")).toHaveLength(0);
     expect(snapshot.updateRun).not.toHaveBeenCalled();
 
     // Recovery returns to the available-run list without dispatching a mutation.
-    await act(async () => button(renderer!, "查看可用运行").props.onClick());
+    await act(async () => button(mounted(), "查看可用运行").props.onClick());
     expect(locationStub.hash()).toBe("#/testing/releases");
     expect(snapshot.updateRun).not.toHaveBeenCalled();
     expect(
-      renderer!.root.find((node) => node.type === "select" && node.props["aria-label"] === "发布运行状态")
+      mounted().root.find((node) => node.type === "select" && node.props["aria-label"] === "发布运行状态")
     ).toBeDefined();
   });
 
@@ -649,8 +650,8 @@ describe("ReleaseValidation", () => {
       renderer = create(render);
     });
     const runButton = (name: string) =>
-      renderer!.root
-        .findByProps({ className: "releaseRunList" })
+      mounted()
+        .root.findByProps({ className: "releaseRunList" })
         .findAllByType("button")
         .find((node) => text(node).includes(name))!;
     act(() => runButton("发布 B").props.onClick());
@@ -665,7 +666,7 @@ describe("ReleaseValidation", () => {
     expect(runButton("发布 B").props.className).toBe("active");
 
     // A refresh (fresh mount) keeps B from the restored URL.
-    await act(async () => renderer!.unmount());
+    await act(async () => mounted().unmount());
     await act(async () => {
       renderer = create(render);
     });
@@ -676,20 +677,20 @@ describe("ReleaseValidation", () => {
     locationStub = stubAdminLocation("#/testing/releases");
     const runB = { ...run(), id: "run-b", name: "发布 B" };
     const created = { ...run(), id: "run-new", name: "新发布" };
-    const pending = deferred<ApiResult<TestingRun>>();
+    const pending = Promise.withResolvers<ApiResult<TestingRun>>();
     const sharedData = adminData(operations(policy("v1"), [run(), runB]));
     vi.mocked(sharedData.createRun).mockReturnValueOnce(pending.promise);
     await act(async () => {
       renderer = create(<ReleaseValidation agent={agent()} user={authUser("reviewer")} data={sharedData} />);
     });
-    await act(async () => button(renderer!, "新建发布运行").props.onClick());
+    await act(async () => button(mounted(), "新建发布运行").props.onClick());
     const runButton = (name: string) =>
-      renderer!.root
-        .findByProps({ className: "releaseRunList" })
+      mounted()
+        .root.findByProps({ className: "releaseRunList" })
         .findAllByType("button")
         .find((node) => text(node).includes(name))!;
     await act(async () => {
-      void button(renderer!, "创建发布运行").props.onClick();
+      void button(mounted(), "创建发布运行").props.onClick();
     });
     act(() => runButton("发布 B").props.onClick());
     expect(locationStub.hash()).toBe("#/testing/releases?run=run-b");
@@ -707,17 +708,17 @@ describe("ReleaseValidation", () => {
   it("cannot redirect an in-flight create after the section unmounts", async () => {
     locationStub = stubAdminLocation("#/testing/releases");
     const created = { ...run(), id: "run-new", name: "新发布" };
-    const pending = deferred<ApiResult<TestingRun>>();
+    const pending = Promise.withResolvers<ApiResult<TestingRun>>();
     const sharedData = adminData();
     vi.mocked(sharedData.createRun).mockReturnValueOnce(pending.promise);
     await act(async () => {
       renderer = create(<ReleaseValidation agent={agent()} user={authUser("reviewer")} data={sharedData} />);
     });
-    await act(async () => button(renderer!, "新建发布运行").props.onClick());
+    await act(async () => button(mounted(), "新建发布运行").props.onClick());
     await act(async () => {
-      void button(renderer!, "创建发布运行").props.onClick();
+      void button(mounted(), "创建发布运行").props.onClick();
     });
-    await act(async () => renderer!.unmount());
+    await act(async () => mounted().unmount());
     renderer = null;
 
     await act(async () => {
@@ -734,8 +735,8 @@ describe("ReleaseValidation", () => {
       {
         id: "assignment-complete",
         runId: complete.id,
-        requirementId: complete.requirements[0].id,
-        testCaseId: complete.requirements[0].testCaseId,
+        requirementId: complete.requirements[0]!.id,
+        testCaseId: complete.requirements[0]!.testCaseId,
         assignee: "reviewer",
         platform: "web",
         networkType: "wifi",
@@ -750,13 +751,13 @@ describe("ReleaseValidation", () => {
     await act(async () => {
       renderer = create(<ReleaseValidation agent={agent()} user={authUser("reviewer")} data={sharedData} />);
     });
-    const evidenceButtons = () => renderer!.root.findAllByProps({ className: "coverageEvidenceLink" });
+    const evidenceButtons = () => mounted().root.findAllByProps({ className: "coverageEvidenceLink" });
     // The complete row reviews evidence; the missing row asks for more.
     expect(evidenceButtons().map((node) => text(node))).toEqual(["查看证据", "补充证据"]);
-    act(() => evidenceButtons()[0].props.onClick());
+    act(() => evidenceButtons()[0]!.props.onClick());
     expect(locationStub.hash()).toBe("#/testing/diagnostics?build=build-1&platform=web");
     act(() => setWorkspaceLocation("releases"));
-    act(() => evidenceButtons()[1].props.onClick());
+    act(() => evidenceButtons()[1]!.props.onClick());
     expect(locationStub.hash()).toBe("#/testing/diagnostics?build=build-1&platform=web");
   });
 
@@ -767,7 +768,7 @@ describe("ReleaseValidation", () => {
       {
         id: "review-open",
         sessionId: "session-0",
-        runId: snapshot.operations!.runs[0].id,
+        runId: snapshot.operations!.runs[0]!.id,
         status: "open",
         severity: "high",
         owner: "reviewer",
@@ -781,7 +782,7 @@ describe("ReleaseValidation", () => {
     await act(async () => {
       renderer = create(<ReleaseValidation agent={agent()} user={authUser("reviewer")} data={snapshot} />);
     });
-    const gateActions = () => renderer!.root.findByProps({ className: "releaseGateActions" });
+    const gateActions = () => mounted().root.findByProps({ className: "releaseGateActions" });
     act(() =>
       gateActions()
         .findAllByType("button")
@@ -821,10 +822,10 @@ describe("ReleaseValidation", () => {
     await act(async () => {
       renderer = create(<ReleaseValidation agent={agent()} user={authUser("reviewer")} data={snapshot} />);
     });
-    const runList = renderer!.root.findByProps({ className: "releaseRunList" });
+    const runList = mounted().root.findByProps({ className: "releaseRunList" });
     expect(text(runList)).toContain("1/2");
     expect(text(runList)).not.toContain("3/2");
-    const progress = renderer!.root.findByProps({ "aria-label": "覆盖进度" });
+    const progress = mounted().root.findByProps({ "aria-label": "覆盖进度" });
     expect(text(progress)).toContain("1/2");
     expect(text(progress)).toContain("50%");
     expect(text(progress)).not.toContain("100%");
@@ -888,11 +889,11 @@ describe("GovernanceWorkspace", () => {
     <GovernanceWorkspace view={view} user={authUser(role)} data={data} />
   );
 
-  const latencyInput = () => renderer!.root.findByProps({ "aria-label": "发布 P95 上限（ms）" });
+  const latencyInput = () => mounted().root.findByProps({ "aria-label": "发布 P95 上限（ms）" });
   const governanceFilterField = (label: string) =>
-    renderer!.root.find((node) => node.props?.className === "governanceFilterField" && text(node).startsWith(label));
+    mounted().root.find((node) => node.props?.className === "governanceFilterField" && text(node).startsWith(label));
   const clearFilterButtons = () =>
-    renderer!.root.findAll((node) => node.type === "button" && text(node) === "清除筛选");
+    mounted().root.findAll((node) => node.type === "button" && text(node) === "清除筛选");
 
   let locationStub: AdminLocationStub | null = null;
 
@@ -912,7 +913,7 @@ describe("GovernanceWorkspace", () => {
       renderer = create(governanceRender("policy", "admin", governanceData()));
     });
     const latency = latencyInput();
-    const rationale = renderer.root.findByType("textarea");
+    const rationale = mounted().root.findByType("textarea");
     act(() => {
       latency.props.onChange({ target: { value: "999" } });
       rationale.props.onChange({ target: { value: "准备发布" } });
@@ -921,7 +922,7 @@ describe("GovernanceWorkspace", () => {
 
     // A fresh poll object with the same active version must not clobber the draft.
     await act(async () => {
-      renderer?.update(governanceRender("policy", "admin", governanceData({ ...operations(), audit: auditEvents() })));
+      mounted().update(governanceRender("policy", "admin", governanceData({ ...operations(), audit: auditEvents() })));
     });
     expect(latency.props.value).toBe("999");
     expect(rationale.props.value).toBe("准备发布");
@@ -930,7 +931,7 @@ describe("GovernanceWorkspace", () => {
     // until the user explicitly loads the latest policy.
     const v2 = policy("v2", 640);
     await act(async () => {
-      renderer?.update(
+      mounted().update(
         governanceRender(
           "policy",
           "admin",
@@ -940,16 +941,16 @@ describe("GovernanceWorkspace", () => {
     });
     expect(latency.props.value).toBe("999");
     expect(rationale.props.value).toBe("准备发布");
-    expect(text(renderer.root)).toContain("生效策略已更新，草稿已保留。");
-    expect(button(renderer, "检查并发布").props.disabled).toBe(true);
+    expect(text(mounted().root)).toContain("生效策略已更新，草稿已保留。");
+    expect(button(mounted(), "检查并发布").props.disabled).toBe(true);
 
     // An out-of-range edit on the preserved draft still validates against the field bounds.
     act(() => {
       latency.props.onChange({ target: { value: "49" } });
       rationale.props.onChange({ target: { value: "越界值" } });
     });
-    expect(text(renderer.root)).toContain("需在 50–60000 之间");
-    expect(button(renderer, "检查并发布").props.disabled).toBe(true);
+    expect(text(mounted().root)).toContain("需在 50–60000 之间");
+    expect(button(mounted(), "检查并发布").props.disabled).toBe(true);
   });
 
   it("adopts a new active version automatically when the fresh draft is untouched", async () => {
@@ -958,11 +959,11 @@ describe("GovernanceWorkspace", () => {
     });
     const latency = latencyInput();
     expect(latency.props.value).toBe("800");
-    expect(button(renderer, "检查并发布").props.disabled).toBe(true);
+    expect(button(mounted(), "检查并发布").props.disabled).toBe(true);
 
     const v2 = policy("v2", 640);
     await act(async () => {
-      renderer?.update(
+      mounted().update(
         governanceRender(
           "policy",
           "admin",
@@ -971,7 +972,7 @@ describe("GovernanceWorkspace", () => {
       );
     });
     expect(latency.props.value).toBe("640");
-    expect(text(renderer.root)).not.toContain("载入最新策略");
+    expect(text(mounted().root)).not.toContain("载入最新策略");
   });
 
   it("requires explicit discard before loading the latest policy over a dirty draft", async () => {
@@ -982,7 +983,7 @@ describe("GovernanceWorkspace", () => {
         renderer = create(governanceRender("policy", "admin", governanceData()));
       });
       const latency = latencyInput();
-      const rationale = renderer.root.findByType("textarea");
+      const rationale = mounted().root.findByType("textarea");
       act(() => {
         latency.props.onChange({ target: { value: "999" } });
         rationale.props.onChange({ target: { value: "准备发布" } });
@@ -990,7 +991,7 @@ describe("GovernanceWorkspace", () => {
 
       const v2 = policy("v2", 640);
       await act(async () => {
-        renderer?.update(
+        mounted().update(
           governanceRender(
             "policy",
             "admin",
@@ -1001,13 +1002,13 @@ describe("GovernanceWorkspace", () => {
       expect(latency.props.value).toBe("999");
 
       // Declining the discard keeps the dirty draft intact.
-      act(() => button(renderer, "载入最新策略").props.onClick());
+      act(() => button(mounted(), "载入最新策略").props.onClick());
       expect(latency.props.value).toBe("999");
       expect(rationale.props.value).toBe("准备发布");
 
       // Confirming the discard loads the latest active policy.
       confirmMock.mockReturnValue(true);
-      act(() => button(renderer, "载入最新策略").props.onClick());
+      act(() => button(mounted(), "载入最新策略").props.onClick());
       expect(latency.props.value).toBe("640");
       expect(rationale.props.value).toBe("");
     } finally {
@@ -1019,50 +1020,62 @@ describe("GovernanceWorkspace", () => {
     await act(async () => {
       renderer = create(governanceRender("policy", "admin", governanceData()));
     });
-    const failSessions = renderer!.root.findByProps({ "aria-label": "允许失败证据数" });
+    const failSessions = mounted().root.findByProps({ "aria-label": "允许失败证据数" });
     expect(failSessions.props.value).toBe("0");
     act(() => failSessions.props.onChange({ target: { value: "" } }));
     expect(failSessions.props.value).toBe("");
-    expect(text(renderer!.root)).toContain("请输入有效数字");
-    expect(button(renderer!, "检查并发布").props.disabled).toBe(true);
+    expect(text(mounted().root)).toContain("请输入有效数字");
+    expect(button(mounted(), "检查并发布").props.disabled).toBe(true);
   });
 
   it("requires an explicit review step with old→new values before publishing", async () => {
-    const pending = deferred<ApiResult<TestingPolicy>>();
+    const pending = Promise.withResolvers<ApiResult<TestingPolicy>>();
     const sharedData = governanceData();
     vi.mocked(sharedData.createPolicy).mockReturnValueOnce(pending.promise);
     await act(async () => {
       renderer = create(governanceRender("policy", "admin", sharedData));
     });
     const latency = latencyInput();
-    const rationale = renderer.root.findByType("textarea");
-    expect(button(renderer, "检查并发布").props.disabled).toBe(true);
+    const rationale = mounted().root.findByType("textarea");
+    expect(button(mounted(), "检查并发布").props.disabled).toBe(true);
     act(() => {
       latency.props.onChange({ target: { value: "999" } });
       rationale.props.onChange({ target: { value: "Keep this rationale" } });
     });
-    expect(button(renderer, "检查并发布").props.disabled).toBe(false);
+    expect(button(mounted(), "检查并发布").props.disabled).toBe(false);
 
-    act(() => button(renderer, "检查并发布").props.onClick());
-    const panel = renderer.root.findByProps({ className: "policyReviewPanel" });
+    act(() => button(mounted(), "检查并发布").props.onClick());
+    const panel = mounted().root.findByProps({ className: "policyReviewPanel" });
     expect(text(panel)).toContain("800");
     expect(text(panel)).toContain("999");
     expect(text(panel)).toContain("Keep this rationale");
-    expect(renderer.root.findAllByType("input").every((field) => field.props.disabled)).toBe(true);
+    expect(
+      mounted()
+        .root.findAllByType("input")
+        .every((field) => field.props.disabled)
+    ).toBe(true);
 
     await act(async () => {
-      void button(renderer, "确认发布").props.onClick();
+      void button(mounted(), "确认发布").props.onClick();
     });
-    expect(renderer.root.findAllByType("input").every((field) => field.props.disabled)).toBe(true);
+    expect(
+      mounted()
+        .root.findAllByType("input")
+        .every((field) => field.props.disabled)
+    ).toBe(true);
     expect(sharedData.createPolicy).toHaveBeenCalledWith(
       expect.objectContaining({ release: expect.objectContaining({ maxP95LatencyMs: 999 }) })
     );
 
     pending.resolve({ ok: false, error: { kind: "unavailable", message: "Try again" } });
     await flush();
-    expect(text(renderer.root)).toContain("Try again");
-    act(() => button(renderer, "继续编辑").props.onClick());
-    expect(renderer.root.findAllByType("input").every((field) => !field.props.disabled)).toBe(true);
+    expect(text(mounted().root)).toContain("Try again");
+    act(() => button(mounted(), "继续编辑").props.onClick());
+    expect(
+      mounted()
+        .root.findAllByType("input")
+        .every((field) => !field.props.disabled)
+    ).toBe(true);
     expect(rationale.props.value).toBe("Keep this rationale");
     expect(latency.props.value).toBe("999");
   });
@@ -1075,53 +1088,59 @@ describe("GovernanceWorkspace", () => {
     await act(async () => {
       renderer = create(governanceRender("policy", "admin", sharedData));
     });
-    const rationale = renderer.root.findByType("textarea");
+    const rationale = mounted().root.findByType("textarea");
     act(() => rationale.props.onChange({ target: { value: "更新门槛" } }));
-    act(() => button(renderer, "检查并发布").props.onClick());
-    await act(async () => button(renderer, "确认发布").props.onClick());
-    expect(text(renderer.root)).toContain("只有管理员可以发布策略。");
-    await act(async () => button(renderer, "确认发布").props.onClick());
-    expect(text(renderer.root)).not.toContain("只有管理员可以发布策略。");
-    expect(text(renderer.root)).toContain("策略 v2 已发布");
-    expect(renderer.root.findAllByProps({ className: "policyReviewPanel" })).toHaveLength(0);
+    act(() => button(mounted(), "检查并发布").props.onClick());
+    await act(async () => button(mounted(), "确认发布").props.onClick());
+    expect(text(mounted().root)).toContain("只有管理员可以发布策略。");
+    await act(async () => button(mounted(), "确认发布").props.onClick());
+    expect(text(mounted().root)).not.toContain("只有管理员可以发布策略。");
+    expect(text(mounted().root)).toContain("策略 v2 已发布");
+    expect(mounted().root.findAllByProps({ className: "policyReviewPanel" })).toHaveLength(0);
 
-    await act(async () => renderer?.unmount());
+    await act(async () => mounted().unmount());
     await act(async () => {
       renderer = create(governanceRender("policy", "reviewer", sharedData));
     });
-    expect(text(renderer.root)).toContain("审核员拥有只读权限");
-    expect(renderer.root.findAllByType("input").every((input) => input.props.disabled)).toBe(true);
+    expect(text(mounted().root)).toContain("审核员拥有只读权限");
+    expect(
+      mounted()
+        .root.findAllByType("input")
+        .every((input) => input.props.disabled)
+    ).toBe(true);
   });
 
   it("renders readable audit history, links only loaded records, and keeps raw ids behind a toggle", async () => {
     await act(async () => {
       renderer = create(governanceRender("audit", "admin", governanceData()));
     });
-    expect(text(renderer.root)).toContain("更新发布验证");
-    expect(text(renderer.root)).toContain("变更账号角色");
-    expect(text(renderer.root)).toContain("新角色");
-    expect(text(renderer.root)).toContain("审核员");
-    expect(text(renderer.root)).toContain("状态");
-    expect(text(renderer.root)).toContain("待批准");
+    expect(text(mounted().root)).toContain("更新发布验证");
+    expect(text(mounted().root)).toContain("变更账号角色");
+    expect(text(mounted().root)).toContain("新角色");
+    expect(text(mounted().root)).toContain("审核员");
+    expect(text(mounted().root)).toContain("状态");
+    expect(text(mounted().root)).toContain("待批准");
 
-    const runLink = renderer.root.findByProps({ href: "#/testing/releases?run=run-1" });
+    const runLink = mounted().root.findByProps({ href: "#/testing/releases?run=run-1" });
     expect(text(runLink)).toContain("候选发布");
-    const policyLink = renderer.root.findByProps({ href: "#/testing/policies?policy=v1" });
+    const policyLink = mounted().root.findByProps({ href: "#/testing/policies?policy=v1" });
     expect(text(policyLink)).toBe("v1");
     // Account targets hand off to the pre-filtered Administration accounts list.
-    const accountLink = renderer.root.findByProps({ href: "#/admin/accounts?q=alice" });
+    const accountLink = mounted().root.findByProps({ href: "#/admin/accounts?q=alice" });
     expect(text(accountLink)).toBe("alice");
     // session-1 is not in the loaded evidence, so it must never render as a dead link
     expect(
-      renderer.root.findAllByType("a").some((node) => (node.props.href ?? "").includes("#/testing/evidence"))
+      mounted()
+        .root.findAllByType("a")
+        .some((node) => (node.props.href ?? "").includes("#/testing/evidence"))
     ).toBe(false);
     // The unloaded session has no loaded destination, so it renders as plain
     // missing text rather than a dead link.
-    expect(renderer.root.findAllByProps({ className: "auditTargetMissing" })).toHaveLength(1);
+    expect(mounted().root.findAllByProps({ className: "auditTargetMissing" })).toHaveLength(1);
 
-    const toggles = renderer.root.findAllByProps({ className: "auditRawToggle" });
-    act(() => toggles[2].props.onClick());
-    const raw = renderer.root.findByProps({ className: "auditRaw" });
+    const toggles = mounted().root.findAllByProps({ className: "auditRawToggle" });
+    act(() => toggles[2]!.props.onClick());
+    const raw = mounted().root.findByProps({ className: "auditRaw" });
     expect(text(raw)).toContain('"targetId": "session-1"');
     expect(text(raw)).toContain('"notesLength": 24');
   });
@@ -1130,41 +1149,41 @@ describe("GovernanceWorkspace", () => {
     await act(async () => {
       renderer = create(governanceRender("audit", "admin", governanceData()));
     });
-    expect(text(renderer.root)).toContain("显示 4 / 4 条记录");
+    expect(text(mounted().root)).toContain("显示 4 / 4 条记录");
 
     act(() =>
       governanceFilterField("操作人")
         .findByType("input")
         .props.onChange({ target: { value: "reviewer" } })
     );
-    expect(text(renderer.root)).toContain("显示 1 / 4 条记录");
-    expect(auditEventsText(renderer)).toContain("更新发布验证");
-    expect(auditEventsText(renderer)).not.toContain("变更账号角色");
+    expect(text(mounted().root)).toContain("显示 1 / 4 条记录");
+    expect(auditEventsText(mounted())).toContain("更新发布验证");
+    expect(auditEventsText(mounted())).not.toContain("变更账号角色");
 
     act(() =>
       governanceFilterField("搜索")
         .findByType("input")
         .props.onChange({ target: { value: "候选发布" } })
     );
-    expect(text(renderer.root)).toContain("显示 1 / 4 条记录");
-    act(() => clearFilterButtons()[0].props.onClick());
-    expect(text(renderer.root)).toContain("显示 4 / 4 条记录");
+    expect(text(mounted().root)).toContain("显示 1 / 4 条记录");
+    act(() => clearFilterButtons()[0]!.props.onClick());
+    expect(text(mounted().root)).toContain("显示 4 / 4 条记录");
 
     act(() =>
       governanceFilterField("操作类型")
         .findByType("select")
         .props.onChange({ target: { value: "account.role-changed" } })
     );
-    expect(text(renderer.root)).toContain("显示 1 / 4 条记录");
+    expect(text(mounted().root)).toContain("显示 1 / 4 条记录");
 
     act(() =>
       governanceFilterField("开始日期")
         .findByType("input")
         .props.onChange({ target: { value: "2099-01-01" } })
     );
-    expect(text(renderer.root)).toContain("没有匹配筛选条件的审计记录。");
-    act(() => clearFilterButtons()[0].props.onClick());
-    expect(text(renderer.root)).toContain("显示 4 / 4 条记录");
+    expect(text(mounted().root)).toContain("没有匹配筛选条件的审计记录。");
+    act(() => clearFilterButtons()[0]!.props.onClick());
+    expect(text(mounted().root)).toContain("显示 4 / 4 条记录");
   });
 
   it("hydrates audit filters from the admin audit URL", async () => {
@@ -1173,9 +1192,9 @@ describe("GovernanceWorkspace", () => {
       await act(async () => {
         renderer = create(governanceRender("audit", "admin", governanceData()));
       });
-      expect(text(renderer.root)).toContain("显示 3 / 4 条记录");
+      expect(text(mounted().root)).toContain("显示 3 / 4 条记录");
       expect(governanceFilterField("操作人").findByType("input").props.value).toBe("admin");
-      expect(auditEventsText(renderer)).not.toContain("更新发布验证");
+      expect(auditEventsText(mounted())).not.toContain("更新发布验证");
     } finally {
       vi.stubGlobal("location", undefined);
     }
@@ -1194,7 +1213,7 @@ describe("GovernanceWorkspace", () => {
         )
       );
     });
-    const history = renderer.root.findByProps({ className: "policyHistory" });
+    const history = mounted().root.findByProps({ className: "policyHistory" });
     expect(text(history)).toContain("正在查看当前生效版本。");
     act(() => history.findByProps({ "aria-label": "历史版本" }).props.onChange({ target: { value: "v0" } }));
     expect(locationStub.hash()).toBe("#/testing/policies?policy=v0");
@@ -1203,8 +1222,8 @@ describe("GovernanceWorkspace", () => {
     expect(text(history)).toContain("900");
     expect(text(history)).toContain("800");
     const changed = history.findAllByProps({ className: "policyDiffRow changed" });
-    expect(text(changed[0])).toContain("900");
-    expect(text(changed[0])).toContain("800");
+    expect(text(changed[0]!)).toContain("900");
+    expect(text(changed[0]!)).toContain("800");
   });
 
   it("renders only the policy workbench in the policy view, with no audit surface", async () => {
@@ -1212,12 +1231,12 @@ describe("GovernanceWorkspace", () => {
     await act(async () => {
       renderer = create(governanceRender("policy", "admin", governanceData()));
     });
-    expect(renderer.root.findAllByProps({ className: "policyEditor" })).toHaveLength(1);
-    expect(renderer.root.findAllByProps({ className: "policyHistory" })).toHaveLength(1);
-    expect(renderer.root.findByProps({ "aria-label": "发布策略" })).toBeDefined();
-    expect(renderer.root.findAllByProps({ className: "governanceFilterBar" })).toHaveLength(0);
-    expect(renderer.root.findAllByProps({ className: "auditEvent" })).toHaveLength(0);
-    expect(renderer.root.findAllByType("textarea")).toHaveLength(1);
+    expect(mounted().root.findAllByProps({ className: "policyEditor" })).toHaveLength(1);
+    expect(mounted().root.findAllByProps({ className: "policyHistory" })).toHaveLength(1);
+    expect(mounted().root.findByProps({ "aria-label": "发布策略" })).toBeDefined();
+    expect(mounted().root.findAllByProps({ className: "governanceFilterBar" })).toHaveLength(0);
+    expect(mounted().root.findAllByProps({ className: "auditEvent" })).toHaveLength(0);
+    expect(mounted().root.findAllByType("textarea")).toHaveLength(1);
   });
 
   it("renders only the audit trail in the audit view and never writes testing routes", async () => {
@@ -1225,15 +1244,19 @@ describe("GovernanceWorkspace", () => {
     await act(async () => {
       renderer = create(governanceRender("audit", "admin", governanceData()));
     });
-    expect(renderer.root.findAllByProps({ className: "governanceFilterBar" })).toHaveLength(1);
-    expect(renderer.root.findAllByProps({ className: "auditEvent" })).toHaveLength(4);
-    expect(renderer.root.findAllByProps({ "aria-label": "审计日志" })).toHaveLength(1);
+    expect(mounted().root.findAllByProps({ className: "governanceFilterBar" })).toHaveLength(1);
+    expect(mounted().root.findAllByProps({ className: "auditEvent" })).toHaveLength(4);
+    expect(mounted().root.findAllByProps({ "aria-label": "审计日志" })).toHaveLength(1);
     // No policy thresholds, editor, history, or publication controls leak in.
-    expect(renderer.root.findAllByType("textarea")).toHaveLength(0);
-    expect(renderer.root.findAllByType("input").some((field) => field.props.type === "number")).toBe(false);
-    expect(renderer.root.findAll((node) => node.type === "button" && text(node) === "检查并发布")).toHaveLength(0);
-    expect(renderer.root.findAllByProps({ className: "policyEditor" })).toHaveLength(0);
-    expect(renderer.root.findAllByProps({ className: "policyHistory" })).toHaveLength(0);
+    expect(mounted().root.findAllByType("textarea")).toHaveLength(0);
+    expect(
+      mounted()
+        .root.findAllByType("input")
+        .some((field) => field.props.type === "number")
+    ).toBe(false);
+    expect(mounted().root.findAll((node) => node.type === "button" && text(node) === "检查并发布")).toHaveLength(0);
+    expect(mounted().root.findAllByProps({ className: "policyEditor" })).toHaveLength(0);
+    expect(mounted().root.findAllByProps({ className: "policyHistory" })).toHaveLength(0);
     // Audit interactions only ever own the admin audit route.
     act(() =>
       governanceFilterField("操作人")
@@ -1243,8 +1266,8 @@ describe("GovernanceWorkspace", () => {
     expect(locationStub.hash()).toBe("#/admin/audit?actor=reviewer");
     // actor=reviewer leaves only the run.updated event; its technical-detail
     // toggle must still own the admin audit route with the surviving id.
-    const toggles = renderer.root.findAllByProps({ className: "auditRawToggle" });
-    act(() => toggles[0].props.onClick());
+    const toggles = mounted().root.findAllByProps({ className: "auditRawToggle" });
+    act(() => toggles[0]!.props.onClick());
     expect(locationStub.hash()).toBe("#/admin/audit?actor=reviewer&audit=audit-run");
   });
 
@@ -1252,9 +1275,9 @@ describe("GovernanceWorkspace", () => {
     await act(async () => {
       renderer = create(governanceRender("audit", "reviewer", governanceData()));
     });
-    expect(text(renderer.root)).toContain("系统审计日志仅限管理员查看。");
-    expect(renderer.root.findAllByProps({ className: "auditEvent" })).toHaveLength(0);
-    expect(renderer.root.findAllByProps({ className: "governanceFilterBar" })).toHaveLength(0);
+    expect(text(mounted().root)).toContain("系统审计日志仅限管理员查看。");
+    expect(mounted().root.findAllByProps({ className: "auditEvent" })).toHaveLength(0);
+    expect(mounted().root.findAllByProps({ className: "governanceFilterBar" })).toHaveLength(0);
   });
 
   it("keeps a policy draft across a hidden Administration audit trip without URL theft", async () => {
@@ -1275,7 +1298,7 @@ describe("GovernanceWorkspace", () => {
       renderer = create(renderHost);
     });
     const latency = latencyInput();
-    const rationale = renderer.root.findByType("textarea");
+    const rationale = mounted().root.findByType("textarea");
     act(() => {
       latency.props.onChange({ target: { value: "999" } });
       rationale.props.onChange({ target: { value: "保留这份草稿" } });
@@ -1299,7 +1322,11 @@ describe("GovernanceWorkspace", () => {
     expect(locationStub.hash()).toBe("#/testing/policies");
     expect(latency.props.value).toBe("999");
     expect(rationale.props.value).toBe("保留这份草稿");
-    expect(renderer.root.findAllByType("input").some((field) => field.props.type === "number")).toBe(true);
+    expect(
+      mounted()
+        .root.findAllByType("input")
+        .some((field) => field.props.type === "number")
+    ).toBe(true);
   });
 
   it("never adopts another section's URL params into the wrong view", async () => {
@@ -1313,17 +1340,17 @@ describe("GovernanceWorkspace", () => {
           governanceRender("policy", "admin", governanceData({ ...operations(active) }, [active, older]))
         );
       });
-      const history = renderer.root.findByProps({ className: "policyHistory" });
+      const history = mounted().root.findByProps({ className: "policyHistory" });
       expect(text(history)).toContain("正在查看当前生效版本。");
 
-      await act(async () => renderer?.unmount());
+      await act(async () => mounted().unmount());
       renderer = null;
       // An audit instance mounted on the policies route must ignore audit filters.
       vi.stubGlobal("location", { hash: "#/testing/policies?actor=reviewer" });
       await act(async () => {
         renderer = create(governanceRender("audit", "admin", governanceData()));
       });
-      expect(text(renderer.root)).toContain("显示 4 / 4 条记录");
+      expect(text(mounted().root)).toContain("显示 4 / 4 条记录");
       expect(governanceFilterField("操作人").findByType("input").props.value).toBe("");
     } finally {
       vi.stubGlobal("location", undefined);

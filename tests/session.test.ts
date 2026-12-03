@@ -39,14 +39,6 @@ function startEvent(overrides: Record<string, unknown> = {}): Buffer {
   );
 }
 
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
 afterEach(() => {
   metrics.reset();
   resetUserMemoryForTests();
@@ -227,8 +219,8 @@ describe("stable RDK session registration", () => {
   });
 
   it("makes concurrent closes await one cleanup and invokes an acquired detach once", async () => {
-    const providerCloseEntered = deferred();
-    const releaseProviderClose = deferred();
+    const providerCloseEntered = Promise.withResolvers<void>();
+    const releaseProviderClose = Promise.withResolvers<void>();
     const providerClose = vi.fn(async () => {
       providerCloseEntered.resolve();
       await releaseProviderClose.promise;
@@ -276,8 +268,8 @@ describe("stable RDK session registration", () => {
       send: (event) => liveHelmetEvents.push(event),
       speak: (text) => liveHelmetSpoken.push(text)
     });
-    const providerStartEntered = deferred();
-    const releaseProviderStart = deferred();
+    const providerStartEntered = Promise.withResolvers<void>();
+    const releaseProviderStart = Promise.withResolvers<void>();
     const providerClose = vi.fn(async () => undefined);
     const controller = new AgentSessionController(
       { readyState: 1, OPEN: 1, send: vi.fn(), close: vi.fn() } as never,

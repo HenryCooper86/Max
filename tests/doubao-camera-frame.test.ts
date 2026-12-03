@@ -132,7 +132,7 @@ async function startEmbeddedSession() {
     Buffer.from(JSON.stringify({ type: "session.start", sampleRate: 16000, channels: 1, platform: "embedded" })),
     false
   );
-  const upstream = upstreamInstances[upstreamInstances.length - 1];
+  const upstream = upstreamInstances[upstreamInstances.length - 1]!;
   upstream.emit("open");
   await upstream.emit("message", jsonFrame(CONNECTION_STARTED, {}));
   upstream.emit("message", jsonFrame(SESSION_STARTED, { dialog_id: "dialog-live" }));

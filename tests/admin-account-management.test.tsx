@@ -50,14 +50,6 @@ function button(renderer: ReactTestRenderer, label: string) {
   return renderer.root.find((node) => node.type === "button" && text(node) === label);
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((next) => {
-    resolve = next;
-  });
-  return { promise, resolve };
-}
-
 async function flush() {
   await act(async () => {
     await Promise.resolve();
@@ -130,12 +122,12 @@ function stubAccountLocation(initialHash = "#/admin/accounts"): AccountLocationS
     back: () => {
       if (index <= 0) return;
       index -= 1;
-      location.hash = stack[index];
+      location.hash = stack[index]!;
     },
     forward: () => {
       if (index >= stack.length - 1) return;
       index += 1;
-      location.hash = stack[index];
+      location.hash = stack[index]!;
     }
   };
   const scope = globalThis as unknown as Record<string, unknown>;
@@ -151,7 +143,7 @@ function stubAccountLocation(initialHash = "#/admin/accounts"): AccountLocationS
   scope.addEventListener = (type: string, listener: () => void) => {
     if (type === "hashchange" || type === "popstate") listeners.add(listener);
   };
-  scope.removeEventListener = (type: string, listener: () => void) => {
+  scope.removeEventListener = (_type: string, listener: () => void) => {
     listeners.delete(listener);
   };
   scope.dispatchEvent = (event: Event) => {
@@ -355,7 +347,7 @@ describe("AccountManagement", () => {
   });
 
   it("does not let an older invite clipboard completion erase a newer mutation result", async () => {
-    const clipboardWrite = deferred<void>();
+    const clipboardWrite = Promise.withResolvers<void>();
     vi.mocked(navigator.clipboard.writeText).mockReturnValueOnce(clipboardWrite.promise);
     await mount();
 
@@ -375,7 +367,7 @@ describe("AccountManagement", () => {
   });
 
   it("ignores a superseded account load and cleans timers on unmount", async () => {
-    const older = deferred<ApiResult<AdminOverview>>();
+    const older = Promise.withResolvers<ApiResult<AdminOverview>>();
     vi.mocked(adminAccountApi.fetchOverview)
       .mockReset()
       .mockReturnValueOnce(older.promise)
@@ -429,10 +421,10 @@ describe("AccountManagement", () => {
     await mount();
     const groups = renderer!.root.findAllByProps({ className: "adminAccountGroup" });
     expect(groups).toHaveLength(2);
-    expect(text(groups[0])).toContain("用户");
-    expect(text(groups[0])).toContain("2 / 2");
-    expect(text(groups[1])).toContain("未使用邀请");
-    expect(text(groups[1])).toContain("1 / 1");
+    expect(text(groups[0]!)).toContain("用户");
+    expect(text(groups[0]!)).toContain("2 / 2");
+    expect(text(groups[1]!)).toContain("未使用邀请");
+    expect(text(groups[1]!)).toContain("1 / 1");
     expect(text(renderer!.root)).toContain("管理账号与邀请、发布策略、批准版本");
     expect(text(renderer!.root)).toContain("记录并提交测试会话证据");
   });
@@ -532,7 +524,7 @@ describe("AccountManagement", () => {
   });
 
   it("blocks every mutation control while a role change is in flight", async () => {
-    const pending = deferred<ApiResult<AuthUser>>();
+    const pending = Promise.withResolvers<ApiResult<AuthUser>>();
     vi.mocked(adminAccountApi.updateRole).mockReturnValueOnce(pending.promise);
     await mount();
     const roleSelect = () =>

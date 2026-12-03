@@ -25,7 +25,10 @@
   documentation index lists all 26 guides, and two broken `embedding.md` links point at the session-token section.
   `start-speech.command` runs uv with `--frozen` like every other caller, so starting it can no longer rewrite
   `uv.lock`.
-- Tooling: `vite.config.ts`, `vite.sdk.config.ts`, `examples/` and the Android QA scripts are type-checked, the two
+- Tooling: `npm run check:tests` type-checks `tests/` under the relay's strict flags, as part of `npm run check`.
+  Its 763 errors are fixed without a test asserting less, and the eleven local copies of a resolvable promise give
+  way to `Promise.withResolvers`. The web client's `signup` takes the invite as optional, as the relay does.
+  `vite.config.ts`, `vite.sdk.config.ts`, `examples/` and the Android QA scripts are type-checked, the two
   AudioWorklet processors are linted, the test run no longer prints a `node:sqlite` experimental warning from every
   worker, and CI pins uv 0.13.10, the version the speech image builds with. vite 8.4.1, @vitejs/plugin-react 6.3.1,
   @playwright/test 1.65.2, concurrently 10.1.0, knip 6.50.0, prettier 3.10.2, and `@types/node` 22.20.7 to match the

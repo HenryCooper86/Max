@@ -63,9 +63,9 @@ describe("NavigationPanel", () => {
     vi.stubGlobal("window", { localStorage: { getItem: () => null, setItem: () => undefined } });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ key: "public-key" }) }));
     let tree: ReturnType<typeof create> | undefined;
-    const position = MOCK_ROUTE.polyline[0];
+    const position = MOCK_ROUTE.polyline[0]!;
     const update = step(position, route, INITIAL_PROGRESS);
-    const guiding: NavPhase = { phase: "guiding", route, update, position };
+    const guiding: Extract<NavPhase, { phase: "guiding" }> = { phase: "guiding", route, update, position };
     const renderPanel = (state: NavPhase) => (
       <LanguageProvider>
         <LanguageToggle />
@@ -143,7 +143,7 @@ describe("NavigationPanel", () => {
   });
 
   it("shows instruction, distance, destination, and an svg route", () => {
-    const position = MOCK_ROUTE.polyline[0];
+    const position = MOCK_ROUTE.polyline[0]!;
     const update = step(position, route, INITIAL_PROGRESS);
     let tree: ReturnType<typeof create> | undefined;
     act(() => {
@@ -165,7 +165,7 @@ describe("NavigationPanel", () => {
 });
 
 it("keeps the route mounted through GPS loss and recovery, hiding the stale rider", () => {
-  const position = MOCK_ROUTE.polyline[0];
+  const position = MOCK_ROUTE.polyline[0]!;
   const update = step(position, route, INITIAL_PROGRESS);
   const state = { phase: "guiding" as const, route, update, position };
   let tree: ReturnType<typeof create> | undefined;
@@ -197,7 +197,7 @@ it("shows actionable failure instead of removing the navigation panel", () => {
 });
 
 it("expands the map and exposes upcoming route steps", () => {
-  const position = MOCK_ROUTE.polyline[0];
+  const position = MOCK_ROUTE.polyline[0]!;
   const update = step(position, route, INITIAL_PROGRESS);
   let tree: ReturnType<typeof create> | undefined;
   act(() => {

@@ -716,7 +716,7 @@ describe("flow builder", () => {
     const api = fakeApi();
     api.saveStudioFlow.mockResolvedValue({
       ok: false,
-      error: { kind: "http", status: 400, message: "Agent orders: there is no agent legal to hand over to." }
+      error: { kind: "invalid", status: 400, message: "Agent orders: there is no agent legal to hand over to." }
     } as ApiResult<StudioFlow>);
     await mount(api);
     await select("orders");

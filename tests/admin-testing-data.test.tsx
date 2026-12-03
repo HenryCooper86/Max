@@ -22,14 +22,6 @@ function failure(
   return { ok: false, error: { kind, message } };
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((next) => {
-    resolve = next;
-  });
-  return { promise, resolve };
-}
-
 function user(id: string, role: AuthUser["role"] = "admin"): AuthUser {
   return {
     id,
@@ -192,9 +184,9 @@ describe("useAdminTestingData concurrency", () => {
       await hook.current.refresh();
     });
 
-    expect(hook.current.sessionDetails.initial.notes).toBe("updated by another reviewer");
-    expect(hook.current.sessionDetails.initial.quality).toBe("watch");
-    expect(hook.current.sessionDetails.initial.turns).toEqual(detail.turns);
+    expect(hook.current.sessionDetails.initial!.notes).toBe("updated by another reviewer");
+    expect(hook.current.sessionDetails.initial!.quality).toBe("watch");
+    expect(hook.current.sessionDetails.initial!.turns).toEqual(detail.turns);
     expect(await hook.current.loadSession("initial")).toEqual(hook.current.sessionDetails.initial);
   });
 
@@ -212,7 +204,7 @@ describe("useAdminTestingData concurrency", () => {
       await hook.current.refresh();
       await hook.current.loadSession("historical", true);
     });
-    expect(hook.current.sessionDetails.historical.notes).toBe("another reviewer updated this");
+    expect(hook.current.sessionDetails.historical!.notes).toBe("another reviewer updated this");
   });
 
   it("applies a fresh detailed transcript after a summary-only refresh changes the cache object", async () => {
@@ -227,7 +219,7 @@ describe("useAdminTestingData concurrency", () => {
     await act(async () => {
       await hook.current.loadSession("initial");
     });
-    const pendingDetail = deferred<Awaited<ReturnType<typeof testingApi.fetchSession>>>();
+    const pendingDetail = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.fetchSession>>>();
     vi.mocked(testingApi.fetchSession).mockReturnValueOnce(pendingDetail.promise);
     let detailRead!: Promise<TesterSessionSummary | null>;
     act(() => {
@@ -244,9 +236,9 @@ describe("useAdminTestingData concurrency", () => {
     await act(async () => {
       await detailRead;
     });
-    expect(hook.current.sessionDetails.initial.turns).toEqual(newTurns);
-    expect(hook.current.sessionDetails.initial.notes).toBe("new summary notes");
-    expect(hook.current.sessionDetails.initial.quality).toBe("watch");
+    expect(hook.current.sessionDetails.initial!.turns).toEqual(newTurns);
+    expect(hook.current.sessionDetails.initial!.notes).toBe("new summary notes");
+    expect(hook.current.sessionDetails.initial!.quality).toBe("watch");
   });
 
   it("shares a slow forced detail read across repeated polling requests", async () => {
@@ -279,7 +271,7 @@ describe("useAdminTestingData concurrency", () => {
       expect((await first)?.turns).toEqual(newTurns);
       expect((await second)?.turns).toEqual(newTurns);
     });
-    expect(hook.current.sessionDetails.initial.turns).toEqual(newTurns);
+    expect(hook.current.sessionDetails.initial!.turns).toEqual(newTurns);
   });
 
   it("keeps a successful note save when a previously started poll returns old metadata", async () => {
@@ -289,7 +281,7 @@ describe("useAdminTestingData concurrency", () => {
     await act(async () => {
       await hook.current.loadSession("initial");
     });
-    const pendingPage = deferred<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
+    const pendingPage = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
     vi.mocked(testingApi.fetchSessions).mockReturnValueOnce(pendingPage.promise);
     let refreshing!: Promise<void>;
     act(() => {
@@ -304,14 +296,14 @@ describe("useAdminTestingData concurrency", () => {
       await refreshing;
     });
 
-    expect(hook.current.sessionDetails.initial.notes).toBe("just saved");
+    expect(hook.current.sessionDetails.initial!.notes).toBe("just saved");
     expect(hook.current.sessions.find((item) => item.sessionId === "initial")?.notes).toBe("just saved");
   });
 
   it("accepts successful note writes for separate sessions regardless of completion order", async () => {
     const hook = await trackedHook(user("admin"));
-    const first = deferred<Awaited<ReturnType<typeof testingApi.updateSessionNotes>>>();
-    const second = deferred<Awaited<ReturnType<typeof testingApi.updateSessionNotes>>>();
+    const first = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.updateSessionNotes>>>();
+    const second = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.updateSessionNotes>>>();
     vi.mocked(testingApi.updateSessionNotes).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
     let firstSave!: Promise<boolean>;
     let secondSave!: Promise<boolean>;
@@ -329,8 +321,8 @@ describe("useAdminTestingData concurrency", () => {
       expect(await firstSave).toBe(true);
     });
 
-    expect(hook.current.sessionDetails.first.notes).toBe("first notes");
-    expect(hook.current.sessionDetails.second.notes).toBe("second notes");
+    expect(hook.current.sessionDetails.first!.notes).toBe("first notes");
+    expect(hook.current.sessionDetails.second!.notes).toBe("second notes");
   });
 
   it.each([false, true])("keeps newer saved notes when an earlier detail read completes (force=%s)", async (force) => {
@@ -343,7 +335,7 @@ describe("useAdminTestingData concurrency", () => {
         await hook.current.loadSession("initial");
       });
     }
-    const pendingDetail = deferred<Awaited<ReturnType<typeof testingApi.fetchSession>>>();
+    const pendingDetail = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.fetchSession>>>();
     vi.mocked(testingApi.fetchSession).mockReturnValueOnce(pendingDetail.promise);
     let loadingDetail!: Promise<TesterSessionSummary | null>;
     act(() => {
@@ -359,14 +351,14 @@ describe("useAdminTestingData concurrency", () => {
       expect(await loadingDetail).toEqual(savedDetail);
     });
 
-    expect(hook.current.sessionDetails.initial.notes).toBe("new notes");
+    expect(hook.current.sessionDetails.initial!.notes).toBe("new notes");
     expect(hook.current.sessions.find((item) => item.sessionId === "initial")?.notes).toBe("new notes");
   });
 
   it("retains the last-started note write for the same session", async () => {
     const hook = await trackedHook(user("admin"));
-    const first = deferred<Awaited<ReturnType<typeof testingApi.updateSessionNotes>>>();
-    const second = deferred<Awaited<ReturnType<typeof testingApi.updateSessionNotes>>>();
+    const first = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.updateSessionNotes>>>();
+    const second = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.updateSessionNotes>>>();
     vi.mocked(testingApi.updateSessionNotes).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
     let firstSave!: Promise<boolean>;
     let secondSave!: Promise<boolean>;
@@ -382,7 +374,7 @@ describe("useAdminTestingData concurrency", () => {
     await act(async () => {
       expect(await firstSave).toBe(false);
     });
-    expect(hook.current.sessionDetails.initial.notes).toBe("newer notes");
+    expect(hook.current.sessionDetails.initial!.notes).toBe("newer notes");
   });
 
   it("does not expose or return a cached detail during a scope transition render", async () => {
@@ -393,9 +385,9 @@ describe("useAdminTestingData concurrency", () => {
     });
     expect(cached?.sessionId).toBe("detail");
     vi.mocked(testingApi.fetchSession).mockClear();
-    const nextSummary = deferred<ApiResult<TestingStats>>();
-    const nextSessions = deferred<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
-    const nextRuns = deferred<Awaited<ReturnType<typeof testingApi.fetchRuns>>>();
+    const nextSummary = Promise.withResolvers<ApiResult<TestingStats>>();
+    const nextSessions = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
+    const nextRuns = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.fetchRuns>>>();
     vi.mocked(testingApi.fetchSummary).mockReturnValue(nextSummary.promise);
     vi.mocked(testingApi.fetchSessions).mockReturnValue(nextSessions.promise);
     vi.mocked(testingApi.fetchRuns).mockReturnValue(nextRuns.promise);
@@ -422,9 +414,9 @@ describe("useAdminTestingData concurrency", () => {
 
   it("gives an explicit replacement refresh ownership over a competing ordinary refresh", async () => {
     const hook = await trackedHook(user("admin"));
-    const replacementSummary = deferred<ApiResult<TestingStats>>();
-    const replacementPage = deferred<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
-    const replacementOperations = deferred<Awaited<ReturnType<typeof testingApi.fetchOperations>>>();
+    const replacementSummary = Promise.withResolvers<ApiResult<TestingStats>>();
+    const replacementPage = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
+    const replacementOperations = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.fetchOperations>>>();
     vi.mocked(testingApi.fetchSummary).mockReset().mockReturnValue(replacementSummary.promise);
     vi.mocked(testingApi.fetchSessions).mockReset().mockReturnValue(replacementPage.promise);
     vi.mocked(testingApi.fetchOperations).mockReset().mockReturnValue(replacementOperations.promise);
@@ -454,13 +446,13 @@ describe("useAdminTestingData concurrency", () => {
 
   it("makes clear invalidate older refresh and pagination writes and coalesces replacement refreshes", async () => {
     const hook = await trackedHook(user("admin"));
-    const olderSummary = deferred<ApiResult<TestingStats>>();
-    const olderPage = deferred<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
-    const olderOperations = deferred<Awaited<ReturnType<typeof testingApi.fetchOperations>>>();
-    const olderLoadMore = deferred<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
-    const replacementSummary = deferred<ApiResult<TestingStats>>();
-    const replacementPage = deferred<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
-    const replacementOperations = deferred<Awaited<ReturnType<typeof testingApi.fetchOperations>>>();
+    const olderSummary = Promise.withResolvers<ApiResult<TestingStats>>();
+    const olderPage = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
+    const olderOperations = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.fetchOperations>>>();
+    const olderLoadMore = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
+    const replacementSummary = Promise.withResolvers<ApiResult<TestingStats>>();
+    const replacementPage = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
+    const replacementOperations = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.fetchOperations>>>();
 
     vi.mocked(testingApi.fetchSummary)
       .mockReset()
@@ -554,9 +546,9 @@ describe("useAdminTestingData concurrency", () => {
 
   it("masks prior data synchronously on both role and account transitions", async () => {
     const hook = await trackedHook(user("same", "admin"));
-    const neverSummary = deferred<ApiResult<TestingStats>>();
-    const neverSessions = deferred<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
-    const neverRuns = deferred<Awaited<ReturnType<typeof testingApi.fetchRuns>>>();
+    const neverSummary = Promise.withResolvers<ApiResult<TestingStats>>();
+    const neverSessions = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
+    const neverRuns = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.fetchRuns>>>();
     vi.mocked(testingApi.fetchSummary).mockReturnValue(neverSummary.promise);
     vi.mocked(testingApi.fetchSessions).mockReturnValue(neverSessions.promise);
     vi.mocked(testingApi.fetchRuns).mockReturnValue(neverRuns.promise);
@@ -578,9 +570,9 @@ describe("useAdminTestingData concurrency", () => {
   it("expires the current account when an older same-scope refresh returns unauthorized", async () => {
     const onAuthenticationExpired = vi.fn();
     const hook = await trackedHook(user("admin"), onAuthenticationExpired);
-    const olderSummary = deferred<ApiResult<TestingStats>>();
-    const olderPage = deferred<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
-    const olderOperations = deferred<Awaited<ReturnType<typeof testingApi.fetchOperations>>>();
+    const olderSummary = Promise.withResolvers<ApiResult<TestingStats>>();
+    const olderPage = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
+    const olderOperations = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.fetchOperations>>>();
 
     vi.mocked(testingApi.fetchSummary)
       .mockReset()
@@ -649,7 +641,7 @@ describe("useAdminTestingData concurrency", () => {
   it("expires same-scope authentication when an older note write returns unauthorized", async () => {
     const onAuthenticationExpired = vi.fn();
     const hook = await trackedHook(user("admin"), onAuthenticationExpired);
-    const noteResult = deferred<Awaited<ReturnType<typeof testingApi.updateSessionNotes>>>();
+    const noteResult = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.updateSessionNotes>>>();
     vi.mocked(testingApi.updateSessionNotes).mockReturnValue(noteResult.promise);
 
     let notePromise!: Promise<boolean>;
@@ -698,7 +690,7 @@ describe("useAdminTestingData concurrency", () => {
       await hook.current.saveNotes("initial", "第一次");
     });
 
-    const retryResult = deferred<Awaited<ReturnType<typeof testingApi.updateSessionNotes>>>();
+    const retryResult = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.updateSessionNotes>>>();
     vi.mocked(testingApi.updateSessionNotes).mockReturnValueOnce(retryResult.promise);
     let retryPromise!: Promise<boolean>;
     act(() => {
@@ -739,8 +731,8 @@ describe("useAdminTestingData concurrency", () => {
 
   it("lets the last-started role read win across mutation refreshes and full polling", async () => {
     const hook = await trackedHook(user("admin"));
-    const mutationOperations = deferred<Awaited<ReturnType<typeof testingApi.fetchOperations>>>();
-    const fullOperations = deferred<Awaited<ReturnType<typeof testingApi.fetchOperations>>>();
+    const mutationOperations = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.fetchOperations>>>();
+    const fullOperations = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.fetchOperations>>>();
     vi.mocked(testingApi.fetchOperations)
       .mockReset()
       .mockReturnValueOnce(mutationOperations.promise)
@@ -844,7 +836,7 @@ describe("useAdminTestingData concurrency", () => {
 describe("useAdminTestingData evidence search", () => {
   it("commits only the newest search and merges its hits into the session cache", async () => {
     const hook = await trackedHook(user("admin"));
-    const stalePage = deferred<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
+    const stalePage = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
     vi.mocked(testingApi.fetchSessions).mockReturnValueOnce(stalePage.promise);
     let staleSearch!: Promise<void>;
     act(() => {
@@ -893,7 +885,7 @@ describe("useAdminTestingData evidence search", () => {
 
   it("drops an in-flight search when the account scope changes", async () => {
     const hook = await trackedHook(user("admin"));
-    const pendingPage = deferred<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
+    const pendingPage = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
     vi.mocked(testingApi.fetchSessions).mockReturnValueOnce(pendingPage.promise);
     let pendingSearch!: Promise<void>;
     act(() => {
@@ -915,7 +907,7 @@ describe("useAdminTestingData evidence search", () => {
 
   it("invalidates an in-flight search when evidence is cleared", async () => {
     const hook = await trackedHook(user("admin"));
-    const pendingPage = deferred<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
+    const pendingPage = Promise.withResolvers<Awaited<ReturnType<typeof testingApi.fetchSessions>>>();
     vi.mocked(testingApi.fetchSessions).mockReturnValueOnce(pendingPage.promise);
     let pendingSearch!: Promise<void>;
     act(() => {

@@ -442,7 +442,7 @@ final class CompanionViewModelTests: XCTestCase {
             companionClient: client,
             locationStream: stream,
             authLogout: { _, _, _ in XCTFail("Unpair must not log out the account") },
-            persistSecret: { _, _ in },
+            persistSecret: { _, _ in true },
             monotonicNow: { 0 },
             wallClock: { Date(timeIntervalSince1970: 0) },
             schedule: { _, _ in XCTFail("Pair-only and explicit unpair must not schedule a fix") },
@@ -699,7 +699,7 @@ final class CompanionViewModelTests: XCTestCase {
         XCTAssertEqual(harness.events, [
             "location.stop", "companion.stop", "companion.disconnect", "secret.persist:account-c"
         ])
-        XCTAssertEqual(harness.secretWrites.map(\.value), ["account-c"])
+        XCTAssertEqual(harness.secretWrites.map { StoredSession.token(in: $0.value) }, ["account-c"])
         XCTAssertEqual(harness.viewModel.companionState, .signedOut)
         XCTAssertFalse(harness.viewModel.helmetRideActive)
     }
@@ -727,7 +727,7 @@ final class CompanionViewModelTests: XCTestCase {
         XCTAssertEqual(harness.events, [
             "location.stop", "companion.stop", "companion.disconnect", "secret.persist: \n "
         ])
-        XCTAssertEqual(harness.secretWrites.map(\.value), [" \n "])
+        XCTAssertEqual(harness.secretWrites.map { StoredSession.token(in: $0.value) }, [" \n "])
         XCTAssertEqual(harness.viewModel.companionState, .signedOut)
     }
 
@@ -751,7 +751,7 @@ final class CompanionViewModelTests: XCTestCase {
         XCTAssertEqual(harness.viewModel.sessionToken, " account-session-token ")
         XCTAssertEqual(harness.client.stopCount, 1)
         XCTAssertEqual(harness.client.disconnectCount, 1)
-        XCTAssertEqual(harness.secretWrites.map(\.value), [" account-session-token "])
+        XCTAssertEqual(harness.secretWrites.map { StoredSession.token(in: $0.value) }, [" account-session-token "])
         XCTAssertEqual(harness.viewModel.companionState, .signedOut)
     }
 
@@ -763,7 +763,7 @@ final class CompanionViewModelTests: XCTestCase {
         harness.viewModel.startHelmetRide()
         var suppliedNewestIntent = false
         harness.onPersistSecret = { account, value in
-            guard account == "auth_session_token", value == "account-b", !suppliedNewestIntent else { return }
+            guard account == "auth_session_token", StoredSession.token(in: value) == "account-b", !suppliedNewestIntent else { return }
             suppliedNewestIntent = true
             harness.viewModel.sessionToken = "account-c"
         }
@@ -775,7 +775,7 @@ final class CompanionViewModelTests: XCTestCase {
         XCTAssertEqual(harness.viewModel.sessionToken, "account-c")
         XCTAssertEqual(harness.client.stopCount, 1)
         XCTAssertEqual(harness.client.disconnectCount, 1)
-        XCTAssertEqual(harness.secretWrites.map(\.value), ["account-b", "account-c"])
+        XCTAssertEqual(harness.secretWrites.map { StoredSession.token(in: $0.value) }, ["account-b", "account-c"])
         XCTAssertEqual(harness.viewModel.companionState, .signedOut)
     }
 
@@ -906,7 +906,7 @@ final class CompanionViewModelTests: XCTestCase {
             companionClient: client,
             locationStream: stream,
             authLogout: { _, _, _ in XCTFail("Unpair must not log out") },
-            persistSecret: { _, _ in },
+            persistSecret: { _, _ in true },
             monotonicNow: { 0 },
             wallClock: { .distantPast },
             schedule: { _, _ in XCTFail("Unpair must not schedule fixes") },
@@ -918,7 +918,9 @@ final class CompanionViewModelTests: XCTestCase {
         // The binding consumed the submitted code; the rider has typed a
         // fresh one before attempting the unpair this test pins.
         viewModel.pairCode = "123456"
-        viewModel.relayURL = "not a relay url"
+        // The same relay (so the session still belongs to it) at an address the
+        // companion socket cannot open: it takes only ws:// and wss://.
+        viewModel.relayURL = "http://relay.example/agent"
 
         viewModel.unpairHelmet()
 
@@ -950,7 +952,7 @@ final class CompanionViewModelTests: XCTestCase {
             companionClient: client,
             locationStream: FakeLocationStream(),
             authLogout: { _, _, _ in XCTFail("Unpair must not log out") },
-            persistSecret: { _, _ in },
+            persistSecret: { _, _ in true },
             monotonicNow: { 0 },
             wallClock: { .distantPast },
             schedule: { _, _ in XCTFail("Unpair must not schedule fixes") },
@@ -1043,7 +1045,7 @@ final class CompanionViewModelTests: XCTestCase {
             companionClient: client,
             locationStream: stream,
             authLogout: { _, _, _ in XCTFail("Unpair must not log out") },
-            persistSecret: { _, _ in },
+            persistSecret: { _, _ in true },
             monotonicNow: { 0 },
             wallClock: { .distantPast },
             schedule: { _, _ in },
@@ -1388,7 +1390,7 @@ final class CompanionViewModelTests: XCTestCase {
         XCTAssertEqual(harness.client.unpairCount, 0)
         XCTAssertEqual(harness.viewModel.sessionToken, "account-b")
         XCTAssertEqual(harness.viewModel.companionState, .signedOut)
-        XCTAssertEqual(harness.secretWrites.map(\.value), ["account-b"])
+        XCTAssertEqual(harness.secretWrites.map { StoredSession.token(in: $0.value) }, ["account-b"])
         XCTAssertFalse(harness.viewModel.helmetRideActive)
     }
 
@@ -1532,7 +1534,7 @@ final class CompanionViewModelTests: XCTestCase {
                 XCTAssertEqual(harness.client.unpairCount, 0)
                 XCTAssertEqual(harness.client.startCount, 1, "the old account is the only account that started")
                 XCTAssertEqual(harness.viewModel.sessionToken, newestToken)
-                XCTAssertEqual(harness.secretWrites.map(\.value), [newestToken])
+                XCTAssertEqual(harness.secretWrites.map { StoredSession.token(in: $0.value) }, [newestToken])
                 XCTAssertEqual(harness.viewModel.companionState, .signedOut)
                 XCTAssertFalse(harness.viewModel.helmetRideActive)
                 XCTAssertEqual(harness.viewModel.pairCode, "123456")
@@ -1684,10 +1686,10 @@ final class CompanionViewModelTests: XCTestCase {
                     XCTAssertEqual(harness.requests.count, 2, "no account-A reconnect or reentrant Start may escape")
                     if boundary == "logout" {
                         XCTAssertEqual(harness.authLogoutTokens, ["account-session-token"])
-                        XCTAssertEqual(harness.secretWrites.map(\.value), [""])
+                        XCTAssertEqual(harness.secretWrites.map { StoredSession.token(in: $0.value) }, [""])
                     } else {
                         XCTAssertTrue(harness.authLogoutTokens.isEmpty)
-                        XCTAssertEqual(harness.secretWrites.map(\.value), [expectedToken])
+                        XCTAssertEqual(harness.secretWrites.map { StoredSession.token(in: $0.value) }, [expectedToken])
                     }
                     withExtendedLifetime(cancellable) {}
                 }
@@ -1793,10 +1795,10 @@ final class CompanionViewModelTests: XCTestCase {
                     XCTAssertEqual(harness.requests.count, 2, "account A must not reconnect")
                     if boundary == "logout" {
                         XCTAssertEqual(harness.authLogoutTokens, ["account-session-token"])
-                        XCTAssertEqual(harness.secretWrites.map(\.value), [""])
+                        XCTAssertEqual(harness.secretWrites.map { StoredSession.token(in: $0.value) }, [""])
                     } else {
                         XCTAssertTrue(harness.authLogoutTokens.isEmpty)
-                        XCTAssertEqual(harness.secretWrites.map(\.value), [expectedToken])
+                        XCTAssertEqual(harness.secretWrites.map { StoredSession.token(in: $0.value) }, [expectedToken])
                     }
                     withExtendedLifetime(cancellable) {}
                 }
@@ -1838,7 +1840,9 @@ final class CompanionViewModelTests: XCTestCase {
         let pairSocket = ViewModelRecordingSocket()
         let harness = RealCompanionViewModelHarness(sockets: [pairSocket])
         harness.completePairOnly()
-        harness.viewModel.relayURL = "not a relay url"
+        // The same relay (so the session still belongs to it) at an address the
+        // companion socket cannot open: it takes only ws:// and wss://.
+        harness.viewModel.relayURL = "http://relay.example/agent"
         harness.stream.startResults = [true]
         harness.stream.permissionOnStart = .precise
 
@@ -1973,7 +1977,7 @@ final class CompanionViewModelTests: XCTestCase {
                         XCTAssertNil(harness.viewModel.lastForwardedAt)
                         XCTAssertEqual(publishedStates.filter { $0 == state }.count, 1, "late old-generation duplicate must be stale")
                         XCTAssertEqual(publishedStates.filter { $0 == .signedOut }.count, 1, "one account boundary publishes one final state")
-                        XCTAssertEqual(harness.secretWrites.map(\.value), [expectedToken])
+                        XCTAssertEqual(harness.secretWrites.map { StoredSession.token(in: $0.value) }, [expectedToken])
                         withExtendedLifetime(cancellable) {}
                     }
                 }
@@ -1999,7 +2003,9 @@ final class CompanionViewModelTests: XCTestCase {
                     harness.stream.startResults = [true, true]
                     harness.stream.permissionOnStart = .precise
                     if publication == "configuration" {
-                        harness.viewModel.relayURL = "not a relay url"
+                        // The same relay (so the session still belongs to it) at an address the
+                        // companion socket cannot open: it takes only ws:// and wss://.
+                        harness.viewModel.relayURL = "http://relay.example/agent"
                     }
 
                     let targetState: CompanionConnectionState
@@ -2064,7 +2070,7 @@ final class CompanionViewModelTests: XCTestCase {
                     XCTAssertEqual(rideSocket.cancelCount, publication == "configuration" ? 0 : 1)
                     XCTAssertEqual(publishedStates.filter { $0 == targetState }.count, 1)
                     XCTAssertEqual(publishedStates.filter { $0 == .signedOut }.count, 1)
-                    XCTAssertEqual(harness.secretWrites.map(\.value), [expectedToken])
+                    XCTAssertEqual(harness.secretWrites.map { StoredSession.token(in: $0.value) }, [expectedToken])
                     if accountIntent == "logout" {
                         XCTAssertEqual(harness.authLogoutTokens, ["account-session-token"])
                     } else {
@@ -2166,10 +2172,10 @@ final class CompanionViewModelTests: XCTestCase {
                     XCTAssertTrue(harness.client.fixes.isEmpty)
                     if expectsAccountTeardown {
                         XCTAssertEqual(publishedStates.filter { $0 == .signedOut }.count, 1)
-                        XCTAssertEqual(harness.secretWrites.map(\.value), [expectedToken])
+                        XCTAssertEqual(harness.secretWrites.map { StoredSession.token(in: $0.value) }, [expectedToken])
                     } else {
                         XCTAssertEqual(publishedStates, [.signedOut])
-                        XCTAssertEqual(harness.secretWrites.map(\.value), ["account-b", expectedToken])
+                        XCTAssertEqual(harness.secretWrites.map { StoredSession.token(in: $0.value) }, ["account-b", expectedToken])
                     }
                     withExtendedLifetime(cancellable) {}
                 }
@@ -2284,7 +2290,7 @@ final class CompanionViewModelTests: XCTestCase {
                         [.signedOut],
                         "old-client duplicate states must be stale after B to C/clear"
                     )
-                    XCTAssertEqual(harness.secretWrites.map(\.value), [expectedToken])
+                    XCTAssertEqual(harness.secretWrites.map { StoredSession.token(in: $0.value) }, [expectedToken])
                     withExtendedLifetime(cancellable) {}
                 }
             }
@@ -2308,7 +2314,9 @@ final class CompanionViewModelTests: XCTestCase {
                 let harness = RealCompanionViewModelHarness(sockets: [pairSocket])
                 harness.viewModel.pairCode = "123456"
                 harness.viewModel.pairHelmet()
-                harness.viewModel.relayURL = "not a relay url"
+                // The same relay (so the session still belongs to it) at an address the
+                // companion socket cannot open: it takes only ws:// and wss://.
+                harness.viewModel.relayURL = "http://relay.example/agent"
                 harness.stream.startResults = [true]
                 harness.stream.permissionOnStart = .precise
                 var startsOnPaired = true
@@ -2360,7 +2368,7 @@ final class CompanionViewModelTests: XCTestCase {
                     Array(publishedStates.dropFirst(publicationCountBeforeAccount)),
                     [.signedOut]
                 )
-                XCTAssertEqual(harness.secretWrites.map(\.value), [expectedToken])
+                XCTAssertEqual(harness.secretWrites.map { StoredSession.token(in: $0.value) }, [expectedToken])
                 withExtendedLifetime(cancellable) {}
             }
         }
@@ -2444,7 +2452,7 @@ final class CompanionViewModelTests: XCTestCase {
                         Array(publishedStates.dropFirst(publicationCountBeforeAccount)),
                         [.signedOut]
                     )
-                    XCTAssertEqual(harness.secretWrites.map(\.value), [expectedToken])
+                    XCTAssertEqual(harness.secretWrites.map { StoredSession.token(in: $0.value) }, [expectedToken])
                     withExtendedLifetime(cancellable) {}
                 }
             }
@@ -2521,7 +2529,7 @@ final class CompanionViewModelTests: XCTestCase {
                     Array(publishedStates.dropFirst(publicationCountBeforeAccount)),
                     [.signedOut]
                 )
-                XCTAssertEqual(harness.secretWrites.map(\.value), [expectedToken])
+                XCTAssertEqual(harness.secretWrites.map { StoredSession.token(in: $0.value) }, [expectedToken])
                 withExtendedLifetime(cancellable) {}
             }
         }
@@ -2602,7 +2610,7 @@ final class CompanionViewModelTests: XCTestCase {
                         [.signedOut],
                         "logout and B to nested C/clear own the only final publication"
                     )
-                    XCTAssertEqual(harness.secretWrites.map(\.value), [expectedToken])
+                    XCTAssertEqual(harness.secretWrites.map { StoredSession.token(in: $0.value) }, [expectedToken])
                     withExtendedLifetime(cancellable) {}
                 }
             }
@@ -2739,7 +2747,7 @@ final class CompanionViewModelTests: XCTestCase {
             XCTAssertEqual(harness.client.startCount, 1, "old account A must not own a replacement ride")
             XCTAssertFalse(harness.viewModel.helmetRideActive)
             XCTAssertEqual(harness.viewModel.companionState, .signedOut)
-            XCTAssertEqual(harness.secretWrites.map(\.value), [nestedToken])
+            XCTAssertEqual(harness.secretWrites.map { StoredSession.token(in: $0.value) }, [nestedToken])
             XCTAssertFalse(
                 harness.events.contains("companion.connect:ws://relay.example/agent:account-session-token:false")
             )
@@ -2797,7 +2805,7 @@ final class CompanionViewModelTests: XCTestCase {
         XCTAssertEqual(harness.viewModel.sessionToken, "")
         XCTAssertEqual(harness.viewModel.companionState, .signedOut)
         XCTAssertFalse(harness.viewModel.helmetRideActive)
-        XCTAssertEqual(harness.secretWrites.map(\.value), [""])
+        XCTAssertEqual(harness.secretWrites.map { StoredSession.token(in: $0.value) }, [""])
     }
 
     // Bench 2026-08-12: every app install put the rider in a deadlock — the relay
@@ -2968,11 +2976,11 @@ final class CompanionViewModelTests: XCTestCase {
         return defaults
     }
 
+    /// The session token the companion socket presents, read from its Authorization header.
     private func companionToken(in request: URLRequest) -> String? {
-        URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
-            .queryItems?
-            .first(where: { $0.name == "token" })?
-            .value
+        XCTAssertNil(request.url?.query, "the token is not in the URL")
+        guard let header = request.value(forHTTPHeaderField: "Authorization"), header.hasPrefix("Bearer ") else { return nil }
+        return String(header.dropFirst("Bearer ".count))
     }
 
     private func viewModelMessageTypes(_ messages: [URLSessionWebSocketTask.Message]) throws -> [String] {
@@ -3080,11 +3088,11 @@ private final class RealCompanionViewModelHarness {
         return MainViewModel(
             defaults: defaults,
             initialAuthToken: "manual-operator-token",
-            initialSessionToken: "account-session-token",
+            initialSessionToken: StoredSession.record(token: "account-session-token", relay: "ws://relay.example/agent"),
             companionClient: client,
             locationStream: stream,
             authLogout: { [unowned self] _, token, _ in self.authLogoutTokens.append(token) },
-            persistSecret: { [unowned self] account, value in self.secretWrites.append((account, value)) },
+            persistSecret: { [unowned self] account, value in self.secretWrites.append((account, value)); return true },
             monotonicNow: { 0 },
             wallClock: { .distantPast },
             schedule: { _, _ in XCTFail("Explicit unpair must not schedule fixes") },
@@ -3215,14 +3223,16 @@ private final class Harness {
         viewModel = MainViewModel(
             defaults: defaults,
             initialAuthToken: manualToken,
-            initialSessionToken: accountToken,
+            // As the Keychain keeps it: the token with the relay that issued it.
+            initialSessionToken: StoredSession.record(token: accountToken, relay: "ws://relay.example/agent"),
             companionClient: client,
             locationStream: stream,
             authLogout: { [weak self] _, token, _ in self?.events.append("auth.logout:\(token)") },
             persistSecret: { [weak self] account, value in
                 self?.secretWrites.append((account, value))
-                self?.events.append("secret.persist:\(value)")
+                self?.events.append("secret.persist:\(StoredSession.token(in: value))")
                 self?.onPersistSecret?(account, value)
+                return true
             },
             monotonicNow: { [weak self] in self?.monotonicNow ?? 0 },
             wallClock: { [weak self] in self?.wallNow ?? .distantPast },

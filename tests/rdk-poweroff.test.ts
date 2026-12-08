@@ -34,15 +34,17 @@ function harness() {
   const timers = fakeTimers();
   const cues: PoweroffCue[] = [];
   let executed = 0;
+  let failed: () => void = () => {};
   const controller = createPoweroffController({
-    exec: () => {
+    exec: (report) => {
       executed += 1;
+      failed = report;
     },
     cue: (kind) => cues.push(kind),
     setTimer: timers.setTimer,
     clearTimer: timers.clearTimer
   });
-  return { timers, cues, controller, executed: () => executed };
+  return { timers, cues, controller, executed: () => executed, fail: () => failed() };
 }
 
 describe("runPoweroffCommand", () => {
@@ -73,6 +75,22 @@ describe("runPoweroffCommand", () => {
     runPoweroffCommand({ spawn, log: vi.fn() });
     expect(spawn).toHaveBeenCalledWith("/usr/sbin/shutdown", ["-h", "now"]);
     expect(unref).toHaveBeenCalled();
+  });
+
+  it("says so when the command could not start or was refused, and not when it worked", () => {
+    for (const [emit, expected] of [
+      [(child: EventEmitter) => child.emit("error", new Error("EACCES")), 1],
+      [(child: EventEmitter) => child.emit("exit", 1), 1],
+      [(child: EventEmitter) => child.emit("exit", 0), 0],
+      // Killed by the shutdown it started, along with the rest of the service: that one worked.
+      [(child: EventEmitter) => child.emit("exit", null, "SIGTERM"), 0]
+    ] as const) {
+      const child = fakeChild();
+      const failed = vi.fn();
+      runPoweroffCommand({ spawn: () => child, log: vi.fn(), failed });
+      emit(child);
+      expect(failed).toHaveBeenCalledTimes(expected);
+    }
   });
 });
 
@@ -126,5 +144,18 @@ describe("createPoweroffController", () => {
     h.timers.advance(10_000);
     expect(h.controller.cancel()).toBe(false);
     expect(h.executed()).toBe(1);
+  });
+
+  it("takes the next request as a new one when the poweroff did not happen", () => {
+    const h = harness();
+    h.controller.schedule();
+    h.timers.advance(10_000);
+    // While the board is going down a second request changes nothing.
+    expect(h.controller.schedule()).toBe("already");
+    // It did not go down: the command was refused.
+    h.fail();
+    expect(h.controller.schedule()).toBe("scheduled");
+    h.timers.advance(10_000);
+    expect(h.executed()).toBe(2);
   });
 });

@@ -8,6 +8,7 @@ import org.json.JSONObject
 import java.util.UUID
 import java.util.Locale
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -101,21 +102,12 @@ class NavigationController(
     private val firstFixAnnounceMillis: Long = 1_500,
     private val sendRelayPrompt: ((String) -> Unit)? = null,
     private val requiresDestinationConfirmation: Boolean = true,
-    private val confirmationTimeoutMillis: Long = 60_000
+    private val confirmationTimeoutMillis: Long = 60_000,
+    /** Where its own work runs (tests pass the main thread, whose clock they control). */
+    dispatcher: CoroutineDispatcher = Dispatchers.Default
 ) {
     private companion object {
         const val REROUTE_COOLDOWN_MILLIS = 20_000L
-        const val STOP_SPOKEN = "已停止导航。"
-        const val ARRIVED_SPOKEN = "已到达目的地。"
-        const val REROUTE_SENDING_SPOKEN = "已偏离路线，正在重新规划。"
-        const val REROUTE_FAILED_SPOKEN = "无法重新规划路线，已停止导航。"
-        // Nav-first-fix-retry Task 3 (Android parity with iOS commit
-        // af85730): a fix that is merely slow must not sound like a routing
-        // failure. LOCATING_SPOKEN covers the wait; NO_FIX_DETAIL names the
-        // cause on the rare timeout that still happens — see awaitFirstFix
-        // and handleStart's first no-route exit.
-        const val LOCATING_SPOKEN = "正在定位…"
-        const val NO_FIX_DETAIL = "还没获取到精确位置。请检查 Max 的定位和精确位置权限，并到室外或空旷处重试。"
         // "Never rerouted" without risking overflow when the cooldown check
         // computes `now() - lastRerouteAt`.
         const val NO_PRIOR_REROUTE = Long.MIN_VALUE / 2
@@ -124,7 +116,7 @@ class NavigationController(
     /** Background home for the first-fix watchdog and in-flight reroute
      *  continuations — both must keep running independent of whichever
      *  caller's coroutine invoked `handleCommand`/`onFix`. */
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
     /** Guards every field below. See the class doc for what may run inside a
      *  `synchronized(lock)` block (state + plain-function side effects) and
@@ -143,7 +135,7 @@ class NavigationController(
      *  second `wgs84ToGcj02` application. */
     private var firstFixContinuation: CompletableDeferred<LatLon?>? = null
     private var firstFixWatchdog: Job? = null
-    /** Speaks [LOCATING_SPOKEN] once the fix has been pending for
+    /** Speaks the "locating" line once the fix has been pending for
      *  [firstFixAnnounceMillis] — see [awaitFirstFix] for its registration
      *  and [takePendingFirstFixLocked] for its single teardown point. */
     private var firstFixAnnounce: Job? = null
@@ -276,7 +268,7 @@ class NavigationController(
                 // Locates the cause: a genuinely no-fix timeout is not a
                 // routing failure, so it gets its own detail — the search
                 // exit just below deliberately does not (see startFailureResult).
-                sendResult(startFailureResult(commandId, generation, NO_FIX_DETAIL))
+                sendResult(startFailureResult(commandId, generation, tr(Str.NAV_NO_FIX)))
                 return
             }
 
@@ -352,7 +344,7 @@ class NavigationController(
      *  meantime), or "navigation.cancelled" when a newer start, an explicit
      *  stop, or a reroute failure already superseded it while it waited.
      *
-     *  [detail] is only ever [NO_FIX_DETAIL], passed by the no-fix exit; the
+     *  [detail] is only ever the no-fix line (Str.NAV_NO_FIX), passed by the no-fix exit; the
      *  search-failure exit leaves it null since the fix DID land there — a
      *  location-specific detail would be a lie once the relay is the one
      *  that failed. Meaningless (and never passed) on the
@@ -476,6 +468,27 @@ class NavigationController(
      *  suspending consequence (a reroute search) is dispatched onto [scope]. */
     fun confirmDestination(id: String, accepted: Boolean) = synchronized(lock) {
         if (confirmationId == id) confirmation?.complete(accepted)
+    }
+
+    /**
+     * A crash check-in has begun: a start still in flight is given up and its answer left to the
+     * caller. A destination awaiting confirmation is not confirmed (its card goes); a start still
+     * locating or searching ends there, and a route already being followed carries on.
+     */
+    fun abandonStart() {
+        val pendingFix = synchronized(lock) {
+            if (!starting) return
+            navigationGeneration += 1
+            starting = false
+            if (confirmation != null) {
+                resolveConfirmationLocked(false)
+                route = null; rerouting = false; lastRerouteAt = NO_PRIOR_REROUTE
+                onGuidance(null)
+            }
+            if (route == null) locationSource.stop()
+            takePendingFirstFixLocked()
+        }
+        pendingFix?.complete(null)
     }
 
     fun handleConfirmationReply(text: String) = synchronized(lock) {
@@ -676,7 +689,7 @@ class NavigationController(
             // narrow race review caught in fix round 1. `NavSpeaker.speak` is
             // a plain, non-suspend call, so holding the lock across it is
             // safe and matches this file's existing convention (see the
-            // class doc; e.g. STOP_SPOKEN in handleStop).
+            // class doc; e.g. the stop line in handleStop).
             firstFixAnnounce = scope.launch {
                 delay(firstFixAnnounceMillis)
                 synchronized(lock) {

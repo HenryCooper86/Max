@@ -86,8 +86,11 @@ describe("voice provider catalog", () => {
 
     await provider.startAudio();
     provider.speakNavLine?.("前方右转");
+    provider.speakNavLine?.("路线已重新规划", { waitMs: 3_000 });
     await provider.deviceResult?.({ type: "device.result", commandId: "x", status: "ok" });
     expect(inner.startAudio).toHaveBeenCalledOnce();
-    expect(inner.speakNavLine).toHaveBeenCalledWith("前方右转");
+    // A line's wait goes with it to the backend chosen.
+    expect(inner.speakNavLine).toHaveBeenNthCalledWith(1, "前方右转", undefined);
+    expect(inner.speakNavLine).toHaveBeenNthCalledWith(2, "路线已重新规划", { waitMs: 3_000 });
   });
 });

@@ -19,17 +19,19 @@ import "dotenv/config";
 import fs from "node:fs";
 import path from "node:path";
 import { backupDatabase, cloudDatabasePath } from "../server/cloud/store";
+import { missingCloudDatabase } from "./cloud-database";
 
 const [target] = process.argv.slice(2);
 if (!target || target.startsWith("-")) {
   console.error("Usage: npm run cloud:backup -- <target file>");
   process.exit(1);
 }
-const source = cloudDatabasePath();
-if (source === ":memory:" || !fs.existsSync(source)) {
-  console.error(`There is no Max Cloud database at ${source}. Run this where the relay keeps its data.`);
+const missing = missingCloudDatabase();
+if (missing) {
+  console.error(missing);
   process.exit(1);
 }
+const source = cloudDatabasePath();
 try {
   const file = backupDatabase(path.resolve(target));
   const size = (fs.statSync(file).size / 1024).toFixed(0);

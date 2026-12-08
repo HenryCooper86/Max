@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { runAsScript } from "../../run-as-script";
 import { loadCanonicalWarningAssets, verifyAndroidWarningCase, type AndroidWarningCaseEvidence } from "./warning-proof";
 
 export function verifyAndroidWarningReport(reportPath: string, assetDirectory = "public/audio/adas") {
@@ -19,7 +19,7 @@ export function verifyAndroidWarningReport(reportPath: string, assetDirectory = 
     sessions
   };
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (runAsScript(import.meta.url)) {
   const reportPath = process.argv[2];
   if (!reportPath)
     throw new Error(

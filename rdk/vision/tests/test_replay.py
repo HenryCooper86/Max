@@ -3,12 +3,13 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from adas.tuning import fingerprint
 from perception.frame_source import Frame
-from perception.types import Detection
+from perception.types import Candidate, Detection
 from tools.replay import ReplayResult, cache_key, run_clip, write_outputs
 
 
@@ -134,6 +135,19 @@ def test_the_cache_key_changes_with_the_model_and_the_threshold():
     assert base != cache_key("clip.mp4", "def456", 0.25)
     assert base != cache_key("clip.mp4", "abc123", 0.30)
     assert base == cache_key("clip.mp4", "abc123", 0.25)
+
+
+def test_the_cache_key_separates_fps_and_clips_with_the_same_name():
+    base = cache_key("a/ride.mp4", "abc123", 0.25, 10.0)
+    assert base != cache_key("a/ride.mp4", "abc123", 0.25, 5.0)
+    assert base != cache_key("b/ride.mp4", "abc123", 0.25, 10.0)
+
+
+def test_alerts_per_hour_uses_the_replay_fps(tmp_path):
+    alert = Candidate(threat_id="forward_collision", severity="critical", camera="front", track_id=1, t_ms=0, ttc_s=1.0)
+    result = ReplayResult(alerts=[alert], frames=36_000)
+    write_outputs(result, tmp_path, clip="ride.mp4", fps=5.0)
+    assert json.loads((tmp_path / "summary.json").read_text())["alerts_per_hour"] == pytest.approx(0.5)
 
 
 def test_outputs_are_written_where_the_summary_says(tmp_path):

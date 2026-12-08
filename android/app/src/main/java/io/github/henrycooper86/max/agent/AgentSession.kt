@@ -1,5 +1,6 @@
 package io.github.henrycooper86.max.agent
 
+
 import io.github.henrycooper86.max.ui.tr
 import io.github.henrycooper86.max.ui.Str
 import io.github.henrycooper86.max.ui.AssistantBranding
@@ -9,12 +10,18 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import android.media.AudioManager
 import android.os.Build
 import android.speech.tts.TextToSpeech
 import io.github.henrycooper86.max.ui.Localization
 import android.util.Log
 import io.github.henrycooper86.max.BuildConfig
 import io.github.henrycooper86.max.actions.DeviceActions
+import io.github.henrycooper86.max.actions.ACTION_CANCELLED
+import io.github.henrycooper86.max.actions.CRASH_INCIDENT
+import io.github.henrycooper86.max.actions.DeviceResult
+import io.github.henrycooper86.max.actions.IncidentHandling
+import io.github.henrycooper86.max.actions.incidentHandling
 import io.github.henrycooper86.max.capture.CameraController
 import io.github.henrycooper86.max.capture.CaptureStore
 import io.github.henrycooper86.max.capture.encodeVideoBitmap
@@ -32,10 +39,12 @@ import io.github.henrycooper86.max.power.LoadNotice
 import io.github.henrycooper86.max.power.loadNoticeText
 import io.github.henrycooper86.max.service.VoiceAgentService
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -63,7 +72,15 @@ class AgentSession(
     private val context: Context,
     private val scope: CoroutineScope,
     /** Debug-only PCM capture factory for native synthetic integration tests. */
-    captureFactory: (((ByteArray) -> Unit, (Float) -> Unit, () -> Unit) -> PcmCapture)? = null
+    captureFactory: (((ByteArray) -> Unit, (Float) -> Unit, () -> Unit) -> PcmCapture)? = null,
+    /**
+     * Debug tests only: with a capture injected, crash handling is off (the synthetic pipeline must
+     * not arm the monitor or answer crash events). True keeps it on, so a test with an injected
+     * capture can drive the crash controller from the session. Without an injected capture it is on.
+     */
+    crashWithInjectedCapture: Boolean = false,
+    /** Where navigation runs its own work (tests pass the main thread, whose clock they control). */
+    navDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) : NavSpeaker {
 
     data class State(
@@ -113,10 +130,13 @@ class AgentSession(
         val navGuidance: NavGuidanceState? = null,
         /** Guided demo ride: the mock provider auto-tours the scenario catalog. */
         val guidedDemo: Boolean = false,
-        /** The relay refused the credentials — HTTP 401 on the upgrade, or close code 1008
-         * once connected — so a login (or token) is required. The UI opens the account
-         * settings when this flips on. */
-        val authRequired: Boolean = false,
+        /** The relay refused the credential in use — HTTP 401 on the upgrade, close code 1008
+         * once connected, or 401/403 on a crash post — so a login (or token) is required. The UI
+         * opens the account settings when this is set. */
+        val signIn: SignInRequest? = null,
+        /** Why the last request to start hands-free was refused, shown on the idle screen in the
+         *  current language until hands-free starts or the cause goes away; null when none was. */
+        val startRefusal: Str? = null,
         /** Transcript ids above this floor belong to the CURRENT relay session
          *  and may be flagged via turn.feedback (the relay matches inside its
          *  live session transcript, so a restored/previous-session turn could
@@ -131,6 +151,8 @@ class AgentSession(
          *  (docs/protocol.md, Versions), and kept for diagnostics. */
         val protocolWarning: String? = null
     ) {
+        /** A sign-in is asked for (see [signIn]). */
+        val authRequired: Boolean get() = signIn != null
         /** 态势摘要 fusion: ride hazard + weather risk (fusedHazard in src/main.tsx). */
         val fusedHazard: HazardLevel
             get() = combineHazardLevels(rideContext.hazardLevel, weather?.riskLevel ?: HazardLevel.NORMAL)
@@ -164,8 +186,6 @@ class AgentSession(
          * credentials (signed out, expired, revoked or deleted). */
         const val UNAUTHORIZED_CLOSE_CODE = 1008
 
-        /** Repeated agent lines inside this window are dropped (src/main.tsx). */
-
         /** Same prefs file the HUD settings use (MainViewModel.PREFS). */
         private const val PREFS = "max_helmet"
         private const val LEGACY_KEY_TRANSCRIPT_LOG = "transcript_log"
@@ -175,9 +195,20 @@ class AgentSession(
         private const val TRANSCRIPT_CAP = 200
         private const val VIDEO_TICK_MS = 250L
         private const val MAX_MIC_QUEUE_BYTES = 256L * 1024L
+
+        /** Video yields to speech: a frame waits out a queue already half the microphone's limit,
+         * so a slow uplink drops pictures, not what the rider says. */
+        internal fun videoFitsQueue(queuedBytes: Long): Boolean = queuedBytes <= MAX_MIC_QUEUE_BYTES / 2
+
+        /** Whether a live-video payload goes out now: a picture only when it [videoFitsQueue]; the
+         * word that video has stopped is small and must arrive, so it always goes. */
+        internal fun videoPayloadGoes(payload: String, queuedBytes: Long): Boolean =
+            payload == VIDEO_STOP_EVENT || videoFitsQueue(queuedBytes)
     }
 
     private val syntheticCapture = BuildConfig.DEBUG && captureFactory != null
+    /** The session arms the crash monitor and passes it what the relay says (see the constructor's switch). */
+    private val crashHearsSession = !syntheticCapture || (BuildConfig.DEBUG && crashWithInjectedCapture)
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
@@ -195,12 +226,18 @@ class AgentSession(
      * onClosed for the same socket is processed exactly once. */
     private var closedSocket: WebSocket? = null
 
+    /** The socket connect() created last, or null once stop() or a restart retired it. Unlike
+     * [webSocket] it stays set while the session is merely between sockets after a drop, so a retired
+     * socket's late terminal callback is told apart from the current one even while no socket is current. */
+    private var latestSocket: WebSocket? = null
+
     /** True only after session.started confirms the upstream provider is ready.
      * The relay transport opening alone is not provider readiness. */
     @Volatile
     private var socketOpen = false
 
-    private var relayUrl: String = ""
+    /** The relay of the last start(): its address and the credential sent with every socket and crash post. */
+    @Volatile private var relay = RelayEndpoint("", "")
     private var testerId: String = ""
     private var testingCampaignId: String = "release-readiness"
     private var testingTestCaseId: String = "baseline-live-session"
@@ -300,24 +337,96 @@ class AgentSession(
     }
     private val deviceScope = CoroutineScope(scope.coroutineContext + Dispatchers.Main.immediate)
     private var stopAfterIncident = false
+    private val crashRelay = CrashRelayClient()
+    /** Tests only: the relay's socket, crash POSTs and the crash location, kept in memory on the test's clock. */
+    @androidx.annotation.VisibleForTesting internal var socketFactoryForTest: WebSocket.Factory? = null
+    @androidx.annotation.VisibleForTesting internal var crashPostForTest: ((io.github.henrycooper86.max.crash.CrashPost, String, io.github.henrycooper86.max.crash.CrashRoute,
+        (io.github.henrycooper86.max.crash.CrashPostResult) -> Unit) -> Unit)? = null
+    @androidx.annotation.VisibleForTesting internal var crashLocateForTest: (suspend () -> Pair<Double, Double>?)? = null
+    /** Tests only: the phone's voice, with the session's own utterance callbacks. */
+    @androidx.annotation.VisibleForTesting internal fun useVoiceForTest(engine: TextToSpeech) {
+        tts = engine; ttsReady = true
+        engine.setOnUtteranceProgressListener(utteranceListener)
+    }
     val crash by lazy {
         io.github.henrycooper86.max.crash.CrashRuntime(context, deviceScope,
             speed = rideSpeed::forCrash,
             gateSpeed = rideSpeed::forCrashGate,
-            locate = { resolveCrashLocation() },
-            speak = { text -> stopAgentSpeech(); if (music.state.value.playing) music.stopPlayback(); ttsSpeak(text) },
-            send = { text -> if (socketOpen) webSocket?.send(text); Unit },
-            resolved = { if (stopAfterIncident || !state.value.handsFree) { stopAfterIncident = false; stop(force = true) } })
+            locate = { crashLocateForTest.let { standIn -> if (standIn != null) standIn() else resolveCrashLocation() } },
+            speak = ::speakCrashLine,
+            // The relay takes crash events on the socket only after session.started; otherwise
+            // (hands-free ended, or closed with 4001/4003) they go to its HTTP endpoints.
+            // Only to the relay and credential the event is bound to: a socket opened elsewhere never carries it.
+            send = { text, pair -> socketOpen && relay.crashRoute == pair && webSocket?.send(text) == true },
+            post = { kind, json, pair, done ->
+                crashPostForTest?.invoke(kind, json, pair, done) ?: crashRelay.post(RelayEndpoint(pair.url, pair.token), allowSelfSigned, kind, json, done)
+            },
+            route = { credential().crashRoute },
+            resolved = {
+                sayLinesHeldForTheIncident()
+                if (stopAfterIncident || !state.value.handsFree) { stopAfterIncident = false; stop(force = true) }
+            },
+            // The voice service stayed up for a cancel still on its way; with that settled it can go.
+            released = { if (!state.value.handsFree) VoiceAgentService.stop(context) },
+            // A crash post's credential was refused while it is still the one the app presents (not after
+            // a sign-out or a change of relay): the rider is asked to sign in again, once the incident is over.
+            // A crash post never ended a hands-free session, so the sign-in does not start one; a request
+            // still waiting for the same credential (one that did end hands-free) is kept as it is.
+            refused = { pair -> _state.update { if (it.signIn?.refused == pair) it else it.copy(signIn = SignInRequest(pair, endedHandsFree = false)) } },
+            // The relay took the credential a held-back sign-in request was for: nothing is left to ask.
+            accepted = { pair -> _state.update { if (it.signIn?.refused == pair) it.copy(signIn = null) else it } },
+            checkIn = ::incidentStarted,
+            hush = ::hushCrashLines,
+            offHook = ::phoneOffHook)
     }
-    fun detachCrashAccount() { deviceScope.launch { crash.controller.detachAccount(); stop(force = true) } }
+    /**
+     * The relay address and credential the app presents now, which can differ from the ones the
+     * running session was started with. The view model supplies it; a new crash alert takes it.
+     */
+    @Volatile var credential: () -> RelayEndpoint = { relay }
+    /** Tests only (see [AgentSessionHolder.resetForTest]): ends everything this session runs. */
+    internal fun shutDownForTest() {
+        crash.controller.cancel()
+        crash.sessionEnded()
+        stop(force = true)
+        scope.cancel()
+    }
+    /** The relay refused [pair]: crash events bound to it stop (a cancel owed for an alert it took waits for another credential), and hands-free ends. */
+    fun detachCrashAccount(pair: io.github.henrycooper86.max.crash.CrashRoute) {
+        deviceScope.launch { crash.controller.refusedBy(pair); stop(force = true) }
+    }
+    /** The relay accepted the credential in use (a sign-in there): a crash cancel owed on that relay goes out with it. */
+    fun crashCredentialAccepted() {
+        val pair = credential().crashRoute
+        deviceScope.launch { crash.controller.credentialAccepted(pair) }
+    }
+    /**
+     * The rider's sign-in replaced the session [pair] stood for (it is ended at its relay): like a sign-out of
+     * it, a later refusal of [pair] asks for no sign-in. Hands-free is the caller's to stop.
+     */
+    fun sessionReplaced(pair: io.github.henrycooper86.max.crash.CrashRoute) {
+        deviceScope.launch { crash.controller.riderSignedOut(pair) }
+    }
+    /** The rider signed out of the credential in use: hands-free ends; what is owed for a crash alert the relay took still goes. */
+    fun riderSignedOut() {
+        val pair = credential().crashRoute
+        deviceScope.launch { crash.controller.riderSignedOut(pair); stop(force = true) }
+    }
     val music = MusicController(context, deviceScope)
     val captures = CaptureStore(context)
     val camera = CameraController(context, captures, deviceScope)
     val deviceActions = DeviceActions(context, player, music, camera,
         speed = ::currentSpeedKmh,
-        load = { loadGuard.load })
+        load = { loadGuard.load },
+        crashPhase = { crash.controller.state.phase })
     private val deviceCommandIds = linkedSetOf<String>()
     private val deviceJobs = mutableSetOf<Job>()
+    /** A device command being carried out, and where its answer goes. */
+    private class InFlightCommand(val event: AgentEvent.DeviceCommand, val source: WebSocket, val job: Job)
+    /** Device commands being carried out, by id; main thread only. */
+    private val commandsInFlight = linkedMapOf<String, InFlightCommand>()
+    /** Commands given up when a check-in began, already answered: nothing else is sent for them. */
+    private val abandonedCommands: MutableSet<String> = java.util.Collections.synchronizedSet(linkedSetOf())
     private val audioRouter = AudioRouter(context)
     private val mic: PcmCapture = (captureFactory?.also {
         require(BuildConfig.DEBUG) { "Injected capture is restricted to debug builds" }
@@ -409,13 +518,15 @@ class AgentSession(
         search = navSearch,
         locationSource = LocationManagerSource(context),
         speaker = this,
-        sendResult = { webSocket?.send(it) },
+        // A start given up when a check-in began has been answered already.
+        sendResult = { result -> if (deviceResultCommandId(result) !in abandonedCommands) webSocket?.send(result) },
         onGuidance = { guidance ->
             hudCast.update(guidance)
             _state.update { it.copy(navGuidance = guidance) }
         },
         hasLocationPermission = ::hasFineLocationPermission,
-        sendRelayPrompt = { webSocket?.send(it) }
+        sendRelayPrompt = { webSocket?.send(it) },
+        dispatcher = navDispatcher
     )
 
     fun confirmNavigation(id: String, accepted: Boolean) { navController.confirmDestination(id, accepted) }
@@ -426,8 +537,52 @@ class AgentSession(
     private var tts: TextToSpeech? = null
     private var ttsReady = false
 
+/** The crash line the voice has (its utterance id): a rider's speech or a stop does not cut it. One at a time; the others wait. */
+    private val crashLines: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
+    private var crashLineCount = 0
+    /** A crash line given to the phone's voice: its words and the incident it belongs to (null: none was open). */
+    private class CrashLine(val text: String, val incident: Int?)
+    /** When the voice last began a crash line with none before it, or reported one done. */
+    @Volatile private var crashLineProgressAt = 0L
+    /** Each crash line being said, by utterance id, so a phone call can hold what it cut. */
+    private val crashLineTexts: MutableMap<String, CrashLine> = java.util.Collections.synchronizedMap(LinkedHashMap())
+    /** Crash lines a phone call cut or kept from being said, to be said once it is over. Main thread. */
+    private val heldCrashLines = mutableListOf<CrashLine>()
+    /** Crash lines waiting for the one the voice has. Under the speech gate. */
+    private val waitingCrashLines = mutableListOf<CrashLine>()
+    /** The crash line the voice has begun (its utterance id). Set from the voice's own thread. */
+    @Volatile private var crashLineBegun: String? = null
+    /**
+     * Lines said after an earlier incident (the "may not know" line) that a new incident found not yet begun:
+     * said once that incident is over, while their notice still stands. Under the speech gate.
+     */
+    private val heldForIncident = mutableListOf<CrashLine>()
+
+    /**
+     * Held by whoever starts or stops what the phone says or plays, on whatever thread, and by a crash
+     * line's start: checking that nothing of ours may sound over a crash line, and sounding it, are one
+     * step, so a line that begins in between has stopped what was just played, or keeps it from being played.
+     */
+    private val speechGate = Any()
+    /** Counts incidents from their check-in, so a line held through a call is said only for the incident it was for. */
+    private var incidentSerial = 0
+    /** The phone was off-hook in a call at the last look. Main thread. */
+    private var callOffHook = false
+    private var callWatch: Job? = null
+    private val audioManager = context.getSystemService(AudioManager::class.java)
+    /** The utterance callbacks: a crash line is no longer being said once it is done, stopped or failed. */
+    private val utteranceListener = object : android.speech.tts.UtteranceProgressListener() {
+        override fun onStart(utteranceId: String?) { synchronized(speechGate) { if (utteranceId != null && utteranceId in crashLines) crashLineBegun = utteranceId } }
+        override fun onDone(utteranceId: String?) { crashLineEnded(utteranceId) }
+        @Deprecated("Deprecated in Java")
+        override fun onError(utteranceId: String?) { crashLineEnded(utteranceId) }
+        override fun onError(utteranceId: String?, errorCode: Int) { crashLineEnded(utteranceId) }
+        override fun onStop(utteranceId: String?, interrupted: Boolean) { crashLineEnded(utteranceId) }
+    }
+
     init {
         tts = TextToSpeech(context) { status -> ttsReady = status == TextToSpeech.SUCCESS }
+        tts?.setOnUtteranceProgressListener(utteranceListener)
         // The legacy cache was device-global and cannot be assigned safely to
         // whichever account logs in first after an upgrade.
         prefs.edit().remove(LEGACY_KEY_TRANSCRIPT_LOG).apply()
@@ -438,8 +593,8 @@ class AgentSession(
     /**
      * Activates hands-free: route audio, resolve location, open the relay, and
      * start the mic. `allowSelfSignedTls` allows debug builds to trust device-installed
-     * CAs for wss:// URLs. A non-empty `authToken` is sent
-     * as the relay's `token` query parameter (server/auth.ts).
+     * CAs for wss:// URLs. A non-empty `authToken` (or, with none, a `token` pasted into `url`)
+     * is sent in the Authorization header, never in the URL (see [relayEndpoint]).
      */
     fun start(
         url: String,
@@ -452,7 +607,7 @@ class AgentSession(
         testingAssignmentId: String = ""
     ) {
         val generation = lifecycle.begin() ?: return
-        relayUrl = appendAuthToken(url, authToken)
+        relay = relayEndpoint(url, authToken)
         this.testerId = testerId.trim()
         this.testingCampaignId = testingCampaignId.trim().take(80)
         this.testingTestCaseId = testingTestCaseId.trim().take(80)
@@ -465,7 +620,7 @@ class AgentSession(
         }
 
         stopAfterIncident = false
-        if (!syntheticCapture) crash.arm()
+        if (crashHearsSession) crash.arm()
         intentionalClose = false
         environment.reconnect.reset()
         transmitting = true
@@ -496,7 +651,8 @@ class AgentSession(
                 turnState = TurnState.LISTENING,
                 micMuted = false,
                 bluetoothRouted = bluetoothRouted,
-                authRequired = false,
+                signIn = null,
+                startRefusal = null,
                 hasRideContext = false,
                 speedKmh = null,
                 audioPaused = false,
@@ -601,6 +757,16 @@ class AgentSession(
         })
     }
 
+    /** Hands-free was not started: the idle screen says why, as it does for a session that ended. */
+    fun refuseStart(reason: Str) {
+        if (!state.value.handsFree) _state.update { it.copy(startRefusal = reason) }
+    }
+
+    /** The cause of the refusal has gone away (see MainViewModel.recheckStartRefusal). */
+    fun clearStartRefusal() {
+        _state.update { it.copy(startRefusal = null) }
+    }
+
     /** Deactivates hands-free: stop the mic, restore routing, close the relay. */
     fun stop(force: Boolean = false) {
         resumeId = null
@@ -613,15 +779,24 @@ class AgentSession(
         stopVideo()
         if (crash.controller.active && !force) {
             stopAfterIncident = true
-            transmitting = false; micMuted = false; stopCapture(); stopAgentSpeech()
+            transmitting = false; micMuted = false; stopCapture(); stopAgentSpeech(sparingCrashLines = true)
+            // Our voice has the route no longer: the communication mode from now on is another app's call.
+            audioRouter.stopVoiceRouting()
             webSocket?.send(AUDIO_STOP_EVENT)
+            // The socket stays for the incident: each command still being carried out is answered once.
+            for (command in commandsInFlight.values.toList()) {
+                commandsInFlight.remove(command.event.commandId)
+                abandonedCommands += command.event.commandId
+                if (command.source === webSocket) command.source.send(DeviceResult.failed(ACTION_CANCELLED).json(command.event.commandId))
+            }
             deviceJobs.forEach { it.cancel() }; deviceJobs.clear(); camera.stopForSession()
             navSearch.failPending(); navController.teardown()
             _state.update { it.copy(handsFree = false, micMuted = false, turnState = TurnState.IDLE, voiceLevel = 0f) }
             return
         }
         if (!lifecycle.stop()) {
-            if (!crash.controller.active) { crash.sessionEnded(); VoiceAgentService.stop(context) }
+            if (!crash.controller.active) crash.sessionEnded()
+            if (!crash.keepsAlive) VoiceAgentService.stop(context)
             return
         }
         deviceScope.launch {
@@ -646,18 +821,21 @@ class AgentSession(
         webSocket?.close(1000, "rider stopped")
         socketOpen = false
         webSocket = null
+        retireLatestSocket()
         // Cleared again now that the socket is retired, so a session.started handled on its thread
         // between the first clear and here does not outlive the session.
         resumeId = null
         stopCapture()
-        tts?.stop()
+        // A crash line still being said (the check-in, the call-for-help or the ack line) is finished.
+        if (!crashLineSpeaking()) tts?.stop()
         // Release (not just flush) so the next session can pick a new audio route.
         player.release()
         warningAudio.release()
         audioRouter.stopVoiceRouting()
         // stop() is also called internally on idle/auth/startup failures, not
         // only through MainViewModel, so it owns foreground-service cleanup.
-        if (!crash.controller.active) VoiceAgentService.stop(context)
+        // A cancel still on its way keeps it too, until the relay takes it (see CrashRuntime.keepAlive).
+        if (!crash.keepsAlive) VoiceAgentService.stop(context)
         // A dead/closing socket delivers no route: resolve any in-flight
         // nav.request as an honest failure and retire the active route
         // (silently — there is no rider-facing turn left to answer or speak
@@ -804,7 +982,7 @@ class AgentSession(
      * rider just dismissed. A fresh 401 sets it true again.
      */
     fun acknowledgeAuthRequired() {
-        _state.update { it.copy(authRequired = false) }
+        _state.update { it.copy(signIn = null) }
     }
 
     /** Selects the immutable account that owns the on-device transcript cache.
@@ -865,6 +1043,7 @@ class AgentSession(
     private fun restartSession() {
         val socket = webSocket
         webSocket = null
+        retireLatestSocket()
         warningAudio.stop()
         intentionalClose = true
         socket?.close(1000, "session restart")
@@ -900,7 +1079,10 @@ class AgentSession(
         // scheme-less URL throws here, and an uncaught exception in the
         // connect coroutine would crash the whole app (the iOS client guards
         // its URL parse the same way).
-        val request = runCatching { Request.Builder().url(relayUrl).build() }.getOrElse { error ->
+        val endpoint = relay
+        val request = runCatching {
+            Request.Builder().url(endpoint.url).apply { endpoint.authorization?.let { header("Authorization", it) } }.build()
+        }.getOrElse { error ->
             Log.w(TAG, "Invalid relay URL", error)
             _state.update {
                 it.copy(connection = ConnectionState.DEGRADED, statusText = tr(Str.STATUS_RELAY_BAD))
@@ -908,7 +1090,7 @@ class AgentSession(
             return
         }
         val superseded = webSocket
-        webSocket = httpClient.newWebSocket(request, object : WebSocketListener() {
+        webSocket = (socketFactoryForTest ?: httpClient).newWebSocket(request, object : WebSocketListener() {
 
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (webSocket !== this@AgentSession.webSocket) return
@@ -984,9 +1166,9 @@ class AgentSession(
                 observePipeline("socket.binary.received", bytes.size)
                 runCatching {
                     // While a phone call has the audio, the reply is dropped, not queued
-                    // to blare out when the call ends.
-                    if (!crash.controller.active && !audioPaused) player.play(bytes.toByteArray()) {
-                        webSocket === this@AgentSession.webSocket && lifecycle.current() != null
+                    // to blare out when the call ends; so is one during an incident or a crash line.
+                    playAgentAudio(speechGate, { crash.controller.active || crashLineSpeaking() || audioPaused }) {
+                        player.play(bytes.toByteArray()) { webSocket === this@AgentSession.webSocket && lifecycle.current() != null }
                     }
                 }
                     .onFailure { Log.w(TAG, "PCM playback failed", it) }
@@ -1007,10 +1189,12 @@ class AgentSession(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (isStaleTerminalCallback(webSocket)) return
                 handleSocketClosed(webSocket, code)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (isStaleTerminalCallback(webSocket)) return
                 Log.w(TAG, "Relay socket failure", t)
                 // A non-null response means the relay answered but refused the
                 // upgrade (e.g. 401 login required) — surface that instead of
@@ -1018,9 +1202,22 @@ class AgentSession(
                 handleSocketClosed(webSocket, httpStatus = response?.code)
             }
         })
+        latestSocket = webSocket
         // A reconnect that raced another one: the older socket must not linger open.
         if (superseded != null) runCatching { superseded.cancel() }
     }
+
+    @Synchronized
+    private fun retireLatestSocket() { latestSocket = null }
+
+    /**
+     * True for a terminal callback of a socket that was retired and whose end is no longer the
+     * rider's own doing: a stop() followed by a new start() before connect() has opened its socket
+     * would otherwise take the old one's close for a drop and reconnect on top of the new start.
+     * Synchronized with connect(), so a callback cannot overtake the assignment of latestSocket.
+     */
+    @Synchronized
+    private fun isStaleTerminalCallback(socket: WebSocket): Boolean = socket !== latestSocket && !intentionalClose
 
     private fun handleSocketClosed(socket: WebSocket, closeCode: Int = 0, httpStatus: Int? = null) {
         // Ignore a socket already superseded by a newer one (e.g. a restart).
@@ -1061,21 +1258,31 @@ class AgentSession(
         if (closeCode == IDLE_CLOSE_CODE) resumeId = null
 
         // The relay answered but refused the WebSocket upgrade. Retrying can't
-        // fix either case: 401 means a login token is required (accounts are
-        // active on the shared relay — see the web HUD's 复制令牌 button),
-        // anything else is a configuration problem (e.g. wrong path → 400).
-        if (httpStatus != null && httpStatus != 101) {
+        // fix most refusals: 401 means a login token is required (accounts are
+        // active on the shared relay — see the web HUD's 复制令牌 button), 403 that
+        // the origin is not allowed, anything else a configuration problem
+        // (e.g. wrong path → 400). A busy relay (408, 429, 5xx) says to try again
+        // (docs/protocol.md, Refusals), so those fall through to the backoff below.
+        if (httpStatus != null && httpStatus != 101 && !upgradeRefusalIsTemporary(httpStatus)) {
             environment.reconnect.onConnected()
+            val refusedPair = relay.crashRoute
             // End hands-free entirely, like the idle-close branch: a rejected
             // upgrade left a zombie session (mic capturing, audio routed, no
             // reconnect) and the next helmet tap STOPPED the zombie instead of
             // retrying with the fresh login.
             lifecycle.finishOn(deviceScope, generation,
-                teardown = { crash.controller.detachAccount(); stop(force = true) }, publish = {
+                teardown = {
+                    // Only a refused credential means the account can no longer reach the relay. A 403 on the
+                    // upgrade is the relay's origin rule or a proxy, not the credential: crash posts keep it.
+                    if (httpStatus == 401) crash.controller.refusedBy(refusedPair)
+                    stop(force = true)
+                }, publish = {
+                    // A sign-in is asked for only while the refused credential is still the one in use.
+                    val signIn = if (httpStatus == 401 && crash.controller.asksForSignIn(refusedPair)) SignInRequest(refusedPair, endedHandsFree = true) else null
                     _state.update {
                         it.copy(
                             connection = ConnectionState.DEGRADED,
-                            authRequired = httpStatus == 401,
+                            signIn = signIn,
                             statusText = if (httpStatus == 401) {
                                 tr(Str.STATUS_LOGIN_REQUIRED)
                             } else {
@@ -1127,16 +1334,19 @@ class AgentSession(
         // Refused credentials take the HTTP 401 route: a crash alert could not
         // reach the relay without them either.
         val accountRefused = close.authRequired
+        val refusedPair = relay.crashRoute
         lifecycle.finishOn(deviceScope, generation,
             teardown = {
-                if (accountRefused) crash.controller.detachAccount()
+                if (accountRefused) crash.controller.refusedBy(refusedPair)
                 stop(force = accountRefused)
             },
             publish = {
+                // A sign-in is asked for only while the refused credential is still the one in use.
+                val signIn = if (accountRefused && crash.controller.asksForSignIn(refusedPair)) SignInRequest(refusedPair, endedHandsFree = true) else null
                 _state.update {
                     it.copy(
                         connection = if (close.failed) ConnectionState.DEGRADED else it.connection,
-                        authRequired = accountRefused,
+                        signIn = signIn,
                         statusText = tr(close.status)
                     )
                 }
@@ -1167,7 +1377,8 @@ class AgentSession(
                 // A live relay's ride.context speed is the phone's own echo: only a mock relay's counts.
                 rideSpeed.onSessionMode(event.mode)
                 if (audioStartPending && transmitting && !audioPaused) { audioStartPending = false; sourceSocket.send(AUDIO_START_EVENT) }
-                deviceScope.launch { if (sourceSocket === webSocket && !syntheticCapture) crash.controller.ready() }
+                val accepted = relay.crashRoute
+                deviceScope.launch { if (sourceSocket === webSocket && crashHearsSession) crash.controller.ready(accepted) }
                 // A reconnect sends this back, so the conversation carries on (docs/protocol.md, Resuming).
                 resumeId = event.resume
                 // Said in the same update as READY: a status read right after READY already shows it.
@@ -1190,7 +1401,7 @@ class AgentSession(
             }
 
             is AgentEvent.Status -> {
-                if (event.state == "hearing") stopAgentSpeech()
+                if (event.state == "hearing") stopAgentSpeech(sparingCrashLines = true)
                 _state.update {
                     val connection = when (event.state) {
                         "connecting" -> ConnectionState.PROVIDER
@@ -1215,17 +1426,20 @@ class AgentSession(
                 }
             }
 
-            is AgentEvent.CrashAck -> deviceScope.launch { if (sourceSocket === webSocket && !syntheticCapture) crash.controller.ack(event.incidentId, event.status, event.detail) }
-            AgentEvent.CrashSimulate -> deviceScope.launch { if (sourceSocket === webSocket && BuildConfig.DEBUG && !syntheticCapture) crash.controller.simulate() }
+            is AgentEvent.CrashAck -> deviceScope.launch { if (sourceSocket === webSocket && crashHearsSession) crash.controller.ack(event.incidentId, event.status, event.detail) }
+            AgentEvent.CrashSimulate -> deviceScope.launch { if (sourceSocket === webSocket && BuildConfig.DEBUG && crashHearsSession) crash.controller.simulate() }
             is AgentEvent.Transcript -> {
-                if (event.speaker == Speaker.RIDER && event.final) deviceScope.launch { if (sourceSocket === webSocket && !syntheticCapture) { crash.controller.transcript(event.text); navController.handleConfirmationReply(event.text) } }
-                // Barge-in: the rider talking always silences the agent.
+                // A check-in declines a destination awaiting confirmation and refuses new starts, so
+                // during an incident there is no route for a reply to confirm.
+                crashReplyText(event)?.let { reply -> deviceScope.launch { if (sourceSocket === webSocket && crashHearsSession) { crash.controller.transcript(reply); navController.handleConfirmationReply(reply) } } }
+                // Barge-in: the rider talking silences the agent, but not a crash line (only a
+                // reply that calls the incident off stops that, through the controller).
                 if (event.speaker == Speaker.RIDER) {
-                    stopAgentSpeech()
+                    stopAgentSpeech(sparingCrashLines = true)
                 }
                 pushTranscript(event.speaker, event.text, event.final, event.turnId, event.deliveryId)
                 val shouldSpeak = event.useBrowserSpeech ?: event.final
-                if (!crash.controller.active && !audioPaused && event.speaker == Speaker.AGENT && shouldSpeak && spokenDeliveryIds.add(event.deliveryId)) {
+                if (!crash.controller.active && !crashLineSpeaking() && !audioPaused && event.speaker == Speaker.AGENT && shouldSpeak && spokenDeliveryIds.add(event.deliveryId)) {
                     if (spokenDeliveryIds.size > 512) spokenDeliveryIds.remove(spokenDeliveryIds.first())
                     ttsSpeak(event.text)
                 }
@@ -1259,22 +1473,39 @@ class AgentSession(
             is AgentEvent.ErrorEvent -> _state.update { it.copy(statusText = event.message) }
 
             is AgentEvent.DeviceCommand -> {
-                if (syntheticCapture) {
+                // During a crash incident what would cover the crash screen or sound over it is refused
+                // (navigation here; the rest in DeviceActions), whatever else this session runs.
+                val refusedForIncident = { incidentHandling(event.action, event.args, crash.controller.state.phase) == IncidentHandling.REFUSE }
+                if (syntheticCapture && !refusedForIncident()) {
                     sourceSocket.send(buildDeviceResult(event.commandId, "failed", "synthetic-disabled", "Device actions are disabled for synthetic QA"))
                     return
                 }
                 val source = sourceSocket
                 val job = deviceScope.launch {
-                    if (source !== webSocket || !state.value.handsFree) return@launch
+                    if (source !== webSocket) return@launch
+                    if (!state.value.handsFree) {
+                        // Hands-free ended during an incident, its socket kept: the command is answered, once.
+                        if (stopAfterIncident && deviceCommandIds.add(event.commandId)) source.send(DeviceResult.failed(ACTION_CANCELLED).json(event.commandId))
+                        return@launch
+                    }
                     if (!deviceCommandIds.add(event.commandId)) return@launch
                     if (deviceCommandIds.size > 512) deviceCommandIds.remove(deviceCommandIds.first())
-                    if (event.action.startsWith("navigation.") || event.action == "destination.show") {
-                        navController.handleCommand(event.commandId,
-                            if (event.action == "destination.show") "navigation.start" else event.action, event.query)
-                    } else {
-                        val result = deviceActions.execute(event,
-                            isCurrent = { source === webSocket && state.value.handsFree }, send = source::send)
-                        if (source === webSocket && state.value.handsFree) source.send(result.json(event.commandId))
+                    if (refusedForIncident()) {
+                        source.send(DeviceResult.denied(CRASH_INCIDENT).json(event.commandId))
+                        return@launch
+                    }
+                    commandsInFlight[event.commandId] = InFlightCommand(event, source, coroutineContext[Job]!!)
+                    try {
+                        if (event.action.startsWith("navigation.") || event.action == "destination.show") {
+                            navController.handleCommand(event.commandId,
+                                if (event.action == "destination.show") "navigation.start" else event.action, event.query)
+                        } else {
+                            val result = deviceActions.execute(event,
+                                isCurrent = { source === webSocket && state.value.handsFree && event.commandId !in abandonedCommands }, send = source::send)
+                            if (source === webSocket && state.value.handsFree && event.commandId !in abandonedCommands) source.send(result.json(event.commandId))
+                        }
+                    } finally {
+                        commandsInFlight.remove(event.commandId)
                     }
                 }
                 // The dispatch scope is the session's main scope; mutations stay
@@ -1403,51 +1634,57 @@ class AgentSession(
 
     private fun handleHazardAlert(alert: AgentEvent.HazardAlert, sourceSocket: WebSocket) {
         val owner = lifecycle.current() ?: return
+        // Nothing talks over a crash incident (its screen is on top and its lines are being said), nor over
+        // a crash line said after one. The warning sounds under the speech gate, with the warning audio's own
+        // lock inside it, and is looked for again there: a line that began in between is never cut, never talked over.
+        if (crash.controller.active || crashLineSpeaking()) return
         deviceScope.launch { if (sourceSocket === webSocket) environment.onAssistantSpeaking() }
-        warningAudio.withCurrentOwner(owner, { sourceSocket === webSocket && lifecycle.accepts(owner) }) {
-            if (!lifecycle.accepts(owner)) return@withCurrentOwner
-            val text = "${alert.message} ${alert.advice}"
-            val gender = _state.value.voiceGender.wire
-            val before = if (BuildConfig.DEBUG && syntheticCapture) player.playbackDiagnostics() else null
-            if (alert.interrupt) stopAgentSpeech()
-            hazardAlertGeneration += 1
-            if (before != null) {
-                syntheticHazardPlayback = SyntheticHazardPlayback(hazardAlertGeneration, before, player.playbackDiagnostics(),
-                    text, gender, alert.threat, warningAudio.diagnostics().sessionEpoch)
-            }
-            val generation = hazardAlertGeneration
-            _state.update {
-                it.copy(hazardAlert = alert, turnState = TurnState.SPEAKING, statusText = "⚠️ ${alert.label}")
-            }
-            try {
-                tts?.stop()
-                // English mode: speak the event's English message with device TTS (the bundled clips are
-                // Chinese). If TTS is unavailable, fall through to the clip so a warning is never silent.
-                val spokenByTts = hazardSpeechPath(Localization.language, alert.message) == HazardSpeech.DEVICE_TTS &&
-                    ttsSpeak(alert.message, utteranceId = if (syntheticCapture) "synthetic-hazard-$generation" else "max-reply")
-                if (spokenByTts) {
-                    warningAudio.stop()
-                } else if (!warningAudio.play(alert.threat, text, gender, generation, owner)) {
-                    check(!warningAudio.isKnown(alert.threat, text, gender)) {
-                        "Prepared bundled safety warning is unavailable"
-                    }
-                    // Unknown future vocabulary must never substitute a different bundled warning.
-                    warningAudio.stop()
-                    if (lifecycle.accepts(owner)) check(ttsSpeak(text,
-                        utteranceId = if (syntheticCapture) "synthetic-hazard-$generation" else "max-reply")) {
-                        "Device safety speech is unavailable"
-                    }
+        synchronized(speechGate) {
+            warningAudio.withCurrentOwner(owner, { sourceSocket === webSocket && lifecycle.accepts(owner) }) {
+                if (!lifecycle.accepts(owner) || crash.controller.active || crashLineSpeaking()) return@withCurrentOwner
+                val text = "${alert.message} ${alert.advice}"
+                val gender = _state.value.voiceGender.wire
+                val before = if (BuildConfig.DEBUG && syntheticCapture) player.playbackDiagnostics() else null
+                if (alert.interrupt) stopAgentSpeech()
+                hazardAlertGeneration += 1
+                if (before != null) {
+                    syntheticHazardPlayback = SyntheticHazardPlayback(hazardAlertGeneration, before, player.playbackDiagnostics(),
+                        text, gender, alert.threat, warningAudio.diagnostics().sessionEpoch)
                 }
-            } catch (error: Exception) {
-                Log.w(TAG, "Safety warning playback failed", error)
-                if (lifecycle.accepts(owner)) _state.update { it.copy(statusText = tr(Str.STATUS_SAFETY_SOUND_FAILED)) }
-            }
-            scope.launch {
-                delay((alert.ttcSeconds + 2) * 1000L)
-                warningAudio.withCurrentOwner(owner, { sourceSocket === webSocket && lifecycle.accepts(owner) }) {
-                    if (lifecycle.accepts(owner) && hazardAlertGeneration == generation) {
-                        _state.update { it.copy(hazardAlert = null) }
-                        deviceScope.launch { if (_state.value.turnState != TurnState.SPEAKING) environment.onAssistantQuiet() }
+                val generation = hazardAlertGeneration
+                _state.update {
+                    it.copy(hazardAlert = alert, turnState = TurnState.SPEAKING, statusText = "⚠️ ${alert.label}")
+                }
+                try {
+                    tts?.stop()
+                    // English mode: speak the event's English message with device TTS (the bundled clips are
+                    // Chinese). If TTS is unavailable, fall through to the clip so a warning is never silent.
+                    val spokenByTts = hazardSpeechPath(Localization.language, alert.message) == HazardSpeech.DEVICE_TTS &&
+                        ttsSpeak(alert.message, utteranceId = if (syntheticCapture) "synthetic-hazard-$generation" else "max-reply")
+                    if (spokenByTts) {
+                        warningAudio.stop()
+                    } else if (!warningAudio.play(alert.threat, text, gender, generation, owner)) {
+                        check(!warningAudio.isKnown(alert.threat, text, gender)) {
+                            "Prepared bundled safety warning is unavailable"
+                        }
+                        // Unknown future vocabulary must never substitute a different bundled warning.
+                        warningAudio.stop()
+                        if (lifecycle.accepts(owner)) check(ttsSpeak(text,
+                            utteranceId = if (syntheticCapture) "synthetic-hazard-$generation" else "max-reply")) {
+                            "Device safety speech is unavailable"
+                        }
+                    }
+                } catch (error: Exception) {
+                    Log.w(TAG, "Safety warning playback failed", error)
+                    if (lifecycle.accepts(owner)) _state.update { it.copy(statusText = tr(Str.STATUS_SAFETY_SOUND_FAILED)) }
+                }
+                scope.launch {
+                    delay((alert.ttcSeconds + 2) * 1000L)
+                    warningAudio.withCurrentOwner(owner, { sourceSocket === webSocket && lifecycle.accepts(owner) }) {
+                        if (lifecycle.accepts(owner) && hazardAlertGeneration == generation) {
+                            _state.update { it.copy(hazardAlert = null) }
+                            deviceScope.launch { if (_state.value.turnState != TurnState.SPEAKING) environment.onAssistantQuiet() }
+                        }
                     }
                 }
             }
@@ -1507,7 +1744,10 @@ class AgentSession(
     private val video = LiveVideo<Bitmap>(
         connected = { socketOpen },
         takesVideo = { _state.value.capabilities.videoInput },
-        send = { payload -> webSocket?.send(payload) == true },
+        send = { payload ->
+            val socket = webSocket
+            socket != null && videoPayloadGoes(payload, socket.queueSize()) && socket.send(payload)
+        },
         encode = ::encodeVideoBitmap,
         now = { android.os.SystemClock.elapsedRealtime() }
     )
@@ -1599,7 +1839,9 @@ class AgentSession(
             if (lifecycle.current() == null) return
             audioPaused = true
             stopCapture()
-            stopAgentSpeech()
+            // A crash line carries on while the phone only rings; an answered call stops it (see checkCall).
+            stopAgentSpeech(sparingCrashLines = true)
+            checkCall()
             music.stopOwnPlayback()
             if (socketOpen) webSocket?.send(AUDIO_STOP_EVENT)
             _state.update {
@@ -1611,6 +1853,7 @@ class AgentSession(
         override fun resumeAudio(): Boolean {
             val generation = lifecycle.current() ?: return true
             audioPaused = false
+            checkCall()
             // While a dead-mic episode is open the "microphone unavailable" status stays.
             _state.update {
                 if (it.voiceCaptureDown) it.copy(audioPaused = false)
@@ -1627,7 +1870,8 @@ class AgentSession(
             }
         }
 
-        override fun silenceOutput() = stopAgentSpeech()
+        // Another app taking the audio silences the agent, not a crash line.
+        override fun silenceOutput() = stopAgentSpeech(sparingCrashLines = true)
         override fun audioYielded() {
             if (lifecycle.current() == null) return
             val text = tr(Str.STATUS_AUDIO_YIELDED, "name" to AssistantBranding.name)
@@ -1713,9 +1957,14 @@ class AgentSession(
 
     // ---- speech output -----------------------------------------------------
 
-    /** Barge-in: silence whatever the agent is currently saying. */
-    private fun stopAgentSpeech() {
-        tts?.stop()
+    /**
+     * Barge-in: silence whatever the agent is currently saying. With [sparingCrashLines] (the rider
+     * speaking, or hands-free ending) a crash line being said is left to finish; nothing else speaks
+     * through the phone's voice during an incident. Under the speech gate: a crash line that is being
+     * started just now is marked there first, so it is spared, and what was played just before is stopped.
+     */
+    private fun stopAgentSpeech(sparingCrashLines: Boolean = false) = synchronized(speechGate) {
+        if (speechStopCutsTts(sparingCrashLines, crashLineSpeaking = crashLineSpeaking())) { tts?.stop(); crashLines.clear() }
         warningAudio.stop()
         player.stopPlayback()
         if (transmitting) {
@@ -1723,15 +1972,217 @@ class AgentSession(
         }
     }
 
-    /** Device-TTS speech, generalized to take a queueing mode: `flush = true`
-     *  (agent replies, ADAS hazards) cuts whatever is currently queued;
-     *  `flush = false` (nav far/near prompts) appends behind it instead, so a
-     *  turn-by-turn prompt never cuts an in-flight agent reply. */
-    private fun ttsSpeak(text: String, flush: Boolean = true, utteranceId: String = "max-reply"): Boolean {
+    /**
+     * A crash line: said over anything else of ours, after any crash line still being said, and kept to the
+     * end. While the phone is off-hook in a call it is held, and said once the call is over.
+     */
+    private fun speakCrashLine(text: String) {
+        // The "may not know" line belongs to its notice, never to an incident: it can come due during a later
+        // one, and is said once no incident is open, while its notice stands.
+        giveOrHoldCrashLine(CrashLine(text, incidentSerial.takeIf { crash.controller.active && text != tr(Str.CRASH_CANCEL_UNCONFIRMED) }))
+        // After the line is given or held: the watch starts at once and stops when nothing needs it.
+        watchCalls()
+    }
+
+    /** While the phone is off-hook in a call the line is held for after it; else it is said (behind one still being said). */
+    private fun giveOrHoldCrashLine(line: CrashLine) { if (callOffHook || phoneOffHook()) holdForCall(line) else sayCrashLine(line) }
+
+    /** Under the speech gate: the voice has one crash line at a time, and a line that comes before it is done waits. */
+    private fun sayCrashLine(line: CrashLine) = synchronized(speechGate) {
+        if (crashLineSpeaking()) waitingCrashLines += line else giveCrashLineToVoice(line)
+    }
+
+    /** Under the speech gate, from the mark on: nothing of ours sounds over the line from the moment it is marked. */
+    private fun giveCrashLineToVoice(line: CrashLine) {
+        stopAgentSpeech(sparingCrashLines = true)
+        if (music.state.value.playing) music.stopPlayback()
+        val id = "$CRASH_UTTERANCE_PREFIX${++crashLineCount}"
+        crashLines += id; crashLineTexts[id] = line; crashLineBegun = null
+        crashLineProgressAt = android.os.SystemClock.elapsedRealtime()
+        if (!ttsSpeak(line.text, utteranceId = id)) crashLineEnded(id)
+    }
+
+    /**
+     * From the voice's own thread, or from the main one when the voice refuses a line: the line is no longer
+     * being said. The next one, if it waits, is given from the main thread, where lines are given.
+     */
+    private fun crashLineEnded(utteranceId: String?) {
+        synchronized(speechGate) {
+            if (crashLineBegun == utteranceId) crashLineBegun = null
+            crashLines.remove(utteranceId); crashLineTexts.remove(utteranceId)
+            crashLineProgressAt = android.os.SystemClock.elapsedRealtime()
+            if (waitingCrashLines.isEmpty() || crashLines.isNotEmpty()) return
+        }
+        deviceScope.launch { nextCrashLine() }
+    }
+
+    /** Gives the voice the next waiting crash line, if it has none. Main thread. */
+    private fun nextCrashLine() = synchronized(speechGate) {
+        if (crashLines.isNotEmpty() || waitingCrashLines.isEmpty()) return
+        // The voice's own callback can release a line between two watch ticks: a call that has just
+        // started holds what waits, exactly as it holds a line that comes due during it.
+        if (callOffHook || phoneOffHook()) {
+            val waiting = waitingCrashLines.toList()
+            waitingCrashLines.clear()
+            waiting.forEach(::holdForCall)
+            return
+        }
+        giveCrashLineToVoice(waitingCrashLines.removeAt(0))
+    }
+
+    /**
+     * Whether a crash line is being said or waits for the voice. When the voice has reported no crash line
+     * done for [CRASH_LINE_MAX_MS] the line it has is given up and the next one is said, so a voice engine
+     * that drops its callbacks cannot silence the app for good.
+     */
+    private fun crashLineSpeaking(): Boolean = synchronized(speechGate) {
+        if (crashLines.isEmpty() && waitingCrashLines.isEmpty()) return false
+        if (android.os.SystemClock.elapsedRealtime() - crashLineProgressAt > CRASH_LINE_MAX_MS) {
+            // Only the line the voice never finished is given up; what waits behind it is said next.
+            crashLines.clear(); crashLineTexts.clear(); crashLineBegun = null
+            crashLineProgressAt = android.os.SystemClock.elapsedRealtime()
+            if (waitingCrashLines.isNotEmpty()) deviceScope.launch { nextCrashLine() }
+        }
+        crashLines.isNotEmpty() || waitingCrashLines.isNotEmpty()
+    }
+
+    /**
+     * The incident was called off: its crash lines stop, the one being said and those waiting, and none of
+     * them is held for after a call. A line said after an earlier incident, which this one found waiting, is
+     * said now that no incident is open, while its notice still stands; one of those already begun is left to finish.
+     */
+    private fun hushCrashLines() = synchronized(speechGate) {
+        heldCrashLines.removeAll { it.incident != null }
+        waitingCrashLines.removeAll { it.incident != null }
+        if (crashLines.firstOrNull()?.let { crashLineTexts[it] }?.incident != null) {
+            tts?.stop(); crashLines.clear(); crashLineTexts.clear(); crashLineBegun = null
+        }
+        sayLinesHeldForTheIncident()
+        nextCrashLine()
+    }
+
+    /**
+     * Lines said after an earlier incident, held while this one was open: said now, each once, while their
+     * notice still stands. Main thread, once no incident is open.
+     */
+    private fun sayLinesHeldForTheIncident() {
+        val held = heldForIncident.toList()
+        heldForIncident.clear()
+        for (line in held) if (crash.ui.value.notice != null) { giveOrHoldCrashLine(line); watchCalls() }
+    }
+
+    /**
+     * A line said after an earlier incident (the "may not know" line, usually) is not heard over this one. One
+     * that has not begun is held for after the incident: nothing of it has been heard, so the voice is told to
+     * forget it. One already begun is left to finish, and the check-in waits for it. Main thread, once the
+     * check-in has begun and before its line is given.
+     */
+    private fun holdLinesOfEarlierIncidents() = synchronized(speechGate) {
+        heldForIncident += waitingCrashLines.filter { it.incident == null }
+        waitingCrashLines.removeAll { it.incident == null }
+        // One a call is holding is not said into this incident when that call ends either.
+        heldForIncident += heldCrashLines.filter { it.incident == null }
+        heldCrashLines.removeAll { it.incident == null }
+        val id = crashLines.firstOrNull() ?: return
+        val line = crashLineTexts[id] ?: return
+        if (line.incident != null || crashLineBegun != null) return
+        heldForIncident += line
+        tts?.stop(); crashLines.clear(); crashLineTexts.clear(); crashLineBegun = null
+    }
+
+    // The communication mode is Max's own only when its router put the phone in it (released when hands-free
+    // ends); a call in another app that uses that mode, including one Max started in, is a call like any other.
+    private fun phoneOffHook(): Boolean = runCatching { isOffHookMode(audioManager.mode, own = audioRouter.ownsCommunicationMode) }.getOrDefault(false)
+
+    private fun holdForCall(line: CrashLine) { if (heldCrashLines.none { it.text == line.text }) heldCrashLines += line }
+
+    /**
+     * Watches for a phone call while the crash lines need it: an incident open, a crash line being said, or
+     * one held. Ringing is not a call: the lines and the siren carry on until the rider answers.
+     */
+    private fun watchCalls() {
+        if (callWatch?.isActive == true) return
+        callWatch = deviceScope.launch {
+            while (isActive) {
+                checkCall()
+                // Read every tick, not only when the incident is over: a voice that never finishes a line
+                // is given up on it after a minute, during an incident too, and the next line goes to it.
+                val speaking = crashLineSpeaking()
+                if (!callOffHook && !crash.controller.active && !speaking && heldCrashLines.isEmpty()) break
+                delay(CALL_WATCH_MS)
+            }
+        }
+    }
+
+    /**
+     * The phone went off-hook: the crash lines being said and waiting stop and are held. It went back on-hook:
+     * what was held is said, each line once, if it still stands (its incident still open, or for the line
+     * said after an incident, its notice still up).
+     */
+    private fun checkCall() = synchronized(speechGate) {
+        val offHook = phoneOffHook()
+        if (offHook == callOffHook) return
+        callOffHook = offHook
+        if (offHook) {
+            val cut = crashLines.mapNotNull { crashLineTexts[it] } + waitingCrashLines
+            waitingCrashLines.clear()
+            if (crashLines.isNotEmpty()) tts?.stop()
+            crashLines.clear(); crashLineTexts.clear(); crashLineBegun = null
+            cut.forEach(::holdForCall)
+            return
+        }
+        val held = heldCrashLines.toList()
+        heldCrashLines.clear()
+        for (line in held) {
+            if (line.incident == null) {
+                // A line said after an incident is not said into a later one: it waits for it, while its notice stands.
+                if (crash.controller.active) heldForIncident += line else if (crash.ui.value.notice != null) sayCrashLine(line)
+                continue
+            }
+            if (crash.controller.active && line.incident == incidentSerial) sayCrashLine(line)
+        }
+        nextCrashLine()
+    }
+
+    /**
+     * A check-in has begun (the rule both phone apps follow): every device command still being carried
+     * out that the incident table refuses is abandoned and answered `denied` / `crash.incident` (its late
+     * completion does nothing); a permission prompt a command waits on is refused; a destination
+     * awaiting confirmation is not confirmed; and music the app is playing is paused, not resumed.
+     */
+    private fun incidentStarted() {
+        incidentSerial += 1
+        watchCalls()
+        // A line of an earlier incident that has not begun is not heard over this one (see [holdLinesOfEarlierIncidents]).
+        holdLinesOfEarlierIncidents()
+        deviceActions.incidentStarted()
+        val phase = crash.controller.state.phase
+        val refused = commandsInFlight.values.filter { incidentHandling(it.event.action, it.event.args, phase) == IncidentHandling.REFUSE }
+        for (command in refused) {
+            commandsInFlight.remove(command.event.commandId)
+            abandonedCommands += command.event.commandId
+            if (command.source === webSocket) command.source.send(DeviceResult.denied(CRASH_INCIDENT).json(command.event.commandId))
+        }
+        synchronized(abandonedCommands) { while (abandonedCommands.size > 512) abandonedCommands.remove(abandonedCommands.first()) }
+        navController.abandonStart()
+        refused.forEach { it.job.cancel() }
+        music.stopPlayback()
+    }
+
+    /**
+     * Device-TTS speech, generalized to take a queueing mode: `flush = true` (agent replies, ADAS hazards)
+     * cuts whatever is currently queued; `flush = false` (nav far/near prompts) appends behind it instead,
+     * so a turn-by-turn prompt never cuts an in-flight agent reply. Under the speech gate: a line of ours
+     * may begin, or be queued, only while no crash line is being said.
+     */
+    private fun ttsSpeak(text: String, flush: Boolean = true, utteranceId: String = "max-reply"): Boolean = synchronized(speechGate) {
         val engine = tts ?: return false
         if (!ttsReady || text.isBlank()) return false
+        // While an incident is open or a crash line is being said only crash lines are said: a heat warning or
+        // a focus or microphone note is dropped, not queued.
+        if (!crashLineSpoken(utteranceId, crash.controller.active || crashLineSpeaking())) return false
         if (engine.setLanguage(ttsLocaleFor(text)) < 0) return false
-        return engine.speak(text, if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, utteranceId) == TextToSpeech.SUCCESS
+        engine.speak(text, if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, utteranceId) == TextToSpeech.SUCCESS
     }
 
     // ---- NavSpeaker (NavigationController's speech + hazard-suppression seam) ----
@@ -1816,6 +2267,15 @@ object AgentSessionHolder {
                 CoroutineScope(SupervisorJob() + Dispatchers.Default)
             ).also { session = it }
         }
+
+    /**
+     * Tests only: ends the shared session (hands-free, an open incident, cancels on their way) and
+     * forgets it, so the next [get] builds a clean session and crash controller. Call on the main thread.
+     */
+    internal fun resetForTest() {
+        val old = synchronized(this) { session.also { session = null } } ?: return
+        old.shutDownForTest()
+    }
 }
 
 /** How a hazard warning is voiced: the bundled Chinese clip, or the event's English message through device TTS. */
@@ -1823,6 +2283,9 @@ internal enum class HazardSpeech { CLIP, DEVICE_TTS }
 
 internal fun hazardSpeechPath(language: io.github.henrycooper86.max.ui.AppLanguage, message: String): HazardSpeech =
     if (language == io.github.henrycooper86.max.ui.AppLanguage.EN && message.isNotBlank()) HazardSpeech.DEVICE_TTS else HazardSpeech.CLIP
+
+/** Statuses a relay uses to say "try again" for a refused upgrade (docs/protocol.md, Refusals). */
+internal fun upgradeRefusalIsTemporary(status: Int): Boolean = status == 408 || status == 429 || status in 500..599
 
 /** The TTS voice for a line of text: any Han character selects Chinese, otherwise US English. */
 internal fun ttsLocaleFor(text: String): Locale =
@@ -1854,9 +2317,11 @@ internal enum class FinalRelayClose(val status: Str, val authRequired: Boolean =
     companion object {
         /**
          * The final close a code stands for, or null when the reconnect budget decides.
-         * Only an idle close is not final under a crash incident: its alert still needs the
-         * relay. Used-up minutes and refused credentials would refuse that alert too, so
-         * retrying gains nothing.
+         * Only an idle close is not final under a crash incident: reconnecting keeps a voice
+         * session up for the check-in's spoken answer. Used-up minutes end the voice session
+         * for good (the alert then goes to the relay's HTTP endpoint, which minutes do not
+         * limit), and refused credentials would be refused on every path, so reconnecting
+         * gains nothing for either.
          */
         fun from(closeCode: Int, crashActive: Boolean): FinalRelayClose? = when (closeCode) {
             AgentSession.IDLE_CLOSE_CODE -> IDLE_ENDED.takeUnless { crashActive }
@@ -1879,3 +2344,47 @@ internal enum class FinalRelayClose(val status: Str, val authRequired: Boolean =
         }.takeUnless { crashActive }
     }
 }
+
+/**
+ * A sign-in the relay's refusal asks for: the relay and credential it refused, and whether the refusal
+ * ended a running hands-free session (only then does hands-free start again after the sign-in).
+ */
+data class SignInRequest(val refused: io.github.henrycooper86.max.crash.CrashRoute, val endedHandsFree: Boolean)
+
+/** Whether the phone's voice says [utteranceId] now: while an incident is open or a crash line is being said, only crash lines. */
+internal fun crashLineSpoken(utteranceId: String, crashLinesOnly: Boolean): Boolean = !crashLinesOnly || utteranceId.startsWith(CRASH_UTTERANCE_PREFIX)
+
+/**
+ * Plays assistant audio unless [muted] says by then that it may not sound (an incident open, a crash line
+ * being said, audio paused). The check and the play are one step under the session's [gate], which a crash
+ * line's start takes too: a line that begins in between has stopped what was just played, or keeps it from
+ * being played.
+ */
+internal inline fun playAgentAudio(gate: Any, muted: () -> Boolean, play: () -> Unit): Unit = synchronized(gate) { if (!muted()) play() }
+
+/** The utterance ids of crash lines. */
+internal const val CRASH_UTTERANCE_PREFIX = "max-crash-"
+
+/** The longest a crash line counts as being said without its voice saying it is done. */
+internal const val CRASH_LINE_MAX_MS = 60_000L
+
+/** How often the phone's call state is looked at while the crash lines need it. */
+internal const val CALL_WATCH_MS = 500L
+
+/** Whether stopping speech stops the phone's voice: a crash line being said is spared when asked to be. */
+internal fun speechStopCutsTts(sparingCrashLines: Boolean, crashLineSpeaking: Boolean): Boolean = !(sparingCrashLines && crashLineSpeaking)
+
+/** The command a device.result answers, or null when it names none. */
+internal fun deviceResultCommandId(result: String): String? =
+    runCatching { org.json.JSONObject(result).optString("commandId").ifEmpty { null } }.getOrNull()
+
+/** The pair crash events bound to this relay and credential carry. */
+internal val RelayEndpoint.crashRoute: io.github.henrycooper86.max.crash.CrashRoute
+    get() = io.github.henrycooper86.max.crash.CrashRoute(url, token)
+
+/**
+ * What the rider said, for the crash check-in and the navigation confirmation: final transcripts only.
+ * A partial hypothesis of the check-in line heard back starts with the bare answer ("我没事", "I'm OK").
+ */
+internal fun crashReplyText(event: AgentEvent.Transcript): String? =
+    event.text.takeIf { event.speaker == Speaker.RIDER && event.final }

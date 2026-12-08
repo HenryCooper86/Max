@@ -31,9 +31,12 @@ import {
   MAX_TEXT_CHARS,
   MIN_IMAGE_INTERVAL_MS,
   MIN_VIDEO_FRAME_INTERVAL_MS,
+  MAX_TOOL_DESCRIPTION_CHARS,
+  MAX_TOOL_PARAMETERS_BYTES,
   TOOL_NAME_PATTERN,
   buildSessionStart,
   mergeTranscript,
+  microphoneAudio,
   parseRelayEvent,
   reconnectDelayMs,
   fetchPublicAgentToken,
@@ -354,6 +357,8 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
 
   private lifecycle: Lifecycle = "idle";
   private serverState: "hearing" | "thinking" | undefined;
+  /** interrupt() was called during a reply: what is still to come of that reply is not played. */
+  private silenced = false;
   private playing = false;
   private lastStatus: VoiceAgentStatus = "idle";
 
@@ -403,7 +408,9 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
   private provider: string | undefined;
 
   /**
-   * @throws {TypeError} when a tool name is invalid or duplicated, or there are more than 32 tools.
+   * @throws {TypeError} when a tool is one the relay would refuse (an invalid or duplicated name, no
+   * description or one over 1,024 characters, parameters that do not describe an object), or there are
+   * more than 32 tools.
    */
   constructor(options: VoiceAgentOptions) {
     super();
@@ -413,6 +420,29 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
     for (const tool of options.tools ?? []) {
       if (!TOOL_NAME_PATTERN.test(tool.name)) throw new TypeError(`Invalid tool name: ${tool.name}`);
       if (tools.has(tool.name)) throw new TypeError(`Duplicate tool name: ${tool.name}`);
+      // The relay refuses the whole session for any of these: better said here, where the tool is written.
+      const description = typeof tool.description === "string" ? tool.description.trim() : "";
+      if (!description) throw new TypeError(`Tool ${tool.name} needs a description`);
+      if (description.length > MAX_TOOL_DESCRIPTION_CHARS) {
+        throw new TypeError(`Tool ${tool.name}: description is longer than ${MAX_TOOL_DESCRIPTION_CHARS} characters`);
+      }
+      const parameters: unknown = tool.parameters;
+      if (parameters !== undefined && parameters !== null) {
+        const type =
+          typeof parameters === "object" && !Array.isArray(parameters) ? (parameters as { type?: unknown }).type : null;
+        if (type !== undefined && type !== "object") {
+          throw new TypeError(`Tool ${tool.name}: parameters must describe an object (type: "object")`);
+        }
+        let encoded: string;
+        try {
+          encoded = JSON.stringify(parameters);
+        } catch {
+          throw new TypeError(`Tool ${tool.name}: parameters are not JSON`);
+        }
+        if (new TextEncoder().encode(encoded).byteLength > MAX_TOOL_PARAMETERS_BYTES) {
+          throw new TypeError(`Tool ${tool.name}: parameters are larger than ${MAX_TOOL_PARAMETERS_BYTES / 1024} KiB`);
+        }
+      }
       tools.set(tool.name, tool);
     }
     if (tools.size > MAX_TOOLS) throw new TypeError(`At most ${MAX_TOOLS} tools are allowed`);
@@ -550,7 +580,7 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
     if (!this.isMuted) return;
     this.isMuted = false;
     this.audio?.setMicEnabled(true);
-    if (this.wantMic) this.sendIfReady({ type: "audio.start" });
+    if (this.wantMic) this.sendAudioStart();
     this.refreshStatus();
   }
 
@@ -563,6 +593,8 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
   sendText(text: string): boolean {
     const clean = text.trim().slice(0, MAX_TEXT_CHARS);
     if (!clean) return false;
+    // A new turn: its answer is to be heard, whatever was silenced before it.
+    this.silenced = false;
     return this.sendIfReady({ type: "text.input", text: clean });
   }
 
@@ -699,13 +731,20 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
     this.context = text;
   }
 
-  /** Silences the agent immediately, as if the user had talked over it. */
+  /**
+   * Silences the agent immediately, as if the user had talked over it. The rest of
+   * the reply it was giving is not played either; it speaks again from the next turn.
+   */
   interrupt(): void {
     this.audio?.clearPlayback();
     // Over WebRTC the relay holds the speech still to come: it drops it.
     if (this.rtcSocket && this.rtcSocket === this.socket && this.socketReady) {
       this.rtcSocket.send(JSON.stringify({ type: "transport.clear" }));
+      return;
     }
+    // Over a WebSocket the relay goes on sending the reply, so it is dropped here as it
+    // arrives. With no live session there is no reply to drop, and nothing to wait for.
+    if (this.socketReady) this.silenced = true;
   }
 
   /** Stops the conversation, removes all listeners, and makes the instance unusable. */
@@ -796,6 +835,8 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
       error instanceof VoiceAgentError
         ? error
         : new VoiceAgentError("connection", errorMessage(error), { cause: error });
+    // The conversation is over, and not by a reconnect: a camera must not stay on after it.
+    this.stopVideo();
     this.cancelSocket();
     this.audio?.releaseMic();
     this.audio?.clearPlayback();
@@ -897,6 +938,19 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
 
   private isReady(): boolean {
     return Boolean(this.socket && this.socketReady && this.socket.readyState === SOCKET_OPEN);
+  }
+
+  /**
+   * Starts the microphone audio, with what the open microphone does to its signal (the
+   * relay leaves alone what it already does). Returns whether that was known to send.
+   * `onlyDeclared`: send nothing when it is not known.
+   */
+  private sendAudioStart(onlyDeclared = false): boolean {
+    const settings = this.audio?.micTrack?.()?.getSettings?.() as Record<string, unknown> | undefined;
+    const audio = microphoneAudio(settings);
+    if (!audio && onlyDeclared) return false;
+    this.sendIfReady(audio ? { type: "audio.start", audio } : { type: "audio.start" });
+    return Boolean(audio);
   }
 
   private sendIfReady(message: ClientMessage): boolean {
@@ -1088,12 +1142,15 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
             ? error
             : new VoiceAgentError("connection", errorMessage(error), { cause: error })
         );
+        // An attempt given up on may still be connecting: close it, or it opens later with nobody listening.
+        this.cancelSocket();
         this.onSocketClosed(generation, 1006, "reconnect failed");
       });
     }, reconnectDelayMs(this.attempts));
   }
 
   private onAudio(data: ArrayBuffer): void {
+    if (this.silenced) return;
     try {
       this.audio?.playPcm16(data);
     } catch (error) {
@@ -1113,13 +1170,22 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
         // A reconnect that landed on a session without video: the camera goes off rather than stay on unseen.
         if (this.video && this.caps.videoInput !== true) this.stopVideo();
         this.provider = event.provider;
+        this.silenced = false;
         this.socketReady = true;
         this.attempts = 0;
         this.authRetried = false;
         this.resumeId = event.resume;
         this.checkRelayProtocol(event.protocol);
         this.setLifecycle("active");
-        if (this.streaming) this.sendIfReady({ type: "audio.start" });
+        if (this.streaming) {
+          const declared = this.sendAudioStart();
+          // The microphone may still be opening: what it does is said again once it is open.
+          if (!declared) {
+            void this.micReady.then(() => {
+              if (this.socket === socket && this.streaming) this.sendAudioStart(true);
+            });
+          }
+        }
         this.emit("open", undefined);
         ready();
         break;
@@ -1130,11 +1196,17 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
           this.audio?.clearPlayback();
         } else if (event.state === "thinking") this.serverState = "thinking";
         else this.serverState = undefined;
+        // The silenced reply is over (the relay is listening again, or done), or the user has
+        // begun a new turn. "thinking" and "speaking" can both come in the middle of one reply.
+        if (event.state !== "thinking" && event.state !== "speaking") this.silenced = false;
         this.refreshStatus();
         break;
       }
       case "transcript": {
-        if (event.speaker === "rider") this.audio?.clearPlayback();
+        if (event.speaker === "rider") {
+          this.audio?.clearPlayback();
+          this.silenced = false;
+        }
         const merged = mergeTranscript(this.items, { ...event, turnId: `${session}:${event.turnId}` });
         if (merged.item) {
           this.items = merged.list;
@@ -1151,6 +1223,7 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
           event.useBrowserSpeech === true &&
           event.final !== false &&
           (this.options.speakFallback ?? true) &&
+          !this.silenced &&
           !this.spoken.has(event.deliveryId)
         ) {
           this.spoken.add(event.deliveryId);

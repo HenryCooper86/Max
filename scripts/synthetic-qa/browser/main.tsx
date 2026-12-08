@@ -97,7 +97,7 @@ function App() {
       noGeolocation: true,
       provider: latest.current.provider,
       state: {
-        status: latest.current.status,
+        notice: latest.current.notice,
         connectionState: latest.current.connectionState,
         listening: latest.current.listening,
         packetStats: latest.current.packetStats,
@@ -321,7 +321,7 @@ function App() {
         <b>Audio frames/s: {agent.packetStats.outgoingFps}</b>
         <b>Dropped: {agent.packetStats.droppedFrames}</b>
       </section>
-      <p>{agent.status}</p>
+      <p>{agent.notice ? ("text" in agent.notice ? agent.notice.text : agent.notice.key) : ""}</p>
       <pre aria-label="Playback lifecycle">{JSON.stringify(currentPlayback(), null, 2)}</pre>
       {agent.hazardAlert && (
         <p className="hazard">

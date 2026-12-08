@@ -34,6 +34,9 @@ export type NavPromptSpeech = {
   text: string;
   interrupt: boolean;
   expiresAt?: number;
+  /** A prompt that does not interrupt: the longest it waits for an answer under way to end before it
+   *  cuts what is left of it (and never past expiresAt). Left out: the provider's own longest wait. */
+  waitMs?: number;
 };
 
 const PLACE_ENDPOINT = "https://restapi.amap.com/v5/place/text";
@@ -294,9 +297,12 @@ export function createNavHandler(options: {
   // the wrong cached route (the same root cause, so this one guard closes
   // both cases).
   let startEpoch = 0;
+  // Bumped by each reroute that goes to the provider: the newest one's answer is the one kept.
+  let rerouteEpoch = 0;
 
   const handleNavRequest = async (event: NavRequestEvent): Promise<void> => {
     const epoch = event.reason === "start" ? ++startEpoch : startEpoch;
+    let reroute: number | undefined;
     try {
       if (event.reason === "start") {
         // A new navigation session must never inherit the previous cache —
@@ -357,24 +363,17 @@ export function createNavHandler(options: {
         send({ type: "nav.error", commandId: event.commandId, code: "route.unavailable" });
         return;
       }
-      // Epoch guard, mirroring the start path's above exactly: capture before
-      // the await, re-check after. Deliberately reuses the SAME startEpoch
-      // counter rather than a separate rerouteEpoch — a "start" landing while
-      // this reroute's planRoute is still in flight (the rider asked for
-      // somewhere new mid-reroute) must supersede it, and bumping startEpoch
-      // already gives that for free. This does NOT guard reroute against an
-      // overlapping reroute: the client (session-controller.ts's per-session
-      // nav.request dispatch) is single-outstanding, so two reroutes racing
-      // each other should never occur in practice — a rerouteEpoch bumped here
-      // would only defend against a scenario that should be unreachable. If
-      // that assumption ever changes, add one, bumped at this same point,
-      // exactly like startEpoch's own comment above documents for "start".
-      const rerouteEpoch = startEpoch;
+      // Epoch guards, as on the start path: captured before the await and checked after it.
+      // startEpoch, because a "start" that lands while this plan is in flight (the rider asked
+      // for somewhere new) must win. rerouteEpoch, because requests are dispatched without
+      // waiting for one another (session-controller.ts), so a second reroute can overtake this
+      // one: its plan is from the newer position, and this one coming back later must not
+      // replace it as the cached route.
+      reroute = ++rerouteEpoch;
       const planned = await provider.planRoute(event.origin, destination);
-      // Superseded by a start while awaiting the provider — drop this
-      // completion entirely, including its nav.error case just below, same
-      // reasoning as the start path's own superseded-completion comment.
-      if (rerouteEpoch !== startEpoch) return;
+      // Superseded while awaiting the provider: drop this completion entirely, its nav.error
+      // just below included. The client is waiting on the newer request's answer.
+      if (epoch !== startEpoch || reroute !== rerouteEpoch) return;
       if (!planned) {
         send({ type: "nav.error", commandId: event.commandId, code: "route.unavailable" });
         return;
@@ -384,7 +383,8 @@ export function createNavHandler(options: {
       send(lastRoute);
       onRerouteAnnounced?.(REROUTE_OK_SPEECH);
     } catch {
-      if (epoch === startEpoch) send({ type: "nav.error", commandId: event.commandId, code: "route.unavailable" });
+      if (epoch !== startEpoch || (reroute !== undefined && reroute !== rerouteEpoch)) return;
+      send({ type: "nav.error", commandId: event.commandId, code: "route.unavailable" });
     }
   };
   handleNavRequest.activeRoute = () => lastRoute;

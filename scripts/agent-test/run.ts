@@ -159,10 +159,14 @@ async function runSimulated(
   try {
     let next = firstMessage ? { done: false, text: firstMessage } : await nextUser();
     while (!next.done && turns.length < maxTurns) {
+      // The relay may have ended the conversation while the user model was writing its next line.
+      if (client.sessionEnded !== undefined) break;
       const text = next.text.slice(0, 2000);
       const record = await client.sendTurn(text);
       turns.push({ ...record, assertions: record.failure ? [failed("turn", record.failure)] : [] });
       if (record.failure) break;
+      // The relay ended the conversation: there is nobody left to type to, and that is not a failure.
+      if (record.sessionEnded !== undefined) break;
       history.push({ speaker: "user", text }, { speaker: "agent", text: record.reply });
       if (turns.length >= maxTurns) break;
       next = await nextUser();

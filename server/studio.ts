@@ -125,13 +125,37 @@ function readStored(): Record<string, unknown> {
   }
 }
 
+/** The config file could not be written. Nothing about the assistant changed. */
+export class ConfigFileError extends Error {}
+
 function writeStored(stored: Record<string, unknown>): void {
   const file = studioConfigPath();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  // Write beside the target and rename, so a crash never leaves half a file.
-  const temporary = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, `${JSON.stringify(stored, null, 2)}\n`, { mode: 0o600 });
-  fs.renameSync(temporary, file);
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    // Write beside the target and rename, so a crash never leaves half a file.
+    const temporary = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(temporary, `${JSON.stringify(stored, null, 2)}\n`, { mode: 0o600 });
+    fs.renameSync(temporary, file);
+  } catch (error) {
+    throw new ConfigFileError(error instanceof Error ? error.message : String(error), { cause: error });
+  }
+}
+
+/** The config file exactly as it is on disk, or nothing when there is none. */
+function storedText(): string | undefined {
+  try {
+    return fs.readFileSync(studioConfigPath(), "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+/** Puts the config file back exactly as it was, readable or not, and takes it away when there was none:
+ *  a file left behind would win over the config the relay started from at the next start. */
+function putBack(previous: string | undefined): void {
+  const file = studioConfigPath();
+  if (previous !== undefined) fs.writeFileSync(file, previous, { mode: 0o600 });
+  else fs.rmSync(file, { force: true });
 }
 
 function apply(stored: Record<string, unknown>): AssistantProfile {
@@ -203,6 +227,15 @@ function startupConfig(loaded = loadedAssistantConfig()): Record<string, unknown
   return config;
 }
 
+/**
+ * What a change to one key goes into: the config file, or, while there is none,
+ * the config the relay started from. Without that a first change from the
+ * Studio would leave a file holding the one key, and the file wins at the next start.
+ */
+function storedOrStartup(loaded = loadedAssistantConfig()): Record<string, unknown> {
+  return storedText() !== undefined ? readStored() : { ...startupConfig(loaded) };
+}
+
 // ---- the flow: the assistant's agents as steps and arrows --------------------------
 
 export type StudioFlow = {
@@ -231,28 +264,17 @@ export class FlowError extends Error {
 export function saveStudioFlow(raw: unknown, by: string, loaded = loadedAssistantConfig()): StudioFlow {
   const checked = checkFlow(raw);
   if ("problems" in checked) throw new FlowError(checked.problems);
-  const file = studioConfigPath();
-  let previous: string | undefined;
-  try {
-    previous = fs.readFileSync(file, "utf8");
-  } catch {
-    /* there was no file */
-  }
+  const previous = storedText();
   // Without a file of the Studio's own, the relay runs the config it started from: that is what the flow goes into.
-  const next: Record<string, unknown> = { ...(previous !== undefined ? readStored() : (startupConfig(loaded) ?? {})) };
+  const next = storedOrStartup(loaded);
   if (checked.agents) next.agents = checked.agents;
   else delete next.agents;
   rememberDefaults();
-  try {
-    writeStored(next);
-  } catch (error) {
-    throw new ConfigFileError(error instanceof Error ? error.message : String(error), { cause: error });
-  }
+  writeStored(next);
   try {
     apply(next);
   } catch (error) {
-    if (previous !== undefined) fs.writeFileSync(file, previous, { mode: 0o600 });
-    else fs.rmSync(file, { force: true });
+    putBack(previous);
     throw error;
   }
   remember(next, by);
@@ -285,9 +307,6 @@ export function studioVersion(
 export function deleteStudioVersion(id: string): boolean {
   return removeConfigVersion(historyDirectory(), id);
 }
-
-/** The config file could not be written. Nothing about the assistant changed. */
-export class ConfigFileError extends Error {}
 
 /** A logo path is worth keeping when the file is there. */
 function logoReadable(value: unknown): value is string {
@@ -333,13 +352,7 @@ export function restoreStudioConfig(
 ): (StudioState & { restartFor: string[] }) | undefined {
   const version = readConfigVersion(historyDirectory(), id);
   if (!version) return undefined;
-  const file = studioConfigPath();
-  let previous: string | undefined;
-  try {
-    previous = fs.readFileSync(file, "utf8");
-  } catch {
-    /* there was no file */
-  }
+  const previous = storedText();
   const config = { ...version.config };
   // What names a program to run on the relay's machine stays as it is now: only whoever
   // writes the config file changes that, and a restore must not bring back one they took out.
@@ -358,18 +371,12 @@ export function restoreStudioConfig(
     if (logoReadable(current)) config.logo = current;
     else delete config.logo;
   }
-  try {
-    writeStored(config);
-  } catch (error) {
-    throw new ConfigFileError(error instanceof Error ? error.message : String(error), { cause: error });
-  }
+  writeStored(config);
   let profile: AssistantProfile;
   try {
     profile = apply(config);
   } catch (error) {
-    // Back to the file exactly as it was, readable or not.
-    if (previous !== undefined) fs.writeFileSync(file, previous, { mode: 0o600 });
-    else fs.rmSync(file, { force: true });
+    putBack(previous);
     throw error;
   }
   remember(config, by, id);
@@ -435,13 +442,13 @@ export function saveStudioConfig(raw: unknown, by = "studio"): StudioState {
     else if (deployed[key] !== undefined) next[key] = deployed[key];
   }
 
-  const before = readStored();
+  const before = storedText();
   rememberDefaults();
   writeStored(next);
   try {
     apply(next);
   } catch (error) {
-    writeStored(before);
+    putBack(before);
     throw error;
   }
   remember(next, by);
@@ -463,7 +470,8 @@ export function clearStudioVoice(id: string): boolean {
       message: error instanceof Error ? error.message : String(error)
     });
   }
-  const stored = readStored();
+  // Before the Studio has a file of its own, the voice in use is the one in the config the relay started from.
+  const stored = storedOrStartup();
   const voice = stored.voice;
   if (!isRecord(voice) || voice.id !== id) return false;
   const rest = Object.fromEntries(Object.entries(voice).filter(([key]) => key !== "id"));
@@ -502,27 +510,42 @@ function removeLogoFiles(): void {
 }
 
 /** Stores an uploaded logo and makes it the assistant's. */
-export function saveStudioLogo(body: Buffer): StudioState {
+export function saveStudioLogo(body: Buffer, loaded = loadedAssistantConfig()): StudioState {
   const extension = checkLogoUpload(body);
   const directory = studioDirectory();
-  fs.mkdirSync(directory, { recursive: true });
-  removeLogoFiles();
   const file = path.join(directory, `brand-logo.${extension}`);
   rememberDefaults();
-  fs.writeFileSync(file, body, { mode: 0o644 });
-  const stored = { ...readStored(), logo: file };
-  writeStored(stored);
+  // The picture in use stays where it is until the config that names the new one is written:
+  // a failed save leaves the assistant with the logo it had.
+  const waiting = `${file}.${process.pid}.tmp`;
+  try {
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(waiting, body, { mode: 0o644 });
+  } catch (error) {
+    fs.rmSync(waiting, { force: true });
+    throw new ConfigFileError(error instanceof Error ? error.message : String(error), { cause: error });
+  }
+  const stored = { ...storedOrStartup(loaded), logo: file };
+  try {
+    writeStored(stored);
+  } catch (error) {
+    fs.rmSync(waiting, { force: true });
+    throw error;
+  }
+  removeLogoFiles();
+  fs.renameSync(waiting, file);
   apply(stored);
   remember(stored, "studio");
   return studioState();
 }
 
 /** Goes back to the device's built-in mark. */
-export function removeStudioLogo(): StudioState {
-  const stored = readStored();
+export function removeStudioLogo(loaded = loadedAssistantConfig()): StudioState {
+  const stored = storedOrStartup(loaded);
   delete stored.logo;
-  removeLogoFiles();
+  // The config first: if it cannot be written, it still names a picture that is there.
   writeStored(stored);
+  removeLogoFiles();
   apply(stored);
   remember(stored, "studio");
   return studioState();

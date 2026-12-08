@@ -1,4 +1,3 @@
-import { createServer } from "node:net";
 import { networkInterfaces } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket, type ClientOptions } from "ws";
@@ -77,16 +76,11 @@ function withoutRawRiderLocation(state: HudState): HudState {
   };
 }
 
-async function unusedPort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve, reject) => {
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", resolve);
-  });
-  const address = probe.address();
-  if (!address || typeof address === "string") throw new Error("probe did not receive a TCP port");
-  await new Promise<void>((resolve, reject) => probe.close((error) => (error ? reject(error) : resolve())));
-  return address.port;
+/** Starts a HUD server on a port the system picks, so no other test worker can take it between probe and bind. */
+async function startHud(token?: string): Promise<{ server: HudServer; port: number }> {
+  const server = createHudServer(0, 8081, token);
+  openServers.add(server);
+  return { server, port: await server.listening };
 }
 
 function nonLoopbackIPv4(): string {
@@ -181,7 +175,7 @@ async function closeSocket(socket: WebSocket): Promise<void> {
 afterEach(async () => {
   await Promise.all([...openSockets].map((socket) => closeSocket(socket)));
   openSockets.clear();
-  for (const server of openServers) server.close();
+  await Promise.all([...openServers].map((server) => server.close()));
   openServers.clear();
 });
 
@@ -192,9 +186,7 @@ describe("RDK HUD bench-token boundary", () => {
   }
 
   it("serves the page to the board itself with no token in the URL", async () => {
-    const port = await unusedPort();
-    const server = createHudServer(port, 8081, TOKEN);
-    openServers.add(server);
+    const { port } = await startHud(TOKEN);
     const page = await fetchPage(`http://127.0.0.1:${port}/`);
     expect(page.status).toBe(200);
     // The sidecar refuses non-loopback peers, so the page has to carry the
@@ -203,18 +195,14 @@ describe("RDK HUD bench-token boundary", () => {
   });
 
   it("refuses a non-loopback peer that brings no token, so the page cannot leak it", async () => {
-    const port = await unusedPort();
-    const server = createHudServer(port, 8081, TOKEN);
-    openServers.add(server);
+    const { port } = await startHud(TOKEN);
     const page = await fetchPage(`http://${nonLoopbackIPv4()}:${port}/`);
     expect(page.status).toBe(401);
     expect(page.body).not.toContain(TOKEN);
   });
 
   it("tells a refused peer how to get in, since a browser hits this with no other clue", async () => {
-    const port = await unusedPort();
-    const server = createHudServer(port, 8081, TOKEN);
-    openServers.add(server);
+    const { port } = await startHud(TOKEN);
     const page = await fetchPage(`http://${nonLoopbackIPv4()}:${port}/`);
     expect(page.status).toBe(401);
     // Both routes, because they suit different jobs: the query parameter for
@@ -228,25 +216,19 @@ describe("RDK HUD bench-token boundary", () => {
   });
 
   it("serves a non-loopback peer that presents the token", async () => {
-    const port = await unusedPort();
-    const server = createHudServer(port, 8081, TOKEN);
-    openServers.add(server);
+    const { port } = await startHud(TOKEN);
     const page = await fetchPage(`http://${nonLoopbackIPv4()}:${port}/?t=${TOKEN}`);
     expect(page.status).toBe(200);
     expect(page.body).toContain(TOKEN);
   });
 
   it("refuses a non-loopback peer presenting the wrong token", async () => {
-    const port = await unusedPort();
-    const server = createHudServer(port, 8081, TOKEN);
-    openServers.add(server);
+    const { port } = await startHud(TOKEN);
     expect((await fetchPage(`http://${nonLoopbackIPv4()}:${port}/?t=nope`)).status).toBe(401);
   });
 
   it("refuses every non-loopback peer when no token is configured", async () => {
-    const port = await unusedPort();
-    const server = createHudServer(port, 8081, "");
-    openServers.add(server);
+    const { port } = await startHud("");
     // Fail closed, matching the sidecar: a forgotten env var must not publish
     // the rider's transcript and destination to the network.
     expect((await fetchPage(`http://${nonLoopbackIPv4()}:${port}/?t=anything`)).status).toBe(401);
@@ -254,9 +236,7 @@ describe("RDK HUD bench-token boundary", () => {
   });
 
   it("refuses a non-loopback websocket upgrade that brings no token", async () => {
-    const port = await unusedPort();
-    const server = createHudServer(port, 8081, TOKEN);
-    openServers.add(server);
+    const { port } = await startHud(TOKEN);
     await expect(connect(`ws://${nonLoopbackIPv4()}:${port}`)).rejects.toThrow();
     const socket = await connect(`ws://${nonLoopbackIPv4()}:${port}/?t=${TOKEN}`);
     expect(socket.readyState).toBe(WebSocket.OPEN);
@@ -265,9 +245,7 @@ describe("RDK HUD bench-token boundary", () => {
 
 describe("RDK HUD pairing-secret transport boundary", () => {
   it("redacts pairing secrets from a non-loopback peer's initial replay and later broadcasts despite HTTP spoofing", async () => {
-    const port = await unusedPort();
-    const server = createHudServer(port, 8081, TOKEN);
-    openServers.add(server);
+    const { server, port } = await startHud(TOKEN);
     const source = cloneState(livePairingState);
     const sourceBeforePublish = cloneState(source);
     server.publish(source);
@@ -367,9 +345,7 @@ describe("RDK HUD pairing-secret transport boundary", () => {
   });
 
   it("keeps full initial and broadcast frames for IPv4, IPv6, and IPv4-mapped loopback peers", async () => {
-    const port = await unusedPort();
-    const server = createHudServer(port, 8081);
-    openServers.add(server);
+    const { server, port } = await startHud();
     server.publish(livePairingState);
 
     const loopbackUrls = [`ws://127.0.0.1:${port}/`, `ws://[::1]:${port}/`, `ws://[::ffff:127.0.0.1]:${port}/`];
@@ -402,14 +378,20 @@ describe("RDK HUD pairing-secret transport boundary", () => {
     await expect(Promise.all(cleared)).resolves.toEqual(locals.map(() => noSecret));
   });
 
+  it("reports the port the system chose and rejects when a requested port is already taken", async () => {
+    const { port } = await startHud();
+    expect(port).toBeGreaterThan(0);
+    const second = createHudServer(port, 8081);
+    await expect(second.listening).rejects.toMatchObject({ code: "EADDRINUSE" });
+    await second.close();
+  });
+
   it("closes the listener after connected clients leave", async () => {
-    const port = await unusedPort();
-    const server = createHudServer(port, 8081);
-    openServers.add(server);
+    const { server, port } = await startHud();
     const socket = await connect(`ws://127.0.0.1:${port}/`);
     await closeSocket(socket);
     openSockets.delete(socket);
-    server.close();
+    await server.close();
     openServers.delete(server);
 
     await expect(connect(`ws://127.0.0.1:${port}/`)).rejects.toThrow();
@@ -418,9 +400,7 @@ describe("RDK HUD pairing-secret transport boundary", () => {
 
 describe("RDK HUD rider-location transport boundary", () => {
   it("sends schematic route geometry but no raw route or rider position to a token-bearing non-loopback peer", async () => {
-    const port = await unusedPort();
-    const server = createHudServer(port, 8081, TOKEN);
-    openServers.add(server);
+    const { server, port } = await startHud(TOKEN);
     server.publish(cloneState(livePairingState));
 
     const { initial } = await connectWithInitial(`ws://${nonLoopbackIPv4()}:${port}/?t=${TOKEN}`);
@@ -435,9 +415,7 @@ describe("RDK HUD rider-location transport boundary", () => {
   });
 
   it("gives a loopback peer the full route and rider position", async () => {
-    const port = await unusedPort();
-    const server = createHudServer(port, 8081, TOKEN);
-    openServers.add(server);
+    const { server, port } = await startHud(TOKEN);
     server.publish(cloneState(livePairingState));
 
     const { initial } = await connectWithInitial(`ws://127.0.0.1:${port}/`);
@@ -447,9 +425,7 @@ describe("RDK HUD rider-location transport boundary", () => {
   });
 
   it("keeps normalizing the route and redacting the rider position on later broadcasts", async () => {
-    const port = await unusedPort();
-    const server = createHudServer(port, 8081, TOKEN);
-    openServers.add(server);
+    const { server, port } = await startHud(TOKEN);
     // No prior publish, so `connectWithInitial` would block forever waiting on
     // a connect-time reply that never comes (the server only sends one if
     // state already exists). This test cares about the broadcast, not the
@@ -466,9 +442,7 @@ describe("RDK HUD rider-location transport boundary", () => {
   });
 
   it("does not mutate the caller's state while redacting", async () => {
-    const port = await unusedPort();
-    const server = createHudServer(port, 8081, TOKEN);
-    openServers.add(server);
+    const { server, port } = await startHud(TOKEN);
     const source = cloneState(livePairingState);
     // Same reasoning as above: connect before any publish exists, so use
     // `connect` rather than `connectWithInitial`.
@@ -478,5 +452,20 @@ describe("RDK HUD rider-location transport boundary", () => {
 
     expect(source.route?.polyline).toHaveLength(2);
     expect(source.navigation?.position).toEqual({ lat: 31.2304, lon: 121.4737 });
+  });
+
+  it("drops a peer that sends an invalid frame and keeps serving others", async () => {
+    const { server, port } = await startHud(TOKEN);
+    const bad = await connect(`ws://127.0.0.1:${port}/`);
+    const closed = new Promise<void>((resolve) => bad.once("close", () => resolve()));
+    // A masked text frame with RSV2 and RSV3 set, which ws rejects as invalid.
+    const raw = (bad as unknown as { _socket: { write(data: Buffer): void } })._socket;
+    raw.write(Buffer.from([0xb1, 0x80, 0, 0, 0, 0]));
+    await closed;
+
+    const good = await connect(`ws://127.0.0.1:${port}/`);
+    const update = nextState(good);
+    server.publish(cloneState(livePairingState));
+    expect((await update).connection).toBe("ready");
   });
 });

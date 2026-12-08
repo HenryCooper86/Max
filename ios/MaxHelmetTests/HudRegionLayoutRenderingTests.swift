@@ -13,135 +13,128 @@ final class HudRegionLayoutRenderingTests: XCTestCase {
     private let phoneSEPortrait = CGSize(width: 375, height: 647)
     private let phoneSELandscape = CGSize(width: 667, height: 355)
 
-    func testActualHudRegionsKeepHelmetAndViewportsStableWhileRenderedAlertsGrow() {
-        let inputs = hudLayoutInputs(
-            hazardVisible: true,
-            crashCheckInVisible: true,
-            guidanceVisible: true,
-            recordingVisible: true,
-            captionsRequested: true,
-            handsFreeActive: true
-        )
-        var helmetFrames: [CGRect] = []
-        var alertContentHeights: [CGFloat] = []
+    private let topBarProbe = "test.topBar"
+    private let active = HudLayoutInputs(captionsRequested: true, handsFreeActive: true)
 
-        // Each fixture changes a real rendered alert view, not an unused loop
-        // variable. Larger guidance text must grow the scroll content only.
-        for alertContentHeight in [CGFloat(0), 232, 320, 500] {
+    func testActualHudRegionsKeepHelmetAndViewportStableWhileRenderedContentGrows() {
+        var helmetFrames: [CGRect] = []
+        var utilityContentHeights: [CGFloat] = []
+
+        // Each fixture changes real rendered utility content (where the
+        // banners and the route card live), not an unused loop variable.
+        // Taller content must grow the scroll content only.
+        for utilityContentHeight in [CGFloat(0), 232, 320, 500] {
             let rendered = render(
                 layout: .portrait,
                 outerSize: phone15Portrait,
-                inputs: inputs,
-                alertContentHeight: alertContentHeight,
-                utilityContentHeight: 500
+                inputs: active,
+                utilityContentHeight: utilityContentHeight
             )
             let helmet = requiredRenderedView(HudAccessibilityID.helmetButton, in: rendered.controller.view)
-            let alertViewport = requiredScrollView(HudAccessibilityID.alertViewport, in: rendered.controller.view)
+            let topBar = requiredRenderedView(topBarProbe, in: rendered.controller.view)
             let utilityViewport = requiredScrollView(HudAccessibilityID.utilityViewport, in: rendered.controller.view)
 
-            helmetFrames.append(helmet.bounds)
-            alertContentHeights.append(alertViewport.contentSize.height)
-            XCTAssertGreaterThanOrEqual(helmet.bounds.height, 116)
+            helmetFrames.append(helmet.convert(helmet.bounds, to: rendered.controller.view))
+            utilityContentHeights.append(utilityViewport.contentSize.height)
+            XCTAssertEqual(topBar.bounds.height, 44, accuracy: 0.5)
             XCTAssertEqual(helmet.bounds.height, 240, accuracy: 0.5)
-            // Navigating: the viewport takes the whole guidance card (284) so
-            // the route map is not clipped, and the utility row keeps what is
-            // left after the helmet holds its full 240.
-            XCTAssertEqual(alertViewport.bounds.height, 284, accuracy: 0.5)
-            XCTAssertEqual(utilityViewport.bounds.height, 175, accuracy: 0.5)
-            XCTAssertTrue(alertViewport.isScrollEnabled)
+            // 723 after padding: 44 top bar, 12 gap, 240 stage, 12 gap, 415 utility.
+            XCTAssertEqual(utilityViewport.bounds.height, 415, accuracy: 0.5)
             XCTAssertTrue(utilityViewport.isScrollEnabled)
-            XCTAssertNotNil(HudRenderProbe.find(HudAccessibilityID.guidanceMapAction, in: rendered.controller.view))
             XCTAssertNotNil(HudRenderProbe.find(HudAccessibilityID.muteUtility, in: rendered.controller.view))
             XCTAssertNotNil(HudRenderProbe.find(HudAccessibilityID.secondaryAction, in: rendered.controller.view))
-            assertRenderedAction(HudAccessibilityID.guidanceMapAction, belongsTo: alertViewport, in: rendered.controller.view)
             assertRenderedAction(HudAccessibilityID.muteUtility, belongsTo: utilityViewport, in: rendered.controller.view, minimumHeight: 44)
             assertRenderedAction(HudAccessibilityID.secondaryAction, belongsTo: utilityViewport, in: rendered.controller.view)
-            XCTAssertEqual(allScrollViews(in: rendered.controller.view).count, 2, "captions must not introduce a nested vertical scroll view")
+            XCTAssertEqual(allScrollViews(in: rendered.controller.view).count, 1, "captions must not introduce a nested vertical scroll view")
         }
 
-        XCTAssertEqual(helmetFrames.map(\.size), Array(repeating: helmetFrames[0].size, count: helmetFrames.count))
-        XCTAssertGreaterThan(alertContentHeights[3], alertContentHeights[0])
+        XCTAssertEqual(helmetFrames, Array(repeating: helmetFrames[0], count: helmetFrames.count), "the visor never moves")
+        XCTAssertGreaterThan(utilityContentHeights[3], utilityContentHeights[0])
 
         let overflowing = render(
             layout: .portrait,
             outerSize: phone15Portrait,
-            inputs: inputs,
-            alertContentHeight: 500,
+            inputs: active,
             utilityContentHeight: 500
         )
-        let alertViewport = requiredScrollView(HudAccessibilityID.alertViewport, in: overflowing.controller.view)
         let utilityViewport = requiredScrollView(HudAccessibilityID.utilityViewport, in: overflowing.controller.view)
-        XCTAssertGreaterThan(alertViewport.contentSize.height, alertViewport.bounds.height)
         XCTAssertGreaterThan(utilityViewport.contentSize.height, utilityViewport.bounds.height)
     }
 
     func testActualHudRegionsUseOuterDeviceSizesAfterProductionPadding() {
-        let inputs = hudLayoutInputs(
-            hazardVisible: true,
-            crashCheckInVisible: true,
-            guidanceVisible: true,
-            recordingVisible: true,
-            captionsRequested: true,
-            handsFreeActive: true
-        )
+        // In landscape the helmet's stage is the whole row, so its rendered
+        // height is the row's: everything under the 44-point top bar and its
+        // 8-point gap.
         let fixtures: [(String, HudLayout, CGSize, CGSize, CGFloat, CGFloat)] = [
-            // Navigating, so the alert viewport asks for the whole 284-point
-            // guidance card. Portrait grants it outright. Landscape cannot:
-            // the helmet's 116-point floor and its 8-point gap cap the header
-            // at 198/211, and the helmet falls to that floor to pay for it.
-            ("iPhone 15 portrait", .portrait, phone15Portrait, CGSize(width: 350, height: 723), 240, 284),
-            ("iPhone SE portrait", .portrait, phoneSEPortrait, CGSize(width: 335, height: 619), 240, 284),
-            ("iPhone 15 landscape", .landscape, phone15Landscape, CGSize(width: 702, height: 322), 116, 198),
-            ("iPhone SE landscape", .landscape, phoneSELandscape, CGSize(width: 635, height: 335), 116, 211),
+            ("iPhone 15 portrait", .portrait, phone15Portrait, CGSize(width: 350, height: 723), 240, 415),
+            ("iPhone SE portrait", .portrait, phoneSEPortrait, CGSize(width: 335, height: 619), 240, 311),
+            ("iPhone 15 landscape", .landscape, phone15Landscape, CGSize(width: 702, height: 322), 270, 270),
+            ("iPhone SE landscape", .landscape, phoneSELandscape, CGSize(width: 635, height: 335), 283, 283),
         ]
 
-        for (name, layout, outerSize, expectedProposal, expectedHelmet, expectedAlertViewport) in fixtures {
+        for (name, layout, outerSize, expectedProposal, expectedStage, expectedUtility) in fixtures {
+            let padding = HudMetrics.contentPadding(for: layout)
             XCTAssertEqual(
-                hudGeometryProposal(outerSize: outerSize, layout: layout),
+                CGSize(
+                    width: outerSize.width - padding.leading - padding.trailing,
+                    height: outerSize.height - padding.top - padding.bottom
+                ),
                 expectedProposal,
-                "\(name) must subtract the real HUD padding exactly once"
+                "\(name): the padding AgentScreen applies"
             )
 
             let rendered = render(
                 layout: layout,
                 outerSize: outerSize,
-                inputs: inputs,
-                alertContentHeight: 500,
+                inputs: active,
                 utilityContentHeight: 500
             )
             let helmet = requiredRenderedView(HudAccessibilityID.helmetButton, in: rendered.controller.view)
-            let alertViewport = requiredScrollView(HudAccessibilityID.alertViewport, in: rendered.controller.view)
-            XCTAssertEqual(helmet.bounds.height, expectedHelmet, accuracy: 0.5, "\(name)")
-            XCTAssertEqual(alertViewport.bounds.height, expectedAlertViewport, accuracy: 0.5, "\(name)")
+            let utility = requiredScrollView(HudAccessibilityID.utilityViewport, in: rendered.controller.view)
+            XCTAssertEqual(helmet.bounds.height, expectedStage, accuracy: 0.5, "\(name)")
+            XCTAssertEqual(utility.bounds.height, expectedUtility, accuracy: 0.5, "\(name)")
             XCTAssertGreaterThanOrEqual(helmet.bounds.height, 116, "\(name)")
         }
     }
 
-    func testVisibleStateMappingSeparatesAlertSourcesAndMakesActiveMuteReachable() {
-        let active = hudLayoutInputs(
-            hazardVisible: true,
-            crashCheckInVisible: true,
-            guidanceVisible: true,
-            recordingVisible: true,
-            captionsRequested: true,
-            handsFreeActive: true
-        )
-        let inactive = hudLayoutInputs(
-            hazardVisible: false,
-            crashCheckInVisible: false,
-            guidanceVisible: false,
-            recordingVisible: false,
-            captionsRequested: true,
-            handsFreeActive: false
-        )
+    /// At the largest accessibility text size the real top bar is taller than
+    /// its 44-point minimum. It used to sit in a 44-point region that could
+    /// not scroll, so the wordmark and connection state were cut off; now it
+    /// takes its height and the regions under it start below it.
+    func testTheRealTopBarGrowsWithDynamicTypeInsteadOfClipping() {
+        let state = AgentSession.State()
+        for layout in [HudLayout.portrait, .landscape] {
+            let outer = layout == .portrait ? phone15Portrait : phone15Landscape
+            let rendered = render(
+                layout: layout,
+                outerSize: outer,
+                inputs: active,
+                utilityContentHeight: 100,
+                dynamicTypeSize: .accessibility5,
+                topBar: AnyView(TopBar(state: state))
+            )
+            let root = rendered.controller.view!
+            let topBar = requiredRenderedView(topBarProbe, in: root)
+            let helmet = requiredRenderedView(HudAccessibilityID.helmetButton, in: root)
+            let utility = requiredScrollView(HudAccessibilityID.utilityViewport, in: root)
+            let topBarFrame = topBar.convert(topBar.bounds, to: root)
+            let helmetFrame = helmet.convert(helmet.bounds, to: root)
 
-        XCTAssertTrue(active.hazardVisible)
-        XCTAssertTrue(active.crashCheckInVisible)
-        XCTAssertTrue(active.guidanceVisible)
-        XCTAssertTrue(active.recordingVisible)
-        XCTAssertTrue(active.alertsVisible)
+            XCTAssertGreaterThan(topBarFrame.height, 44.5, "\(layout): the top bar must take the height its text needs")
+            XCTAssertGreaterThanOrEqual(helmetFrame.minY, topBarFrame.maxY - 0.5, "\(layout): the helmet must start below the top bar, not under it")
+            XCTAssertGreaterThanOrEqual(helmet.bounds.height, 116, "\(layout)")
+            XCTAssertLessThanOrEqual(
+                utility.convert(utility.bounds, to: root).maxY,
+                root.bounds.height + 0.5,
+                "\(layout): nothing is allocated past the screen"
+            )
+        }
+    }
+
+    func testActiveMuteEnlargesTheUtilityMinimumAndIsReachable() {
+        let inactive = HudLayoutInputs(captionsRequested: true, handsFreeActive: false)
+
         XCTAssertTrue(active.muteUtilityVisible)
-        XCTAssertFalse(inactive.alertsVisible)
         XCTAssertFalse(inactive.muteUtilityVisible)
         XCTAssertGreaterThan(
             hudUtilityViewportMinimum(for: active),
@@ -153,29 +146,26 @@ final class HudRegionLayoutRenderingTests: XCTestCase {
             layout: .landscape,
             outerSize: phoneSELandscape,
             inputs: active,
-            alertContentHeight: 500,
             utilityContentHeight: 500
         )
-        XCTAssertNotNil(HudRenderProbe.find(HudAccessibilityID.muteUtility, in: rendered.controller.view))
+        let utility = requiredScrollView(HudAccessibilityID.utilityViewport, in: rendered.controller.view)
+        assertRenderedAction(HudAccessibilityID.muteUtility, belongsTo: utility, in: rendered.controller.view, minimumHeight: 44)
     }
 
     func testRenderedGeometryDoesNotDependOnSwiftUIAccessibilityExposure() {
         let rendered = render(
             layout: .portrait,
             outerSize: phone15Portrait,
-            inputs: HudLayoutInputs(alertsVisible: true, captionsRequested: true, handsFreeActive: true),
-            alertContentHeight: 500,
+            inputs: active,
             utilityContentHeight: 500,
             accessibilityHidden: true
         )
-        let alert = requiredScrollView(HudAccessibilityID.alertViewport, in: rendered.controller.view)
         let utility = requiredScrollView(HudAccessibilityID.utilityViewport, in: rendered.controller.view)
         let helmet = requiredRenderedView(HudAccessibilityID.helmetButton, in: rendered.controller.view)
-        XCTAssertEqual(alert.bounds.height, 220, accuracy: 0.5)
         XCTAssertEqual(helmet.bounds.height, 240, accuracy: 0.5)
-        XCTAssertGreaterThan(alert.contentSize.height, alert.bounds.height)
+        XCTAssertEqual(utility.bounds.height, 415, accuracy: 0.5)
         XCTAssertGreaterThan(utility.contentSize.height, utility.bounds.height)
-        XCTAssertEqual(allScrollViews(in: rendered.controller.view).count, 2)
+        XCTAssertEqual(allScrollViews(in: rendered.controller.view).count, 1)
         assertRenderedAction(HudAccessibilityID.muteUtility, belongsTo: utility, in: rendered.controller.view, minimumHeight: 44)
     }
 
@@ -183,23 +173,19 @@ final class HudRegionLayoutRenderingTests: XCTestCase {
         layout: HudLayout,
         outerSize: CGSize,
         inputs: HudLayoutInputs,
-        alertContentHeight: CGFloat,
         utilityContentHeight: CGFloat,
-        accessibilityHidden: Bool = false
+        accessibilityHidden: Bool = false,
+        dynamicTypeSize: DynamicTypeSize = .large,
+        topBar: AnyView? = nil
     ) -> RenderedHud {
+        let probe = topBarProbe
         let root = AnyView(
             HudRegionLayout(
                 layout: layout,
                 inputs: inputs,
-                alertContent: { _ in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("安全和导航提醒")
-                        Button("启用地图") {}
-                            .accessibilityIdentifier(HudAccessibilityID.guidanceMapAction)
-                            .background(HudRenderProbe(identifier: HudAccessibilityID.guidanceMapAction))
-                        Color.clear.frame(height: alertContentHeight)
-                    }
-                    .background(HudRenderProbe(identifier: HudAccessibilityID.alertViewport))
+                topBar: {
+                    (topBar ?? AnyView(Text("Max").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)))
+                        .background(HudRenderProbe(identifier: probe))
                 },
                 helmetContent: { _ in
                     Button("开始或停止免提") {}
@@ -225,9 +211,10 @@ final class HudRegionLayoutRenderingTests: XCTestCase {
                 }
             )
             // This is the same outer padding AgentScreen applies before the
-            // production component's GeometryReader receives its proposal.
+            // production component receives its proposal.
             .padding(HudMetrics.contentPadding(for: layout))
             .accessibilityHidden(accessibilityHidden)
+            .environment(\.dynamicTypeSize, dynamicTypeSize)
         )
         let controller = UIHostingController(rootView: root)
         let window = UIWindow(frame: CGRect(origin: .zero, size: outerSize))

@@ -95,6 +95,25 @@ function inWords(error: unknown): string {
     .slice(0, 200);
 }
 
+/**
+ * Waits `ms`, or until `signal` is aborted, without keeping the process alive.
+ * A wait that runs its course takes its listener off the signal: the signal
+ * lives as long as the relay, and a server that stays down is waited on again
+ * and again.
+ */
+export function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    timer.unref?.();
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
+
 export function createProjectWebhooks(
   options: { request?: typeof fetch; sleep?: (ms: number) => Promise<void>; clock?: () => number } = {}
 ) {
@@ -105,18 +124,7 @@ export function createProjectWebhooks(
   const last = new Map<string, WebhookDelivery>();
   const stopping = new AbortController();
   // The wait before another try ends when the relay stops, and does not keep the process alive.
-  const sleep =
-    options.sleep ??
-    ((ms: number) =>
-      new Promise<void>((resolve) => {
-        const done = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-        const timer = setTimeout(done, ms);
-        timer.unref?.();
-        stopping.signal.addEventListener("abort", done, { once: true });
-      }));
+  const sleep = options.sleep ?? ((ms: number) => pause(ms, stopping.signal));
 
   function remember(projectId: string, delivery: WebhookDelivery): void {
     last.delete(projectId);

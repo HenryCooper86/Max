@@ -19,6 +19,7 @@
 import "dotenv/config";
 import { customerById, customerFunds } from "../server/cloud/store";
 import { settleOrder } from "../server/cloud/topups";
+import { missingCloudDatabase } from "./cloud-database";
 
 const yuan = (fen: number) => `¥${(fen / 100).toFixed(2)}`;
 
@@ -32,6 +33,11 @@ async function main(): Promise<void> {
   const [argument] = process.argv.slice(2);
   if (!argument || argument.startsWith("-")) {
     refuse("Usage: npm run cloud:settle -- <order id>");
+    return;
+  }
+  const missing = missingCloudDatabase();
+  if (missing) {
+    refuse(missing);
     return;
   }
   const orderId = argument.trim();

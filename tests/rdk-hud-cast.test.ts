@@ -21,9 +21,9 @@ const frame: CastFrame = {
   ],
   position: { lat: 31.23, lon: 121.47 }
 };
-const cleanups: Array<() => void> = [];
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0)) cleanup();
+const cleanups: Array<() => void | Promise<void>> = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 async function harness(musicFactory?: Parameters<typeof createCastReceiver>[3]) {
   let time = 1_000_000;
@@ -42,9 +42,10 @@ async function harness(musicFactory?: Parameters<typeof createCastReceiver>[3]) 
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("No address");
   const url = `http://127.0.0.1:${address.port}`;
-  cleanups.push(() => {
+  cleanups.push(async () => {
     receiver.close();
-    server.close();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   });
   const state = async () => (await fetch(`${url}/cast/state`)).json();
   async function connect() {

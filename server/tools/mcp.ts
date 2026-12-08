@@ -92,7 +92,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Parses one `mcpServers[]` entry of the config file. */
 /** Where the server is: a `url`, or a `command` the relay starts itself. */
 function mcpTransportFrom(
   raw: Record<string, unknown>,
@@ -160,6 +159,7 @@ function mcpTransportFrom(
   return { url, headers };
 }
 
+/** Parses one `mcpServers[]` entry of the config file. */
 export function mcpServerFrom(raw: unknown): { server?: McpServerConfig; problem?: string } {
   if (!isRecord(raw)) return { problem: "mcpServers: each entry must be an object" };
   const name = typeof raw.name === "string" ? raw.name.trim() : "";
@@ -455,7 +455,8 @@ function httpClient(
       const usedSession = session.id;
       const id = nextId++;
       const posted = await post({ id, method, params }, id, signal, timeoutMs);
-      // The session is gone: handshake once more and retry once.
+      // The session is gone: handshake once more and retry once. 404 is the answer the protocol names for
+      // that; 400 is what many servers give for a session id they do not know, before they run anything.
       if (usedSession && (posted.status === 404 || posted.status === 400) && attempt === 0) {
         if (session.id === usedSession) await reconnect();
         continue;

@@ -20,8 +20,8 @@ struct AMapConsentSheet: View {
                         .visorFont(.subhead)
                         .foregroundStyle(Visor.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Link(
-                        L("amap.policy"),
+                    GatedLink(
+                        title: L("amap.policy"),
                         destination: URL(string: "https://lbs.amap.com/pages/privacy/")!
                     )
                     .visorFont(.subhead, .semibold)

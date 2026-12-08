@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   createLineDecoder,
+  createUtf8ChunkReader,
   createVisionClient,
   encodeRequest,
   isVisionResponse,
@@ -40,6 +41,29 @@ describe("createLineDecoder", () => {
   it("ignores blank lines", () => {
     const decode = createLineDecoder();
     expect(decode("\n\n")).toEqual([]);
+  });
+});
+
+describe("createUtf8ChunkReader", () => {
+  it("decodes a Chinese character split across two socket chunks whole", () => {
+    const bytes = Buffer.from('{"event":"hazard","note":"前方行人"}\n', "utf8");
+    const middle = bytes.indexOf(Buffer.from("方", "utf8")) + 1;
+    const decode = createLineDecoder();
+    const received: unknown[] = [];
+    const reader = createUtf8ChunkReader((text) => received.push(...decode(text)));
+    reader.push(bytes.subarray(0, middle));
+    reader.push(bytes.subarray(middle));
+    expect(received).toEqual([{ event: "hazard", note: "前方行人" }]);
+  });
+
+  it("drops half a character left over when the connection ends", () => {
+    const texts: string[] = [];
+    const reader = createUtf8ChunkReader((text) => texts.push(text));
+    reader.push(Buffer.from("人", "utf8").subarray(0, 2));
+    reader.end();
+    // The next connection's first character must decode on its own: no replacement character, no carried bytes.
+    reader.push(Buffer.from("好", "utf8"));
+    expect(texts.join("")).toBe("好");
   });
 });
 

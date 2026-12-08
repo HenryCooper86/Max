@@ -33,7 +33,7 @@ final class NavigationController: DeviceActionHandler {
     // 20 s from send time. Was 15 s here pre-Task-4 — aligned to match.
     private static let rerouteCooldownSeconds: TimeInterval = 20
     private static var locatingSpoken: String { L("nav.locating") }
-    private static var noFixDetail: String { L("loc.noFix", ("name", "Max")) }
+    private static var noFixDetail: String { L("loc.noFix", ("name", Visor.appName)) }
 
     private let search: NavigationRouteSearching
     private let stream: LocationStreaming
@@ -395,6 +395,32 @@ final class NavigationController: DeviceActionHandler {
         guard confirmationID == id else { return }
         resolveConfirmation(accepted)
     }
+
+    /// A destination still waiting for the rider's yes is not confirmed (a
+    /// crash check-in has started: no answer now confirms a route).
+    func declinePendingConfirmation() {
+        guard confirmationID != nil else { return }
+        resolveConfirmation(false)
+    }
+
+    /// A crash check-in started. A destination waiting for the rider's yes is
+    /// not confirmed; a start still finding the rider's position or the route
+    /// is abandoned, so its late answer commits nothing (no card, no prompt to
+    /// the relay, no guidance). Guidance already under way is left alone.
+    func abandonPendingStart() {
+        if confirmationID != nil {
+            resolveConfirmation(false)
+            return
+        }
+        guard starting else { return }
+        navigationGeneration += 1
+        starting = false
+        resolveFirstFix(nil)
+        search.failPending()
+        if route == nil { stream.stop() }
+    }
+
+    var awaitingConfirmationForTesting: Bool { confirmationID != nil }
 
     func handleConfirmationReply(_ text: String) {
         guard let id = confirmationID else { return }

@@ -58,6 +58,16 @@ export function planAudio(device: DeviceAudio | undefined, relayWakeWord: boolea
   };
 }
 
+/**
+ * Whether the relay cleans a session's microphone audio of noise. Only when
+ * the relay is set to (`NOISE_SUPPRESSION=on`), and never for a device that
+ * declared it suppresses noise itself: cleaned twice, speech comes out thinner
+ * and more garbled than once, for nothing.
+ */
+export function relaySuppressesNoise(device: DeviceAudio | undefined, relaySetting: boolean): boolean {
+  return relaySetting && device?.noiseSuppression !== true;
+}
+
 /** 20 ms of silence at 16 kHz mono PCM16. */
 const SILENT_FRAME = Buffer.alloc(640);
 const FRAME_MS = 20;

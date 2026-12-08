@@ -1,6 +1,6 @@
 /** Local HUD protocol v1. Coordinates are GCJ-02, already converted by the phone. */
 export type CastPoint = { lat: number; lon: number };
-export type CastTurn = CastPoint & { instruction: string; distance: number };
+type CastTurn = CastPoint & { instruction: string; distance: number };
 export type CastFrame = {
   type: "hud.frame";
   sequence: number;

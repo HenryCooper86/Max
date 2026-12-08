@@ -6,7 +6,7 @@ import { createLogger } from "../server/logger";
 import type { EngineConfig, EngineEvents, VoiceEngine } from "../server/providers/live/engine";
 import { createLiveProvider } from "../server/providers/live/session";
 import type { ProviderSessionContext } from "../server/providers/types";
-import type { ResumeState } from "../server/session-resume";
+import { createResumeStore, type ResumeState } from "../server/session-resume";
 import type { ToolDefinition, ToolSpec } from "../server/tools";
 
 beforeEach(() => {
@@ -655,6 +655,43 @@ describe("a flow: agents that hand over only along the arrows drawn", () => {
   });
 });
 
+describe("words of a turn transcribed while its reply plays", () => {
+  it("are that turn's: they neither stop the reply's tool nor ask for a second answer", async () => {
+    let finish!: (value: unknown) => void;
+    const slow: ToolDefinition = {
+      ...LOOKUP,
+      handler: () => new Promise((resolve) => (finish = resolve))
+    };
+    let responded = 0;
+    const { client, events, toolResults, provider } = await setup({
+      serverTools: [slow],
+      engine: { respond: () => void (responded += 1) }
+    });
+    // The upstream answers before its transcription of the turn has come.
+    events().onSpeechStarted();
+    events().onRiderTranscript("", true);
+    events().onResponseStarted();
+    events().onToolCall!({ callId: "c1", name: "get_invoice", arguments: "{}" });
+    await vi.advanceTimersByTimeAsync(0);
+    events().onRiderTranscript("what do I owe", false);
+    events().onRiderTranscript("what do I owe", true);
+    finish({ total: 12 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(toolResults.map(([callId, output]) => [callId, JSON.parse(output)])).toEqual([["c1", { total: 12 }]]);
+    expect(responded).toBe(0);
+    expect(
+      client
+        .ofType("transcript")
+        .filter((event) => event.speaker === "rider")
+        .at(-1)
+    ).toMatchObject({
+      text: "what do I owe",
+      final: true
+    });
+    await provider.close();
+  });
+});
+
 describe("carrying a conversation across a dropped connection", () => {
   it("saves what was said as the conversation goes", async () => {
     const saved: ResumeState[] = [];
@@ -699,6 +736,92 @@ describe("carrying a conversation across a dropped connection", () => {
     expect(configs[0]!.instructions).toContain('you are the "billing" agent');
     expect(client.ofType("agent.changed")).toEqual([{ type: "agent.changed", agent: "billing" }]);
     await provider.close();
+  });
+
+  it("resumes a wearable's conversation with its agent, values and start, and does not start it twice", async () => {
+    let lookups = 0;
+    const lookup: ToolDefinition = { ...LOOKUP, handler: () => (lookups += 1) };
+    const config = {
+      device: "helmet",
+      greeting: "Hi, I'm Ava.",
+      agents: [
+        { id: "main", instructions: "Help with anything.", onStart: { call: { tool: "get_invoice" } } },
+        { id: "billing", description: "Refunds.", instructions: "Refund politely." }
+      ]
+    };
+    const saved: ResumeState[] = [];
+    const resume: ResumeState = {
+      history: [],
+      agent: "billing",
+      values: { order: "A1" },
+      start: { note: "\n\n[Start of this conversation] The invoice was looked up." }
+    };
+    const first = await setup({
+      config,
+      serverTools: [lookup],
+      context: { resume, saveResume: (state) => void saved.push(state) }
+    });
+    expect(lookups).toBe(0);
+    // A helmet's instructions are in Chinese: the billing agent's own instructions are what show it is the one.
+    expect(first.configs[0]!.instructions).toContain("Refund politely.");
+    expect(first.configs[0]!.instructions).toContain("The invoice was looked up.");
+    expect(first.client.ofType("agent.changed")).toEqual([{ type: "agent.changed", agent: "billing" }]);
+    // What is saved next still carries all of it, so the connection after this one resumes the same way.
+    expect(saved.at(-1)).toEqual({ ...resume, history: [], greeted: true });
+    await first.provider.close();
+
+    const second = await setup({ config, serverTools: [lookup], context: { resume: saved.at(-1)! } });
+    expect(lookups).toBe(0);
+    expect(second.configs[0]!.instructions).toContain("Refund politely.");
+    await second.provider.close();
+  });
+
+  it("keeps a wearable's resume fresh while the user talks, so a drop long after a handover keeps the agent", async () => {
+    let clock = 0;
+    const store = createResumeStore(() => clock);
+    const id = store.create("u-1");
+    const config = {
+      device: "helmet",
+      wakeWord: false,
+      agents: [
+        { id: "main", instructions: "Help with anything." },
+        { id: "billing", description: "Refunds.", instructions: "Refund politely." }
+      ]
+    };
+    const first = await setup({ config, context: { saveResume: (state) => store.save(id, state) } });
+    first.events().onSpeechStarted();
+    first.events().onRiderTranscript("I want a refund", true);
+    first.events().onResponseStarted();
+    first.events().onToolCall!({ callId: "c1", name: "transfer_to_agent", arguments: '{"agent":"billing"}' });
+    await vi.advanceTimersByTimeAsync(0);
+    first.events().onResponseDone({ cancelled: false });
+    expect(store.load(id, "u-1")?.agent).toBe("billing");
+    clock = 9 * 60_000;
+    first.exchange("is it done", "Almost.");
+    clock = 18 * 60_000;
+    first.exchange("thanks", "You're welcome.");
+    // The connection drops, and the client comes back with its resume id.
+    clock = 25 * 60_000;
+    const resume = store.load(id, "u-1");
+    expect(resume).toMatchObject({ history: [], agent: "billing" });
+    await first.provider.close();
+    const second = await setup({ config, context: { resume: resume! } });
+    expect(second.configs[0]!.instructions).toContain("Refund politely.");
+    await second.provider.close();
+  });
+
+  it("greets a wearable once: the session that carries the conversation on says nothing at the start", async () => {
+    const config = { device: "helmet", greeting: "Hi, I'm Ava." };
+    const saved: ResumeState[] = [];
+    const first = await setup({
+      config,
+      context: { resume: { history: [] }, saveResume: (state) => saved.push(state) }
+    });
+    expect(first.said).toEqual(["Hi, I'm Ava."]);
+    await first.provider.close();
+    const second = await setup({ config, context: { resume: saved.at(-1)! } });
+    expect(second.said).toEqual([]);
+    await second.provider.close();
   });
 
   it("tells a reconnected upstream what was said before it dropped", async () => {

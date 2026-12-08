@@ -79,6 +79,7 @@ describe("relay-spoken lines in English", () => {
       "storage.full",
       "device.hot",
       "device.powerSave",
+      "crash.incident",
       "navigation.notActive",
       "permission.location",
       "gallery.empty",
@@ -110,6 +111,17 @@ describe("relay-spoken lines in English", () => {
       expect(zh).toBeTruthy();
       expect(relaySpeech(zh!, "en")).not.toMatch(/\p{Script=Han}/u);
     }
+  });
+
+  it("says in the session's language that a dropped connection left a command undone", () => {
+    const zh = "连接断了，刚才的事没有做，请再说一遍。";
+    expect(relaySpeech(zh, "en")).toBe("The connection dropped, so that wasn't done. Please say it again.");
+    expect(relaySpeech(zh, "")).toBe(zh);
+    const spoken = { type: "transcript", speaker: "agent", text: zh, final: true, useBrowserSpeech: true };
+    expect(localizeOutgoing(spoken, "en")).toEqual({
+      ...spoken,
+      text: "The connection dropped, so that wasn't done. Please say it again."
+    });
   });
 
   it("translates the navigation summary around the place name", () => {

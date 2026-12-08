@@ -63,11 +63,8 @@ final class RelayHealthClient: NSObject {
 
     /// The completion runs on the main thread, only on success.
     func fetch(relayURL: String, allowSelfSignedTls: Bool, completion: @escaping (RelayHealth) -> Void) {
-        guard let base = AuthClient.authBaseURL(fromRelay: relayURL) else { return }
+        guard let request = Self.healthRequest(relayURL: relayURL) else { return }
         allowSelfSigned = allowSelfSignedTls
-        var request = URLRequest(url: base.appendingPathComponent("health"))
-        request.httpMethod = "GET"
-        request.timeoutInterval = 6
         session.dataTask(with: request) { data, response, _ in
             guard let data,
                   (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false,
@@ -81,6 +78,25 @@ final class RelayHealthClient: NSObject {
         case png(Data)
         /// SVG (or anything else): not renderable natively; use the bundled mark.
         case unsupported
+    }
+
+    /// GET /health. Public, so it carries no credential: neither the login
+    /// session nor the operator token is presented to whatever relay is typed.
+    static func healthRequest(relayURL: String) -> URLRequest? {
+        guard let base = AuthClient.authBaseURL(fromRelay: relayURL) else { return nil }
+        var request = URLRequest(url: base.appendingPathComponent("health"))
+        request.httpMethod = "GET"
+        request.timeoutInterval = 6
+        return request
+    }
+
+    /// GET of the owner's logo; like /health, it carries no credential.
+    static func logoRequest(relayURL: String, path: String) -> URLRequest? {
+        guard let base = AuthClient.authBaseURL(fromRelay: relayURL),
+              let url = logoURL(base: base, path: path) else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8
+        return request
     }
 
     /// Resolves a relay-served logo path against the relay origin. Only a plain
@@ -109,11 +125,8 @@ final class RelayHealthClient: NSObject {
     /// Best-effort GET of the owner's logo with the same relay base-URL and TLS
     /// handling as `fetch`. Completion on main; failures are silent (no call).
     func fetchLogo(relayURL: String, allowSelfSignedTls: Bool, path: String, completion: @escaping (LogoResult) -> Void) {
-        guard let base = AuthClient.authBaseURL(fromRelay: relayURL),
-              let url = Self.logoURL(base: base, path: path) else { return }
+        guard let request = Self.logoRequest(relayURL: relayURL, path: path) else { return }
         allowSelfSigned = allowSelfSignedTls
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 8
         session.dataTask(with: request) { data, response, _ in
             guard let data, let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
             let result = Self.classifyLogo(contentType: http.value(forHTTPHeaderField: "Content-Type"), data: data)

@@ -2,7 +2,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createConversationLifecycle, type ConversationLifecycleOptions } from "../server/conversation-lifecycle";
+import {
+  connectionEndReason,
+  createConversationLifecycle,
+  type ConversationLifecycleOptions
+} from "../server/conversation-lifecycle";
 import type { SpanExporter } from "../server/tracing";
 
 const dirs: string[] = [];
@@ -473,5 +477,34 @@ describe("tracing", () => {
     const spans = exporter.export.mock.calls.flatMap(([batch]) => batch as { name: string }[]);
     expect(spans.map((span) => span.name)).toContain("voice.session");
     expect(exporter.flush).toHaveBeenCalled();
+  });
+
+  it("does not wait past its limit for a collector that never answers", async () => {
+    const exporter = {
+      export: vi.fn(),
+      flush: vi.fn(() => new Promise<void>(() => {})),
+      stats: vi.fn(() => ({ exported: 0, dropped: 0, failedBatches: 0 })),
+      close: vi.fn(async () => undefined)
+    } satisfies SpanExporter;
+    const lifecycle = createConversationLifecycle(base({ env: {}, exporter }));
+    // Nothing is waiting to be delivered, so the first wait is over at once and only the flush is left.
+    const drained = await Promise.race([
+      lifecycle.drain(50).then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1_000))
+    ]);
+    expect(drained).toBe(true);
+  });
+});
+
+describe("why a connection ended", () => {
+  it("goes by the close code when the relay did not end it", () => {
+    expect(connectionEndReason(1000)).toBe("client");
+    expect(connectionEndReason(1005)).toBe("client");
+    expect(connectionEndReason(1006)).toBe("disconnected");
+    expect(connectionEndReason(4003)).toBe("disconnected");
+  });
+
+  it("is the relay's own reason when the relay closed it, though the close code is a normal one", () => {
+    expect(connectionEndReason(1000, "max_duration")).toBe("max_duration");
   });
 });

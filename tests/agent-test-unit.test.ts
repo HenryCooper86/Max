@@ -66,6 +66,28 @@ describe("scenario validation", () => {
     expect(text).toContain('scenario "#5"');
   });
 
+  it("refuses an empty list, which would pass without checking anything", () => {
+    const { problems, scenarios } = parse({
+      name: "empty",
+      turns: [{ user: "a", expect: { replyContains: [], toolCalled: [], toolNotCalled: [], replyNotContains: [] } }],
+      expect: { toolCalled: [], toolNotCalled: [] }
+    });
+    expect(scenarios).toEqual([]);
+    const text = problems.join("\n");
+    for (const key of ["replyContains", "toolCalled", "toolNotCalled", "replyNotContains"]) {
+      expect(text).toContain(`turns[0].expect.${key}: must not be empty`);
+    }
+    expect(text).toContain("expect.toolCalled: must not be empty");
+    expect(text).toContain("expect.toolNotCalled: must not be empty");
+  });
+
+  it("accepts only the session.ended reasons /agent sends", () => {
+    const turns = (sessionEnded: unknown) => ({ name: "n", turns: [{ user: "a", expect: { sessionEnded } }] });
+    for (const ok of [true, false, "agent", "idle", "max_duration", "guardrail"])
+      expect(parse(turns(ok)).problems).toEqual([]);
+    expect(parse(turns("transfer")).problems.join("\n")).toContain("sessionEnded");
+  });
+
   it("rejects bad JSON, empty files and conflicting client tool answers", () => {
     expect(parseScenarioFile("{nope", "x.json").problems[0]).toContain("not valid JSON");
     expect(parseScenarioFile("[]", "x.json").problems[0]).toContain("no scenarios");

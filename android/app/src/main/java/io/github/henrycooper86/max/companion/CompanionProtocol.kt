@@ -8,13 +8,16 @@ data class CompanionState(val status: String = "signedOut", val device: String? 
 data class CompanionFix(val lat: Double, val lon: Double, val accuracy: Double, val timestamp: Long,
     val course: Double? = null, val speed: Double? = null)
 object CompanionProtocol {
+    /** The /companion address on the relay, with no query: the account token goes in the Authorization header. */
     fun endpoint(relay: String, accountToken: String): String? {
         if (accountToken.isBlank()) return null
         val normalized = relay.replaceFirst(Regex("^ws:"), "http:").replaceFirst(Regex("^wss:"), "https:")
         val url = normalized.toHttpUrlOrNull() ?: return null
         if (url.username.isNotEmpty() || url.password.isNotEmpty()) return null
-        return url.newBuilder().encodedPath("/companion").query(null).fragment(null).addQueryParameter("token", accountToken).build().toString()
+        return url.newBuilder().encodedPath("/companion").query(null).fragment(null).build().toString()
     }
+    /** What an upgrade to [endpoint] presents: only the signed-in account's token, never a pasted relay token. */
+    fun authorization(accountToken: String) = "Bearer ${accountToken.trim()}"
     fun pair(code: String): String? = code.trim().takeIf { it.isNotEmpty() && it.toByteArray().size <= 120 }
         ?.let { JSONObject().put("type", "companion.pair").put("code", it).toString() }
     fun discover(token: String): String? = token.takeIf { Regex("[0-9a-f]{32}").matches(it) }

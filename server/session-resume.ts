@@ -25,6 +25,8 @@ export type ResumeState = {
    * has not been given yet.
    */
   start?: { note: string; unsaid?: string[] };
+  /** The assistant has greeted the user: a conversation that carries on is not greeted again. */
+  greeted?: boolean;
 };
 
 const RESUME_TTL_MS = 10 * 60_000;

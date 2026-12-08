@@ -198,6 +198,25 @@ describe("companion binding store", () => {
     expect(store.bindingForAccount("acct-b")).toBeUndefined();
   });
 
+  it("is ready again once a write succeeds after one that failed", async () => {
+    const filePath = bindingPath();
+    const store = createCompanionBindingStore({ filePath });
+    await store.bind("acct-a", "rdk-a", 100);
+    const directory = path.dirname(filePath);
+    fs.rmSync(directory, { recursive: true });
+    fs.writeFileSync(directory, "not a directory");
+    await expect(store.bind("acct-b", "rdk-b", 200)).rejects.toThrow();
+    expect(store.readinessIssue()).toMatch(/^companion-storage-unavailable: /);
+
+    // The disk is put right: the next pairing is saved, and nothing is held against the store.
+    fs.rmSync(directory);
+    await store.bind("acct-b", "rdk-b", 300);
+    expect(store.ready()).toBe(true);
+    expect(store.readinessIssue()).toBeUndefined();
+    expect(store.bindingForAccount("acct-b")).toMatchObject({ deviceId: "rdk-b" });
+    expect(JSON.parse(fs.readFileSync(filePath, "utf8"))).toBeTruthy();
+  });
+
   it("validates binding values even for an in-memory store", async () => {
     const store = createCompanionBindingStore({ filePath: null });
 

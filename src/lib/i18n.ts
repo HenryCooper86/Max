@@ -165,6 +165,21 @@ const DICTIONARIES = {
     "transcript.live": "实时",
     "transcript.flag": "标记这条对话",
     "transcript.feedbackReasons": "反馈原因",
+    "transcript.flag.misheard": "听错了",
+    "transcript.flag.wrong": "回答不对",
+    "transcript.flag.slow": "太慢",
+    "transcript.flag.unsafe": "不安全",
+    "transcript.flagged": "已标记 · {reason}",
+    "voice.notice.micUnavailable": "无法使用麦克风。请在浏览器中允许麦克风权限，并检查设备后重试。",
+    "voice.notice.connectFailed": "无法连接语音服务，请检查网络后重新开启免提。",
+    "voice.notice.safetyClips": "安全提示音加载失败，无法开启免提；请检查连接后重试。",
+    "voice.notice.safetyTone": "本地安全提示音不可用，已尝试系统语音；请留意屏幕警报。",
+    "voice.notice.usageLimit": "本月语音分钟数已用完，暂时无法开启免提。",
+    "voice.notice.sessionExpired": "登录已失效，请重新登录。",
+    "voice.notice.endedAgent": "对话已结束。开启免提可重新开始。",
+    "voice.notice.endedIdle": "你一直没有说话，对话已结束。开启免提可重新开始。",
+    "voice.notice.endedLimit": "对话已达到时间上限而结束。开启免提可重新开始。",
+    "voice.notice.idle": "会话因闲置已断开。开启免提可重新连接。",
     "transcript.greeting": "对话字幕会显示在这里",
     "transcript.help.helmet": "开启免提后直接讲话。我可以帮你查看天气、路线和骑行状态。",
     "transcript.help.glasses": "开启免提后直接讲话。我可以帮你查看天气、路线和周围的情况。",
@@ -331,6 +346,25 @@ const DICTIONARIES = {
     "transcript.live": "Live",
     "transcript.flag": "Flag this conversation",
     "transcript.feedbackReasons": "Feedback reasons",
+    "transcript.flag.misheard": "Misheard",
+    "transcript.flag.wrong": "Wrong answer",
+    "transcript.flag.slow": "Too slow",
+    "transcript.flag.unsafe": "Unsafe",
+    "transcript.flagged": "Flagged · {reason}",
+    "voice.notice.micUnavailable":
+      "Microphone unavailable. Allow microphone access in your browser, check your device, then try again.",
+    "voice.notice.connectFailed":
+      "Could not reach the voice service. Check your connection, then turn hands-free on again.",
+    "voice.notice.safetyClips":
+      "The safety sounds did not load, so hands-free cannot start. Check your connection and try again.",
+    "voice.notice.safetyTone":
+      "The built-in safety sound is unavailable; the system voice was tried instead. Watch the on-screen alerts.",
+    "voice.notice.usageLimit": "Your voice minutes are used up, so hands-free cannot start for now.",
+    "voice.notice.sessionExpired": "Your session has expired. Sign in again.",
+    "voice.notice.endedAgent": "The conversation has ended. Turn hands-free on to start again.",
+    "voice.notice.endedIdle": "The conversation ended because you were quiet. Turn hands-free on to start again.",
+    "voice.notice.endedLimit": "The conversation reached its time limit. Turn hands-free on to start again.",
+    "voice.notice.idle": "The session closed after sitting idle. Turn hands-free on to reconnect.",
     "transcript.greeting": "Your conversation appears here",
     "transcript.help.helmet":
       "Turn on hands-free and speak naturally. I can help with weather, routes, and ride status.",
@@ -341,7 +375,7 @@ const DICTIONARIES = {
   }
 } as const;
 
-type TranslationKey = keyof (typeof DICTIONARIES)["zh-CN"];
+export type TranslationKey = keyof (typeof DICTIONARIES)["zh-CN"];
 export type Translator = (key: TranslationKey, params?: Record<string, string | number>) => string;
 
 type DeviceCopyPrefix =

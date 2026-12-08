@@ -125,8 +125,9 @@ to support when the caller asks for a person or reports a fault."
 
 When the assistant calls the tool, it tells the caller in one short sentence that it is transferring them. After it has
 finished speaking (or after 12 seconds, if it never does), the relay redirects the call to the destination through
-Twilio's REST API. That needs `TWILIO_ACCOUNT_SID`: without it `transfer_call` is not offered at all. If Twilio refuses
-the transfer, the assistant is told, apologises and carries on. On success the assistant leaves the call and the
+Twilio's REST API. That needs `TWILIO_ACCOUNT_SID`: without it `transfer_call` is not offered at all. If the caller
+is still on the line and Twilio refuses the transfer, the assistant is told, apologises and carries on. If the caller's
+stream has already stopped, the record ends as the caller's hang-up. On success the assistant leaves the call and the
 conversation record ends with the reason `transfer`.
 
 ### Warm transfers
@@ -144,9 +145,9 @@ TELEPHONY_WARM_TRANSFER=on        # or: confirm
   most 400 characters. It is never part of what the relay sends to Twilio's REST API: Twilio asks the relay for it
   when somebody has picked up, and the relay gives it for 30 seconds from then.
 - **The caller comes back when nobody takes the call.** The destination rings for 25 seconds. If it is busy, does not
-  answer or cannot be reached, Twilio connects the caller to the relay again. The assistant carries on the same
-  conversation, is told why the transfer did not go through, and says so. It can try again, try another destination
-  or take a message.
+  answer or cannot be reached, Twilio connects the caller to the relay again. If the caller is still connected, the
+  assistant carries on the same conversation, is told why the transfer did not go through, and says so. It can try
+  again, try another destination or take a message.
 - **`confirm` asks for a key press.** After the summary the person hears "Press any key to take the call." (set your
   own line with `TELEPHONY_TRANSFER_PROMPT`) and has 8 seconds to press one. If they do not, their side is hung up and
   the caller comes back to the assistant. Use it when the destination has voicemail: an answering machine picks up,
@@ -220,7 +221,7 @@ The response means that Twilio accepted the call, not that anyone answered. Erro
 | ------ | --------------------------------------------------------------------------------------------------------------- |
 | `400`  | `to` is not in E.164 form, or another field is too long or not text.                                            |
 | `401`  | The relay token is missing or wrong, or `RELAY_AUTH_TOKEN` is not set.                                          |
-| `429`  | `TELEPHONY_MAX_CALLS` calls are already in progress.                                                            |
+| `429`  | `TELEPHONY_MAX_CALLS` calls are already in progress or ringing.                                                 |
 | `502`  | Twilio refused the call, or could not be reached.                                                               |
 | `503`  | Telephony is not configured (`TWILIO_AUTH_TOKEN`), or `TWILIO_ACCOUNT_SID` or `TWILIO_PHONE_NUMBER` is missing. |
 
@@ -331,14 +332,14 @@ one is not tried again.
 **Limits.** At most 3 campaigns are `scheduled` or `running` at once. The relay keeps the 50 most recent finished ones
 and drops the oldest.
 
-**How the relay learns what happened.** When it places a call for a campaign it also gives the carrier a status
-callback: `/telephony/twilio/status` or `/telephony/telnyx/status`. The carrier posts there when a call ends without
-anyone answering (busy, no answer, failed, canceled). The callback is checked like the voice webhook: Twilio's signature
+**How the relay learns what happened.** When it places a call, for a campaign or through `POST /v1/calls`, it also
+gives the carrier a status callback: `/telephony/twilio/status` or `/telephony/telnyx/status`. The carrier posts there
+when a call ends without anyone answering (busy, no answer, failed, canceled). The callback is checked like the voice webhook: Twilio's signature
 on Twilio, the secret in the URL on Telnyx. The carrier must be able to reach it, so the same rule applies as for
-outbound calls: set `TELEPHONY_PUBLIC_URL`, or the relay uses the address your `POST /v1/campaigns` request came in on
+outbound calls: set `TELEPHONY_PUBLIC_URL`, or the relay uses the address your request to place the call came in on
 (Telnyx cannot use that, because its URL holds a secret). A call that is answered ends through its media stream
-instead. If nothing is heard about a call for about 3 minutes, it becomes `unknown`, and if it is answered after that
-the relay hangs up.
+instead. For a watched or campaign call, if nothing is heard for about 3 minutes it becomes `unknown`, and a late
+answer is hung up. An unwatched `POST /v1/calls` plan and its line are kept for 5 minutes.
 
 **Keeping campaigns.** Without `CAMPAIGNS_FILE` campaigns live in memory and are lost when the relay restarts. With it,
 the whole state is written to that file (mode 0600, at most about once a second, less often when the file is large) and
@@ -479,7 +480,7 @@ Use it only to find out why signed streams are being refused, and not on a relay
   the secret, so the relay builds it only from the address you configured, never from the address a request to
   `POST /v1/calls` came in on. Without it the relay answers 503.
 - **No answering-machine detection.** Telnyx reports who answered to a separate callback, which the relay does not
-  take yet. `POST /v1/calls` with a `voicemailMessage` is refused with 400 on Telnyx, and an outbound call that
+  take yet. A call or a campaign with a `voicemailMessage` is refused with 400 on Telnyx, and an outbound call that
   reaches a machine starts the assistant, which talks to the recording.
 - **`callSid` may be empty** in the answer to `POST /v1/calls`: Telnyx's documented response does not name the call.
   The id appears in the conversation record once the call connects.

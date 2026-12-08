@@ -159,3 +159,22 @@ describe("mock provider device-action turns", () => {
     await provider.close();
   });
 });
+
+describe("mock provider turn prompts", () => {
+  it("does not announce a turn that is already behind the rider", async () => {
+    const messages: Array<Record<string, unknown>> = [];
+    const client = {
+      OPEN: 1,
+      readyState: 1,
+      send: (raw: string) => messages.push(JSON.parse(raw))
+    } as unknown as Parameters<typeof createMockProvider>[0];
+    const provider = createMockProvider(client);
+    await provider.start({ type: "session.start", sampleRate: 16000, channels: 1, platform: "ios" });
+    const said = () => messages.filter((message) => message.type === "transcript").map((message) => message.text);
+    provider.speakNavPrompt!({ text: "右转进入南京东路", interrupt: false, expiresAt: Date.now() - 1 });
+    expect(said()).not.toContain("右转进入南京东路");
+    provider.speakNavPrompt!({ text: "前方150米右转", interrupt: false, expiresAt: Date.now() + 5_000 });
+    expect(said()).toContain("前方150米右转");
+    await provider.close();
+  });
+});

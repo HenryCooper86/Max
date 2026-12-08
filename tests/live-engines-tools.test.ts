@@ -225,6 +225,24 @@ describe("realtime function call flow", () => {
     expect(socket.ofType("response.create")).toHaveLength(1);
   });
 
+  it.each([
+    ["the user's speech, with no word of the reply", [{ type: "input_audio_buffer.speech_started" }]],
+    ["its own word that it cancelled the reply", [{ type: "response.done", response: { status: "cancelled" } }]]
+  ])("does not continue a reply the server cut short, by %s", async (_how, cut) => {
+    const { engine, socket } = await connect();
+    socket.receive({ type: "response.created" });
+    socket.receive({ type: "response.output_item.done", item: call("c1") });
+    // interrupt_response: the server ends the reply as the user starts to speak.
+    for (const event of cut) socket.receive(event);
+    engine.sendToolResult?.("c1", "ok");
+    // The server answers the user's turn by itself.
+    socket.receive({ type: "response.created" });
+    socket.receive({ type: "response.done", response: { status: "completed" } });
+    // The result went back as context; the user's turn had its own reply, and nothing continues the cut one.
+    expect(outputs(socket)).toHaveLength(1);
+    expect(socket.ofType("response.create")).toHaveLength(0);
+  });
+
   it("ignores results for unknown calls", async () => {
     const { engine, socket } = await connect();
     engine.sendToolResult?.("nope", "x");
@@ -319,17 +337,48 @@ describe("geminiSchema", () => {
 });
 
 describe("Gemini Live tools", () => {
-  async function connect(tools: ToolSpec[] = [TOOL]) {
+  async function connect(tools: ToolSpec[] = [TOOL], wakeWord = false) {
     process.env.GEMINI_API_KEY = "k";
     const socket = new FakeSocket();
     const rec = recorder();
     const engine = createGeminiLiveEngine(log, () => socket as never);
-    const ready = engine.connect({ ...CONFIG, tools }, rec.events);
+    const ready = engine.connect({ ...CONFIG, tools, wakeWord }, rec.events);
     socket.emit("open");
     socket.receive({ setupComplete: {} });
     await ready;
     return { engine, socket, ...rec };
   }
+
+  it("holds later continuations of a typed reply when new speech may be answered instead", async () => {
+    vi.useFakeTimers();
+    try {
+      const { engine, socket, events } = await connect([TOOL], true);
+      const started: Array<{ answers?: string; untilDone?: boolean } | undefined> = [];
+      events.onResponseStarted = (info) => started.push(info);
+      engine.sendText!("Tell a joke");
+      const audio = () =>
+        socket.receive({
+          serverContent: { modelTurn: { parts: [{ inlineData: { data: Buffer.alloc(960, 1).toString("base64") } }] } }
+        });
+      audio();
+      for (const id of ["c1", "c2", "c3"])
+        socket.receive({ toolCall: { functionCalls: [{ id, name: "get_order", args: {} }] } });
+      socket.receive({ serverContent: { turnComplete: true } });
+      engine.sendToolResult?.("c1", "ok");
+      // Past the typed-reply span. Two later results leave two continuations due.
+      await vi.advanceTimersByTimeAsync(13_000);
+      engine.sendToolResult?.("c2", "ok");
+      engine.sendToolResult?.("c3", "ok");
+      audio();
+      socket.receive({ serverContent: { turnComplete: true } });
+      audio();
+      expect(started.map((info) => info?.answers)).toEqual(["typed", "typed", "typed"]);
+      expect(started[1]?.untilDone).toBe(true);
+      expect(started[2]?.untilDone).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("declares sanitised function declarations in setup, or none", async () => {
     const dirty: ToolSpec = {

@@ -173,7 +173,10 @@ class RideSession:
             try:
                 self._recorder.tick(time.monotonic(), int(time.time() * 1000))
             except Exception as error:  # noqa: BLE001 - a ride ending is not a crash
+                # The ADAS records cite this recorder's segment clock, so they
+                # stop with it. Stopping from another thread, as below.
                 print(f"[ride] recording stopped: {error}", flush=True)
+                threading.Thread(target=self.stop, daemon=True).start()
                 return
 
             ticks += 1
@@ -190,12 +193,17 @@ class RideSession:
 
     def stop(self) -> None:
         self._stop.set()
-        if self._tick_thread is not None:
-            self._tick_thread.join(timeout=3.0)
-            self._tick_thread = None
-        for thread in self.adas_threads:
+        # A recorder error stops the ride from its own thread while the service may be stopping it
+        # too: each caller takes what there is to stop, so neither finds it gone half-way.
+        tick_thread, self._tick_thread = self._tick_thread, None
+        if tick_thread is not None:
+            tick_thread.join(timeout=3.0)
+        threads, self.adas_threads = self.adas_threads, []
+        for thread in threads:
             thread.join(timeout=5.0)
-        self.adas_threads = []
-        if self._recorder is not None:
-            self._recorder.stop()
-            self._recorder = None
+        recorder, self._recorder = self._recorder, None
+        if recorder is not None:
+            try:
+                recorder.stop()
+            except Exception as error:  # a disk that failed can fail again here; the rest still stops
+                print(f"[ride] recorder did not stop cleanly: {error}", flush=True)

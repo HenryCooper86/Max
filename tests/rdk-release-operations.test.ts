@@ -1025,6 +1025,29 @@ describe("rdk/provision.sh", () => {
     expect(result.stdout).toContain("MAX_REQUIRE_TLS=on");
   });
 
+  it.each(["ws://127.example.com/agent", "ws://127.0.0.1.nip.io/agent"])(
+    "does not treat %s as loopback, because the agent would refuse to start with it",
+    (url) => {
+      const fixture = reviewedCheckout();
+      const refused = runScript("rdk/provision.sh", ["--host", "board", "--dry-run"], {
+        ...baseEnv(fixture),
+        MAX_RELAY_URL: url
+      });
+      expect(refused.status).not.toBe(0);
+      expect(refused.stderr).toContain("unencrypted");
+    }
+  );
+
+  it("still accepts a bare loopback address with no port", () => {
+    const fixture = reviewedCheckout();
+    const result = runScript("rdk/provision.sh", ["--host", "board", "--dry-run"], {
+      ...baseEnv(fixture),
+      MAX_RELAY_URL: "ws://127.0.0.1/agent"
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("MAX_REQUIRE_TLS=on");
+  });
+
   it("requires a relay URL when none is given and no terminal is attached", () => {
     const fixture = reviewedCheckout();
     const result = runScript("rdk/provision.sh", ["--host", "board", "--dry-run"], {

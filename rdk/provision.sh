@@ -99,14 +99,20 @@ token_pattern='^[A-Za-z0-9._~+/=:-]*$'
 [[ $MAX_VISION_TOKEN =~ $token_pattern ]] || die "MAX_VISION_TOKEN has characters that are not allowed in agent.env"
 
 REQUIRE_TLS=on
+# Exactly the hosts the agent treats as loopback (isLoopbackHost in config.ts):
+# a dotted quad starting 127., not any name that merely begins with "127.".
+loopback_pattern='^ws://(localhost|127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|\[::1\])([:/]|$)'
 case $MAX_RELAY_URL in
   wss://*) ;;
-  ws://localhost[:/]* | ws://127.*[:/]* | ws://\[::1\][:/]* | ws://localhost | ws://127.* | ws://\[::1\]) ;;
   *)
-    [ "$ALLOW_CLEARTEXT" = 1 ] ||
-      die "plain ws:// to a non-loopback host sends the token and microphone audio unencrypted; use wss://, or pass --allow-cleartext on a trusted bench LAN"
-    REQUIRE_TLS=off
-    note "WARNING: plain ws:// relay; MAX_REQUIRE_TLS=off. Do not ride with this."
+    if [[ $MAX_RELAY_URL =~ $loopback_pattern ]]; then
+      :
+    else
+      [ "$ALLOW_CLEARTEXT" = 1 ] ||
+        die "plain ws:// to a non-loopback host sends the token and microphone audio unencrypted; use wss://, or pass --allow-cleartext on a trusted bench LAN"
+      REQUIRE_TLS=off
+      note "WARNING: plain ws:// relay; MAX_REQUIRE_TLS=off. Do not ride with this."
+    fi
     ;;
 esac
 [ -n "$MAX_RELAY_TOKEN" ] || note "note: MAX_RELAY_TOKEN is empty; a relay with accounts will refuse the agent with 401"

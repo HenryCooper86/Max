@@ -19,7 +19,8 @@ export type HazardEvent = {
   label?: string;
   message?: string;
   advice?: string;
-  ttcSeconds?: number;
+  /** The sidecar sends JSON null for an alert that has no time-to-collision. */
+  ttcSeconds?: number | null;
 };
 
 export type HazardHandlerOptions = {
@@ -55,8 +56,10 @@ export function createHazardHandler(options: HazardHandlerOptions): {
           label: event.label,
           message: event.message,
           advice: event.advice,
-          ttcSeconds: event.ttcSeconds,
-          handoverMs
+          // The relay accepts these two only as a number or absent, so a null
+          // would get the whole report rejected.
+          ...(event.ttcSeconds != null ? { ttcSeconds: event.ttcSeconds } : {}),
+          ...(handoverMs != null ? { handoverMs } : {})
         });
       } catch (error) {
         // Best-effort, and never at the cost of the warning the rider just heard.

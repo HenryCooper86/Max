@@ -133,7 +133,7 @@ final class MusicPlaybackModel: NSObject, ObservableObject, SystemMusicPlaying {
         let status = await requestAuthorization()
         guard operationIsCurrent(generation) else { return false }
         guard status == .authorized else {
-            message = L("music.err.photosAccess", ("name", "Max"))
+            message = L("music.err.photosAccess", ("name", Visor.appName))
             return false
         }
         observePlayback()
@@ -189,7 +189,7 @@ final class MusicPlaybackModel: NSObject, ObservableObject, SystemMusicPlaying {
         title = L("music.qq.short")
         artist = ""
         isPlaying = false
-        message = L("music.err.qqNote", ("name", "Max"))
+        message = L("music.err.qqNote", ("name", Visor.assistantName))
     }
 
     func chooseLocalMusic() async {
@@ -240,7 +240,7 @@ final class MusicPlaybackModel: NSObject, ObservableObject, SystemMusicPlaying {
             refresh()
             return isPlaying ? .failed("music.controlUnavailable", L("music.err.notPaused")) : .ok
         }
-        guard !appInBackground else { return .failed("music.unavailable", L("music.err.foreground", ("name", "Max"))) }
+        guard !appInBackground else { return .failed("music.unavailable", L("music.err.foreground", ("name", Visor.appName))) }
         visible = true
         guard !busy else { return .failed("music.busy", L("music.err.busy")) }
         operationGeneration += 1
@@ -278,7 +278,7 @@ final class MusicPlaybackModel: NSObject, ObservableObject, SystemMusicPlaying {
         refresh()
         let changed = player.hasItem && player.itemIdentity != nil && player.itemIdentity != previousItem
         if changed && (!wasPlaying || isPlaying) { return .ok }
-        message = L("music.err.noSkip", ("name", "Max"))
+        message = L("music.err.noSkip", ("name", Visor.assistantName))
         return .failed("music.controlUnavailable", message)
     }
 
@@ -322,7 +322,7 @@ final class MusicPlaybackModel: NSObject, ObservableObject, SystemMusicPlaying {
         guard operationIsCurrent(generation) else { return cancelled(generation) }
         refresh()
         if isPlaying { return .ok }
-        message = L("music.err.notPlaying", ("name", "Max"))
+        message = L("music.err.notPlaying", ("name", Visor.assistantName))
         return .failed("music.unavailable", message)
     }
 

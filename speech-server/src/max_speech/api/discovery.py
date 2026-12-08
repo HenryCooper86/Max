@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from functools import lru_cache
+
 from fastapi import APIRouter, Request
 
 from max_speech import __version__
@@ -12,8 +14,13 @@ def _engine_info(engine) -> dict | None:
     return None if engine is None else {"id": engine.id, "model": engine.model_id}
 
 
+@lru_cache(maxsize=1)
+def _registry():
+    return load_registry()  # read-only, and the route needs no key, so parse the file once
+
+
 def _attributions(engines) -> list[dict]:
-    registry = load_registry()
+    registry = _registry()
     out = []
     for engine in engines:
         if engine is None:
@@ -35,8 +42,7 @@ def _attributions(engines) -> list[dict]:
 @router.get("/.well-known/max-speech")
 async def discovery(request: Request):
     slots = request.app.state.slots
-    # Task D adds these fields to EngineSlots; until then they read as not loaded.
-    vad, turn, stt_stream = (getattr(slots, name, None) for name in ("vad", "turn", "stt_stream"))
+    vad, turn, stt_stream = slots.vad, slots.turn, slots.stt_stream
     live = (vad, turn, stt_stream, slots.tts)
     cloning = slots.cloning
     design = slots.design if cloning is not None else None  # a designed voice is spoken by cloning

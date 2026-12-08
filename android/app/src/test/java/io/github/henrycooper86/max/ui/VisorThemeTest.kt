@@ -6,7 +6,6 @@ import io.github.henrycooper86.max.agent.ConnectionState
 import io.github.henrycooper86.max.agent.TurnState
 import io.github.henrycooper86.max.ui.theme.VisorColors
 import io.github.henrycooper86.max.ui.theme.parseAccentHex
-import io.github.henrycooper86.max.ui.theme.visorColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -35,7 +34,7 @@ class VisorThemeTest {
 
     @Test
     fun `accent is a runtime value and accentSoft follows it at 14 percent`() {
-        val branded = visorColors(Color(0xFF3366FF))
+        val branded = VisorColors(accent = Color(0xFF3366FF))
         assertEquals(Color(0xFF3366FF), branded.accent)
         assertEquals(0.14f, branded.accentSoft.alpha, 0.005f)
         assertEquals(branded.accent.copy(alpha = 0.14f), branded.accentSoft)

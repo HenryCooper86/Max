@@ -29,7 +29,7 @@ export type TurnExpect = {
   withinMs?: number;
   judge?: string;
   /** The relay ended the conversation during this turn: `true` for any reason,
-   *  or the reason itself (`agent`, `idle`, `max_duration`, `transfer`). */
+   *  or the reason itself (`agent`, `idle` or `max_duration`). */
   sessionEnded?: boolean | string;
 };
 
@@ -98,6 +98,11 @@ function stringList(value: unknown, where: string, problems: Problems, nonEmptyI
     problems.add(where, "must be a string or an array of strings");
     return undefined;
   }
+  // An empty list checks nothing and would pass whatever happens.
+  if (items.length === 0) {
+    problems.add(where, "must not be empty (leave the field out to check nothing)");
+    return undefined;
+  }
   if (nonEmptyItems && items.some((item: string) => !item.trim())) {
     problems.add(where, "must not contain empty strings");
     return undefined;
@@ -126,6 +131,9 @@ function positiveInt(value: unknown, where: string, problems: Problems, max?: nu
   }
   return value;
 }
+
+/** The `session.ended` reasons a text-mode /agent conversation can end with (docs/protocol.md). */
+const SESSION_END_REASONS: readonly string[] = ["agent", "idle", "max_duration", "guardrail"];
 
 const TURN_EXPECT_KEYS = [
   "toolCalled",
@@ -182,9 +190,15 @@ function parseTurnExpect(raw: unknown, where: string, problems: Problems): TurnE
   const judge = optionalString(raw, "judge", `${where}.`, problems);
   if (judge) expect.judge = judge;
   if (raw.sessionEnded !== undefined) {
-    if (typeof raw.sessionEnded === "boolean" || (typeof raw.sessionEnded === "string" && raw.sessionEnded)) {
-      expect.sessionEnded = raw.sessionEnded;
-    } else problems.add(`${where}.sessionEnded`, "must be true, false or the reason the session ended with");
+    const ended = raw.sessionEnded;
+    if (typeof ended === "boolean" || (typeof ended === "string" && SESSION_END_REASONS.includes(ended))) {
+      expect.sessionEnded = ended;
+    } else {
+      problems.add(
+        `${where}.sessionEnded`,
+        `must be true, false or a reason the relay sends (${SESSION_END_REASONS.join(", ")})`
+      );
+    }
   }
   return expect;
 }

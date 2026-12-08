@@ -427,6 +427,15 @@ export function createPipelineEngine(
   let instructions = "";
   let closed = false;
   let pendingUser: string | undefined;
+  // Counts the turns the wearer has begun. What a turn's words turn out to be is only of use
+  // until the next one begins. Not the chat loop's generation: that also moves when the relay
+  // has a line said or a reply is cancelled, and the words being written down then are still wanted.
+  // A typed turn counts: words that are written down only after it are older than it.
+  let spokenTurn = 0;
+  /** The relay's own line while it is being said. */
+  let saying: Promise<void> | undefined;
+  /** Moves when an answer that waits for that line is no longer wanted. */
+  let waiting = 0;
 
   async function transcribe(audio: Buffer, mine: number): Promise<void> {
     const form = new FormData();
@@ -448,10 +457,10 @@ export function createPipelineEngine(
     });
     if (!response.ok) throw await failure("Speech-to-text", response);
     const text = spokenText(((await response.json()) as { text?: string }).text ?? "");
-    if (closed || mine !== chat.generation) return;
+    if (closed || mine !== spokenTurn) return;
     pendingUser = text || undefined;
-    // An empty transcript still closes the turn the VAD opened.
-    events?.onRiderTranscript(text, true);
+    // An empty transcript still closes the turn the VAD opened: a turn of no words.
+    events?.onRiderTranscript(text, true, !text);
   }
 
   async function synthesize(text: string, signal: AbortSignal): Promise<Buffer> {
@@ -507,6 +516,7 @@ export function createPipelineEngine(
     if (closed) return;
     chat.addImage(image);
     if (!text) return;
+    spokenTurn += 1;
     pendingUser = undefined;
     void chat.reply(text);
   }
@@ -515,6 +525,7 @@ export function createPipelineEngine(
     {
       onStart() {
         if (closed) return;
+        spokenTurn += 1;
         // Barge-in: whatever is being generated or queued stops now.
         const wasReplying = chat.replying;
         chat.stop();
@@ -523,12 +534,13 @@ export function createPipelineEngine(
       },
       onEnd(audio) {
         if (closed) return;
-        const mine = chat.generation;
+        const mine = spokenTurn;
         transcribe(audio, mine).catch((error: unknown) => {
-          if (closed || mine !== chat.generation) return;
+          if (closed || mine !== spokenTurn) return;
           const message = error instanceof Error ? error.message : String(error);
           log.warn("pipeline transcription failed", { message });
           events?.onError(message);
+          // A failed transcription is not a turn of no words: its words are unknown.
           events?.onRiderTranscript("", true);
         });
       }
@@ -555,15 +567,33 @@ export function createPipelineEngine(
       if (closed) return;
       const userText = pendingUser;
       pendingUser = undefined;
-      if (userText) void chat.reply(userText);
+      if (!userText) return;
+      if (!saying) {
+        void chat.reply(userText);
+        return;
+      }
+      // These words were written down while the relay's own line was being said. The line is
+      // not the answer to cut short: it is heard out, and they are answered after it unless the
+      // wearer has begun something newer by then.
+      const mine = spokenTurn;
+      const ticket = ++waiting;
+      void saying.then(() => {
+        if (!closed && mine === spokenTurn && ticket === waiting) void chat.reply(userText);
+      });
     },
     cancel() {
+      waiting += 1;
       const wasReplying = chat.replying;
       chat.stop();
       if (wasReplying) chat.endReply(true);
     },
     say(text) {
-      if (!closed) void chat.reply(undefined, text);
+      if (closed) return;
+      const line = chat.reply(undefined, text).catch(() => undefined);
+      saying = line;
+      void line.then(() => {
+        if (saying === line) saying = undefined;
+      });
     },
     updateInstructions(next) {
       instructions = next;
@@ -587,6 +617,7 @@ export function createPipelineEngine(
       : {}),
     sendText(text) {
       if (closed) return;
+      spokenTurn += 1;
       pendingUser = undefined;
       void chat.reply(text);
     },

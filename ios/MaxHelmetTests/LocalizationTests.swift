@@ -70,7 +70,7 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(Loc.string("turn.thinking", .zh, ["name": "Nova"]), "Nova 思考中…")
         XCTAssertEqual(Loc.string("hint.wake", .en, ["wake": "hey nova"]), "Tap the visor to start, or say “hey nova”")
         XCTAssertEqual(Loc.string("set.rdk.nearbyTitle", .en, ["name": "Nova"]), "Nova helmet")
-        XCTAssertEqual(Loc.string("nav.eta", .en, ["min": "6", "km": "1.4"]), "6 min · 1.4 km")
+        XCTAssertEqual(Loc.string("nav.eta", .en, ["min": "6", "dist": "1.4 km"]), "6 min · 1.4 km")
         XCTAssertEqual(Loc.string("no.such.key", .en), "no.such.key")
     }
 

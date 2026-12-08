@@ -1446,3 +1446,18 @@ async def test_closing_a_session_whose_second_pass_waits_for_the_gate_logs_no_er
         batch.stop()
     errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
     assert not errors, [r.getMessage() for r in errors]
+
+
+class LegacyIdTts(FakeTts):
+    legacy_voice_ids = frozenset({"old"})  # spoken but not listed, like Kokoro's v1.0 Chinese ids
+
+
+def test_an_unlisted_legacy_voice_id_is_accepted_and_others_are_not(build):
+    app = build(tts=LegacyIdTts())
+    client, cm = connect(app)
+    with client, cm as ws:
+        open_session(ws)
+        ws.send_json({"type": "session.update", "voice": "old"})
+        ws.send_json({"type": "session.update", "voice": "nobody"})
+        err = ws.receive_json()
+    assert err["type"] == "error" and err["code"] == "unknown_voice" and "nobody" in err["message"]

@@ -82,6 +82,10 @@ Notes:
 Browsers need a secure origin for the microphone, and a token in a URL needs TLS. Put a proxy in front that terminates
 TLS and forwards WebSocket upgrades.
 
+The relay takes WebSocket upgrades on `/agent` and `/companion`, and, once phone calls are set up, on
+`/telephony/twilio/stream` and `/telephony/telnyx/stream`. The examples below forward every path; if you list paths
+instead, include these, or calls connect and carry no audio.
+
 > **Behind a proxy you must set `RELAY_TRUST_PROXY=on`.** It is off by default, and with it off every client has the
 > proxy's address. The per-IP limits on `/agent` connections, logins and sign-ups, and the public embed then become one
 > limit shared by everyone: a single visitor, or one script, can lock every user out for a minute at a time.
@@ -182,19 +186,22 @@ Note that `RELAY_MAX_PAYLOAD_BYTES` is clamped to 320 KiB–1 MiB; the default i
 
 `/ready` is for deploy gates and dashboards. Its `issues` can contain:
 
-| Issue                             | Meaning                                                                         |
-| --------------------------------- | ------------------------------------------------------------------------------- |
-| `provider-credentials-missing`    | A live `VOICE_PROVIDER` is set but its key is missing.                          |
-| `access-control-not-configured`   | Production mode with no `RELAY_AUTH_TOKEN` and no accounts: anyone can connect. |
-| `open-registration-enabled`       | Production, accounts exist, no relay token, and registration is still on.       |
-| `accounts-storage-unavailable`    | The accounts file cannot be written.                                            |
-| `user-memory-storage-unavailable` | The per-user memory file cannot be written.                                     |
-| `usage-storage-unavailable`       | The usage file could not be read at start. Kept as `usage.json.corrupt-<time>`. |
-| `campaigns-storage-unavailable`   | `CAMPAIGNS_FILE`, or its journal, could not be read, or written twice in a row. |
-| `shutting-down`                   | The relay received a stop signal and is draining.                               |
+| Issue                             | Meaning                                                                                                                                                                                                                          |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider-credentials-missing`    | A live `VOICE_PROVIDER` is set but its key is missing.                                                                                                                                                                           |
+| `access-control-not-configured`   | Production mode with no `RELAY_AUTH_TOKEN` and no accounts: anyone can connect.                                                                                                                                                  |
+| `open-registration-enabled`       | Production, accounts exist, no relay token, and registration is still on.                                                                                                                                                        |
+| `accounts-storage-unavailable`    | The accounts file cannot be written.                                                                                                                                                                                             |
+| `user-memory-storage-unavailable` | The per-user memory file cannot be written.                                                                                                                                                                                      |
+| `companion-storage-unavailable`   | `companion-bindings.json` could not be read at start, or a pairing change could not be written. A failed write clears at the next one that succeeds; an unreadable file needs fixing and a restart. The reason follows the code. |
+| `usage-storage-unavailable`       | The usage file could not be read at start. Kept as `usage.json.corrupt-<time>`.                                                                                                                                                  |
+| `campaigns-storage-unavailable`   | `CAMPAIGNS_FILE`, or its journal, could not be read, or written twice in a row.                                                                                                                                                  |
+| `shutting-down`                   | The relay received a stop signal and is draining.                                                                                                                                                                                |
 
 Both end with what to do. For the usage file see [usage and billing](usage-and-billing.md#what-is-counted); for
-campaigns, [calling a list of numbers](telephony.md#calling-a-list-of-numbers).
+campaigns, [calling a list of numbers](telephony.md#calling-a-list-of-numbers). The codes Max Cloud adds
+(`cloud-storage-unavailable`, `cloud-secret-key-mismatch`, `cloud-secret-key-previous-invalid`) are in [Max Cloud](cloud.md#turn-it-on) and
+[rotating `CLOUD_SECRET_KEY`](cloud.md#rotating-cloud_secret_key).
 
 `/ready` also returns `warnings`: problems an operator should fix that do not make the relay unready, so they never turn
 the answer into `503`.
@@ -294,19 +301,24 @@ warnings such as tools that were dropped and why.
 ## Data directory
 
 The relay keeps state in one directory, `~/.max-relay` by default (the name is historical). Set `STUDIO_DIR`
-to move the Studio's files, and `HOME` (or the per-file variables below) to move the rest. In Docker both are under
-`/data`.
+to move the files whose last column names it, and `HOME` (or the per-file variables below) to move the rest. In Docker
+both are under `/data`.
 
-| File                      | Contents                                                                               | Override                                           |
-| ------------------------- | -------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| `accounts.json`           | Users and login sessions (passwords and session tokens hashed).                        | `ACCOUNTS_FILE` (`off` keeps it in memory)         |
-| `user-memory.json`        | Per-user conversation memory.                                                          | `USER_MEMORY_FILE` (`off` disables it)             |
-| `testing.sqlite`          | QA evidence, runs, reviews, policies and audit log.                                    | `TESTING_DATABASE` (`off` for ephemeral runs)      |
-| `sessions.jsonl`          | Append-only archive of completed sessions, with transcripts.                           | `TESTING_HISTORY_DIR` (`off` disables it)          |
-| `companion-bindings.json` | Phone pairing for the wearable companion app.                                          |                                                    |
-| `assistant.config.json`   | The assistant saved from the Studio admin screen. Wins over `./assistant.config.json`. | `STUDIO_DIR`, or `ASSISTANT_CONFIG` to name a file |
-| `voice-backends.json`     | Voice backend keys and models entered in the Studio (mode 600).                        | `STUDIO_DIR`                                       |
-| `brand-logo.svg` / `.png` | A logo uploaded in the Studio.                                                         | `STUDIO_DIR`                                       |
+| File                      | Contents                                                                                                       | Override                                                                              |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `accounts.json`           | Users and login sessions (passwords and session tokens hashed).                                                | `ACCOUNTS_FILE` (`off` keeps it in memory)                                            |
+| `user-memory.json`        | Per-user conversation memory.                                                                                  | `USER_MEMORY_FILE` (`off` disables it)                                                |
+| `testing.sqlite`          | QA evidence, runs, reviews, policies and audit log.                                                            | `TESTING_DATABASE` (`off` for ephemeral runs)                                         |
+| `sessions.jsonl`          | Append-only archive of completed sessions, with transcripts.                                                   | `TESTING_HISTORY_DIR` (`off` disables it), or `TESTING_HISTORY_FILE` to name the file |
+| `companion-bindings.json` | Phone pairing for the wearable companion app.                                                                  | `COMPANION_BINDINGS_FILE`                                                             |
+| `assistant.config.json`   | The assistant saved from the Studio admin screen. Wins over `./assistant.config.json`.                         | `STUDIO_DIR`, or `ASSISTANT_CONFIG` to name a file                                    |
+| `voice-backends.json`     | Voice backend keys and models entered in the Studio (mode 600).                                                | `STUDIO_DIR`                                                                          |
+| `brand-logo.svg` / `.png` | A logo uploaded in the Studio.                                                                                 | `STUDIO_DIR`                                                                          |
+| `config-history/`         | The last 50 assistant configs that went live, for restoring one from the Studio.                               | `STUDIO_DIR`                                                                          |
+| `usage.json`              | The voice-minutes meter, kept whether or not `USAGE_MONTHLY_MINUTES` is set.                                   | `STUDIO_DIR`                                                                          |
+| `cloud.sqlite`            | Max Cloud customers and their balances, when Max Cloud is on.                                                  | `STUDIO_DIR`                                                                          |
+| `knowledge-embeddings/`   | Cached knowledge-base vectors, when `KNOWLEDGE_EMBEDDINGS_MODEL` is set.                                       | `STUDIO_DIR`, or `KNOWLEDGE_EMBEDDINGS_CACHE` (`off` disables it)                     |
+| the `CAMPAIGNS_FILE` path | Call campaigns, and beside it `<path>.journal`. Written only when `CAMPAIGNS_FILE` is set; it can be anywhere. | `CAMPAIGNS_FILE`                                                                      |
 
 Back this directory up if you use accounts or the Studio. It contains transcripts of user conversations, so protect
 it like user data, and set a retention policy (`TESTING_HISTORY_MAX_SESSIONS`, `TESTING_ARCHIVE_MAX_SESSIONS`). If you

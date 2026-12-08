@@ -58,11 +58,40 @@ export function useMicCapture({ socketRef, transmittingRef, providerReadyRef, on
   // quantized level is unchanged (e.g. steady silence during a ride).
   const lastVoiceLevelRef = useRef(0);
 
+  const releaseMic = useCallback(() => {
+    transmittingRef.current = false;
+    analyserRef.current = null;
+    micGenerationRef.current += 1;
+    micSetupRef.current = null;
+    if (workletNodeRef.current) {
+      workletNodeRef.current.port.onmessage = null;
+      workletNodeRef.current.disconnect();
+      workletNodeRef.current = null;
+    }
+    if (audioContextRef.current) {
+      // Closing a context the browser already closed rejects.
+      if (audioContextRef.current.state !== "closed") void audioContextRef.current.close();
+      audioContextRef.current = null;
+    }
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    lastVoiceLevelRef.current = 0;
+    setVoiceLevel(0);
+    setAudioProcessing(DEFAULT_AUDIO_PROCESSING);
+  }, [transmittingRef]);
+
   // Acquire the mic + AudioWorklet graph once and reuse it across sessions.
   const ensureMic = useCallback(async () => {
     if (streamRef.current && audioContextRef.current && workletNodeRef.current) {
-      if (audioContextRef.current.state === "suspended") await audioContextRef.current.resume();
-      return;
+      // The browser can end the graph under us: Safari closes the context after
+      // an interruption, and unplugging a USB microphone ends its track. Reusing
+      // either would report a live microphone that never delivers a frame.
+      const [track] = streamRef.current.getAudioTracks();
+      if (audioContextRef.current.state !== "closed" && track?.readyState !== "ended") {
+        if (audioContextRef.current.state === "suspended") await audioContextRef.current.resume();
+        return;
+      }
+      releaseMic();
     }
     if (!micSetupRef.current) {
       const setup = buildMicGraph().catch((error) => {
@@ -201,28 +230,7 @@ export function useMicCapture({ socketRef, transmittingRef, providerReadyRef, on
         throw error;
       }
     }
-  }, [onFrameRms, providerReadyRef, socketRef, transmittingRef]);
-
-  const releaseMic = useCallback(() => {
-    transmittingRef.current = false;
-    analyserRef.current = null;
-    micGenerationRef.current += 1;
-    micSetupRef.current = null;
-    if (workletNodeRef.current) {
-      workletNodeRef.current.port.onmessage = null;
-      workletNodeRef.current.disconnect();
-      workletNodeRef.current = null;
-    }
-    if (audioContextRef.current) {
-      void audioContextRef.current.close();
-      audioContextRef.current = null;
-    }
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-    streamRef.current = null;
-    lastVoiceLevelRef.current = 0;
-    setVoiceLevel(0);
-    setAudioProcessing(DEFAULT_AUDIO_PROCESSING);
-  }, [transmittingRef]);
+  }, [onFrameRms, providerReadyRef, releaseMic, socketRef, transmittingRef]);
 
   /** (Un)mutes capture without tearing down the graph, for instant restarts. */
   const setTrackEnabled = useCallback((enabled: boolean) => {
@@ -239,12 +247,19 @@ export function useMicCapture({ socketRef, transmittingRef, providerReadyRef, on
 
   const getMicAnalyser = useCallback(() => analyserRef.current, []);
 
+  /** What the open microphone track reports right now. The `audioProcessing` state says the same a render later. */
+  const readAudioProcessing = useCallback((): AudioProcessingState => {
+    const track = streamRef.current?.getAudioTracks()[0];
+    return track ? readAudioProcessingSettings(track) : DEFAULT_AUDIO_PROCESSING;
+  }, []);
+
   return {
     voiceLevel,
     getMicAnalyser,
     packetStats,
     setPacketStats,
     audioProcessing,
+    readAudioProcessing,
     ensureMic,
     releaseMic,
     setTrackEnabled,

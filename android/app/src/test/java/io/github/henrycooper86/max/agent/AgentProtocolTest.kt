@@ -1,25 +1,41 @@
 package io.github.henrycooper86.max.agent
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.json.JSONObject
 
 class AgentProtocolTest {
     @Test
-    fun `appends an encoded token before a URL fragment`() {
-        assertEquals(
-            "wss://relay.example/agent?token=new+token#debug",
-            appendAuthToken("wss://relay.example/agent#debug", " new token ")
-        )
+    fun `the app's credential goes in the header and the address is left as typed`() {
+        val endpoint = relayEndpoint("wss://relay.example/agent#debug", " new token ")
+        assertEquals("wss://relay.example/agent#debug", endpoint.url)
+        assertEquals("Bearer new token", endpoint.authorization)
     }
 
     @Test
-    fun `replaces an existing token without disturbing other query parameters`() {
-        assertEquals(
-            "wss://relay.example/agent?region=cn&token=fresh#debug",
-            appendAuthToken("wss://relay.example/agent?region=cn&token=stale#debug", "fresh")
-        )
+    fun `a pasted token is stripped from the address and the app's credential wins`() {
+        val endpoint = relayEndpoint("wss://relay.example/agent?region=cn&token=stale#debug", "fresh")
+        assertEquals("wss://relay.example/agent?region=cn#debug", endpoint.url)
+        assertEquals("Bearer fresh", endpoint.authorization)
+    }
+
+    @Test
+    fun `with no credential set, a pasted token moves from the address to the header`() {
+        val endpoint = relayEndpoint("wss://relay.example/agent?token=pasted+one&token=second&x=1", "  ")
+        assertEquals("wss://relay.example/agent?x=1", endpoint.url)
+        // The relay reads the first token parameter, decoded as a query value.
+        assertEquals("Bearer pasted one", endpoint.authorization)
+        assertEquals("wss://relay.example/agent", relayEndpoint("wss://relay.example/agent?token=abc", "").url)
+    }
+
+    @Test
+    fun `no credential anywhere sends no header`() {
+        val endpoint = relayEndpoint("ws://10.0.2.2:8787/agent?tokenish=1", "")
+        assertEquals("ws://10.0.2.2:8787/agent?tokenish=1", endpoint.url)
+        assertNull(endpoint.authorization)
     }
     @Test
     fun `preserves an actual zero latency sample but excludes zero packet counters`() {
@@ -112,5 +128,39 @@ class AgentProtocolTest {
         // An agent that is not a name is no event.
         assertEquals(AgentEvent.Unhandled, parseAgentEvent("""{"type":"agent.changed","agent":""}"""))
         assertEquals(AgentEvent.Unhandled, parseAgentEvent("""{"type":"agent.changed","agent":7}"""))
+    }
+
+    @Test
+    fun `only a final rider transcript is heard as a reply to the crash check-in`() {
+        fun transcript(speaker: String, text: String, final: Boolean) = parseAgentEvent(
+            org.json.JSONObject().put("type", "transcript").put("turnId", "t").put("deliveryId", "d")
+                .put("speaker", speaker).put("text", text).put("final", final).toString()
+        ) as AgentEvent.Transcript
+        // Partial hypotheses of the check-in line heard back start with the bare answer.
+        for (partial in listOf("我没事", "I'm OK", "没事", "取消")) {
+            org.junit.Assert.assertNull(partial, crashReplyText(transcript("rider", partial, final = false)))
+        }
+        org.junit.Assert.assertNull(crashReplyText(transcript("agent", "我没事", final = true)))
+        org.junit.Assert.assertEquals("我没事", crashReplyText(transcript("rider", "我没事", final = true)))
+    }
+
+    @Test
+    fun `the rider's speech stops the agent's speech but not a crash line being said`() {
+        assertTrue("the agent's own reply is cut", speechStopCutsTts(sparingCrashLines = true, crashLineSpeaking = false))
+        assertFalse("a crash line is said to the end", speechStopCutsTts(sparingCrashLines = true, crashLineSpeaking = true))
+        assertTrue("a stop that spares nothing cuts it too", speechStopCutsTts(sparingCrashLines = false, crashLineSpeaking = true))
+    }
+
+    @Test
+    fun `a device result names its command, and anything else names none`() {
+        assertEquals("c-1", deviceResultCommandId(JSONObject().put("type", "device.result").put("commandId", "c-1").toString()))
+        assertNull(deviceResultCommandId("not json"))
+    }
+
+    @Test
+    fun `while an incident is open the phone's voice says only crash lines`() {
+        assertTrue(crashLineSpoken("max-tts-4", crashLinesOnly = false))
+        assertTrue(crashLineSpoken("${CRASH_UTTERANCE_PREFIX}2", crashLinesOnly = true))
+        assertFalse("a hazard, heat or focus note is dropped, not queued", crashLineSpoken("max-tts-4", crashLinesOnly = true))
     }
 }

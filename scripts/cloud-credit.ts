@@ -12,6 +12,7 @@
 // The relay reads its settings from .env in the app directory, and so does this script; exported variables win.
 import "dotenv/config";
 import { customerByEmail, customerFunds, adjustBalance } from "../server/cloud/store";
+import { missingCloudDatabase } from "./cloud-database";
 
 function fenFromYuan(text: string): number | undefined {
   const match = /^(-)?(\d{1,7})(?:\.(\d{1,2}))?$/.exec(text.trim());
@@ -24,6 +25,11 @@ const [email, amount, ref] = process.argv.slice(2);
 const fen = amount === undefined ? undefined : fenFromYuan(amount);
 if (!email || fen === undefined || fen === 0 || !ref?.trim()) {
   console.error("Usage: npm run cloud:credit -- <customer email> <amount in yuan, e.g. 200 or 49.50> <reference>");
+  process.exit(1);
+}
+const missing = missingCloudDatabase();
+if (missing) {
+  console.error(missing);
   process.exit(1);
 }
 const customer = customerByEmail(email.trim().toLowerCase());

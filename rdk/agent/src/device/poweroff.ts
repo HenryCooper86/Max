@@ -15,8 +15,10 @@ export type PoweroffCue = CueKind;
 
 export type PoweroffOptions = {
   /** Runs the actual poweroff. Wired to `shutdown -h now` in main.ts, so
-   *  systemd stops both services and max-vision finalizes a live recording. */
-  exec(): void;
+   *  systemd stops both services and max-vision finalizes a live recording.
+   *  Calls `failed` if the command could not be run or was refused: the board
+   *  is then still up, and has to take the next 关机 as a new one. */
+  exec(failed: () => void): void;
   cue(kind: PoweroffCue): void;
   /** The window. 10 s default: long enough to hear the arm tones and say
    *  取消关机, short enough that the intent is still fresh. */
@@ -63,7 +65,9 @@ export function createPoweroffController(options: PoweroffOptions): PoweroffCont
           state = "executed";
           timers = [];
           options.cue("final");
-          options.exec();
+          options.exec(() => {
+            if (state === "executed") state = "idle";
+          });
         }, delayMs)
       );
       return "scheduled";

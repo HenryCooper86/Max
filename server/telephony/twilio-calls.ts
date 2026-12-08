@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Logger } from "../logger";
 import type { ToolDefinition } from "../tools";
+import { reservedUserIdProblem } from "../usage-users";
 import type { Carrier, CarrierBridge } from "./carrier";
 import {
   dialTwiml,
@@ -83,6 +84,12 @@ const TRANSFER_MEMORY_MS = 5 * 60_000;
  * summary and the key press are over by then.
  */
 const TRANSFER_SETTLE_MS = 90_000;
+/**
+ * How long a session whose stream stopped mid-request waits for the carrier to say whether it transferred the call.
+ * Longer than the carrier's own answer can take (its REST request times out after 10 s): a refusal must be heard
+ * before the call is recorded as transferred, because a refusal means the caller hung up.
+ */
+const TRANSFER_ANSWER_WAIT_MS = 11_000;
 /** How long after the first time the summary is given to a carrier that asks again. */
 const WHISPER_REPEAT_MS = 30_000;
 const MAX_SUMMARY_CHARS = 400;
@@ -394,10 +401,15 @@ export type CallProgress =
   /** Nothing was heard about the call in time. */
   | { type: "unknown" };
 
-/** One call being watched, from the moment it is placed until its last word. */
+/**
+ * One placed call, from the moment it is placed until its last word. Every
+ * placed call has one, whether or not somebody watches it: until it is on a
+ * line, it is what holds the line it will need.
+ */
 type Watched = {
   plan: string;
-  watch: (progress: CallProgress) => void;
+  /** Nobody's for a call placed without a watcher. */
+  watch?: (progress: CallProgress) => void;
   callSid?: string;
   answeredAt?: number;
   /** Its media stream is connected: the call holds one of the relay's lines. */
@@ -422,9 +434,9 @@ export type Telephony = {
   /** Whether a call is waiting to open its media stream. No ticket, no socket. */
   expectsStream(): boolean;
   /**
-   * Takes the carrier's status callback for an outbound call placed with a
-   * `watch`. Authenticated like the voice webhook. A replay or an unknown call
-   * is answered 200 and changes nothing.
+   * Takes the carrier's status callback for an outbound call. Authenticated
+   * like the voice webhook. A replay or an unknown call is answered 200 and
+   * changes nothing.
    */
   statusWebhook(input: { url: string; params: Record<string, string>; signature: string | undefined }): {
     status: number;
@@ -441,6 +453,8 @@ export type Telephony = {
   ): { status: number; body: string };
   /** Why calls cannot be placed through this carrier (what to set up), or nothing when they can. */
   placeProblem(): string | undefined;
+  /** Why calls through this carrier cannot carry a `voicemailMessage`, or nothing when they can. */
+  voicemailProblem(): string | undefined;
   /** `watch` hears what becomes of the call, and its errors stay out of the call. */
   placeCall(
     input: PlaceCallInput,
@@ -504,7 +518,7 @@ export function createTelephony(
   /** Calls whose stream has connected, and until when that is remembered. */
   const connected = new Map<string, number>();
   const outbound = new Map<string, OutboundPlan>();
-  /** Watched calls by plan id (the plan itself is gone once the voice webhook has used it), and by CallSid once answered. */
+  /** Placed calls by plan id (the plan itself is gone once the voice webhook has used it), and by CallSid once answered. */
   const watched = new Map<string, Watched>();
   const watchedByCall = new Map<string, Watched>();
   /** Warm transfers under way, by the token in the URLs the carrier was given. */
@@ -526,15 +540,16 @@ export function createTelephony(
 
   function report(entry: Watched, progress: CallProgress): void {
     try {
-      entry.watch(progress);
+      entry.watch?.(progress);
     } catch (error) {
       log.warn("a call watcher failed", { message: error instanceof Error ? error.message : String(error) });
     }
   }
 
   /**
-   * Watched calls that are placed and not yet on a line. Each will need a line
-   * when it is answered, so they count against the limit when a call is placed.
+   * Calls that are placed and not yet on a line, watched or not. Each will need
+   * a line when it is answered, so they count against the limit when a call is
+   * placed. A call leaves this count in the same step as it joins `active`.
    */
   function linesSpokenFor(): number {
     let count = 0;
@@ -543,9 +558,9 @@ export function createTelephony(
   }
 
   /** If nothing more is heard of the call in time, it is reported as unknown. */
-  function startUnheardTimer(entry: Watched): void {
+  function startUnheardTimer(entry: Watched, ms = UNHEARD_MS): void {
     clearTimeout(entry.timer);
-    entry.timer = setTimeout(() => conclude(entry, { type: "unknown" }), UNHEARD_MS);
+    entry.timer = setTimeout(() => conclude(entry, { type: "unknown" }), ms);
     entry.timer.unref?.();
   }
 
@@ -599,8 +614,17 @@ export function createTelephony(
     const plan = planId ? outbound.get(planId) : undefined;
     const watcher = planId ? watched.get(planId) : undefined;
     if (planId) outbound.delete(planId);
-    // A plan id that is unknown or expired is not an inbound call in disguise.
-    if (planId && !plan) return { status: 200, body: carrier.hangupXml() };
+    if (planId && !plan) {
+      // The carrier asking again for a call it was already told to connect (a retry) gets the
+      // ticket the call holds, as an inbound call does below: the plan went with the first answer.
+      const earlier = ticketOf.get(callSid);
+      const held = earlier ? tickets.get(earlier) : undefined;
+      if (earlier && held && held.expiresAt > now() && held.call.direction === "outbound") {
+        return { status: 200, body: carrier.answerXml(streamUrlOf(held.origin), earlier) };
+      }
+      // A plan id that is unknown or expired is not an inbound call in disguise.
+      return { status: 200, body: carrier.hangupXml() };
+    }
     if (plan && carrier.detectsMachines) {
       const answeredBy = input.params.AnsweredBy ?? "";
       if (answeredBy.startsWith("machine") || answeredBy === "fax") {
@@ -801,6 +825,10 @@ export function createTelephony(
     let transferring = false;
     /** The warm transfer this stream's call left with. */
     let transferToken: string | undefined;
+    /** The carrier has been asked to transfer the call and has not answered yet. */
+    let transferAsked = false;
+    /** Ends the session of a stream that stopped while the carrier was being asked, once it is known why. */
+    let endSession: ((transferred: boolean) => void) | undefined;
     let chain: Promise<void> = Promise.resolve();
 
     const toTwilio = (message: string): void => {
@@ -835,14 +863,30 @@ export function createTelephony(
       } catch {
         /* already gone */
       }
-      session?.close(endReason ?? reason);
+      // The carrier stops the stream of a call it transfers, and may do so before its answer
+      // to the request has arrived: until it says otherwise, the call is being transferred.
+      const why = endReason ?? (transferAsked ? "transfer" : reason);
+      if (session && transferAsked && !endReason) {
+        // Its record says how the call ended, and only the carrier's answer tells a transfer from a
+        // caller who hung up while it was asked. That answer is waited for, and not for long.
+        const ending = session;
+        const wait = setTimeout(() => endSession?.(true), TRANSFER_ANSWER_WAIT_MS);
+        wait.unref?.();
+        endSession = (transferred) => {
+          endSession = undefined;
+          clearTimeout(wait);
+          ending.close(transferred ? "transfer" : reason);
+        };
+      } else {
+        session?.close(why);
+      }
       if (call) {
-        log.info("call ended", { callSid: call.callSid, reason: endReason ?? reason ?? "caller" });
+        log.info("call ended", { callSid: call.callSid, reason: why ?? "caller" });
         const entry = watchedByCall.get(call.callSid);
         const coming = transferToken ? transfers.get(transferToken) : undefined;
-        if (entry && coming && !coming.ticket) {
-          // A warm transfer is under way and the caller may come back: the last word on the call
-          // waits for what the carrier says of the dial, and not for long.
+        if (entry && ((coming && !coming.ticket) || transferAsked)) {
+          // A warm transfer is under way and the caller may come back, or the carrier has yet to say
+          // whether there is a transfer at all: the last word on the call waits, and not for long.
           const callSid = call.callSid;
           clearTimeout(entry.timer);
           entry.timer = setTimeout(() => transferred(callSid), TRANSFER_SETTLE_MS);
@@ -851,7 +895,7 @@ export function createTelephony(
           conclude(entry, {
             type: "ended",
             callSid: call.callSid,
-            reason: endReason ?? reason ?? "caller",
+            reason: why ?? "caller",
             durationMs: Math.max(0, now() - (entry.answeredAt ?? now()))
           });
         }
@@ -915,18 +959,38 @@ export function createTelephony(
         } else {
           xml = carrier.dialXml(target.destination, dial);
         }
+        transferAsked = true;
         const update = carrier.updateCall?.(callSid, xml) ?? Promise.resolve({ ok: false, status: 0 });
         void update.then((result) => {
+          transferAsked = false;
           if (result.ok) {
             log.info("call transferred", { callSid, to: target.name });
             endReason = "transfer";
             transferToken = token;
+            // A transfer that cannot come back is over once it is made. If the stream ended before the
+            // carrier answered, the last word on the call waited for this.
+            endSession?.(true);
+            if (closed && !token) transferred(callSid);
             // The carrier now stops the stream itself; do not wait for it forever.
             setTimeout(() => finish("transfer"), 3_000).unref?.();
             return;
           }
           log.warn("call transfer failed", { callSid, to: target.name, status: result.status });
           if (token) transfers.delete(token);
+          if (closed) {
+            // The stream ended while the carrier was asked, and not for a transfer: the caller hung up.
+            endSession?.(false);
+            const entry = watchedByCall.get(callSid);
+            if (entry) {
+              conclude(entry, {
+                type: "ended",
+                callSid,
+                reason: "caller",
+                durationMs: Math.max(0, now() - (entry.answeredAt ?? now()))
+              });
+            }
+            return;
+          }
           transferTo = undefined;
           transferring = false;
           transferSpoken = false;
@@ -1169,6 +1233,13 @@ export function createTelephony(
     return undefined;
   }
 
+  /** Why a call through this carrier cannot leave a voicemail message, or nothing when it can. */
+  function voicemailProblem(): string | undefined {
+    return carrier.detectsMachines
+      ? undefined
+      : `voicemailMessage needs answering-machine detection, which the relay does not do on ${carrier.label} yet.`;
+  }
+
   async function placeCall(
     input: PlaceCallInput,
     origin: string,
@@ -1193,13 +1264,10 @@ export function createTelephony(
     for (const value of [context, userId, voicemailMessage]) {
       if (value instanceof Error) return { ok: false, status: 400, error: value.message };
     }
-    if (voicemailMessage !== undefined && !carrier.detectsMachines) {
-      return {
-        ok: false,
-        status: 400,
-        error: `voicemailMessage needs answering-machine detection, which the relay does not do on ${carrier.label} yet.`
-      };
-    }
+    const reserved = typeof userId === "string" ? reservedUserIdProblem(userId) : undefined;
+    if (reserved) return { ok: false, status: 400, error: reserved };
+    const noVoicemail = voicemailMessage !== undefined ? voicemailProblem() : undefined;
+    if (noVoicemail) return { ok: false, status: 400, error: noVoicemail };
     prune();
     // Calls that are ringing will each need a line when they are answered.
     if (active + linesSpokenFor() >= settings.maxCalls) {
@@ -1213,31 +1281,31 @@ export function createTelephony(
       expiresAt: now() + OUTBOUND_TTL_MS
     });
     const base = settings.publicUrl ?? origin;
-    const entry: Watched | undefined = watch ? { plan, watch, expiresAt: now() + UNHEARD_MS } : undefined;
-    if (entry) {
-      watched.set(plan, entry);
-      startUnheardTimer(entry);
-    }
+    // Held from now on, before the carrier is asked: a call placed at the same moment sees this one.
+    // A call nobody watches holds its line for as long as its plan is kept; a watcher hears sooner
+    // that nothing was heard.
+    const unheardAfter = watch ? UNHEARD_MS : OUTBOUND_TTL_MS;
+    const entry: Watched = { plan, ...(watch ? { watch } : {}), expiresAt: now() + unheardAfter };
+    watched.set(plan, entry);
+    startUnheardTimer(entry, unheardAfter);
     const result = await carrier.placeCall({
       to,
       from: settings.phoneNumber,
       url: carrier.voiceUrl(base, plan),
-      // Only a call that is watched needs the carrier to report back.
-      ...(entry ? { statusUrl: carrier.statusUrl(base, plan) } : {})
+      // A call nobody answers gives back its line when the carrier says so.
+      statusUrl: carrier.statusUrl(base, plan)
     });
     if (!result.ok) {
       // The carrier's answer was lost, but the call it placed has already been
       // heard of: it is a call, and what becomes of it is reported as for any other.
-      if (entry && (entry.answeredAt || watched.get(plan) !== entry)) {
+      if (entry.answeredAt || watched.get(plan) !== entry) {
         log.warn("outbound call placed, though the carrier's answer was lost", { status: result.status });
         return { ok: true, callSid: entry.callSid ?? "" };
       }
       outbound.delete(plan);
-      if (entry) {
-        // The caller is told by the error; the watcher hears nothing.
-        clearTimeout(entry.timer);
-        watched.delete(plan);
-      }
+      // The caller is told by the error; the watcher hears nothing.
+      clearTimeout(entry.timer);
+      watched.delete(plan);
       log.warn("outbound call could not be placed", { status: result.status });
       return {
         ok: false,
@@ -1250,7 +1318,7 @@ export function createTelephony(
     }
     // Not every carrier names the call when it accepts it.
     const callSid = result.callId ?? "";
-    if (entry && !entry.callSid) entry.callSid = callSid || undefined;
+    if (!entry.callSid) entry.callSid = callSid || undefined;
     log.info("outbound call placed", { callSid });
     return { ok: true, callSid };
   }
@@ -1296,6 +1364,7 @@ export function createTelephony(
     expectsStream,
     placeCall,
     placeProblem,
+    voicemailProblem,
     hasFreeLine: () => active + linesSpokenFor() < settings.maxCalls,
     activeCalls: () => active
   };

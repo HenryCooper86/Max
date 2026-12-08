@@ -27,6 +27,14 @@ class UnknownVoiceError(ValueError):
     pass
 
 
+def legacy_voice_ids(tts: object) -> frozenset[str]:
+    """Older voice ids `tts` still speaks although `voices()` does not list them (empty for most engines).
+
+    A router forwards the preset engine's attribute, so callers can ask whatever `slots.tts` is.
+    """
+    return getattr(tts, "legacy_voice_ids", frozenset())
+
+
 class TtsEngine(Protocol):
     id: str  # engine id, e.g. "kokoro"
     model_id: str  # registry id, e.g. "kokoro-v1.0"

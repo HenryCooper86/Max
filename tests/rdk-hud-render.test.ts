@@ -465,6 +465,16 @@ describe("RDK HUD navigation card", () => {
       expect(element(harness, id).innerHTMLWrites).toBe(0);
   });
 
+  it("escapes transcript text before it reaches innerHTML, and still shows it", () => {
+    const harness = renderHarness();
+    const text = "<img src=x onerror=alert(1)>";
+    harness.render(state({ transcript: [{ speaker: "rider", text, final: true, turnId: "t1" }] }));
+
+    const html = element(harness, "transcript").innerHTML;
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&#60;img src=x onerror=alert(1)&#62;");
+  });
+
   it("keeps the HUD card-only with no map or remote Amap surface", () => {
     expect(page).not.toMatch(/<iframe|<canvas|webapi\.amap|restapi\.amap|amap\.com/i);
   });

@@ -20,9 +20,10 @@ npm run dev:server                 # relay on :8787
 ```
 
 Then connect a client at `ws://localhost:8787/agent` (web `npm run dev:client`,
-or the iOS/Android app). Grant microphone permission. Open the hidden developer
-panel (long-press the Max logo) so you can watch the raw event stream and
-session.memory while you talk.
+or the iOS/Android app). Grant microphone permission. With the web client, open
+the browser's developer tools (Network → WS → `/agent` → Messages) so you can
+watch the raw event stream and session.memory while you talk; the phone apps
+have no raw-event view.
 
 Confirm before starting: `session.started` shows `provider: "doubao"`,
 `mode: "live"`, `capabilities.synthesizedAudio: true`. If it says `mock`,
@@ -118,8 +119,8 @@ Tests `updateSessionMemory` / `inferDestination` (destination-bearing phrase
 required; bare infinitives must **not** capture).
 
 > **E1. Say:** `Max，导航去加油站`
-> **Expected:** Max acknowledges navigating to a gas station; the dev panel's
-> `session.memory` event shows `destination: "加油站"`.
+> **Expected:** Max acknowledges navigating to a gas station; the
+> `session.memory` event (browser developer tools, `/agent` socket messages) shows `destination: "加油站"`.
 > **Pass when:** `session.memory.destination` is populated.
 
 > **E2. Say:** `Max，还有多远`
@@ -205,15 +206,15 @@ by voice; driven by the scenario selector while you watch.
 
 ## Not voice-testable — verify by inspection
 
-These functions have no utterance; check them once in the dev panel / relay log
+These functions have no utterance; check them once in the socket's messages (browser developer tools on the web client) / relay log
 during the session above.
 
 | Function                                            | Where to look                                | What confirms it                                                                    |
 | --------------------------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Provider capabilities (`shared/agent.ts`)           | dev panel → `session.started`                | `capabilities.synthesizedAudio`/`serverVad` true on Doubao                          |
+| Provider capabilities (`shared/agent.ts`)           | socket messages → `session.started`          | `capabilities.synthesizedAudio`/`serverVad` true on Doubao                          |
 | Doubao frame protocol (`doubao.ts`)                 | relay log while you talk                     | JSON ASR frames + raw PCM audio frames, no parse errors                             |
 | Relay auth & rate limit (`server/auth.ts`)          | reconnect from a raw `ws` client             | token/origin/rate-limit gates reject as configured                                  |
-| WebSocket relay lifecycle (`session-controller.ts`) | dev panel raw stream                         | `connection`→`session.started`→`ride.context`→`session.memory`→`weather`→turn cycle |
+| WebSocket relay lifecycle (`session-controller.ts`) | socket messages                              | `connection`→`session.started`→`ride.context`→`session.memory`→`weather`→turn cycle |
 | Client event validation (`session-controller.ts`)   | send a bad `session.start` from a raw client | relay rejects "Invalid sampleRate" etc.                                             |
 | Audio packet metrics (`shared/audio.ts`)            | web audio HUD while you talk                 | outgoing FPS tracks send rate; dropped frames increment under load                  |
 | Mock scenario cycling (`mock.ts`)                   | N/A on the live path                         | re-run with `VOICE_PROVIDER=mock` to see guided cruise                              |

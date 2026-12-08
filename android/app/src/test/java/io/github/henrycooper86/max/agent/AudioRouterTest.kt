@@ -66,6 +66,38 @@ class AudioRouterTest {
     }
 
     @Test
+    fun `the communication mode is a call only while the app's own voice is not using it`() {
+        assertTrue(isOffHookMode(AudioManager.MODE_IN_CALL)); assertTrue(isOffHookMode(AudioManager.MODE_IN_CALL, own = true))
+        assertTrue("a call in another app", isOffHookMode(AudioManager.MODE_IN_COMMUNICATION))
+        assertFalse("the app's own voice", isOffHookMode(AudioManager.MODE_IN_COMMUNICATION, own = true))
+        for (mode in listOf(AudioManager.MODE_NORMAL, AudioManager.MODE_RINGTONE, AudioManager.MODE_CALL_SCREENING)) {
+            assertFalse(isOffHookMode(mode)); assertFalse(isOffHookMode(mode, own = true))
+        }
+    }
+
+    @Test
+    fun `the app's own voice is known while it routes, and not before or after`() {
+        val router = AudioRouter(FakeCommunicationAudio())
+        assertFalse(router.routing)
+        router.startVoiceRouting(); assertTrue(router.routing)
+        assertTrue("its own mode while it routes", router.ownsCommunicationMode)
+        router.stopVoiceRouting(); assertFalse(router.routing)
+        assertFalse(router.ownsCommunicationMode)
+    }
+
+    @Test
+    fun `voice routing started during a call in another app does not take that call's mode as the one to return to`() {
+        val audio = FakeCommunicationAudio().apply { mode = AudioManager.MODE_IN_COMMUNICATION }
+        val router = AudioRouter(audio)
+        router.startVoiceRouting()
+        assertEquals(AudioManager.MODE_IN_COMMUNICATION, audio.mode)
+        assertFalse("the mode is the other app's call, never ours", router.ownsCommunicationMode)
+        // The call is still going when the session ends: its mode is left alone, not set back to normal.
+        router.stopVoiceRouting()
+        assertEquals(AudioManager.MODE_IN_COMMUNICATION, audio.mode)
+    }
+
+    @Test
     fun `start routes to the headset and stop restores the rider's previous audio`() {
         val audio = FakeCommunicationAudio().apply { devices += candidate(SCO); speakerphoneOn = true; mode = AudioManager.MODE_RINGTONE }
         val router = AudioRouter(audio)
@@ -154,6 +186,28 @@ class AudioRouterTest {
         val audio = FakeCommunicationAudio()
         assertNull(AudioRouter(audio).refreshRouting())
         assertEquals(AudioManager.MODE_NORMAL, audio.mode)
+    }
+
+    @Test
+    fun `starting during a phone call leaves the call's mode alone`() {
+        val audio = FakeCommunicationAudio().apply { mode = AudioManager.MODE_IN_CALL }
+        val router = AudioRouter(audio)
+        router.startVoiceRouting()
+        assertEquals(AudioManager.MODE_IN_CALL, audio.mode)
+        // The call ends, then the session: the phone is not put back into the call's mode.
+        audio.mode = AudioManager.MODE_NORMAL
+        router.stopVoiceRouting()
+        assertEquals(AudioManager.MODE_NORMAL, audio.mode)
+    }
+
+    @Test
+    fun `stopping during a phone call leaves the call's mode alone`() {
+        val audio = FakeCommunicationAudio().apply { devices += candidate(SCO) }
+        val router = AudioRouter(audio)
+        assertTrue(router.startVoiceRouting())
+        audio.mode = AudioManager.MODE_IN_CALL
+        router.stopVoiceRouting()
+        assertEquals(AudioManager.MODE_IN_CALL, audio.mode)
     }
 
     @Test

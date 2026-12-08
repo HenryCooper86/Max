@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createMusicController, EMPTY_MUSIC, type MusicState } from "../src/lib/music";
 
-function fixture() {
+function fixture(language?: () => "zh" | "en") {
   let state: MusicState = EMPTY_MUSIC;
   const handlers = new Map<string, () => void>();
   const audio = {
@@ -29,7 +29,8 @@ function fixture() {
     onState: (next) => {
       state = next;
     },
-    revokeUrl
+    revokeUrl,
+    language
   });
   const tracks = [
     { title: "First", url: "blob:first" },
@@ -91,6 +92,19 @@ describe("browser music queue", () => {
     expect(f.state().index).toBe(1);
     expect(await f.player.perform("previous")).toEqual({ status: "ok" });
     expect(f.audio.src).toBe("blob:first");
+  });
+  it("words its messages in the interface language", async () => {
+    const f = fixture(() => "en");
+    await f.player.perform("play");
+    expect(f.state().message).toContain("QQ Music");
+    f.player.select(f.tracks);
+    await settle();
+    await f.player.perform("previous");
+    expect(f.state().message).toBe("You have reached the end of the queue. Choose more music.");
+    f.audio.play.mockRejectedValueOnce(new Error("blocked"));
+    await f.player.perform("next");
+    expect(f.state().message).toMatch(/^Playback did not start/);
+    expect(f.state().message).not.toMatch(/[\u4e00-\u9fff]/);
   });
   it("reports unavailable QQ integration and local queue boundaries rather than claiming a skip", async () => {
     const f = fixture();

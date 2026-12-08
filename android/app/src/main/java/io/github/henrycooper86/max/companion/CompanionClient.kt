@@ -18,6 +18,8 @@ class CompanionClient(private val scope: CoroutineScope, private val stopped: ()
     private var socket: WebSocket? = null
     private var generation = 0L
     private var endpoint: String? = null
+    /** The Authorization header every open() of [endpoint] sends, reconnects included. */
+    private var authorization: String? = null
     private var desiredRide = false
     private var ready = false
     private var startSent = false
@@ -33,7 +35,7 @@ class CompanionClient(private val scope: CoroutineScope, private val stopped: ()
         disconnect()
         val url = CompanionProtocol.endpoint(relay, token) ?: run { fail(tr(Str.COMP_SIGN_IN)); return }
         factory = transport ?: client
-        endpoint = url; action = initialAction; desiredRide = ride; binding = initialAction?.contains("companion.pair") == true
+        endpoint = url; authorization = CompanionProtocol.authorization(token); action = initialAction; desiredRide = ride; binding = initialAction?.contains("companion.pair") == true
         gate = CompanionFixGate(); attempts = 0
         open()
     }
@@ -46,16 +48,20 @@ class CompanionClient(private val scope: CoroutineScope, private val stopped: ()
     fun unpair(relay: String, token: String, transport: WebSocket.Factory? = null) { connect(relay, token, CompanionProtocol.action("unpair"), transport = transport) }
     fun disconnect(preserveStatus: Boolean = false) {
         generation++; retry?.cancel(); timeout?.cancel(); retry = null; timeout = null
-        ready = false; desiredRide = false; startSent = false; binding = false; awaitingAttach = false; action = null; endpoint = null
+        ready = false; desiredRide = false; startSent = false; binding = false; awaitingAttach = false; action = null; endpoint = null; authorization = null
         socket?.close(1000, "companion stopped"); socket = null; stopped()
         mutableState.value = if (preserveStatus) mutableState.value.copy(riding = false) else CompanionState()
     }
     private fun open() {
         val url = endpoint ?: return
+        val credential = authorization ?: return
+        // A token with characters a header cannot carry is no usable sign-in.
+        val request = runCatching { Request.Builder().url(url).header("Authorization", credential).build() }
+            .getOrElse { fail(tr(Str.COMP_SIGN_IN)); return }
         val owner = ++generation
         ready = false; startSent = false; awaitingAttach = action != null
         mutableState.value = mutableState.value.copy(status = "connecting", detail = null, riding = desiredRide)
-        socket = factory.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+        socket = factory.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { scope.launch {
                 if (owner != generation || socket !== webSocket) return@launch
                 timeout?.cancel()

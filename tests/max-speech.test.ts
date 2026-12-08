@@ -83,7 +83,8 @@ function setup(fake: Fake, replies: Array<() => Response> = [], apiKey = "") {
   });
   const events = {
     onSpeechStarted: () => seen.push("speech"),
-    onRiderTranscript: (value: string, final: boolean) => seen.push(`user:${final ? "final" : "partial"}:${value}`),
+    onRiderTranscript: (value: string, final: boolean, noWords?: boolean) =>
+      seen.push(`user:${final ? "final" : "partial"}:${value}${noWords ? ":no-words" : ""}`),
     onResponseStarted: () => seen.push("start"),
     onAgentText: (delta: string) => seen.push(`text:${delta}`),
     onAgentAudio: (pcm: Buffer) => audio.push(pcm),
@@ -231,6 +232,22 @@ describe("max speech engine", () => {
     engine.close();
   });
 
+  it("reports an error that arrived before ready once the connection is up", async () => {
+    const fake = await fakeServer((message, server) => {
+      if (message.type !== "session.update" || message.keyterms) return;
+      // The server does not have the voice asked for, and starts the session with its own.
+      server.send({ type: "error", code: "unknown_voice", message: "no such voice: v_gone" });
+      server.send({ type: "ready", protocol: "max-speech.session.v1", engines: {} });
+    }, "none");
+    const { engine, events, seen } = setup(fake);
+    await engine.connect(config, events);
+    // Whoever awaited the connection announces it first: said before that, the problem would be overwritten.
+    expect(seen).not.toContain("error:no such voice: v_gone");
+    await until(() => seen.includes("error:no such voice: v_gone"), "early error");
+    expect(seen.filter((item) => item === "error:no such voice: v_gone")).toHaveLength(1);
+    engine.close();
+  });
+
   it("says the session limit was reached when the server refuses with busy", async () => {
     const fake = await fakeServer((_message, server) => {
       server.send({ type: "error", code: "busy", message: "this server already has 2 live session(s)" });
@@ -289,9 +306,20 @@ describe("max speech engine", () => {
     const { engine, events, seen, chats } = setup(fake);
     await engine.connect(config, events);
     fake.send({ type: "transcript.final", text: "", ms: { turn: 1, stt: 1 } });
-    await until(() => seen.includes("user:final:"));
+    await until(() => seen.includes("user:final::no-words"));
     engine.respond();
     expect(chats).toHaveLength(0);
+    engine.close();
+  });
+
+  it("tells a turn the server dropped from a turn of no words", async () => {
+    const fake = await fakeServer();
+    const { engine, events, seen } = setup(fake);
+    await engine.connect(config, events);
+    fake.send({ type: "transcript.final", text: "", ms: { turn: 0, stt: 0 }, reason: "dropped" });
+    await until(() => seen.includes("user:final:"));
+    fake.send({ type: "transcript.final", text: "", ms: { turn: 1, stt: 1 }, reason: "blip" });
+    await until(() => seen.includes("user:final::no-words"));
     engine.close();
   });
 

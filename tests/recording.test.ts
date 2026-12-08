@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ConversationRecording,
   createRecordings,
@@ -521,5 +521,30 @@ describe("createRecordings", () => {
     const keeping = createRecordings({ mode: "on", dir });
     expect(await keeping.prune()).toBe(0);
     expect(fs.existsSync(old)).toBe(true);
+  });
+
+  it("goes on to the next recording when one has gone since the folder was listed", async () => {
+    const day = 24 * 3600 * 1000;
+    const at = Date.now();
+    const gone = "aaaaaaaa-0000-0000-0000-000000000001.wav";
+    const old = path.join(dir, "aaaaaaaa-0000-0000-0000-000000000002.wav");
+    fs.writeFileSync(old, "x");
+    fs.utimesSync(old, new Date(at - 31 * day), new Date(at - 31 * day));
+    // Listed, and deleted by someone else before the relay gets to it.
+    const listed = [gone, path.basename(old)];
+    const readdir = vi.spyOn(fs.promises, "readdir").mockResolvedValue(listed as never);
+    const warn = vi.fn();
+    const recordings = createRecordings(
+      { mode: "on", dir, keepDays: 30 },
+      { now: () => at, log: { debug: vi.fn(), info: vi.fn(), warn, error: vi.fn() } as never }
+    );
+    try {
+      expect(await recordings.prune()).toBe(1);
+    } finally {
+      readdir.mockRestore();
+      await recordings.close();
+    }
+    expect(fs.existsSync(old)).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
   });
 });

@@ -76,6 +76,7 @@ const SESSION_STARTED = 150;
 const ASR_INFO = 450;
 const ASR_RESPONSE = 451;
 const ASR_ENDED = 459;
+const TTS_SENTENCE_START = 350;
 const FULL_SERVER_RESPONSE = 0b1001;
 
 function uint32(value: number) {
@@ -245,14 +246,21 @@ describe("gallery.describe frame sets keep the ORIGINAL turn's delivery", () => 
     await riderTurn(upstream, "Max 你好");
     await riderTurn(upstream, "我刚拍的照片里面有什么");
     const commandId = captureDeviceCommandId(send, "gallery.describe");
+    // The model's caption for this turn carries the turn's agent delivery.
+    await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "gallery", text: "好的，" }));
+    const caption = clientEvents(send).find(
+      (event) => event.type === "transcript" && event.speaker === "agent" && event.text === "好的，"
+    );
+    expect(caption).toBeDefined();
+    const originalTurnId = caption!.turnId;
+    const originalDeliveryId = caption!.deliveryId;
 
     // Single-frame set: the assembler completes synchronously on this one
     // accept() call, capturing THIS turn's agentDelivery into
     // recentGalleryCommands and starting the (gated) describe() call.
     await controller.handleMessage(visionFrameMessage(commandId, 0, 1, "F0"), false);
 
-    // device.result's "我看看…" filler is spoken now, against the same live
-    // agentDelivery binding — capture its ids as the ORIGINAL turn's delivery.
+    // device.result's "我看看…" filler is spoken now, on a delivery of its own.
     await controller.handleMessage(
       Buffer.from(JSON.stringify({ type: "device.result", commandId, status: "ok" })),
       false
@@ -261,10 +269,7 @@ describe("gallery.describe frame sets keep the ORIGINAL turn's delivery", () => 
       (event) => event.type === "transcript" && event.speaker === "agent" && event.text === "我看看…"
     );
     expect(filler).toBeDefined();
-    const originalTurnId = filler!.turnId;
-    const originalDeliveryId = filler!.deliveryId;
-    expect(originalTurnId).toBeDefined();
-    expect(originalDeliveryId).toBeDefined();
+    expect(filler!.deliveryId).not.toBe(originalDeliveryId);
 
     // A brand new rider turn begins and finishes WHILE describe() is still
     // gated open — the same turn machinery a live ride uses reassigns the

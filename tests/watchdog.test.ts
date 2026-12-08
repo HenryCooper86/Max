@@ -55,6 +55,21 @@ describe("relay session watchdog", () => {
     expect(client.terminate).not.toHaveBeenCalled();
   });
 
+  it("counts an idle session once, however long its close takes", () => {
+    const client = fakeClient() as FakeClient & { readyState: number };
+    client.readyState = 1;
+    client.close.mockImplementation(() => {
+      client.readyState = 2;
+    });
+    trackClient(asSocket(client), 0);
+    const options = { idleTimeoutMs: 1000, pingEnabled: true };
+    expect(sweepClients([asSocket(client)], options, 2000).idled).toBe(1);
+    // The peer has not answered the close by the next pass.
+    expect(sweepClients([asSocket(client)], options, 3000)).toEqual({ pinged: 0, terminated: 0, idled: 0 });
+    expect(client.close).toHaveBeenCalledTimes(1);
+    expect(client.send).toHaveBeenCalledTimes(1);
+  });
+
   it("closes idle sessions with IDLE_CLOSE_CODE after a courtesy status", () => {
     const client = fakeClient();
     trackClient(asSocket(client), 0);

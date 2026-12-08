@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { HazardLevel, VoiceVisualizer } from "../../shared/agent";
 import {
   ANALYSER_SILENCE,
@@ -420,8 +420,12 @@ export function VoiceStateReadout({
   connected,
   turnState,
   hazardLevel = "normal",
-  sessionState
-}: Pick<Props, "connected" | "turnState" | "hazardLevel" | "sessionState">) {
+  sessionState,
+  notice
+}: Pick<Props, "connected" | "turnState" | "hazardLevel" | "sessionState"> & {
+  /** A line the rider needs to be told, shown under the state (see VoiceNotice). */
+  notice?: ReactNode;
+}) {
   const { t } = useLanguage();
   const assistant = useAssistant();
   const name = assistant.name;
@@ -437,6 +441,7 @@ export function VoiceStateReadout({
         <p key={starting ? "starting-hint" : "welcome-hint"} className="voiceReadoutHint">
           {starting ? t("voice.setupHint") : t(deviceCopyKey("voice.startHint", assistant.device))}
         </p>
+        {notice}
       </div>
     );
   }
@@ -446,6 +451,7 @@ export function VoiceStateReadout({
       <div className="voiceReadout offline" aria-live="polite">
         <h1 className="voiceReadoutState">{t("voice.offline")}</h1>
         <p className="voiceReadoutHint">{t("voice.offlineHint")}</p>
+        {notice}
       </div>
     );
   }
@@ -468,6 +474,7 @@ export function VoiceStateReadout({
       <p key={hint} className="voiceReadoutHint">
         {hint}
       </p>
+      {notice}
     </div>
   );
 }

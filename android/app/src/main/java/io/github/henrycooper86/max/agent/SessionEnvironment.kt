@@ -48,6 +48,13 @@ interface NetworkWatch {
 }
 
 /**
+ * The wait before relay attempt [attempt] (from 1): 1, 2, 4, 8 s up to [maxAttempts], then every 30 s.
+ * The reconnect backoff, and with it the cadence at which an unacknowledged crash alert is sent again.
+ */
+fun reconnectDelayMs(attempt: Int, maxAttempts: Int = AgentSession.MAX_RECONNECT_ATTEMPTS): Long =
+    if (attempt > maxAttempts) 30_000L else minOf(8_000L, 1_000L * (1L shl (attempt.coerceAtLeast(1) - 1)))
+
+/**
  * Relay reconnect budget. Only drops while a network is up count against it:
  * a tunnel or a dead zone must not use up the attempts and end hands-free,
  * and the network coming back (or changing) earns a fresh budget.
@@ -81,8 +88,7 @@ class ReconnectPolicy(private val maxAttempts: Int = AgentSession.MAX_RECONNECT_
             attempts = 0
             return Decision.GiveUp
         }
-        val delayMs = if (attempts > maxAttempts) 30_000L else minOf(8_000L, 1_000L * (1L shl (attempts - 1)))
-        return Decision.Retry(attempts, delayMs)
+        return Decision.Retry(attempts, reconnectDelayMs(attempts, maxAttempts))
     }
 
     /** True when the session should reconnect now: back online, or moved to another network. */

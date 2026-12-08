@@ -713,3 +713,18 @@ async def test_a_cancelled_batch_route_stops_its_thread_before_it_lets_go_of_its
     )  # the thread had stopped before the route returned
     assert not lock.locked() and not MLX_GATE.held
     assert state["units"] <= 4  # it stopped at the next yield point, not after all 20 units
+
+
+async def test_a_job_cancelled_before_it_starts_still_ends_its_stream():
+    from max_speech.api.openai_routes import SynthJob
+
+    job = SynthJob(asyncio.Lock(), iter([b"x"]))
+    job.cancel()  # the task has not taken its first step yet
+    got = await asyncio.wait_for(_drain(job), timeout=2)
+    assert got == []
+    await job.wait()
+    assert job.queue.empty()  # one end marker, not two
+
+
+async def _drain(job):
+    return [c async for c in job.chunks()]

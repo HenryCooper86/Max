@@ -42,6 +42,7 @@ enum AMapDeviceValidationHarness {
         let request = AMapDeviceValidationRequest(arguments: arguments)
         if request.resetConsent {
             defaults.removeObject(forKey: AMapConsentStore.defaultsKey)
+            if defaults === UserDefaults.standard { AMapConsentStore.shared.reload() }
         }
         if request.routeEnabled {
             installGuidance(guidanceFixture)

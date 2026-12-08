@@ -278,7 +278,7 @@ function AccountSessionControlsForUser({ user, onSignedOut, showConnectionToken 
   const [memorySummary, setMemorySummary] = useState<UserMemorySummary | null>(null);
   const [memoryBusy, setMemoryBusy] = useState(false);
   const [memoryClearArmed, setMemoryClearArmed] = useState(false);
-  const [memoryNotice, setMemoryNotice] = useState<string | null>(null);
+  const [memoryNotice, setMemoryNotice] = useState<{ text: string; failed: boolean } | null>(null);
   const [clipboardNotice, setClipboardNotice] = useState<string | null>(null);
   const mountedRef = useRef(true);
   const currentUserRef = useRef(user.id);
@@ -418,7 +418,11 @@ function AccountSessionControlsForUser({ user, onSignedOut, showConnectionToken 
                 ) {
                   return;
                 }
-                setMemoryNotice(ok ? t("account.memoryCleared") : t("account.memoryClearFailed"));
+                setMemoryNotice(
+                  ok
+                    ? { text: t("account.memoryCleared"), failed: false }
+                    : { text: t("account.memoryClearFailed"), failed: true }
+                );
                 if (ok) {
                   setMemorySummary((summary) => (summary ? { ...summary, turnCount: 0, factCount: 0 } : summary));
                 }
@@ -476,8 +480,8 @@ function AccountSessionControlsForUser({ user, onSignedOut, showConnectionToken 
         </p>
       ) : null}
       {memoryNotice ? (
-        <p className="accountMemoryNotice" role={memoryNotice.includes("失败") ? "alert" : "status"}>
-          {memoryNotice}
+        <p className="accountMemoryNotice" role={memoryNotice.failed ? "alert" : "status"}>
+          {memoryNotice.text}
         </p>
       ) : null}
     </div>

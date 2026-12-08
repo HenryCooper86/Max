@@ -235,6 +235,26 @@ struct SettingsPanel: View {
                         .buttonStyle(.visor(.destructive, fullWidth: false))
                 }
             } else {
+                // A session another relay issued is not used here, but it is
+                // still the rider's to end.
+                if let host = viewModel.signedInElsewhere {
+                    VisorRow(
+                        title: L("set.elsewhere", ("host", host)),
+                        subtitle: L("set.elsewhere.note", ("host", host)),
+                        divider: true
+                    ) {
+                        Button(L("set.logout")) { viewModel.logout() }
+                            .buttonStyle(.visor(.destructive, fullWidth: false))
+                            .accessibilityIdentifier("signOutElsewhere")
+                    }
+                }
+                if let notice = viewModel.signOutNotice {
+                    Text(notice)
+                        .visorFont(.caption)
+                        .foregroundStyle(Visor.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("signOutNotice")
+                }
                 LoginFields(viewModel: viewModel)
             }
         }
@@ -469,7 +489,7 @@ struct SettingsPanel: View {
                     Button(L("set.rdk.unpair"), role: .destructive) { showUnpairConfirmation = true }
                         .buttonStyle(.visor(.destructive))
                         .disabled(!companion.isUnpairEnabled)
-                        .confirmationDialog(L("set.rdk.unpairTitle"), isPresented: $showUnpairConfirmation) {
+                        .gatedConfirmationDialog(L("set.rdk.unpairTitle"), isPresented: $showUnpairConfirmation) {
                             Button(L("set.rdk.unpair"), role: .destructive) { viewModel.unpairHelmet() }
                             Button(L("set.rdk.keep"), role: .cancel) {}
                         } message: {
@@ -510,7 +530,8 @@ struct SettingsPanel: View {
             VisorSegmentedRow(
                 title: L("set.emergency.callTarget"),
                 options: [
-                    VisorSegmentOption(value: "120", label: "120"),
+                    // The stored value stays "120" (emergency services); the label is the local number.
+                    VisorSegmentOption(value: EmergencyNumber.emergencyServicesTarget, label: EmergencyNumber.current),
                     VisorSegmentOption(value: "contact", label: L("set.emergency.contact"))
                 ],
                 selection: viewModel.crashCallTarget

@@ -100,7 +100,9 @@ after each:
 | `clientTools` | array (≤ 32)    | Client tools the test client declares. See [below](#client-tools-in-scenarios).              |
 
 Each turn's `expect` may contain any of these keys. All of them must hold for the turn to pass. A key the runner does not
-know is a scenario error, so a typo cannot silently check nothing.
+know is a scenario error, so a typo cannot silently check nothing. For the same reason an empty list (`"toolCalled": []`,
+`"replyContains": []`, and likewise `toolNotCalled`, `replyNotContains` and the conversation-level tool lists) is refused:
+it would pass without checking anything. Leave the key out instead.
 
 | `expect` key       | Holds when                                                                                                                                                                                                                          |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -112,7 +114,7 @@ know is a scenario error, so a typo cannot silently check nothing.
 | `replyMatches`     | The reply matches this regular expression (case-insensitive). An invalid expression is a scenario error.                                                                                                                            |
 | `withinMs`         | The last final reply arrived within this many milliseconds of sending the turn.                                                                                                                                                     |
 | `judge`            | A language model, given the whole conversation so far, agrees with this criterion. See [below](#judging-and-simulated-users).                                                                                                       |
-| `sessionEnded`     | The relay ended the conversation during this turn: `true` for any reason, `false` for none, or a reason: `"agent"`, `"idle"` or `"max_duration"`.                                                                                   |
+| `sessionEnded`     | The relay ended the conversation during this turn: `true` for any reason, `false` for none, or a reason: `"agent"`, `"idle"`, `"max_duration"` or `"guardrail"`; any other reason is refused.                                       |
 
 The reply is the assistant's final transcripts for the turn, joined in order: a line before a tool call and a line after
 it both count. A turn is over when a final reply has arrived, no tool is running and the relay is back to listening,

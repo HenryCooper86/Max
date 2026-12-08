@@ -21,7 +21,10 @@ import io.github.henrycooper86.max.BuildConfig
 import io.github.henrycooper86.max.agent.AgentSession
 import io.github.henrycooper86.max.agent.AgentSessionHolder
 import io.github.henrycooper86.max.agent.AuthClient
+import io.github.henrycooper86.max.agent.crashRoute
+import io.github.henrycooper86.max.agent.relayEndpoint
 import io.github.henrycooper86.max.agent.HealthClient
+import io.github.henrycooper86.max.agent.LogoAnswer
 import io.github.henrycooper86.max.agent.LogoCache
 import io.github.henrycooper86.max.ui.theme.VisorTemplates
 import io.github.henrycooper86.max.ui.theme.parseAccentHex
@@ -37,6 +40,7 @@ import io.github.henrycooper86.max.agent.TranscriptItem
 import io.github.henrycooper86.max.agent.VoiceGender
 import io.github.henrycooper86.max.agent.VoicePersonality
 import io.github.henrycooper86.max.security.SecureTokenStore
+import io.github.henrycooper86.max.service.ServiceStart
 import io.github.henrycooper86.max.service.VoiceAgentService
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,16 +57,13 @@ import java.util.Locale
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
-        /**
-         * 10.0.2.2 is the Android emulator's alias for the host machine. On a
-         * physical phone, replace the host with the dev machine's LAN IP (the
-         * relay listens on 0.0.0.0:8787) or the wss:// test server.
-         */
-        const val DEFAULT_RELAY_URL = "ws://10.0.2.2:8787/agent"
+        /** The relay address a fresh install starts with; see [defaultRelayUrl]. */
+        val DEFAULT_RELAY_URL = defaultRelayUrl(BuildConfig.DEBUG, BuildConfig.MAX_RELAY_HOST)
         private const val PREFS = "max_helmet"
         private const val KEY_RELAY_URL = "relay_url"
         private const val KEY_AUTH_TOKEN = "relay_auth_token"
         private const val KEY_SESSION_TOKEN = "auth_session_token"
+        private const val KEY_SESSION_RELAY = "auth_session_relay"
         private const val KEY_AUTH_USER_ID = "auth_user_id"
         private const val KEY_AUTH_USERNAME = "auth_username"
         private const val KEY_AUTH_DISPLAY_NAME = "auth_display_name"
@@ -106,34 +107,67 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (session.state.value.handsFree) { companion.fail(tr(Str.ERR_END_HF_FIRST)); return }
         val action = if (discovery) CompanionProtocol.discover(code) else CompanionProtocol.pair(code)
         if (action == null) { companion.fail(tr(Str.ERR_BAD_PAIR_CODE)); return }
-        companion.connect(relayUrl.trim(), sessionToken, action, transport = CompanionTransport.client(allowSelfSigned))
+        companion.connect(relayUrl.trim(), relaySessionToken, action, transport = CompanionTransport.client(allowSelfSigned))
     }
     fun startHelmetRide() {
-        val owner = sessionToken
+        val owner = relaySessionToken
         val host = deviceActions.host ?: return
         viewModelScope.launch {
             if (!isLoggedIn || session.state.value.handsFree) { companion.fail(tr(Str.ERR_LOGIN_AND_END_HF)); return@launch }
             if (!host.requestPermission(Manifest.permission.ACCESS_FINE_LOCATION)) { companion.fail(tr(Str.ERR_PRECISE_LOCATION)); return@launch }
-            if (deviceActions.host !== host || owner != sessionToken || !isLoggedIn) return@launch
-            companion.connect(relayUrl.trim(), sessionToken, ride = true, transport = CompanionTransport.client(allowSelfSigned))
+            if (deviceActions.host !== host || owner != relaySessionToken || !isLoggedIn) return@launch
+            companion.connect(relayUrl.trim(), relaySessionToken, ride = true, transport = CompanionTransport.client(allowSelfSigned))
+            // A refused connect has already said why and left riding off: a service started anyway has no ride to run.
+            if (!companion.state.value.riding) return@launch
             runCatching { ContextCompat.startForegroundService(getApplication(), Intent(getApplication(), HelmetRideService::class.java)) }
                 .onFailure { companion.fail(tr(Str.ERR_RIDE_START)) }
         }
     }
-    fun unpairHelmet() { if (isLoggedIn) companion.unpair(relayUrl.trim(), sessionToken, CompanionTransport.client(allowSelfSigned)) }
-    fun refreshPhoneLocation() = session.refreshPhoneLocation()
+    fun unpairHelmet() { if (isLoggedIn) companion.unpair(relayUrl.trim(), relaySessionToken, CompanionTransport.client(allowSelfSigned)) }
+    /** After a permission answer or a return to the app: the voice service takes up the location
+     *  type a fresh grant allows (only possible from the foreground), and the location stream restarts. */
+    fun refreshPhoneLocation() {
+        VoiceAgentService.refreshTypes(getApplication())
+        session.refreshPhoneLocation()
+        recheckStartRefusal()
+    }
+
+    /** Drops the idle screen's refusal line once its cause is gone (permission granted, relay set, app in front). */
+    private fun recheckStartRefusal() {
+        val refusal = session.state.value.startRefusal ?: return
+        val mic = ContextCompat.checkSelfPermission(getApplication(), Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (startRefusalResolved(refusal, mic, relaySetupRequired(relayUrl), inFront = deviceActions.host != null)) session.clearStartRefusal()
+    }
 
     val hudCast = session.hudCast
     val music = session.music
     val captures = session.captures
     val camera = session.camera
     val deviceActions = session.deviceActions
-    var showGallery by mutableStateOf(false)
+    private var galleryOpen by mutableStateOf(false)
+    /** The capture gallery. Not opened while the crash screen is up (see [crashCoversScreen]). */
+    var showGallery: Boolean
+        get() = galleryOpen
+        set(value) { galleryOpen = value && !crashCoversUi }
+
+    /**
+     * From check-in to resolution the crash screen is on top: everything of ours that could cover it
+     * closes when the check-in starts, nothing of ours opens until the incident is over, and nothing
+     * that was open comes back afterwards.
+     */
+    val crashCoversUi: Boolean get() = crashCoversScreen(crash.ui.value.phase)
+
+    private fun closeForCrash() {
+        galleryOpen = false
+        preferencesOpen = false
+        navDetails.close()
+        devModeNotice = null
+    }
 
     var relayUrl by mutableStateOf(prefs.getString(KEY_RELAY_URL, DEFAULT_RELAY_URL) ?: DEFAULT_RELAY_URL)
         private set
 
-    /** Optional shared relay auth token, sent as the `token` query parameter. */
+    /** Optional shared relay auth token, sent in the Authorization header (never in the URL). */
     var authToken by mutableStateOf(secureTokens.read(KEY_AUTH_TOKEN))
         private set
 
@@ -151,13 +185,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     fun updateRelayUrl(url: String) {
-        if (url != relayUrl) { loginGeneration++; loginBusy = false; companion.disconnect(); helmetDiscovery.stop(); session.detachCrashAccount() }
+        // Another relay: the running session ends, but a crash alert and its cancel already bound to the
+        // old relay and credential keep going there. A sign-in request for the old pair no longer applies.
+        if (url != relayUrl) {
+            loginGeneration++; loginBusy = false; companion.disconnect(); helmetDiscovery.stop()
+            session.stop(force = true); session.acknowledgeAuthRequired()
+        }
         relayUrl = url
         prefs.edit().putString(KEY_RELAY_URL, url).apply()
+        recheckStartRefusal()
         refreshHealth(delayMs = 700)
     }
 
     fun updateAuthToken(token: String) {
+        if (token != authToken) session.acknowledgeAuthRequired()
         authToken = token
         secureTokens.write(KEY_AUTH_TOKEN, token)
     }
@@ -196,16 +237,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     /**
-     * What the WebSocket presents: the login session first (a dead one is
-     * cleared on 401 by handleAuthRequired, so it can't shadow a valid manual
-     * token for long), the manual field as fallback.
+     * The relay address that issued [sessionToken]. The session is presented only to that
+     * relay: typing another server's address does not hand it the rider's login. A session
+     * stored before this was kept belongs to the address the app had then.
+     */
+    private var sessionRelay by mutableStateOf(
+        prefs.getString(KEY_SESSION_RELAY, null) ?: relayUrl.trim().also {
+            if (sessionToken.isNotEmpty()) prefs.edit().putString(KEY_SESSION_RELAY, it).apply()
+        }
+    )
+
+    /** [sessionToken] when the current relay is the one that issued it, else empty. */
+    private val relaySessionToken: String
+        get() = if (AuthClient.sameRelay(sessionRelay, relayUrl)) sessionToken else ""
+
+    /**
+     * What the WebSocket presents: the login session first, when this relay issued it (a dead
+     * one is cleared on 401 by handleAuthRequired, so it can't shadow a valid manual token for
+     * long), the manual field as fallback.
      */
     val effectiveToken: String
-        get() = sessionToken.trim().ifEmpty { authToken.trim() }
+        get() = relaySessionToken.trim().ifEmpty { authToken.trim() }
 
-    /** Set when a 401 interrupted hands-free; a successful login then restarts
-     *  the session automatically instead of demanding another helmet tap. */
-    private var pendingHandsFreeRetry = false
+    /**
+     * The refused credential whose refusal ended a running hands-free session: a sign-in at its relay,
+     * with the app in front, then restarts the session instead of demanding another helmet tap. Ended
+     * by closing the sign-in screen without signing in, by a sign-out and by starting hands-free.
+     */
+    private var pendingHandsFreeRetry: io.github.henrycooper86.max.crash.CrashRoute? = null
 
     // The signed-in account (empty when signed out). Persisted so the identity
     // row survives relaunches, like the web HUD's stored session.
@@ -222,7 +281,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var loginError by mutableStateOf<String?>(null)
         private set
 
-    val isLoggedIn: Boolean get() = authUsername.isNotEmpty() && sessionToken.isNotEmpty()
+    /** Signed in on the current relay; a login from another relay waits until its address is back. */
+    val isLoggedIn: Boolean get() = authUsername.isNotEmpty() && relaySessionToken.isNotEmpty()
 
     // ---- white-label branding (defaults apply until the relay's /health says otherwise) ----
 
@@ -300,6 +360,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     private var healthJob: Job? = null
+    private var healthRequest = 0
 
     /** The wearer's language choice (follow system / 中文 / English), applied live. */
     var languagePreference by mutableStateOf(LanguagePreference.fromStored(uiPrefs.getString(KEY_LANGUAGE, null)))
@@ -321,6 +382,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun syncLanguage() = applyLanguage()
 
     init {
+        // What crash events newly raised are bound to: the address and credential set now.
+        session.credential = { relayEndpoint(relayUrl.trim(), effectiveToken) }
         Localization.apply(languagePreference)
         AssistantBranding.name = assistantName
         session.setVoiceProvider(voiceProviderId)
@@ -331,10 +394,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Best-effort GET /health: applies optional assistant branding and the voice backend list. */
     fun refreshHealth(delayMs: Long = 0) {
         healthJob?.cancel()
+        healthJob = null
         val url = relayUrl.trim()
+        // Cancelling the job does not stop a request already sent, so an answer for an address
+        // that has since been replaced is told apart by the request it belongs to.
+        val request = ++healthRequest
+        // No relay set yet: the placeholder is nobody's server, so nothing is asked of it.
+        if (relaySetupRequired(url)) return
         healthJob = viewModelScope.launch {
             if (delayMs > 0) delay(delayMs)
-            healthClient.fetch(url, effectiveToken, allowSelfSigned) { info -> applyHealth(info) }
+            healthClient.fetch(url, allowSelfSigned) { info -> if (request == healthRequest) applyHealth(info) }
         }
     }
 
@@ -373,15 +442,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Shows the owner's PNG logo for [path] (cached in memory); SVG and failures keep the bundled mark. */
     private fun applyLogo(path: String?) {
         val base = AuthClient.authBaseUrl(relayUrl.trim())
-        if (path == null || base == null) { logoKey = null; logoBitmap = null; return }
+        if (path == null || base == null || relaySetupRequired(relayUrl)) { logoKey = null; logoBitmap = null; return }
         val key = base + path
         if (key == logoKey) return
         logoKey = key
         logoBitmap = LogoCache.get(key)
         if (logoBitmap != null || LogoCache.isUnsupported(key)) return
-        healthClient.fetchLogo(relayUrl.trim(), effectiveToken, allowSelfSigned, path) { bitmap ->
-            LogoCache.put(key, bitmap)
-            if (logoKey == key) logoBitmap = bitmap
+        healthClient.fetchLogo(relayUrl.trim(), allowSelfSigned, path) { answer ->
+            when (answer) {
+                is LogoAnswer.Image -> {
+                    LogoCache.put(key, answer.bitmap)
+                    if (logoKey == key) logoBitmap = answer.bitmap
+                }
+                LogoAnswer.None -> LogoCache.markUnsupported(key)
+                // Not remembered: the next health refresh asks again.
+                LogoAnswer.Retry -> if (logoKey == key) logoKey = null
+            }
         }
     }
 
@@ -403,12 +479,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * on the 账号 section. Called by the screen when authRequired flips on.
      */
     fun handleAuthRequired() {
+        val request = session.state.value.signIn ?: return
         loginGeneration++; loginBusy = false
-        companion.disconnect(); helmetDiscovery.stop(); session.detachCrashAccount()
+        // The credential the relay refused, not whatever is in use by now.
+        companion.disconnect(); helmetDiscovery.stop(); session.detachCrashAccount(request.refused)
         session.acknowledgeAuthRequired()
-        if (isLoggedIn) {
+        // Only the session the relay refused is let go of, never one signed in with since.
+        if (isLoggedIn && request.refused.token == sessionToken && AuthClient.sameRelay(request.refused.url, sessionRelay)) {
             sessionToken = ""
             secureTokens.remove(KEY_SESSION_TOKEN)
+            prefs.edit().remove(KEY_SESSION_RELAY).apply()
             authUserId = ""
             authUsername = ""
             authDisplayName = ""
@@ -421,7 +501,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .apply()
         }
         session.selectTranscriptOwner(null)
-        pendingHandsFreeRetry = true
+        // Hands-free starts again after the sign-in only when the refusal ended it. A later refusal of
+        // the same credential (a crash post) does not take that back; one of another credential replaces it.
+        pendingHandsFreeRetry = pendingHandsFreeRetryAfter(pendingHandsFreeRetry, request)
         showPreferences = true
     }
 
@@ -435,16 +517,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             loginError = tr(Str.ERR_ENTER_CREDENTIALS)
             return
         }
+        // No relay set yet: the password is not sent to the placeholder.
+        if (relaySetupRequired(relayUrl)) { loginError = tr(Str.RELAY_FIELD_UNSET); return }
         val owner = ++loginGeneration
         loginBusy = true
         loginError = null
-        authClient.login(relayUrl.trim(), name, password, allowSelfSigned) { login, error ->
+        val url = relayUrl.trim()
+        authClient.login(url, name, password, allowSelfSigned) { login, error ->
             if (owner != loginGeneration) return@login
             loginBusy = false
             if (login != null) {
                 companion.disconnect(); helmetDiscovery.stop()
+                // A session from another relay is replaced: it is ended there, at the relay that issued it, and
+                // first marked as ended by the rider, so a later refusal of it asks for no sign-in.
+                if (sessionToken.isNotEmpty() && sessionToken != login.token) {
+                    session.sessionReplaced(relayEndpoint(sessionRelay.trim(), sessionToken).crashRoute)
+                    authClient.logout(sessionRelay, sessionToken, allowSelfSigned)
+                }
                 sessionToken = login.token
+                sessionRelay = url
                 secureTokens.write(KEY_SESSION_TOKEN, login.token)
+                prefs.edit().putString(KEY_SESSION_RELAY, url).apply()
                 authUserId = login.user.id
                 authUsername = login.user.username
                 authDisplayName = login.user.displayName
@@ -457,12 +550,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     .apply()
                 session.selectTranscriptOwner(login.user.id)
                 loginError = null
+                // Signed in again: a sign-in request still held back (during a crash incident) is answered,
+                // and a crash cancel owed on this relay goes out with the new credential.
+                session.acknowledgeAuthRequired()
+                session.crashCredentialAccepted()
                 refreshHealth()
                 // A 401 cut the last attempt short — resume hands-free with
                 // the fresh session instead of demanding another tap.
-                if (pendingHandsFreeRetry && !session.state.value.handsFree) {
-                    pendingHandsFreeRetry = false
-                    toggleHandsFree()
+                // Only while the app is in front: Android 12+ refuses a foreground service started
+                // from the background, so a sign-in finished there leaves the restart to the rider.
+                val retry = pendingHandsFreeRetry
+                pendingHandsFreeRetry = null
+                // Only a sign-in at the relay that refused the credential: another sign-in never opens the microphone.
+                if (retry != null && AuthClient.sameRelay(retry.url, url) && !session.state.value.handsFree) {
+                    if (deviceActions.host != null) toggleHandsFree()
+                    else session.refuseStart(Str.HF_OPEN_APP)
                 }
             } else {
                 loginError = error ?: tr(Str.ERR_LOGIN_FAILED)
@@ -471,28 +573,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Invalidates the session on the relay (best-effort) and drops the local
-     * identity + token. An active hands-free session is stopped — the login
-     * that authorized it just ended.
+     * Invalidates the session on the relay that issued it (best-effort; never the address
+     * typed since) and drops the local identity + token and any exported transcript. An active
+     * hands-free session is stopped — the login that authorized it just ended.
      */
     fun logout() {
-        loginGeneration++; loginBusy = false
-        companion.stopRide(); companion.disconnect(); helmetDiscovery.stop(); session.detachCrashAccount()
-        authClient.logout(relayUrl.trim(), sessionToken, allowSelfSigned)
+        // A session another relay issued is not in use here: it is ended at its relay and forgotten,
+        // and hands-free, the ride, crash delivery and the transcript on this relay are left alone.
+        val inUse = sessionToken.isEmpty() || AuthClient.sameRelay(sessionRelay, relayUrl)
+        if (inUse) {
+            loginGeneration++; loginBusy = false
+            companion.stopRide(); companion.disconnect(); helmetDiscovery.stop(); session.riderSignedOut()
+        }
+        authClient.logout(sessionRelay, sessionToken, allowSelfSigned)
+        if (inUse) session.acknowledgeAuthRequired()
         sessionToken = ""
         secureTokens.remove(KEY_SESSION_TOKEN)
+        prefs.edit().remove(KEY_SESSION_RELAY).apply()
         authUserId = ""
         authUsername = ""
         authDisplayName = ""
         authRole = ""
         loginError = null
-        pendingHandsFreeRetry = false
+        pendingHandsFreeRetry = null
         prefs.edit()
             .remove(KEY_AUTH_USER_ID)
             .remove(KEY_AUTH_USERNAME)
             .remove(KEY_AUTH_DISPLAY_NAME)
             .remove(KEY_AUTH_ROLE)
             .apply()
+        if (!inUse) return
+        removeExports(olderThanMs = null)
         session.selectTranscriptOwner(null)
         if (session.state.value.handsFree) {
             session.stop()
@@ -501,15 +612,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Developer mode reveals the test settings (relay URL, device-installed CAs,
-     * demo scenarios, telemetry, raw status, log export). Toggled by
-     * long-pressing the Max logo; persisted so demos survive relaunch.
+     * Developer mode reveals the local crash drill and the log-only crash switch, in debug
+     * builds only (see [developerToolsShown]). Switched by long-pressing the device logo in
+     * the top bar; persisted so it survives a relaunch.
      */
     var devMode by mutableStateOf(prefs.getBoolean(KEY_DEV_MODE, false))
         private set
 
-    /** Rider preferences sheet (voice / tone / ride mode), opened by the gear. */
-    var showPreferences by mutableStateOf(false)
+    /** Whether the developer tools are on screen: a debug build with developer mode on. */
+    val developerTools: Boolean get() = developerToolsShown(BuildConfig.DEBUG, devMode)
+
+    /** The navigation details sheet, kept here so turning the phone does not reopen it. */
+    internal val navDetails = NavDetailsPresentation(blocked = { crashCoversUi })
+
+    private var preferencesOpen by mutableStateOf(false)
+    /** Rider preferences sheet (voice / tone / ride mode), opened by the gear. Not while the crash screen is up. */
+    var showPreferences: Boolean
+        get() = preferencesOpen
+        set(value) {
+            // Closed without signing in: the sign-in that would have restarted hands-free is no longer asked for.
+            if (!value && preferencesOpen) pendingHandsFreeRetry = null
+            preferencesOpen = value && !crashCoversUi
+        }
 
     /**
      * Captions overlay under the orb. Off by default for the clean voice-mode
@@ -518,17 +642,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var showCaptions by mutableStateOf(false)
         private set
 
-    /** Developer panel sheet, opened from the wrench (only shown when devMode is on). */
-    var showDevPanel by mutableStateOf(false)
-
     fun toggleDevMode() {
         devMode = !devMode
         prefs.edit().putBoolean(KEY_DEV_MODE, devMode).apply()
+        devModeNotice = devModeNoticeFor(devMode)
     }
 
-    fun togglePreferences() {
-        showPreferences = !showPreferences
-    }
+    /** What the developer-mode switch just did, shown briefly and read out; null when nothing is to say. */
+    var devModeNotice by mutableStateOf<Str?>(null)
+
+    /**
+     * Where a stored session belongs when it is not the current relay's: its host, shown with a
+     * sign-out that ends it there. Null when there is none or it is the current relay's.
+     */
+    val signedInElsewhere: String?
+        get() = if (authUsername.isNotEmpty() && sessionToken.isNotEmpty() && !AuthClient.sameRelay(sessionRelay, relayUrl))
+            relayHostLabel(sessionRelay) else null
 
     fun toggleCaptions() {
         showCaptions = !showCaptions
@@ -542,15 +671,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         } else {
             if (companion.state.value.riding || crash.controller.active) return
+            // A release build with no relay set: say so instead of connecting to a placeholder.
+            if (relaySetupRequired(relayUrl)) { session.refuseStart(Str.RELAY_UNSET_BODY); return }
             companion.disconnect()
-            pendingHandsFreeRetry = false
+            pendingHandsFreeRetry = null
             refreshHealth()
-            VoiceAgentService.start(app)
+            // Without its service the session would stop working as soon as the screen goes off.
+            handsFreeStartRefusal(VoiceAgentService.start(app))?.let {
+                session.refuseStart(it); return
+            }
             session.start(
                 relayUrl.trim(),
                 allowSelfSigned,
                 effectiveToken,
-                testerId = authUsername.ifEmpty { "android-native" },
+                testerId = startTesterId(authUsername, isLoggedIn),
                 testingCampaignId = testingCampaignId,
                 testingTestCaseId = testingTestCaseId,
                 testingRunId = testingRunId,
@@ -652,8 +786,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setGuidedDemo(enabled: Boolean) = session.setGuidedDemo(enabled)
 
-    /** 清空对话记录: drops both the live and the persisted conversation log. */
-    fun clearTranscript() = session.clearTranscript()
+    /** 清空对话记录: drops the live and the persisted conversation log, and every export of it. */
+    fun clearTranscript() {
+        session.clearTranscript()
+        removeExports(olderThanMs = null)
+    }
+
+    /** Export file work, one job at a time and off the main thread, so a clear never overtakes an export. */
+    private val exportIo = Dispatchers.IO.limitedParallelism(1)
+
+    private fun removeExports(olderThanMs: Long?) {
+        val cacheDir = getApplication<Application>().cacheDir
+        viewModelScope.launch(exportIo) { clearTranscriptExports(cacheDir, olderThanMs) }
+    }
 
     /** Tester flags a bad turn in the captions overlay (字幕 → 有问题?). */
     fun flagTurn(item: TranscriptItem, reason: String) = session.sendTurnFeedback(item, reason)
@@ -668,16 +813,90 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val json = session.buildTranscriptExport()
         val stamp = SimpleDateFormat("yyyy-MM-dd'T'HH-mm-ss", Locale.US).format(Date())
-        val exportDir = File(activity.cacheDir, "exports").apply { mkdirs() }
-        val file = File(exportDir, "max-session-log-$stamp.json").apply { writeText(json) }
-
-        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
-        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/json"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, file.name)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val cacheDir = activity.cacheDir
+        viewModelScope.launch {
+            // Earlier exports go, except those recent enough that the app they were shared with
+            // may still be reading them.
+            val file = withContext(exportIo) {
+                val exportDir = clearTranscriptExports(cacheDir, olderThanMs = EXPORT_KEEP_MS).apply { mkdirs() }
+                File(exportDir, "max-session-log-$stamp.json").apply { writeText(json) }
+            }
+            val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/json"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, file.name)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            runCatching { activity.startActivity(Intent.createChooser(sendIntent, tr(Str.EXPORT_CHOOSER))) }
         }
-        activity.startActivity(Intent.createChooser(sendIntent, tr(Str.EXPORT_CHOOSER)))
     }
+
+    // Last in the class, after every property it touches: Main.immediate collects the current value at
+    // once, so a model built while an incident is open (a new activity during an alarm) closes things
+    // here, inside its own constructor.
+    init {
+        viewModelScope.launch { crash.ui.collect { if (crashCoversScreen(it.phase)) closeForCrash() } }
+    }
+}
+
+/** Whether the developer tools are on screen: only in a debug build, and only with developer mode on. */
+internal fun developerToolsShown(debugBuild: Boolean, devMode: Boolean): Boolean = debugBuild && devMode
+
+/** How long an export is left for the app it was shared with to read, before a newer export removes it. */
+internal const val EXPORT_KEEP_MS = 5 * 60_000L
+
+/**
+ * Removes transcript exports under [cacheDir] and returns their folder: every one (clearing the
+ * transcript, signing out), or with [olderThanMs] only those written at least that long before
+ * [nowMs] (a new export), so no old conversation stays in the cache and no share in progress
+ * loses its file.
+ */
+internal fun clearTranscriptExports(cacheDir: File, olderThanMs: Long? = null, nowMs: Long = System.currentTimeMillis()): File =
+    File(cacheDir, "exports").apply {
+        listFiles()?.forEach { if (olderThanMs == null || nowMs - it.lastModified() >= olderThanMs) it.deleteRecursively() }
+    }
+
+/**
+ * The tester name sent in `session.start`: the signed-in username only to the relay that issued the
+ * session ([signedInHere]); any other relay gets the anonymous app name.
+ */
+internal fun startTesterId(username: String, signedInHere: Boolean): String =
+    username.takeIf { signedInHere && it.isNotEmpty() } ?: "android-native"
+
+/**
+ * Whether a refusal to start hands-free no longer holds: the microphone now granted, a relay
+ * address set, or the app back in front.
+ */
+internal fun startRefusalResolved(reason: Str, microphoneGranted: Boolean, relayUnset: Boolean, inFront: Boolean): Boolean = when (reason) {
+    Str.HF_SERVICE_REFUSED -> microphoneGranted
+    Str.RELAY_UNSET_BODY -> !relayUnset
+    Str.HF_OPEN_APP -> inFront
+    else -> false
+}
+
+/** Why hands-free cannot start without its service, or null when the service started. */
+internal fun handsFreeStartRefusal(start: ServiceStart): Str? = when (start) {
+    ServiceStart.STARTED -> null
+    ServiceStart.NO_PERMITTED_TYPE -> Str.HF_SERVICE_REFUSED
+    ServiceStart.NOT_ALLOWED_NOW -> Str.HF_OPEN_APP
+}
+
+/** The line the developer-mode switch shows and reads out after switching. */
+internal fun devModeNoticeFor(on: Boolean): Str = if (on) Str.DEV_MODE_NOW_ON else Str.DEV_MODE_NOW_OFF
+
+/** A relay address as the rider knows it: host and port, without scheme or path. */
+internal fun relayHostLabel(relayUrl: String): String =
+    AuthClient.authBaseUrl(relayUrl)?.substringAfter("://") ?: relayUrl.trim()
+
+/**
+ * Which refused credential a sign-in restarts hands-free for, after [request] is handled: its own when
+ * its refusal ended a running session; the one already waiting when [request] refuses that same
+ * credential again (a crash post); none when it is about another credential.
+ */
+internal fun pendingHandsFreeRetryAfter(pending: io.github.henrycooper86.max.crash.CrashRoute?,
+    request: io.github.henrycooper86.max.agent.SignInRequest): io.github.henrycooper86.max.crash.CrashRoute? = when {
+    request.endedHandsFree -> request.refused
+    pending == request.refused -> pending
+    else -> null
 }

@@ -14,7 +14,9 @@ each user a monthly allowance, or to bill your own customers. It needs no billin
 - **Minutes** are the time a voice connection is open, by the second. A 90-second session is 1.5 minutes.
 - **The user** is whoever the session belongs to: the `userId` your backend put on the
   [session token](security.md#session-tokens), or the signed-in account of the relay's own app. Sessions with neither
-  are counted as `anonymous`.
+  are counted as `anonymous`. A `userId` cannot be `anonymous`, `phone` or `other`, or start with `project:`: usage
+  reports keep those names for minutes that belong to no one user, and the relay refuses a token or a call that uses
+  one. (A Max Cloud project's users are counted under the project, and only `anonymous` is refused there.)
 - **Months** are calendar months in UTC, such as `2026-11`. A session is booked to the month it ended in.
 - **Tool calls** are counted per session too, for reporting.
 

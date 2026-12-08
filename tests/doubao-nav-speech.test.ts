@@ -156,18 +156,27 @@ function captureDeviceCommandId(send: ReturnType<typeof vi.fn>, action: string):
  *  providerFactory closure — AgentSessionController keeps its own provider
  *  reference private, and speakNavLine has no client-event path of its own
  *  for a test to drive it through. */
-async function startSession(platform: string, voiceGender: "male" | "female" = "female") {
+async function startSession(platform: string, voiceGender: "male" | "female" = "female", language?: string) {
   const send = vi.fn();
-  const client = { readyState: 1, OPEN: 1, send, close: vi.fn() } as never;
+  const client = { readyState: 1, OPEN: 1, bufferedAmount: 0, send, close: vi.fn() };
   let capturedProvider!: AgentProvider;
   const providerFactory: ProviderFactory = (c, telemetry) => {
     capturedProvider = createDoubaoProvider(c, silentLog, telemetry);
     return capturedProvider;
   };
-  const controller = new AgentSessionController(client, providerFactory, silentLog);
+  const controller = new AgentSessionController(client as never, providerFactory, silentLog);
 
   await controller.handleMessage(
-    Buffer.from(JSON.stringify({ type: "session.start", sampleRate: 16000, channels: 1, platform, voiceGender })),
+    Buffer.from(
+      JSON.stringify({
+        type: "session.start",
+        sampleRate: 16000,
+        channels: 1,
+        platform,
+        voiceGender,
+        ...(language ? { language } : {})
+      })
+    ),
     false
   );
   const upstream = upstreamInstances[upstreamInstances.length - 1]!;
@@ -176,7 +185,7 @@ async function startSession(platform: string, voiceGender: "male" | "female" = "
   upstream.emit("message", jsonFrame(SESSION_STARTED, { dialog_id: "dialog-live" }));
   await controller.handleMessage(Buffer.from(JSON.stringify({ type: "audio.start" })), false);
 
-  return { controller, send, upstream, provider: capturedProvider };
+  return { controller, send, upstream, provider: capturedProvider, client };
 }
 
 afterEach(() => {
@@ -188,6 +197,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   metrics.reset();
 });
 
@@ -323,6 +333,62 @@ describe("doubao provider speakNavPrompt", () => {
 
     expect(synthesizedText).not.toContain("前方150米，右转进入南京东路");
     expect(clientEvents(send).some((event) => event.text === "前方150米，右转进入南京东路")).toBe(false);
+    await controller.close();
+  });
+
+  it("neither says nor shows a board prompt that expires while it is being made", async () => {
+    stubWeatherFetch();
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    let made: (pcm: Buffer) => void = () => undefined;
+    synthesisGates.set("前方150米，右转进入南京东路", new Promise<Buffer>((resolve) => (made = resolve)));
+    const { controller, send, provider } = await startSession("embedded");
+    const before = metrics.snapshot();
+    provider.speakNavPrompt!({ text: "前方150米，右转进入南京东路", interrupt: true, expiresAt: 4_000 });
+    await vi.waitFor(() => expect(synthesizedText).toContain("前方150米，右转进入南京东路"));
+    now.mockReturnValue(4_001);
+    made(Buffer.alloc(960, 9));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(send.mock.calls.filter(([data]) => Buffer.isBuffer(data))).toHaveLength(0);
+    expect(clientEvents(send).some((event) => event.text === "前方150米，右转进入南京东路")).toBe(false);
+    expect(metrics.snapshot().maxSpeechRequested).toBe(before.maxSpeechRequested + 1);
+    expect(metrics.snapshot().maxSpeechExpired).toBe(before.maxSpeechExpired + 1);
+    await controller.close();
+  });
+
+  it("neither shows a phone a prompt that has already expired nor cuts a reply short for it", async () => {
+    stubWeatherFetch();
+    const now = vi.spyOn(Date, "now").mockReturnValue(5_000);
+    const { controller, send, provider } = await startSession("web");
+    provider.speakNavPrompt!({ text: "右转进入南京东路", interrupt: true, expiresAt: 4_000 });
+    expect(clientEvents(send).some((event) => event.text === "右转进入南京东路")).toBe(false);
+    expect(clientEvents(send).some((event) => event.type === "status" && event.cause === "relay")).toBe(false);
+    // One that is still ahead is shown, as it is said.
+    provider.speakNavPrompt!({ text: "前方150米右转", interrupt: false, expiresAt: 9_000 });
+    const socket = await openMaxSpeech();
+    socket.emit("message", speechFrame(352, Buffer.alloc(960, 9)));
+    socket.emit("message", jsonFrame(TTS_ENDED, {}));
+    await vi.waitFor(() => expect(clientEvents(send).some((event) => event.text === "前方150米右转")).toBe(true));
+    now.mockRestore();
+    await controller.close();
+  });
+
+  it("does not hold a phone's prompts behind one that expires while Max Speech is making it", async () => {
+    stubWeatherFetch();
+    const { controller, send, provider } = await startSession("web");
+    provider.speakNavPrompt!({ text: "前方150米右转", interrupt: false, expiresAt: Date.now() + 50 });
+    await openMaxSpeech();
+    // Max Speech says nothing of the first; the second is made once the first has expired.
+    provider.speakNavPrompt!({ text: "右转进入南京东路", interrupt: false });
+    await vi.waitFor(() => expect(upstreamInstances).toHaveLength(3), { timeout: 1_000 });
+    const socket = upstreamInstances[2]!;
+    socket.emit("open");
+    await socket.emit("message", jsonFrame(CONNECTION_STARTED, {}));
+    await socket.emit("message", jsonFrame(SESSION_STARTED, {}));
+    socket.emit("message", speechFrame(352, Buffer.alloc(960, 9)));
+    socket.emit("message", jsonFrame(TTS_ENDED, {}));
+    await vi.waitFor(() => expect(clientEvents(send).some((event) => event.text === "右转进入南京东路")).toBe(true));
+    expect(clientEvents(send).some((event) => event.text === "前方150米右转")).toBe(false);
     await controller.close();
   });
 
@@ -696,6 +762,8 @@ describe("web MAX prompt lifecycle", () => {
     socket.emit("message", jsonFrame(TTS_ENDED, {}));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(send.mock.calls.filter(([d]) => Buffer.isBuffer(d))).toHaveLength(0);
+    // Nor is it shown: it was never said.
+    expect(clientEvents(send).some((event) => event.text === "前方150米，右转")).toBe(false);
     await controller.close();
   });
 
@@ -751,6 +819,827 @@ describe.each(["ios", "android"])("%s live rider location", (platform) => {
     socket.emit("message", speechFrame(352, Buffer.alloc(1920, 1)));
     socket.emit("message", jsonFrame(TTS_ENDED, {}));
     await vi.waitFor(() => expect(metrics.snapshot().maxSpeechDelivered).toBe(1));
+    await controller.close();
+  });
+});
+
+describe("a reply the relay cuts short", () => {
+  const MODEL_AUDIO = Buffer.alloc(960, 7);
+  const PROMPT_AUDIO = Buffer.alloc(960, 9);
+
+  /** The turn prompt's speech is made and sent: by Max Speech on a phone, by the relay's synthesizer on the board. */
+  async function promptSaid(platform: string) {
+    if (platform === "embedded") return;
+    const socket = await openMaxSpeech();
+    socket.emit("message", speechFrame(352, PROMPT_AUDIO));
+    socket.emit("message", jsonFrame(TTS_ENDED, {}));
+  }
+
+  function modelAudioSent(send: ReturnType<typeof vi.fn>) {
+    return send.mock.calls.filter(([data]) => Buffer.isBuffer(data) && (data as Buffer).equals(MODEL_AUDIO)).length;
+  }
+
+  function agentFinals(send: ReturnType<typeof vi.fn>) {
+    return clientEvents(send).filter(
+      (event) => event.type === "transcript" && event.speaker === "agent" && event.final
+    );
+  }
+
+  it.each(["web", "ios", "android"])(
+    "on %s, an interrupting turn prompt keeps the rest of the reply from being shown or spoken",
+    async (platform) => {
+      stubWeatherFetch();
+      const { controller, send, upstream, provider } = await startSession(platform);
+      await riderTurn(upstream, "Max 讲个故事");
+      await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "story", text: "从前有座山。" }));
+      await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      expect(modelAudioSent(send)).toBe(1);
+
+      provider.speakNavPrompt!({ text: "前方右转", interrupt: true });
+      // Doubao goes on streaming the reply it was giving.
+      await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "story", text: "山里有座庙。" }));
+      await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      await upstream.emit("message", jsonFrame(559, { reply_id: "story" }));
+      await upstream.emit("message", jsonFrame(TTS_ENDED, { reply_id: "story" }));
+
+      // What the rider heard is kept; the cut tail never appears.
+      expect(agentFinals(send).map((event) => event.text)).toEqual(["从前有座山。"]);
+      expect(clientEvents(send).some((event) => String(event.text ?? "").includes("山里有座庙"))).toBe(false);
+      expect(modelAudioSent(send)).toBe(1);
+      // Only the prompt goes to Max Speech, and nothing reports Doubao's audio as missing.
+      const socket = await openMaxSpeech();
+      // The prompt is shown as it is said.
+      socket.emit("message", speechFrame(352, PROMPT_AUDIO));
+      socket.emit("message", jsonFrame(TTS_ENDED, {}));
+      await vi.waitFor(() =>
+        expect(agentFinals(send).map((event) => event.text)).toEqual(["从前有座山。", "前方右转"])
+      );
+      expect(socket.sent.filter((f) => clientFrameEvent(f) === 300).map(requestPayload)).toEqual([
+        { content: "前方右转" }
+      ]);
+      const statuses = clientEvents(send).filter((event) => event.type === "status");
+      expect(statuses.some((event) => String(event.detail).includes("暂不可用"))).toBe(false);
+      expect(statuses.at(-1)).toMatchObject({ state: "ready" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(upstreamInstances).toHaveLength(2);
+
+      // The next turn's reply is heard as usual.
+      await riderTurn(upstream, "Max 继续");
+      await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "next", text: "好的。" }));
+      await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      await upstream.emit("message", jsonFrame(TTS_ENDED, { reply_id: "next" }));
+      expect(modelAudioSent(send)).toBe(2);
+      expect(agentFinals(send).at(-1)).toMatchObject({ text: "好的。" });
+      await controller.close();
+    }
+  );
+
+  it("on the board, the model's audio stops at an interrupting turn prompt", async () => {
+    stubWeatherFetch();
+    const { controller, send, upstream, provider } = await startSession("embedded");
+    await riderTurn(upstream, "Max 讲个故事");
+    await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "story", text: "从前有座山。" }));
+    await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+
+    provider.speakNavPrompt!({ text: "右转进入南京东路", interrupt: true });
+    await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "story", text: "山里有座庙。" }));
+    await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+    await upstream.emit("message", jsonFrame(TTS_ENDED, { reply_id: "story" }));
+    await vi.waitFor(() => expect(synthesizedText).toContain("右转进入南京东路"));
+
+    expect(upstream.sent.some((frame) => clientFrameEvent(frame) === 513)).toBe(true);
+    expect(modelAudioSent(send)).toBe(1);
+    expect(clientEvents(send).some((event) => String(event.text ?? "").includes("山里有座庙"))).toBe(false);
+    await controller.close();
+  });
+
+  it("a turn prompt while the rider is still speaking does not cut the reply that follows", async () => {
+    stubWeatherFetch();
+    const { controller, send, upstream, provider } = await startSession("embedded");
+    await upstream.emit("message", jsonFrame(ASR_INFO, {}));
+    await upstream.emit("message", jsonFrame(ASR_RESPONSE, { results: [{ text: "Max 现在几点" }] }));
+    provider.speakNavPrompt!({ text: "右转进入南京东路", interrupt: true });
+    await upstream.emit("message", jsonFrame(ASR_ENDED, {}));
+    await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "time", text: "现在三点。" }));
+    await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+    await upstream.emit("message", jsonFrame(TTS_ENDED, { reply_id: "time" }));
+
+    // The prompt goes first; the reply follows it.
+    await vi.waitFor(() => expect(modelAudioSent(send)).toBe(1));
+    expect(agentFinals(send).some((event) => event.text === "现在三点。")).toBe(true);
+    await controller.close();
+  });
+
+  it.each(["embedded", "ios", "android", "web"])(
+    "on %s, the old reply's audio that arrives after a barge-in neither plays nor lets a prompt cut the reply being asked for",
+    async (platform) => {
+      stubWeatherFetch();
+      const { controller, send, upstream, provider } = await startSession(platform);
+      await riderTurn(upstream, "Max 讲个故事");
+      await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "story", text: "从前有座山。" }));
+      await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      // The rider talks over it; a frame of the old reply was still on its way.
+      await upstream.emit("message", jsonFrame(ASR_INFO, {}));
+      await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      expect(modelAudioSent(send)).toBe(1);
+      provider.speakNavPrompt!({ text: "右转进入南京东路", interrupt: true });
+      await upstream.emit("message", jsonFrame(ASR_RESPONSE, { results: [{ text: "Max 现在几点" }] }));
+      await upstream.emit("message", jsonFrame(ASR_ENDED, {}));
+      await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "time", text: "现在三点。" }));
+      await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      await upstream.emit("message", jsonFrame(TTS_ENDED, { reply_id: "time" }));
+
+      // The prompt goes first; the reply follows it.
+      await promptSaid(platform);
+      await vi.waitFor(() => expect(modelAudioSent(send)).toBe(2));
+      expect(agentFinals(send).some((event) => event.text === "现在三点。")).toBe(true);
+      await controller.close();
+    }
+  );
+
+  describe("a turn prompt that comes while the rider is still speaking", () => {
+    /** The rider asks; the prompt comes before they finish; the answer arrives while the prompt is still being made. */
+    async function promptDuringQuestion(platform: string) {
+      let openGate: (pcm: Buffer) => void = () => undefined;
+      if (platform === "embedded") {
+        synthesisGates.set("右转进入南京东路", new Promise<Buffer>((resolve) => (openGate = resolve)));
+      }
+      const session = await startSession(platform);
+      const { upstream, provider } = session;
+      await upstream.emit("message", jsonFrame(ASR_INFO, {}));
+      await upstream.emit("message", jsonFrame(ASR_RESPONSE, { results: [{ text: "Max 现在几点" }] }));
+      provider.speakNavPrompt!({ text: "右转进入南京东路", interrupt: true });
+      await upstream.emit("message", jsonFrame(ASR_ENDED, {}));
+      await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "time", text: "现在三点。" }));
+      await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      const sayPrompt = async () => {
+        if (platform === "embedded") {
+          openGate(PROMPT_AUDIO);
+          return;
+        }
+        const socket = await openMaxSpeech();
+        socket.emit("message", speechFrame(352, PROMPT_AUDIO));
+        socket.emit("message", jsonFrame(TTS_ENDED, {}));
+      };
+      return { ...session, sayPrompt };
+    }
+
+    const sentAudio = (send: ReturnType<typeof vi.fn>) =>
+      send.mock.calls
+        .filter(([data]) => Buffer.isBuffer(data))
+        .map(([data]) =>
+          (data as Buffer).equals(PROMPT_AUDIO) ? "prompt" : (data as Buffer).equals(MODEL_AUDIO) ? "reply" : "other"
+        );
+
+    it.each(["ios", "embedded"])("on %s, is said first, and the answer follows it, all of it", async (platform) => {
+      stubWeatherFetch();
+      const { controller, send, upstream, sayPrompt } = await promptDuringQuestion(platform);
+      await upstream.emit("message", jsonFrame(TTS_ENDED, { reply_id: "time" }));
+      // Nothing of the answer yet: not its sound, nor its words.
+      expect(sentAudio(send)).toEqual([]);
+      expect(clientEvents(send).some((event) => event.text === "现在三点。")).toBe(false);
+      await sayPrompt();
+      await vi.waitFor(() => expect(sentAudio(send)).toEqual(["prompt", "reply", "reply"]));
+      expect(agentFinals(send).some((event) => event.text === "现在三点。")).toBe(true);
+      await controller.close();
+    });
+
+    it.each(["ios", "embedded"])("on %s, drops the held answer when the rider talks over it", async (platform) => {
+      stubWeatherFetch();
+      const { controller, send, upstream, sayPrompt } = await promptDuringQuestion(platform);
+      await upstream.emit("message", jsonFrame(ASR_INFO, {}));
+      if (platform === "embedded") await sayPrompt();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(sentAudio(send).filter((kind) => kind === "reply")).toEqual([]);
+      // The next answer is heard as usual.
+      await upstream.emit("message", jsonFrame(ASR_RESPONSE, { results: [{ text: "Max 算了" }] }));
+      await upstream.emit("message", jsonFrame(ASR_ENDED, {}));
+      await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "ok", text: "好的。" }));
+      await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      await vi.waitFor(() => expect(sentAudio(send).filter((kind) => kind === "reply")).toEqual(["reply"]));
+      await controller.close();
+    });
+
+    it("goes the same way for a device line: the honest outcome first, then the answer", async () => {
+      stubWeatherFetch();
+      const { controller, send, upstream } = await startSession("ios");
+      await riderTurn(upstream, "Max 打开手电筒");
+      const commandId = captureDeviceCommandId(send, "torch.set");
+      await upstream.emit("message", jsonFrame(TTS_ENDED, {}));
+      // The rider is already asking something else when the result comes.
+      await upstream.emit("message", jsonFrame(ASR_INFO, {}));
+      await controller.handleMessage(
+        Buffer.from(JSON.stringify({ type: "device.result", commandId, status: "failed", reason: "unsupported" })),
+        false
+      );
+      await upstream.emit("message", jsonFrame(ASR_RESPONSE, { results: [{ text: "Max 现在几点" }] }));
+      await upstream.emit("message", jsonFrame(ASR_ENDED, {}));
+      await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "time", text: "现在三点。" }));
+      await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      expect(sentAudio(send)).toEqual([]);
+      const socket = await openMaxSpeech();
+      socket.emit("message", speechFrame(352, PROMPT_AUDIO));
+      socket.emit("message", jsonFrame(TTS_ENDED, {}));
+      await vi.waitFor(() => expect(sentAudio(send)).toEqual(["prompt", "reply"]));
+      await controller.close();
+    });
+
+    it("on the board, plays none of the held answer when a second prompt cuts it", async () => {
+      stubWeatherFetch();
+      const { controller, send, upstream, provider, sayPrompt } = await promptDuringQuestion("embedded");
+      provider.speakNavPrompt!({ text: "前方掉头", interrupt: true });
+      await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      await upstream.emit("message", jsonFrame(TTS_ENDED, { reply_id: "time" }));
+      await sayPrompt();
+      await vi.waitFor(() => expect(synthesizedText).toContain("前方掉头"));
+      await vi.waitFor(() => expect(sentAudio(send)).toEqual(["prompt", "other"]));
+      // Never heard, so neither shown nor kept as said.
+      expect(clientEvents(send).some((event) => event.text === "现在三点。")).toBe(false);
+      await controller.close();
+    });
+
+    it("on a phone, neither plays nor shows a held answer that a failed device result cut", async () => {
+      stubWeatherFetch();
+      const { controller, send, upstream, provider } = await startSession("ios");
+      await upstream.emit("message", jsonFrame(ASR_INFO, {}));
+      await upstream.emit("message", jsonFrame(ASR_RESPONSE, { results: [{ text: "Max 打开手电筒" }] }));
+      provider.speakNavPrompt!({ text: "右转进入南京东路", interrupt: true });
+      await upstream.emit("message", jsonFrame(ASR_ENDED, {}));
+      const commandId = captureDeviceCommandId(send, "torch.set");
+      await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "torch", text: "手电筒已经打开了。" }));
+      await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      await controller.handleMessage(
+        Buffer.from(JSON.stringify({ type: "device.result", commandId, status: "failed", reason: "unsupported" })),
+        false
+      );
+      await upstream.emit("message", jsonFrame(TTS_ENDED, { reply_id: "torch" }));
+      const socket = await openMaxSpeech();
+      socket.emit("message", speechFrame(352, PROMPT_AUDIO));
+      socket.emit("message", jsonFrame(TTS_ENDED, {}));
+      await vi.waitFor(() => expect(sentAudio(send)).toContain("prompt"));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(sentAudio(send)).not.toContain("reply");
+      expect(clientEvents(send).some((event) => String(event.text ?? "").includes("已经打开"))).toBe(false);
+      await controller.close();
+    });
+
+    it("on the board, cuts the answer that went on without the prompt, and says the prompt when it is ready", async () => {
+      stubWeatherFetch();
+      const { controller, send, upstream, sayPrompt } = await promptDuringQuestion("embedded");
+      // Past the 10 s the answer waits: it goes on, while the prompt is still being made.
+      for (let frame = 0; frame < 499; frame += 1) {
+        await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      }
+      expect(sentAudio(send)).toHaveLength(501);
+      await sayPrompt();
+      await vi.waitFor(() => expect(sentAudio(send)).toContain("prompt"));
+      expect(upstream.sent.some((frame) => clientFrameEvent(frame) === 513)).toBe(true);
+      for (let frame = 0; frame < 5; frame += 1) {
+        await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      }
+      await upstream.emit("message", jsonFrame(TTS_ENDED, { reply_id: "time" }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      // Nothing of the answer after the prompt: it was cut where the prompt began.
+      expect(sentAudio(send)).toEqual([...Array<string>(501).fill("reply"), "prompt"]);
+      await controller.close();
+    });
+
+    it("on a phone, cuts the answer that went on without the prompt, and says the prompt when it is ready", async () => {
+      stubWeatherFetch();
+      const { controller, send, upstream } = await promptDuringQuestion("ios");
+      for (let frame = 0; frame < 499; frame += 1) {
+        await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      }
+      expect(sentAudio(send)).toHaveLength(501);
+      const socket = await openMaxSpeech();
+      socket.emit("message", speechFrame(352, PROMPT_AUDIO));
+      socket.emit("message", jsonFrame(TTS_ENDED, {}));
+      await vi.waitFor(() => expect(sentAudio(send)).toContain("prompt"));
+      for (let frame = 0; frame < 5; frame += 1) {
+        await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      }
+      await upstream.emit("message", jsonFrame(TTS_ENDED, { reply_id: "time" }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(sentAudio(send)).toEqual([...Array<string>(501).fill("reply"), "prompt"]);
+      await controller.close();
+    });
+
+    it("on the board, lets a slow client take a released answer at its own pace without calling it congested", async () => {
+      stubWeatherFetch();
+      const session = await promptDuringQuestion("embedded");
+      const { controller, send, upstream, client, sayPrompt } = session;
+      // A client that has not yet taken 100 kB of what it was sent, nor anything sent from here on.
+      let drained = false;
+      const sentBytes = () =>
+        send.mock.calls.reduce((sum, [data]) => sum + (Buffer.isBuffer(data) ? (data as Buffer).length : 0), 0);
+      Object.defineProperty(client, "bufferedAmount", { get: () => (drained ? 0 : 100_000 + sentBytes()) });
+      for (let frame = 0; frame < 448; frame += 1) {
+        await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      }
+      await sayPrompt();
+      await vi.waitFor(() => expect(sentAudio(send)).toContain("reply"));
+      await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      await upstream.emit("message", jsonFrame(TTS_ENDED, { reply_id: "time" }));
+      const congested = () =>
+        clientEvents(send).some((event) => event.type === "status" && String(event.detail).includes("网络拥塞"));
+      expect(congested()).toBe(false);
+      // The client catches up, and the rest goes out, in order.
+      drained = true;
+      await vi.waitFor(() => expect(sentAudio(send)).toEqual(["prompt", ...Array<string>(451).fill("reply")]));
+      expect(congested()).toBe(false);
+      await controller.close();
+    });
+
+    it("drops the held answer when the session ends", async () => {
+      stubWeatherFetch();
+      const { controller, send, sayPrompt } = await promptDuringQuestion("embedded");
+      await controller.close();
+      await sayPrompt();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(sentAudio(send).filter((kind) => kind === "reply")).toEqual([]);
+    });
+
+    describe("while the released answer is still going out", () => {
+      const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+      /** The client takes `room` frames of the answer, then falls behind until it is drained. */
+      function backUp(session: Awaited<ReturnType<typeof promptDuringQuestion>>, room: number) {
+        let drained = false;
+        Object.defineProperty(session.client, "bufferedAmount", {
+          get: () => (drained || sentAudio(session.send).filter((kind) => kind === "reply").length < room ? 0 : 200_000)
+        });
+        return () => {
+          drained = true;
+        };
+      }
+
+      async function releasedStory(platform: string, room: number) {
+        const session = await promptDuringQuestion(platform);
+        const drain = backUp(session, room);
+        await session.upstream.emit(
+          "message",
+          jsonFrame(TTS_SENTENCE_START, { reply_id: "time", text: "山里有座庙。" })
+        );
+        for (let frame = 0; frame < 8; frame += 1) {
+          await session.upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+        }
+        await session.sayPrompt();
+        await vi.waitFor(() => expect(sentAudio(session.send)).toContain("prompt"));
+        await sleep(5);
+        expect(sentAudio(session.send)).toEqual(["prompt", ...Array<string>(room).fill("reply")]);
+        return { ...session, drain };
+      }
+
+      it.each(["embedded", "ios"])(
+        "on %s, a line that does not interrupt waits for the rest of it",
+        async (platform) => {
+          stubWeatherFetch();
+          const { controller, send, upstream, provider, drain } = await releasedStory(platform, 2);
+          await upstream.emit("message", jsonFrame(TTS_ENDED, { reply_id: "time" }));
+          provider.speakNavPrompt!({ text: "前方200米，左转", interrupt: false });
+          if (platform === "ios") {
+            await vi.waitFor(() => expect(upstreamInstances).toHaveLength(3));
+            const socket = upstreamInstances[2]!;
+            socket.emit("open");
+            await socket.emit("message", jsonFrame(CONNECTION_STARTED, {}));
+            await socket.emit("message", jsonFrame(SESSION_STARTED, {}));
+            socket.emit("message", speechFrame(352, Buffer.alloc(960, 5)));
+            socket.emit("message", jsonFrame(TTS_ENDED, {}));
+          }
+          await sleep(50);
+          expect(sentAudio(send)).toEqual(["prompt", "reply", "reply"]);
+          drain();
+          await vi.waitFor(() => expect(sentAudio(send)).toHaveLength(12));
+          expect(sentAudio(send)).toEqual(["prompt", ...Array<string>(10).fill("reply"), "other"]);
+          await controller.close();
+        }
+      );
+
+      it.each([
+        [
+          "the rider talks over it",
+          async (upstream: InstanceType<typeof MockWebSocket>) => {
+            await upstream.emit("message", jsonFrame(ASR_INFO, {}));
+          }
+        ],
+        [
+          "a prompt cuts it after Doubao has finished sending it",
+          async (upstream: InstanceType<typeof MockWebSocket>, provider: AgentProvider) => {
+            await upstream.emit("message", jsonFrame(TTS_ENDED, { reply_id: "time" }));
+            provider.speakNavPrompt!({ text: "前方掉头", interrupt: true });
+          }
+        ],
+        [
+          "the upstream reconnects",
+          async (upstream: InstanceType<typeof MockWebSocket>) => {
+            const before = upstreamInstances.length;
+            upstream.close();
+            await vi.waitFor(() => expect(upstreamInstances).toHaveLength(before + 1), { timeout: 3_000 });
+            const next = upstreamInstances.at(-1)!;
+            next.emit("open");
+            await next.emit("message", jsonFrame(CONNECTION_STARTED, {}));
+            await next.emit("message", jsonFrame(SESSION_STARTED, {}));
+          }
+        ]
+      ])(
+        "shows what of it was heard when %s, and sends no more of it",
+        async (_, drop) => {
+          stubWeatherFetch();
+          const { controller, send, upstream, provider, drain } = await releasedStory("ios", 2);
+          await drop(upstream, provider);
+          drain();
+          await sleep(40);
+          const finals = clientEvents(send).filter(
+            (event) =>
+              event.type === "transcript" && event.speaker === "agent" && event.final && event.text !== "前方掉头"
+          );
+          expect(finals.filter((event) => String(event.text).includes("现在三点"))).toHaveLength(1);
+          // Of the answer, only the first sentence had begun: the second is neither shown nor kept.
+          expect(finals.some((event) => String(event.text).includes("山里有座庙"))).toBe(false);
+          expect(sentAudio(send).filter((kind) => kind === "reply")).toHaveLength(2);
+          await controller.close();
+        },
+        10_000
+      );
+
+      it("tells Doubao only what was sent was heard, not what is still waiting to go out", async () => {
+        stubWeatherFetch();
+        vi.stubEnv("DOUBAO_PLAYBACK_SAFETY_MS", "0");
+        const { controller, upstream } = await releasedStory("ios", 2);
+        await sleep(150);
+        await upstream.emit("message", jsonFrame(ASR_INFO, {}));
+        const truncates = upstream.sent.filter((frame) => clientFrameEvent(frame) === 513).map(requestPayload);
+        expect(truncates).toHaveLength(1);
+        expect(truncates[0].audio_end_ms).toBeLessThanOrEqual(40);
+        await controller.close();
+      });
+    });
+
+    describe("sequences the interleaving generator found", () => {
+      it("on a phone, a prompt whose synthesis fails only after it has expired is not shown", async () => {
+        vi.useFakeTimers();
+        stubWeatherFetch();
+        const { controller, send, provider } = await startSession("ios");
+        provider.speakNavPrompt!({ text: "前方右转", interrupt: false, expiresAt: Date.now() + 500 });
+        // Max Speech opens and never answers: it gives up after 8 s.
+        await vi.advanceTimersByTimeAsync(0);
+        const socket = upstreamInstances[1]!;
+        socket.emit("open");
+        await vi.advanceTimersByTimeAsync(9_000);
+        expect(clientEvents(send).some((event) => event.text === "前方右转")).toBe(false);
+        await controller.close();
+      });
+
+      it("on the board, a prompt whose synthesis fails only after it has expired is not shown", async () => {
+        vi.useFakeTimers();
+        stubWeatherFetch();
+        let fail: (pcm: Buffer | null) => void = () => undefined;
+        synthesisGates.set("前方右转", new Promise<Buffer>((resolve) => (fail = resolve as never)));
+        const { controller, send, provider } = await startSession("embedded");
+        provider.speakNavPrompt!({ text: "前方右转", interrupt: false, expiresAt: Date.now() + 500 });
+        await vi.advanceTimersByTimeAsync(2_000);
+        fail(null);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(clientEvents(send).some((event) => event.text === "前方右转")).toBe(false);
+        await controller.close();
+      });
+
+      it("when the session closes, an answer none of whose audio was sent is not shown as said", async () => {
+        stubWeatherFetch();
+        const { controller, send } = await promptDuringQuestion("ios");
+        await controller.close();
+        expect(agentFinals(send).some((event) => String(event.text).includes("现在三点"))).toBe(false);
+      });
+
+      it("on the board, a prompt that cuts a held answer leaves the status that answer's end would have sent", async () => {
+        stubWeatherFetch();
+        const { controller, send, upstream, provider } = await promptDuringQuestion("embedded");
+        await upstream.emit("message", jsonFrame(TTS_ENDED, { reply_id: "time" }));
+        // A second prompt cuts the answer, still held behind the first.
+        provider.speakNavPrompt!({ text: "前方掉头", interrupt: true });
+        const statuses = clientEvents(send).filter((event) => event.type === "status");
+        expect(statuses.at(-1)?.state).not.toBe("thinking");
+        expect(statuses.at(-1)?.state).not.toBe("speaking");
+        await controller.close();
+      });
+
+      it("on the board, a reroute line waits for the answer under way instead of landing in it", async () => {
+        stubWeatherFetch();
+        const { controller, send, upstream, provider } = await startSession("embedded");
+        await riderTurn(upstream, "Max 讲个故事");
+        await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "story", text: "从前有座山。" }));
+        await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+        provider.speakNavLine!("已偏离路线，正在重新规划。");
+        await vi.waitFor(() => expect(synthesizedText).toContain("已偏离路线，正在重新规划。"));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+        expect(sentAudio(send)).toEqual(["reply", "reply"]);
+        await upstream.emit("message", jsonFrame(TTS_ENDED, { reply_id: "story" }));
+        await vi.waitFor(() => expect(sentAudio(send)).toEqual(["reply", "reply", "other"]));
+        await controller.close();
+      });
+    });
+
+    it("on the board, a line after a prompt whose hold the answer outgrew is said without waiting for the answer's end", async () => {
+      stubWeatherFetch();
+      const { controller, send, upstream, provider, sayPrompt } = await promptDuringQuestion("embedded");
+      for (let frame = 0; frame < 520; frame += 1) {
+        await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      }
+      await sayPrompt();
+      provider.speakNavLine!("已偏离路线，正在重新规划。");
+      // No TtsEnded comes.
+      await vi.waitFor(() => expect(sentAudio(send).slice(-2)).toEqual(["prompt", "other"]));
+      await controller.close();
+    });
+
+    it("on the board, a line that does not interrupt waits at most 20 s for an answer that does not end, then cuts it", async () => {
+      vi.useFakeTimers();
+      stubWeatherFetch();
+      const { controller, send, upstream, provider } = await startSession("embedded");
+      await riderTurn(upstream, "Max 讲个长故事");
+      await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "story", text: "从前有座山。" }));
+      await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      provider.speakNavPrompt!({ text: "已偏离路线，正在重新规划。", interrupt: false });
+      await vi.advanceTimersByTimeAsync(19_999);
+      expect(synthesizedText).not.toContain("已偏离路线，正在重新规划。");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(synthesizedText).toContain("已偏离路线，正在重新规划。");
+      expect(upstream.sent.some((frame) => clientFrameEvent(frame) === 513)).toBe(true);
+      expect(clientEvents(send).some((event) => event.text === "已偏离路线，正在重新规划。")).toBe(true);
+      await controller.close();
+    });
+
+    it("on the board, a turn prompt waits no longer than it is worth saying, and the line behind it waits only its own wait", async () => {
+      vi.useFakeTimers();
+      stubWeatherFetch();
+      const { controller, send, upstream, provider } = await startSession("embedded");
+      await riderTurn(upstream, "Max 讲个长故事");
+      await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "story", text: "从前有座山。" }));
+      await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      provider.speakNavPrompt!({
+        text: "前方400米，右转",
+        interrupt: false,
+        expiresAt: Date.now() + 3_000,
+        waitMs: 3_000
+      });
+      provider.speakNavLine!("已重新规划路线。", { waitMs: 3_000 });
+      // The turn prompt is out of date before the answer ends: dropped then, never said or shown.
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(synthesizedText).not.toContain("前方400米，右转");
+      // The line behind it waits its own 3 s from there, and then cuts what is left of the answer.
+      await vi.advanceTimersByTimeAsync(2_900);
+      expect(sentAudio(send)).toEqual(["reply"]);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(sentAudio(send)).toEqual(["reply", "other"]);
+      expect(upstream.sent.some((frame) => clientFrameEvent(frame) === 513)).toBe(true);
+      expect(clientEvents(send).some((event) => event.text === "前方400米，右转")).toBe(false);
+      await controller.close();
+    });
+
+    it("on a phone, a line waits only its own wait for an answer that does not end", async () => {
+      vi.useFakeTimers();
+      stubWeatherFetch();
+      const { controller, upstream, provider } = await startSession("ios");
+      await riderTurn(upstream, "Max 讲个长故事");
+      await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "story", text: "从前有座山。" }));
+      await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      provider.speakNavPrompt!({ text: "无法重新规划路线，已停止导航。", interrupt: false, waitMs: 3_000 });
+      await vi.advanceTimersByTimeAsync(10);
+      const socket = await openMaxSpeech();
+      socket.emit("message", speechFrame(352, PROMPT_AUDIO));
+      socket.emit("message", jsonFrame(TTS_ENDED, {}));
+      await vi.advanceTimersByTimeAsync(2_900);
+      expect(upstream.sent.some((frame) => clientFrameEvent(frame) === 513)).toBe(false);
+      await vi.advanceTimersByTimeAsync(200);
+      // The answer is cut for it: the line goes.
+      expect(upstream.sent.some((frame) => clientFrameEvent(frame) === 513)).toBe(true);
+      await controller.close();
+    });
+
+    it("on the board, a camera answer is not held behind a line that waits for the answer under way", async () => {
+      stubWeatherFetch();
+      mockDescribeFrame.mockResolvedValue("前面有一辆白色的车。");
+      const { controller, send, upstream, provider } = await startSession("embedded");
+      await riderTurn(upstream, "Max 你能看到什么");
+      const commandId = captureDeviceCommandId(send, "camera.look");
+      await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "look", text: "我看看。" }));
+      await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      provider.speakNavLine!("已到达目的地。", { waitMs: 8_000 });
+      await vi.waitFor(() => expect(synthesizedText).toContain("已到达目的地。"));
+      await controller.handleMessage(
+        Buffer.from(JSON.stringify({ type: "camera.frame", commandId, image: "AAAA" })),
+        false
+      );
+      // The answer to what the rider asked cuts Doubao's and is said; the arrival, its wait over, after it.
+      await vi.waitFor(() => expect(synthesizedText).toContain("前面有一辆白色的车。"));
+      await vi.waitFor(() => expect(sentAudio(send)).toEqual(["reply", "other", "other"]));
+      expect(synthesizedText.indexOf("前面有一辆白色的车。")).toBeGreaterThan(
+        synthesizedText.indexOf("已到达目的地。")
+      );
+      await controller.close();
+    });
+  });
+
+  it("keeps as heard only the sentences whose audio had begun to play, also when the reply waited for the wake decision", async () => {
+    stubWeatherFetch();
+    let clock = 1_000;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const { controller, send, upstream, provider } = await startSession("ios");
+    await upstream.emit("message", jsonFrame(ASR_INFO, {}));
+    await upstream.emit("message", jsonFrame(ASR_RESPONSE, { results: [{ text: "讲个故事" }] }));
+    // Doubao answers before the name is heard: its audio waits for the decision.
+    await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "story", text: "从前有座山。" }));
+    for (let frame = 0; frame < 25; frame += 1) await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+    await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "story", text: "山里有座庙。" }));
+    for (let frame = 0; frame < 25; frame += 1) await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+    expect(modelAudioSent(send)).toBe(0);
+    await upstream.emit("message", jsonFrame(ASR_RESPONSE, { results: [{ text: "Max 讲个故事" }] }));
+    await upstream.emit("message", jsonFrame(ASR_ENDED, {}));
+    expect(modelAudioSent(send)).toBe(50);
+    // 200 ms of it played (past the playback margin): the second sentence starts 500 ms in.
+    clock += 550;
+    provider.speakNavPrompt!({ text: "前方右转", interrupt: true });
+    // The prompt itself is shown once it is said.
+    expect(agentFinals(send).map((event) => event.text)).toEqual(["从前有座山。"]);
+    await controller.close();
+  });
+
+  it("after a reconnect, an interrupting prompt has no reply of the old session to cut", async () => {
+    stubWeatherFetch();
+    const { controller, upstream, provider } = await startSession("ios");
+    await riderTurn(upstream, "Max 讲个故事");
+    await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "story", text: "从前有座山。" }));
+    await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+    upstream.emit("close");
+    await vi.waitFor(() => expect(upstreamInstances).toHaveLength(2), { timeout: 3_000 });
+    const next = upstreamInstances[1]!;
+    next.emit("open");
+    await next.emit("message", jsonFrame(CONNECTION_STARTED, {}));
+    await next.emit("message", jsonFrame(SESSION_STARTED, {}));
+
+    provider.speakNavPrompt!({ text: "前方右转", interrupt: true });
+    // Nothing of the old session's reply is the new session's to truncate.
+    expect(next.sent.some((frame) => clientFrameEvent(frame) === 513)).toBe(false);
+    await controller.close();
+  });
+
+  it("takes audio for the old reply's only while it comes in one burst after the barge-in", async () => {
+    stubWeatherFetch();
+    let clock = 10_000;
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    const { controller, send, upstream } = await startSession("embedded");
+    await riderTurn(upstream, "Max 讲个故事");
+    await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "story", text: "从前有座山。" }));
+    await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+    await upstream.emit("message", jsonFrame(ASR_INFO, {}));
+    clock += 100;
+    await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+    clock += 300;
+    await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+    expect(modelAudioSent(send)).toBe(1);
+    // After a pause, audio with no text in front of it and before the turn has ended is not the old reply's.
+    clock += 600;
+    await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+    await upstream.emit("message", jsonFrame(ASR_RESPONSE, { results: [{ text: "Max 现在几点" }] }));
+    await upstream.emit("message", jsonFrame(ASR_ENDED, {}));
+    await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "time", text: "现在三点。" }));
+    await upstream.emit("message", jsonFrame(TTS_ENDED, { reply_id: "time" }));
+    expect(modelAudioSent(send)).toBe(2);
+    await controller.close();
+  });
+
+  it("on a phone, the rider's next turn neither deletes the reply the relay cut nor truncates it again", async () => {
+    stubWeatherFetch();
+    const { controller, upstream, provider } = await startSession("ios");
+    await riderTurn(upstream, "Max 讲个故事");
+    await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "story", text: "从前有座山。" }));
+    await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+    provider.speakNavPrompt!({ text: "前方右转", interrupt: true });
+    await upstream.emit("message", jsonFrame(ASR_INFO, {}));
+
+    expect(upstream.sent.filter((frame) => clientFrameEvent(frame) === 514)).toHaveLength(0);
+    expect(upstream.sent.filter((frame) => clientFrameEvent(frame) === 513)).toHaveLength(1);
+    await controller.close();
+  });
+
+  it.each(["embedded", "ios"])(
+    "on %s, a cut reply's caption is finished at what had begun to be heard",
+    async (platform) => {
+      stubWeatherFetch();
+      const { controller, send, upstream, provider } = await startSession(platform);
+      await riderTurn(upstream, "Max 讲个故事");
+      await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "story", text: "从前有座山。" }));
+      await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+      // The next sentence is on its way, and none of it has been heard yet.
+      await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "story", text: "山里有座庙。" }));
+      provider.speakNavPrompt!({ text: "前方右转", interrupt: true });
+
+      expect(agentFinals(send)[0]).toMatchObject({ text: "从前有座山。" });
+      await controller.close();
+    }
+  );
+
+  it.each(["embedded", "ios"])(
+    "on %s, a cut reply none of whose audio was sent keeps the caption it was shown, finished and not spoken",
+    async (platform) => {
+      stubWeatherFetch();
+      const { controller, send, upstream, provider } = await startSession(platform);
+      await riderTurn(upstream, "Max 讲个故事");
+      await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "story", text: "从前有座山。" }));
+      provider.speakNavPrompt!({ text: "前方右转", interrupt: true });
+
+      // None of it was heard: nothing more of it is shown, and the client does not say it. The caption
+      // already on screen is not left unfinished.
+      const story = agentFinals(send).filter((event) => String(event.text).includes("从前有座山"));
+      expect(story).toEqual([expect.objectContaining({ text: "从前有座山。", useBrowserSpeech: false })]);
+      await controller.close();
+    }
+  );
+
+  it.each(["embedded", "ios"])(
+    "on %s, an answer talked over before any of its audio went out keeps the caption it was shown, finished and not spoken",
+    async (platform) => {
+      stubWeatherFetch();
+      const { controller, send, upstream } = await startSession(platform);
+      await riderTurn(upstream, "Max 讲个故事");
+      await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "story", text: "从前有座山。" }));
+      await upstream.emit("message", jsonFrame(ASR_INFO, {}));
+
+      const story = agentFinals(send).filter((event) => String(event.text).includes("从前有座山"));
+      expect(story).toEqual([expect.objectContaining({ text: "从前有座山。", useBrowserSpeech: false })]);
+      await controller.close();
+    }
+  );
+
+  it("a failed device result keeps its honest line: the model's own claim never replaces it", async () => {
+    stubWeatherFetch();
+    const { controller, send, upstream } = await startSession("ios");
+    await riderTurn(upstream, "Max 打开手电筒");
+    const commandId = captureDeviceCommandId(send, "torch.set");
+    await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "torch", text: "好的，" }));
+    await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+    await controller.handleMessage(
+      Buffer.from(JSON.stringify({ type: "device.result", commandId, status: "failed", reason: "unsupported" })),
+      false
+    );
+    await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { reply_id: "torch", text: "手电筒已经打开了。" }));
+    await upstream.emit("message", speechFrame(TTS_RESPONSE, MODEL_AUDIO));
+    await upstream.emit("message", jsonFrame(TTS_ENDED, { reply_id: "torch" }));
+
+    const finals = agentFinals(send);
+    const honest = finals.find((event) => event.text === "手电筒操作没成功。");
+    expect(honest).toBeDefined();
+    expect(finals.map((event) => event.text)).toEqual(["好的，", "手电筒操作没成功。"]);
+    // Nothing else lands on the honest line's turn afterwards.
+    const onHonestTurn = clientEvents(send).filter((event) => event.turnId === honest!.turnId);
+    expect(onHonestTurn).toHaveLength(1);
+    expect(clientEvents(send).some((event) => String(event.text ?? "").includes("已经打开"))).toBe(false);
+    expect(modelAudioSent(send)).toBe(1);
+    await controller.close();
+  });
+});
+
+describe("the board in English", () => {
+  it("says the relay's route lines in English, as it shows them", async () => {
+    stubWeatherFetch();
+    const { controller, send, provider } = await startSession("embedded", "female", "en");
+    provider.speakNavPrompt!({ text: "已到达目的地。", interrupt: false });
+    provider.speakNavLine!("已到达目的地。");
+    await vi.waitFor(() => expect(synthesizedText).toEqual(["You have arrived.", "You have arrived."]));
+    const agent = clientEvents(send).filter((event) => event.type === "transcript" && event.speaker === "agent");
+    expect(agent.map((event) => event.text)).toEqual(["You have arrived.", "You have arrived."]);
+    await controller.close();
+  });
+});
+
+describe.each(["ios", "android", "web"])("%s in English", (platform) => {
+  it("speaks turn prompts in the session's language, as it does the relay's other route lines", async () => {
+    stubWeatherFetch();
+    const { controller, send, provider } = await startSession(platform, "female", "en");
+    provider.speakNavPrompt!({ text: "前方150米，右转进入南京东路", interrupt: false });
+    provider.speakNavPrompt!({ text: "已到达目的地。", interrupt: false });
+    const agent = () =>
+      clientEvents(send)
+        .filter((event) => event.type === "transcript" && event.speaker === "agent")
+        .map((event) => event.text);
+    const socket = await openMaxSpeech();
+    expect(socket.sent.filter((f) => clientFrameEvent(f) === 300).map(requestPayload)).toEqual([
+      { content: "In 150 metres, turn right onto 南京东路" }
+    ]);
+    // Each is shown as it is said.
+    socket.emit("message", speechFrame(352, Buffer.alloc(960, 9)));
+    socket.emit("message", jsonFrame(TTS_ENDED, {}));
+    await vi.waitFor(() => expect(agent()).toEqual(["In 150 metres, turn right onto 南京东路"]));
+    await vi.waitFor(() => expect(upstreamInstances).toHaveLength(3));
+    const second = upstreamInstances[2]!;
+    second.emit("open");
+    await second.emit("message", jsonFrame(CONNECTION_STARTED, {}));
+    await second.emit("message", jsonFrame(SESSION_STARTED, {}));
+    second.emit("message", speechFrame(352, Buffer.alloc(960, 9)));
+    second.emit("message", jsonFrame(TTS_ENDED, {}));
+    await vi.waitFor(() => expect(agent()).toEqual(["In 150 metres, turn right onto 南京东路", "You have arrived."]));
     await controller.close();
   });
 });

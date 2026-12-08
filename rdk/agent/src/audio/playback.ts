@@ -82,7 +82,12 @@ export function createPlayback(options: PlaybackOptions): Playback {
 
   let queue: QueuedChunk[] = [];
   let drainedUntil = 0;
+  // True while a pump timer is pending. Only one may be, however often write()
+  // calls pump(): each extra one would be another self-rescheduling chain.
   let pumping = false;
+  // Identifies the pending timer, so one orphaned by a child death cannot clear
+  // the flag of its successor.
+  let pumpTicket = 0;
   // While a hazard alert is playing, voice may never cut it off — but a
   // strictly-higher-severity alert may (decision 2026-08-01: a critical
   // forward-collision must not queue behind a caution clip's audible tail).
@@ -169,7 +174,6 @@ export function createPlayback(options: PlaybackOptions): Playback {
   }
 
   function pump(): void {
-    pumping = false;
     discardSuppressedQueue();
     if (queue.length === 0) return;
     const expectedOperation = operationGeneration;
@@ -237,9 +241,12 @@ export function createPlayback(options: PlaybackOptions): Playback {
 
     if (queue.length > 0 && !pumping) {
       pumping = true;
-      const scheduledOperation = operationGeneration;
+      const ticket = ++pumpTicket;
       schedule(() => {
-        if (operationGeneration !== scheduledOperation) return;
+        if (ticket !== pumpTicket) return;
+        pumping = false;
+        // Also after a flush or stop: whatever was queued since is still owed a
+        // pump, and no other timer is pending to give it one.
         pump();
       }, PUMP_MS);
     }
@@ -265,6 +272,7 @@ export function createPlayback(options: PlaybackOptions): Playback {
         rejectQueueOwnedBy(invalidatedOperation);
         drainedUntil = 0;
         pumping = false;
+        pumpTicket += 1;
         operationGeneration += 1;
         child = null;
         console.log(`[playback] aplay exited code=${code} signal=${signal}; respawning on next write`);
@@ -276,6 +284,7 @@ export function createPlayback(options: PlaybackOptions): Playback {
         rejectQueueOwnedBy(invalidatedOperation);
         drainedUntil = 0;
         pumping = false;
+        pumpTicket += 1;
         operationGeneration += 1;
         child = null;
         console.log(`[playback] aplay failed to start: ${error.message}`);

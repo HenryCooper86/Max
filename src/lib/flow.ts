@@ -348,11 +348,11 @@ export function nameProblem(
 export function renameStep(steps: readonly FlowStep[], from: string, to: string): FlowStep[] {
   return steps.map((step) => ({
     ...step,
-    ...(step.id === from ? { id: to } : {}),
+    ...(same(step.id, from) ? { id: to } : {}),
     ...(step.handoffs
-      ? { handoffs: step.handoffs.map((handoff) => (handoff.to === from ? { ...handoff, to } : handoff)) }
+      ? { handoffs: step.handoffs.map((handoff) => (same(handoff.to, from) ? { ...handoff, to } : handoff)) }
       : {}),
-    ...withBranches(step, (next) => next.map((branch) => (branch.to === from ? { ...branch, to } : branch)))
+    ...withBranches(step, (next) => next.map((branch) => (same(branch.to, from) ? { ...branch, to } : branch)))
   }));
 }
 
@@ -370,11 +370,11 @@ function withBranches(step: FlowStep, change: (next: FlowBranch[]) => FlowBranch
 export function removeStep(steps: readonly FlowStep[], id: string): FlowStep[] {
   if (same(id, START)) return [...steps];
   return steps
-    .filter((step) => step.id !== id)
+    .filter((step) => !same(step.id, id))
     .map((step) => ({
       ...step,
-      ...(step.handoffs ? { handoffs: step.handoffs.filter((handoff) => handoff.to !== id) } : {}),
-      ...withBranches(step, (next) => next.filter((branch) => branch.to !== id))
+      ...(step.handoffs ? { handoffs: step.handoffs.filter((handoff) => !same(handoff.to, id)) } : {}),
+      ...withBranches(step, (next) => next.filter((branch) => !same(branch.to, id)))
     }));
 }
 
@@ -383,11 +383,11 @@ export function removeStep(steps: readonly FlowStep[], id: string): FlowStep[] {
  * to the ones its arrows lead to: that is what drawing one means.
  */
 export function connect(steps: readonly FlowStep[], from: string, to: string): FlowStep[] {
-  if (from === to) return [...steps];
+  if (same(from, to)) return [...steps];
   return steps.map((step) => {
-    if (step.id !== from) return step;
+    if (!same(step.id, from)) return step;
     const handoffs = step.handoffs ?? [];
-    return handoffs.some((handoff) => handoff.to === to)
+    return handoffs.some((handoff) => same(handoff.to, to))
       ? { ...step, handoffs }
       : { ...step, handoffs: [...handoffs, { to }] };
   });

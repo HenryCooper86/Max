@@ -31,6 +31,25 @@ CASES = [
     ("See No. 5 on the list. Ok.", ["See No. 5 on the list.", "Ok."]),
     ("Room no. 12 is free.", ["Room no. 12 is free."]),
     ("Hello.  World.", ["Hello.", "World."]),
+    ("End (see p. 5.) Next one.", ["End (see p. 5.)", "Next one."]),
+    # An upper-case initial is a name, not "p. <number>".
+    ("J. P. Morgan spoke. Then left.", ["J. P. Morgan spoke.", "Then left."]),
+    ("Stop. P. Diddy is here.", ["Stop.", "P. Diddy is here."]),
+    ("Dr. P. Chen is here.", ["Dr. P. Chen is here."]),
+    ("Call P. Sherman, 42 Wallaby Way.", ["Call P. Sherman, 42 Wallaby Way."]),
+    ("停下。P. 迪迪来了。", ["停下。", "P. 迪迪来了。"]),
+    ("see p. 5.", ["see p. 5."]),
+    ("pp. 12-14 cover it.", ["pp. 12-14 cover it."]),
+    ("I turned the page and read p. Then he left.", ["I turned the page and read p.", "Then he left."]),
+    ("Add the p. value.", ["Add the p.", "value."]),
+    # A full stop inside a quote or bracket only ends the sentence when it does not go on in lower case.
+    ('"Stop." he said.', ['"Stop." he said.']),
+    ('He said "Stop." and left.', ['He said "Stop." and left.']),
+    ("He left (quietly.) She stayed.", ["He left (quietly.)", "She stayed."]),
+    ('He said "Stop."  Then left.', ['He said "Stop."', "Then left."]),
+    ("“你好。” 他说。", ["“你好。”", "他说。"]),
+    ("（走吧？） 好。", ["（走吧？）", "好。"]),
+    ('Say "hello?" she asked.', ['Say "hello?"', "she asked."]),
 ]
 
 
@@ -219,3 +238,46 @@ def test_reset_drops_buffered_text():
     c.push("half a sen")
     c.reset()
     assert c.flush() == []
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("“你好吗？”他说。", ["“你好吗？”", "他说。"]),
+        ('He said "Stop!" Then left.', ['He said "Stop!"', "Then left."]),
+        ("She asked (really?) Then left.", ["She asked (really?)", "Then left."]),
+        ("他说：「走吧！」我们走了。", ["他说：「走吧！」", "我们走了。"]),
+        ('Really?!" Yes.', ['Really?!"', "Yes."]),
+        ('He said "Stop." Then left.', ['He said "Stop."', "Then left."]),
+        ("Go (now.) Then left.", ["Go (now.)", "Then left."]),
+        ('She said "wait…" Then left.', ['She said "wait…"', "Then left."]),
+        # The quote a word was opened with does not hide what the word is.
+        ('"A. B. Smith" came. Yes.', ['"A. B. Smith" came.', "Yes."]),
+        # A dot inside a word is still not an end, whatever follows the word.
+        ("Use f(x.y) here. Done.", ["Use f(x.y) here.", "Done."]),
+        # An abbreviation followed by a number does not end the sentence; the full stop before the closing bracket does.
+        ("End (see p. 5.) Next one.", ["End (see p. 5.)", "Next one."]),
+        ("End (see pp. 5-7). Next one.", ["End (see pp. 5-7).", "Next one."]),
+        ("Read p. 5 now. Then stop.", ["Read p. 5 now.", "Then stop."]),
+        ("It was on page p. Next one.", ["It was on page p.", "Next one."]),
+        # An ASCII quote after a space opens the next sentence rather than closing this one.
+        ('Wait! "Go" she said.', ["Wait!", '"Go" she said.']),
+    ],
+)
+def test_a_closing_quote_or_bracket_stays_with_its_sentence(text, expected):
+    assert split_sentences(text) == expected
+
+
+def test_a_closer_after_a_full_stop_is_waited_for_like_any_other():
+    c = SentenceChunker()
+    assert c.push('He said "Stop.') == []
+    assert c.push('"') == []  # another closer, or the space that ends it, may still come
+    assert c.push(" Then") == ['He said "Stop."']
+
+
+def test_a_closer_that_arrives_after_the_punctuation_is_still_attached():
+    c = SentenceChunker()
+    assert c.push("“你好吗？") == []  # the closer may still come
+    assert c.push("”他说") == ["“你好吗？”"]
+    assert c.push("。") == []
+    assert c.flush() == ["他说。"]

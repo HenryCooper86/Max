@@ -324,13 +324,15 @@ type AssistantVariant = { id: string; weight: number; profile: AssistantProfile 
 /** Builds a profile from parsed config JSON. Exported for tests. */
 export function assistantProfileFrom(raw: unknown, baseDir = process.cwd()): AssistantProfile {
   if (!isRecord(raw)) throw new Error("assistant config must be a JSON object");
-  const base = baseProfileFrom(raw, baseDir);
+  const { profile: base, logoProblem: baseLogoProblem } = baseProfileFrom(raw, baseDir);
+  // Only this call's logo is reported: the helpers below build profiles of their own.
+  logoProblem = baseLogoProblem;
   const specs = variantSpecsFrom(raw.variants);
   if (specs.problem) base.configProblems.push(specs.problem);
   const problems: string[] = [];
   for (const spec of specs.variants) {
     // The whole config with the variant's keys in place of its own.
-    const profile = baseProfileFrom({ ...raw, ...spec.overrides }, baseDir);
+    const { profile } = baseProfileFrom({ ...raw, ...spec.overrides }, baseDir);
     profile.variant = spec.id;
     // Whether users are remembered is decided before a conversation has its
     // variant: it is the config's own for all of them. Worth a word only when
@@ -349,7 +351,7 @@ export function assistantProfileFrom(raw: unknown, baseDir = process.cwd()): Ass
     const overridden = Object.keys(spec.overrides);
     if (profile.configProblems.length > 0 && overridden.length > 0) {
       const without = Object.fromEntries(Object.entries(raw).filter(([key]) => !overridden.includes(key)));
-      const others = [...baseProfileFrom(without, baseDir).configProblems];
+      const others = [...baseProfileFrom(without, baseDir).profile.configProblems];
       for (const problem of profile.configProblems) {
         const index = others.indexOf(problem);
         if (index >= 0) others.splice(index, 1);
@@ -362,9 +364,11 @@ export function assistantProfileFrom(raw: unknown, baseDir = process.cwd()): Ass
   return base;
 }
 
-function baseProfileFrom(raw: Record<string, unknown>, baseDir: string): AssistantProfile {
+function baseProfileFrom(
+  raw: Record<string, unknown>,
+  baseDir: string
+): { profile: AssistantProfile; logoProblem: string | undefined } {
   const brand = brandLogoFrom(raw.logo, baseDir);
-  logoProblem = brand.problem;
   const logoBackground = text(raw.logoBackground, 7);
   const name = text(raw.name, 24) ?? DEFAULT_ASSISTANT_PROFILE.name;
   const preset = devicePreset(raw.device);
@@ -399,7 +403,7 @@ function baseProfileFrom(raw: Record<string, unknown>, baseDir: string): Assista
       ? (privacy as { redact?: unknown }).redact
       : undefined
   );
-  return {
+  const profile: AssistantProfile = {
     name,
     device,
     preset,
@@ -458,6 +462,7 @@ function baseProfileFrom(raw: Record<string, unknown>, baseDir: string): Assista
     // it was: it keeps the original Max prompts word for word.
     isDefault: stock
   };
+  return { profile, logoProblem: brand.problem };
 }
 
 /** The persona of a Max Cloud project: a software assistant with the
@@ -709,7 +714,8 @@ const LEGACY_MAX_IDENTITY =
 /** Who the assistant says built it. Appended after the persona so it holds
  *  even when the persona prompt is overridden. */
 export function identityPrompt(profile: AssistantProfile = assistant()): string {
-  if (profile.isDefault) return LEGACY_MAX_IDENTITY;
+  // The legacy text names the maker; an owner who removed it gets the plain identity.
+  if (profile.isDefault && profile.developer) return LEGACY_MAX_IDENTITY;
   const notes = profile.identityNotes ? ` ${profile.identityNotes}` : "";
   if (promptsInChinese(profile)) {
     if (!profile.developer) {

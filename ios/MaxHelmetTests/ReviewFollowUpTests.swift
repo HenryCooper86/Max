@@ -134,9 +134,9 @@ final class RelaySpeedTrustTests: XCTestCase {
         now = t0.addingTimeInterval(RideSpeedTracker.gpsFreshness + 1)
         XCTAssertNil(tracker.currentSpeedKmh, "the echo of an old GPS reading is not a speed")
 
-        struct Presenter: MessagePresenting { func present(number: String, body: String) async -> Bool { true } }
+        struct Presenter: MessagePresenting { func present(number: String?, body: String) async -> Bool { true } }
         struct Resolver: ContactResolving {
-            func isAuthorized() async -> Bool { true }
+            func authorization() -> ContactAuthorization { .authorized }; func requestAccess() async -> Bool { true }
             func number(matching name: String) async -> String? { "13800000000" }
         }
         let sms = await MessageComposer(presenter: Presenter(), speedProvider: { tracker.currentSpeedKmh }, resolver: Resolver())
@@ -265,6 +265,67 @@ final class HeatDuringRecordingStartTests: XCTestCase {
 }
 
 // MARK: - F. cross-platform constants
+
+final class MessageComposerPresenterTests: XCTestCase {
+    private final class StubController: UIViewController {
+        var stubbedPresented: UIViewController?
+        override var presentedViewController: UIViewController? { stubbedPresented }
+    }
+
+    @MainActor
+    func testTheComposerPresentsFromTheTopOfThePresentedChain() {
+        let root = StubController()
+        let middle = StubController()
+        let top = StubController()
+        root.stubbedPresented = middle
+        middle.stubbedPresented = top
+        XCTAssertTrue(SystemMessagePresenter.topmostPresenter(from: root) === top)
+        XCTAssertTrue(SystemMessagePresenter.topmostPresenter(from: top) === top)
+    }
+
+    private final class LeavingController: UIViewController {
+        override var isBeingDismissed: Bool { true }
+    }
+
+    @MainActor
+    func testARootThatIsAlreadyPresentingPresentsTheSheetFromTheTop() async {
+        let root = StubController()
+        let alert = StubController()
+        root.stubbedPresented = alert
+        var presenters: [UIViewController] = []
+        let shown = await SystemMessagePresenter.presentSheet(UIViewController(), from: root) { presenter, _, completion in
+            presenters.append(presenter)
+            completion()
+        }
+        XCTAssertTrue(shown)
+        XCTAssertEqual(presenters.count, 1)
+        XCTAssertTrue(presenters.first === alert, "UIKit refuses a second sheet from a controller that is presenting")
+    }
+
+    @MainActor
+    func testTheAnswerAlwaysComesEvenWhenUIKitDropsThePresentation() async {
+        // UIKit drops a presentation it refuses without running the completion.
+        let dropped = await SystemMessagePresenter.presentSheet(UIViewController(), from: StubController(), timeout: 0.05) { _, _, _ in }
+        XCTAssertFalse(dropped, "the caller hears 'not shown' instead of waiting for ever")
+
+        // A presenter on its way out is refused before anything is presented.
+        var presented = 0
+        let refused = await SystemMessagePresenter.presentSheet(UIViewController(), from: LeavingController(), timeout: 0.05) { _, _, completion in
+            presented += 1
+            completion()
+        }
+        XCTAssertFalse(refused)
+        XCTAssertEqual(presented, 0)
+
+        // A completion that runs late, after the timeout answered, is harmless.
+        var late: (() -> Void)?
+        let answered = await SystemMessagePresenter.presentSheet(UIViewController(), from: StubController(), timeout: 0.05) { _, _, completion in
+            late = completion
+        }
+        XCTAssertFalse(answered)
+        late?()
+    }
+}
 
 final class CrossPlatformConstantTests: XCTestCase {
     func testSpeedGatesAreFiveKilometresPerHour() {

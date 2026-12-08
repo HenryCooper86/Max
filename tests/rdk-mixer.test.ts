@@ -26,6 +26,26 @@ describe("mixerArgs", () => {
   });
 });
 
+describe("mixer card", () => {
+  it("follows the playback device, as the volume control does", async () => {
+    expect(mixerArgs("CROSSTALK1", 0, "plughw:1,0").slice(0, 2)).toEqual(["-c", "1"]);
+    // A card given by name is passed as amixer takes it, without the `CARD=` of the device name.
+    expect(mixerArgs("CROSSTALK1", 0, "plughw:CARD=es8326,DEV=0").slice(0, 2)).toEqual(["-c", "es8326"]);
+    expect(mixerArgs("CROSSTALK1", 0, "sysdefault:CARD=Device").slice(0, 2)).toEqual(["-c", "Device"]);
+    expect(mixerArgs("CROSSTALK1", 0, "default").slice(0, 2)).toEqual(["-c", "0"]);
+    const cards = new Set<string>();
+    await applyCrosstalk(
+      true,
+      async (_cmd, args) => {
+        cards.add(args[1]!);
+        return 0;
+      },
+      "plughw:1,0"
+    );
+    expect([...cards]).toEqual(["1"]);
+  });
+});
+
 describe("applyCrosstalk", () => {
   it("sets both crosstalk controls", async () => {
     const calls: string[][] = [];

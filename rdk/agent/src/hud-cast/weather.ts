@@ -1,6 +1,6 @@
 import type { CastPoint } from "./protocol";
 
-export type HudWeather = {
+type HudWeather = {
   city: string;
   condition: string;
   temperature: string;

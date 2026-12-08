@@ -5,6 +5,7 @@ import { EQUALIZER_PRESETS } from "../server/audio-eq";
 import { DEVICE_PRESETS, devicePreset, isKnownDevice } from "../server/device-presets";
 import { VOICE_PROVIDERS } from "../server/providers/catalog";
 import { localPipelineSettings } from "../server/providers/live/pipeline";
+import { runAsScript } from "./run-as-script";
 
 /**
  * `npm run setup` — makes the kit yours in a minute.
@@ -339,7 +340,7 @@ async function main(): Promise<void> {
   console.log("Start it with:  npm run dev   then open http://localhost:5173\n");
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+if (runAsScript(import.meta.url)) {
   main().catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;

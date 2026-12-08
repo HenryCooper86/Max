@@ -19,9 +19,16 @@ import {
   sessionLanguage
 } from "../prompts";
 import { createEqualizer, type Equalizer } from "../audio-eq";
-import { localizeOutgoing } from "../relay-speech";
+import { localizeOutgoing, relaySpeech } from "../relay-speech";
 import { sessionEqualizer } from "../session-equalizer";
-import type { AgentProvider, ProviderSessionContext, ProviderTelemetry, SessionStartEvent, VoiceGender } from "./types";
+import type {
+  AgentProvider,
+  NavLineOptions,
+  ProviderSessionContext,
+  ProviderTelemetry,
+  SessionStartEvent,
+  VoiceGender
+} from "./types";
 import { createTurnHistory } from "./live/session";
 import { DOUBAO_CAPABILITIES } from "../../shared/agent";
 import { type AdasSeverity } from "../../shared/adas";
@@ -630,7 +637,11 @@ export function createDoubaoProvider(
   let replyDecided = false;
   let replyAddressed = false;
   let riderDelivery = createTranscriptDelivery();
+  /** The words of the rider's turn last shown as a partial caption, not yet finished ("" when none). */
+  let riderCaptionShown = "";
   let agentDelivery = createTranscriptDelivery();
+  /** The last caption of Doubao's answer the client was sent: its delivery, its text, and whether it was final. */
+  let shownCaption: { deliveryId: string; text: string; final: boolean } | undefined;
   let agentFinalDelivered = false;
   const pendingDeviceCommands = new PendingDeviceCommands();
   const deviceActivity = new DeviceActivityContext();
@@ -722,6 +733,28 @@ export function createDoubaoProvider(
   // True once the TTS fallback has already spoken this turn via browser speech,
   // so late-arriving Doubao audio for the same reply isn't also played.
   let fallbackSpoke = false;
+  // True once the relay has cut the current reply short to speak its own line
+  // (an interrupting turn prompt, a device result, the rider's location).
+  // Doubao keeps streaming the reply it was giving; while this is set, the
+  // rest of that reply's text and audio is dropped on every platform, so the
+  // rider never hears the cut tail after the relay's line. Cleared when the
+  // next rider turn begins (AsrInfo) or a fresh upstream session starts.
+  let replyCut = false;
+  // True from a barge-in on a reply that was under way until this turn's own
+  // reply shows itself (its first text) or the rider's turn ends. Audio frames
+  // carry no reply id, and Doubao goes on delivering the interrupted reply's
+  // queued audio for a moment after AsrInfo: in this window that audio is the
+  // old reply's, and is neither played nor counted as this turn's.
+  let staleReplyAudio = false;
+  // The interrupted reply's queued audio comes as one burst right after the
+  // barge-in. A pause longer than this ends the window, so a new reply's audio
+  // is never taken for the old one's for longer than that, even in the order
+  // Doubao does not use (audio before any of its text, and before AsrEnded).
+  const STALE_REPLY_GAP_MS = 500;
+  let lastStaleAudioAt = 0;
+  // Where each sentence of ttsText begins in the reply's forwarded audio, and
+  // where its text ends, so a cut can keep what the rider has begun to hear.
+  let ttsSentenceMarks: Array<{ bytes: number; end: number }> = [];
   // Mic frames that arrive before the upstream session is ready. Bounded so a
   // session that never becomes ready cannot grow this without limit. StartSession
   // is deferred until the live-weather fetch resolves (bounded at 4 s, and now run
@@ -756,7 +789,11 @@ export function createDoubaoProvider(
   const UPSTREAM_STABILITY_RESET_MS = 60_000;
 
   let maxSpeechAbort = new AbortController();
+  // Lines that interrupt are not queued behind lines that wait for Doubao's answer to end.
   let maxSpeechTail = Promise.resolve();
+  let maxSpeechInterruptingTail = Promise.resolve();
+  /** The line queued last, in either queue: a hold put on for it ends when it has been said. */
+  let lastMaxSpeechLine = Promise.resolve();
   const maxSpeechDeliveries = new Set<string>();
 
   function cancelMaxSpeech() {
@@ -764,18 +801,242 @@ export function createDoubaoProvider(
     maxSpeechAbort = new AbortController();
   }
 
-  function queueMaxSpeech(text: string, expiresAt?: number) {
+  // Relay lines first. A turn prompt or a device line that comes while the
+  // rider is still speaking cuts no reply (see cutCurrentReply), and is said
+  // before Doubao's answer to them: the line is short, and a turn prompt is
+  // due now. Until the line has been delivered, what the client would get of
+  // that answer (its audio, captions and speaking status) waits here, in
+  // order, and then goes out as it came. Bounded (MAX_HELD_REPLY_BYTES of
+  // audio: past that the answer goes on, and the line, once it is ready, cuts
+  // it: see lineMayStart), and dropped, never played late, at a barge-in or
+  // when the session or its upstream ends.
+  let linesFirst = 0;
+  let holdEpoch = 0;
+  let heldReply: unknown[] = [];
+  let heldReplyAudioBytes = 0;
+  const MAX_HELD_REPLY_BYTES = 480_000; // 10 s of 24 kHz PCM16 mono
+  /** The longest a relay line that does not interrupt waits for Doubao's answer to end, unless it
+   *  says how long it may wait (NavPromptSpeech.waitMs): then it cuts what is left of the answer and
+   *  is said. */
+  const LINE_WAIT_MS = 20_000;
+  // A released answer goes out paced, as the client takes it: in one burst, with the line ahead of
+  // it, it could fill the socket past MAX_CLIENT_BUFFERED_BYTES and pass for a congested client.
+  // What comes of the answer meanwhile goes out behind it, in order.
+  let releasing: unknown[] = [];
+  let releasingAudioBytes = 0;
+  let releaseTimer: NodeJS.Timeout | undefined;
+  let sendingReleased = false;
+  const RELEASE_PACE_BYTES = 128 * 1024;
+  const RELEASE_PACE_MS = 20;
+  /** Of the answer's audio, what has been sent to the client: not what waits behind a line or in the
+   *  release queue. What the rider can have heard is measured against this. */
+  let sentReplyBytes = 0;
+
+  /** The answer's final caption while audio of the answer ahead of it is held or still going out:
+   *  shown, and kept as said, when it goes out. If the rest of the answer is dropped first, the caption
+   *  is finished with what of the answer was sent, or not shown at all when none of it was. */
+  type HeldFinal = {
+    heldFinal: true;
+    delivery: TranscriptDelivery;
+    text: string;
+    useBrowserSpeech: boolean;
+    marks: { bytes: number; end: number }[];
+    ttsText: string;
+  };
+  const isHeldFinal = (item: unknown): item is HeldFinal =>
+    typeof item === "object" && item !== null && (item as HeldFinal).heldFinal === true;
+
+  /** Holds Doubao's answer back until the line that calls the returned function has been delivered. */
+  function holdReplyForLine(): () => void {
+    const epoch = holdEpoch;
+    linesFirst += 1;
+    // A line waiting for the answer to end goes now: the answer waits behind lines.
+    releaseOrdinarySpeechWaiters(true);
+    let released = false;
+    return () => {
+      if (released || epoch !== holdEpoch) return;
+      released = true;
+      linesFirst -= 1;
+      if (linesFirst === 0) releaseHeldReply();
+    };
+  }
+
+  function releaseHeldReply(): void {
+    holdEpoch += 1;
+    linesFirst = 0;
+    const items = heldReply;
+    const hadAudio = heldReplyAudioBytes > 0;
+    heldReply = [];
+    heldReplyAudioBytes = 0;
+    // The answer starts playing now, not when it arrived.
+    if (hadAudio && firstForwardedReplyAt !== undefined) firstForwardedReplyAt = performance.now();
+    for (const item of items) queueReleased(item);
+    pumpReleased();
+  }
+
+  function queueReleased(item: unknown): void {
+    releasing.push(item);
+    if (Buffer.isBuffer(item)) releasingAudioBytes += item.byteLength;
+  }
+
+  /** Sends what was released while the client keeps up; the rest a moment later. */
+  function pumpReleased(): void {
+    releaseTimer = undefined;
+    while (releasing.length > 0) {
+      if (client.readyState === client.OPEN && client.bufferedAmount >= RELEASE_PACE_BYTES) {
+        releaseTimer = setTimeout(pumpReleased, RELEASE_PACE_MS);
+        return;
+      }
+      const item = releasing.shift();
+      if (Buffer.isBuffer(item)) {
+        releasingAudioBytes -= item.byteLength;
+        sendToClient(item);
+        continue;
+      }
+      if (isHeldFinal(item)) {
+        showFinal(item, item.text);
+        continue;
+      }
+      sendingReleased = true;
+      try {
+        sendClient(item);
+      } finally {
+        sendingReleased = false;
+      }
+    }
+    // The answer has gone out: a line waiting for it may go now.
+    releaseOrdinarySpeechWaiters();
+  }
+
+  function sendToClient(chunk: Buffer): void {
+    if (client.readyState !== client.OPEN) return;
+    client.send(chunk, { binary: true });
+    sentReplyBytes += chunk.byteLength;
+  }
+
+  /** The answer's final caption, shown and kept as said. */
+  function showFinal(final: HeldFinal, text: string): void {
+    if (!text) return;
+    sendingReleased = true;
+    try {
+      sendClient(
+        transcriptEvent(final.delivery, "agent", text, { final: true, useBrowserSpeech: final.useBrowserSpeech })
+      );
+    } finally {
+      sendingReleased = false;
+    }
+    turns.remember("agent", text);
+  }
+
+  /** Doubao's answer still waits behind a line, or is still going out after one. */
+  function replyQueued(): boolean {
+    return linesFirst > 0 || releasing.length > 0;
+  }
+
+  /**
+   * Called when a relay line is ready to be heard (synthesized). While Doubao's answer waits behind
+   * lines, the line goes first. Otherwise an interrupting line (a turn prompt that interrupts, a
+   * device line, or one whose hold the answer outgrew: see MAX_HELD_REPLY_BYTES) cuts the answer
+   * under way, as it would have at any other moment, and is said. Any other line waits for the
+   * answer to end, until `deadline` (see waitEnd), and then cuts what is left of it: no line lands in
+   * the middle of an answer, and none waits without end. `wanted`: the line is still to be said (not
+   * cancelled, not expired) after the wait; one that is not cuts nothing.
+   */
+  async function lineMayStart(
+    interrupts: boolean,
+    phone: boolean,
+    wanted: () => boolean = () => true,
+    deadline = waitEnd()
+  ): Promise<boolean> {
+    if (!interrupts) await waitForOrdinarySpeech(deadline);
+    if (closedByProvider || !wanted()) return false;
+    if (linesFirst > 0 || !ordinarySpeechOpen()) return true;
+    if (cutCurrentReply() && phone) {
+      fallbackSpoke = true;
+      sendClient({ type: "status", state: "hearing", detail: "MAX 正在播报提示", cause: "relay" });
+    }
+    return true;
+  }
+
+  /** Doubao's answer is held back behind a relay line: nothing of it has reached the rider yet. A
+   *  hold begins only while no answer is under way, so all of the answer that has come is held. */
+  function replyHeldBack(): boolean {
+    return linesFirst > 0;
+  }
+
+  /** The held answer was talked over or cut, or the session is over: nothing more of it is played.
+   *  Its caption, if it was waiting behind the audio, is finished with what of it was sent; and the
+   *  last status that waited with it, unless it says the answer is still being spoken. */
+  function dropHeldReply(): void {
+    const unsent = [...heldReply, ...releasing];
+    heldReply = [];
+    heldReplyAudioBytes = 0;
+    releasing = [];
+    releasingAudioBytes = 0;
+    if (releaseTimer) clearTimeout(releaseTimer);
+    releaseTimer = undefined;
+    const final = unsent.find(isHeldFinal);
+    if (final && sentReplyBytes > 0) showFinal(final, heardPrefix(final.text, final.ttsText, final.marks));
+    const status = unsent.filter((item) => (item as { type?: string }).type === "status").at(-1) as
+      { state?: string } | undefined;
+    if (status && status.state !== "speaking" && status.state !== "thinking") sendClient(status);
+    if (unsent.length > 0) releaseOrdinarySpeechWaiters();
+  }
+
+  /** Ends every hold: nothing is held back any longer, and nothing held is sent. */
+  function endHolds(): void {
+    dropHeldReply();
+    holdEpoch += 1;
+    linesFirst = 0;
+  }
+
+  function sendReplyAudio(chunk: Buffer): void {
+    if (linesFirst > 0) {
+      if (heldReplyAudioBytes + chunk.byteLength <= MAX_HELD_REPLY_BYTES) {
+        heldReply.push(chunk);
+        heldReplyAudioBytes += chunk.byteLength;
+        return;
+      }
+      releaseHeldReply();
+    }
+    if (releasing.length > 0) {
+      queueReleased(chunk);
+      return;
+    }
+    sendToClient(chunk);
+  }
+
+  /** A status that belongs to Doubao's answer, in order with its audio. */
+  function sendReplyStatus(event: unknown): void {
+    if (linesFirst > 0) heldReply.push(event);
+    else if (releasing.length > 0) queueReleased(event);
+    else sendClient(event);
+  }
+
+  /** `show`: the line's caption, sent when the line is about to be heard, or when it cannot be made
+   *  (its words are then all there is of it). Not for a line that expires or is cancelled first. */
+  /** Deliveries whose caption, as it goes out, queues a line that interrupts Doubao's answer. */
+  const interruptingDeliveries = new Set<string>();
+  /** Deliveries whose caption, as it goes out, queues a line that waits this long (see waitEnd). */
+  const deliveryWaits = new Map<string, number>();
+
+  function queueMaxSpeech(text: string, expiresAt?: number, show?: () => void, interrupts = false, waitMs?: number) {
     const signal = maxSpeechAbort.signal;
     const requestedAt = Date.now();
     let outcome: "Delivered" | "Failed" | "Cancelled" | "Expired" | "Congested" = "Cancelled";
     metrics.maxSpeechRequested();
-    maxSpeechTail = maxSpeechTail
+    const run = (interrupts ? maxSpeechInterruptingTail : maxSpeechTail)
       .then(async () => {
         if (signal.aborted || closedByProvider || !connectConfig) return;
         if (expiresAt !== undefined && Date.now() >= expiresAt) {
           outcome = "Expired";
           return;
         }
+        // One that expires while it is being made is given up then: the lines behind it do not wait for it.
+        const making = new AbortController();
+        const giveUp = () => making.abort();
+        signal.addEventListener("abort", giveUp, { once: true });
+        const expiry = expiresAt === undefined ? undefined : setTimeout(giveUp, Math.max(0, expiresAt - Date.now()));
         const pcm = await synthesizeMaxSpeech({
           text,
           url: process.env.DOUBAO_AGENT_WS_URL ?? "wss://openspeech.bytedance.com/api/v3/realtime/dialogue",
@@ -787,20 +1048,30 @@ export function createDoubaoProvider(
           }),
           pack: buildFullClientRequest,
           parse: parseDoubaoFrame,
-          signal
+          signal: making.signal
+        }).finally(() => {
+          clearTimeout(expiry);
+          signal.removeEventListener("abort", giveUp);
         });
         if (signal.aborted || closedByProvider) return;
         if (!pcm) {
+          // Shown in place of the line, unless it is out of date by now.
+          if (expiresAt !== undefined && Date.now() >= expiresAt) {
+            outcome = "Expired";
+            return;
+          }
           outcome = "Failed";
+          show?.();
           sendClient({ type: "status", state: "degraded", detail: "MAX 语音暂不可用，请查看文字提示。" });
           return;
         }
-        await waitForOrdinarySpeech();
-        if (signal.aborted || closedByProvider || client.readyState !== client.OPEN) return;
-        if (expiresAt !== undefined && Date.now() >= expiresAt) {
-          outcome = "Expired";
+        const live = () => !signal.aborted && client.readyState === client.OPEN;
+        const current = () => expiresAt === undefined || Date.now() < expiresAt;
+        if (!(await lineMayStart(interrupts, true, () => live() && current(), waitEnd(waitMs, expiresAt)))) {
+          if (live() && !closedByProvider && !current()) outcome = "Expired";
           return;
         }
+        show?.();
         // One synchronous delivery through the shared PCM channel: no second
         // browser speech engine, and no interleaving with live reply chunks.
         for (let offset = 0; offset < pcm.length; offset += 960) {
@@ -821,9 +1092,21 @@ export function createDoubaoProvider(
         }
       })
       .finally(() => metrics.maxSpeechCompleted(outcome, Date.now() - requestedAt));
+    if (interrupts) maxSpeechInterruptingTail = run;
+    else maxSpeechTail = run;
+    lastMaxSpeechLine = run;
   }
 
   function sendClient(original: unknown) {
+    // A caption of Doubao's answer waits with its audio while a relay line goes first.
+    if (replyQueued() && !sendingReleased) {
+      const held = original as { type?: string; speaker?: string; deliveryId?: string };
+      if (held.type === "transcript" && held.speaker === "agent" && held.deliveryId === agentDelivery.deliveryId) {
+        if (linesFirst > 0) heldReply.push(original);
+        else queueReleased(original);
+        return;
+      }
+    }
     // Relay-spoken lines go out in the session's language.
     let payload = localizeOutgoing(original, speechLanguage);
     const event = payload as {
@@ -852,13 +1135,35 @@ export function createDoubaoProvider(
       if (!event.deliveryId || !maxSpeechDeliveries.has(event.deliveryId)) {
         if (event.deliveryId) maxSpeechDeliveries.add(event.deliveryId);
         if (maxSpeechDeliveries.size > 256) maxSpeechDeliveries.delete(maxSpeechDeliveries.values().next().value!);
-        queueMaxSpeech(event.text);
+        const id = event.deliveryId ?? "";
+        queueMaxSpeech(event.text, undefined, undefined, interruptingDeliveries.has(id), deliveryWaits.get(id));
       }
     }
     if (client.readyState === client.OPEN) {
       const encoded = JSON.stringify(payload);
       telemetry?.serverEvent(payload, Buffer.byteLength(encoded));
       client.send(encoded);
+      // (The answer's caption: a relay line's, shown meanwhile, is not it.)
+      if (event.type === "transcript" && event.speaker === "agent" && event.deliveryId === agentDelivery.deliveryId) {
+        const final = (payload as { final?: boolean }).final !== false;
+        shownCaption = { deliveryId: event.deliveryId, text: event.text ?? "", final };
+      }
+    }
+  }
+
+  /** The answer was cut, talked over or lost before its final caption: a caption the client was shown
+   *  of it is finished as it stands, and not spoken by the client. Not kept as said: none of it may have been
+   *  heard. */
+  function finishShownCaption(): void {
+    const shown = shownCaption;
+    if (!shown || shown.final || !shown.text || shown.deliveryId !== agentDelivery.deliveryId) return;
+    // Still going out: its final caption follows it.
+    if (replyQueued()) return;
+    sendingReleased = true;
+    try {
+      sendClient(transcriptEvent(agentDelivery, "agent", shown.text, { final: true, useBrowserSpeech: false }));
+    } finally {
+      sendingReleased = false;
     }
   }
 
@@ -943,6 +1248,11 @@ export function createDoubaoProvider(
     };
   }
 
+  /** What the model is told of where the wearer is: nothing, for a software assistant. */
+  function locationRole(): string {
+    return general ? "" : riderLocation.role();
+  }
+
   /** UpdateConfig is a full overwrite for the supplied dialog/TTS sections. */
   function updateProviderConfig(): void {
     const config = connectConfig;
@@ -950,7 +1260,7 @@ export function createDoubaoProvider(
     const full = buildDoubaoSessionConfig(
       currentDoubaoConfig(
         config,
-        config.baseSystemRole + currentWeatherRole + riderLocation.role() + buildPhoneSpeedPrompt(phoneSpeedKmh),
+        config.baseSystemRole + currentWeatherRole + locationRole() + buildPhoneSpeedPrompt(phoneSpeedKmh),
         false
       )
     );
@@ -971,9 +1281,12 @@ export function createDoubaoProvider(
     // order applies, this gate stops every audio chunk not already forwarded
     // by the time text confirms fabrication; inspectForFabrication's own
     // client-side "hearing" status handles whatever was already forwarded.
-    if (fallbackSpoke || downstreamAudioAbandoned || fabricationSuppressed) return;
+    if (fallbackSpoke || replyCut || downstreamAudioAbandoned || fabricationSuppressed) return;
     if (client.readyState !== client.OPEN) return;
-    if (client.bufferedAmount >= MAX_CLIENT_BUFFERED_BYTES) {
+    // An answer released after a line is still going out: up to MAX_HELD_REPLY_BYTES of it is audio
+    // that waited on purpose, not a client that cannot keep up.
+    const backlog = Math.max(0, releasingAudioBytes - MAX_HELD_REPLY_BYTES);
+    if (client.bufferedAmount + backlog >= MAX_CLIENT_BUFFERED_BYTES) {
       downstreamAudioAbandoned = true;
       sendClient({ type: "status", state: "degraded", detail: "网络拥塞，本轮剩余语音已停止发送" });
       return;
@@ -983,7 +1296,7 @@ export function createDoubaoProvider(
       firstAudioAt = Date.now();
       firstForwardedReplyAt = performance.now();
       recordFirstAudioLatency();
-      sendClient({ type: "status", state: "speaking", detail: "已收到豆包语音音频" });
+      sendReplyStatus({ type: "status", state: "speaking", detail: "已收到豆包语音音频" });
     }
     receivedTtsAudio = true;
     forwardedReplyBytes += chunk.byteLength;
@@ -991,7 +1304,7 @@ export function createDoubaoProvider(
     telemetry?.serverAudio(chunk.byteLength);
     // The wearer's equaliser, if any. Flat settings return the same buffer.
     const shaped = equalizer.process(chunk);
-    if (shaped.byteLength) client.send(shaped, { binary: true });
+    if (shaped.byteLength) sendReplyAudio(shaped);
   }
 
   function bufferUndecidedTtsAudio(chunk: Buffer): void {
@@ -1013,15 +1326,22 @@ export function createDoubaoProvider(
     pendingUndecidedAudioBytes = 0;
   }
 
-  function truncateInterruptedReply(): void {
-    if (!currentReplyId || !forwardedReplyBytes || firstForwardedReplyAt === undefined) return;
-    const forwardedMs = Math.round(forwardedReplyBytes / 48); // 48 bytes/ms at 24 kHz PCM16 mono
+  /** How much of the reply's forwarded audio the rider has plausibly heard, in ms. */
+  function playedReplyMs(): number {
+    // Only audio sent to the client: not what is held back behind a relay line or still in the release queue.
+    if (!sentReplyBytes || firstForwardedReplyAt === undefined) return 0;
+    const forwardedMs = Math.round(sentReplyBytes / 48); // 48 bytes/ms at 24 kHz PCM16 mono
     // Keep a small safety margin for client/network buffering. This is
     // deliberately conservative: exposing less context is safer than claiming
     // the rider heard words that were still queued when barge-in happened.
     const safetyMs = boundedEnvInt("DOUBAO_PLAYBACK_SAFETY_MS", 350, 0, 2_000);
     const elapsedMs = Math.max(0, performance.now() - firstForwardedReplyAt - safetyMs);
-    const audioEndMs = Math.min(forwardedMs, elapsedMs);
+    return Math.min(forwardedMs, elapsedMs);
+  }
+
+  function truncateInterruptedReply(): void {
+    if (!currentReplyId || !forwardedReplyBytes || firstForwardedReplyAt === undefined) return;
+    const audioEndMs = playedReplyMs();
     if (
       sendUpstreamControl(EventSend.ConversationTruncate, {
         item_id: currentReplyId,
@@ -1030,6 +1350,59 @@ export function createDoubaoProvider(
     ) {
       log.info("doubao conversation truncated", { replyId: currentReplyId.slice(0, 12), audioEndMs });
     }
+  }
+
+  /** Whether a reply to the current rider turn is owed or already under way:
+   *  the turn's transcript is final, or Doubao has begun answering it early
+   *  (its text carries this turn's reply id). Audio alone does not count: it
+   *  carries no id, and right after a barge-in it is the old reply's. */
+  function replyUnderway(): boolean {
+    // A turn of this upstream session's: asrStartedAt is set at its AsrInfo, and cleared when a new session starts.
+    return (riderTurnFinalized && asrStartedAt > 0) || currentReplyId !== undefined;
+  }
+
+  /** The reply's text as far as the rider has begun to hear it: the sentences
+   *  whose audio had started playing (a sentence that has begun is kept whole,
+   *  and once any audio has gone out the first one has). With no audio sent at
+   *  all, nothing: none of it was heard. */
+  function heardReplyText(): string {
+    return heardPrefix(pendingReplyText(), ttsText, ttsSentenceMarks);
+  }
+
+  /** heardReplyText for a reply text, its spoken text and its sentence marks. A reply none of whose
+   *  audio was sent (none came, or it was held or queued) was not heard at all: nothing. */
+  function heardPrefix(text: string, spokenText: string, marks: { bytes: number; end: number }[]): string {
+    if (!sentReplyBytes) return "";
+    if (!text || !spokenText || marks.length === 0) return text;
+    const heardBytes = playedReplyMs() * 48;
+    const begun = marks.filter((mark) => mark.bytes < heardBytes);
+    const last = begun.at(-1) ?? marks[0]!;
+    return spokenText.slice(0, last.end).trim();
+  }
+
+  /** Cuts the current reply short so the relay can speak its own line. Doubao
+   *  is told how much of it was heard, what was heard stays in the transcript
+   *  (as at a barge-in), and replyCut keeps the rest of it, which Doubao goes
+   *  on streaming, from ever reaching the rider. A rider who is still speaking
+   *  has no reply under way yet, and the one that follows is not cut.
+   *  Returns whether there was a reply to cut. */
+  function cutCurrentReply(): boolean {
+    truncateInterruptedReply();
+    clearTtsFallbackTimer();
+    if (!replyUnderway()) return false;
+    replyCut = true;
+    clearUndecidedTtsAudio();
+    // An answer still held behind an earlier line was never heard: none of it goes out, nor is it
+    // kept as said. Otherwise a caption already shown is finished, with what of it was heard.
+    const unheard = replyHeldBack();
+    dropHeldReply();
+    if (pendingReplyText() && !unheard) flushPendingAgentText(false, heardReplyText());
+    finishShownCaption();
+    resetPendingReply();
+    awaitingReply = false;
+    receivedTtsAudio = false;
+    releaseOrdinarySpeechWaiters();
+    return true;
   }
 
   /** Extracts a device command from the rider's final utterance and dispatches
@@ -1043,21 +1416,19 @@ export function createDoubaoProvider(
    *  platform gate and suppresses it for every other client rather than
    *  dispatching a command no one will answer. */
   function dispatchDeviceCommand(text: string): void {
+    // A software assistant has no device to act on and no wearer whose position it reports:
+    // what sounds like a command or a "where am I" is a question for the model, like any other.
+    if (general) return;
     if (asksCurrentLocation(text)) {
-      truncateInterruptedReply();
-      clearUndecidedTtsAudio();
+      cutCurrentReply();
       fallbackSpoke = true;
-      clearTtsFallbackTimer();
-      resetPendingReply();
-      awaitingReply = false;
-      receivedTtsAudio = false;
       releaseOrdinarySpeechWaiters();
       const answer = riderLocation.answer();
       sendClient({ type: "status", state: "hearing", detail: "MAX 正在播报手机位置", cause: "relay" });
       const delivery = createTranscriptDelivery();
       if (sessionPlatform === "embedded") {
         sendClient(transcriptEvent(delivery, "agent", answer, { final: true, useBrowserSpeech: true }));
-        void speakEmbedded(answer).catch(() => {});
+        void speakEmbedded(answer, {}, true).catch(() => {});
       } else {
         sendClient(transcriptEvent(delivery, "agent", answer, { final: true, useBrowserSpeech: false }));
         queueMaxSpeech(answer);
@@ -1127,18 +1498,26 @@ export function createDoubaoProvider(
   ): void {
     const decision = reconcileDeviceResult(action, result, okSpeech);
     if (!decision.truncate) return;
-    truncateInterruptedReply();
-    if (sessionPlatform === "web" || sessionPlatform === "ios" || sessionPlatform === "android") {
-      fallbackSpoke = true;
-      clearTtsFallbackTimer();
-      resetPendingReply();
-      awaitingReply = false;
-      receivedTtsAudio = false;
+    const cut = cutCurrentReply();
+    const phone = sessionPlatform === "web" || sessionPlatform === "ios" || sessionPlatform === "android";
+    // A reply it cut stays silent; one still to come is heard after the line.
+    const release = !cut && decision.speech ? holdReplyForLine() : undefined;
+    if (phone) {
+      if (cut) fallbackSpoke = true;
       sendClient({ type: "status", state: "hearing", detail: "MAX 正在播报操作结果", cause: "relay" });
-      releaseOrdinarySpeechWaiters();
     }
+    releaseOrdinarySpeechWaiters();
     if (decision.speech) {
-      sendClient(transcriptEvent(agentDelivery, "agent", decision.speech, { final: true, useBrowserSpeech: true }));
+      // Its own delivery: the reply it cuts may already have a final caption
+      // (and, on a phone, its own Max Speech) on the turn's delivery, and a
+      // client keeps one entry per turn and speaks a delivery once.
+      const delivery = createTranscriptDelivery();
+      // The result is shown at once; the line that says it interrupts (see lineMayStart).
+      interruptingDeliveries.add(delivery.deliveryId);
+      sendClient(transcriptEvent(delivery, "agent", decision.speech, { final: true, useBrowserSpeech: true }));
+      interruptingDeliveries.delete(delivery.deliveryId);
+      // On a phone, the caption queued the line for Max Speech: delivered when that queue is.
+      if (release && phone) void lastMaxSpeechLine.finally(release);
       // Deliberately not awaited: the reconciliation is synchronous and must
       // stay that way. truncateInterruptedReply() has already cut the model's
       // audio, so the line does not land on top of it. speak() is documented
@@ -1146,7 +1525,9 @@ export function createDoubaoProvider(
       // handler, so a future regression in that contract would otherwise take
       // the whole process down for every rider on the box — the `.catch` is
       // the backstop for that, not evidence that speak() is expected to fail.
-      void speakEmbedded(decision.speech).catch(() => {});
+      const spoken = speakEmbedded(decision.speech, phone ? {} : { beforeSend: () => lineMayStart(true, false) }, true);
+      if (release && !phone) void spoken.finally(release).catch(() => {});
+      void spoken.catch(() => {});
     }
   }
 
@@ -1251,30 +1632,47 @@ export function createDoubaoProvider(
     chatText = "";
     ttsText = "";
     lastTtsSentence = "";
+    ttsSentenceMarks = [];
   }
 
-  function flushPendingAgentText(useBrowserSpeech: boolean) {
+  function flushPendingAgentText(useBrowserSpeech: boolean, finalText?: string) {
     // Drop the reply entirely when the rider did not address Max.
     if (!replyIsAddressed()) {
       log.debug("reply suppressed — rider did not address Max", { characters: riderTurnText.length });
       resetPendingReply();
       return;
     }
-    const text = pendingReplyText();
+    const text = finalText ?? pendingReplyText();
     if (!text) return;
     if (agentFinalDelivered) {
       resetPendingReply();
       return;
     }
     agentFinalDelivered = true;
-    sendClient(transcriptEvent(agentDelivery, "agent", text, { final: true, useBrowserSpeech }));
-    turns.remember("agent", text);
+    const final: HeldFinal = {
+      heldFinal: true,
+      delivery: agentDelivery,
+      text,
+      useBrowserSpeech,
+      marks: ttsSentenceMarks,
+      ttsText
+    };
+    // Behind the answer's audio while that is held or still going out (see HeldFinal).
+    if (linesFirst > 0) heldReply.push(final);
+    else if (releasing.length > 0) queueReleased(final);
+    else showFinal(final, text);
     resetPendingReply();
   }
 
   /** Called only after actual TtsEnded and a positive wake decision. */
   function emitReplyCompletionStatus(): void {
-    sendClient({
+    // A reply the relay cut short sent no audio on purpose: that is not the
+    // missing-audio fault the fallback line below reports.
+    if (replyCut) {
+      sendClient({ type: "status", state: "ready", detail: "豆包回复已完成" });
+      return;
+    }
+    sendReplyStatus({
       type: "status",
       state: downstreamAudioAbandoned ? "degraded" : "ready",
       detail: downstreamAudioAbandoned
@@ -1325,6 +1723,8 @@ export function createDoubaoProvider(
   }
 
   function emitRideContext(hazardOverride?: AdasSeverity) {
+    // Nobody is riding with a software assistant.
+    if (general) return;
     const intelligence = describeRideMode(rideContext.mode);
     // An active ADAS alert momentarily raises the ride-pulse hazard.
     const hazardLevel = hazardOverride
@@ -1363,7 +1763,10 @@ export function createDoubaoProvider(
     synthesize: synthesizeConfirmation,
     sendAudio: (pcm) => client.send(equalizer.process(pcm), { binary: true }),
     platform: () => (closedByProvider ? undefined : sessionPlatform),
-    onError: (error) => log.warn("confirmation speech failed", { error: String(error) })
+    onError: (error) => log.warn("confirmation speech failed", { error: String(error) }),
+    // Counted as the phones' lines are (queueMaxSpeech): one out of date before it is said is Expired.
+    onRequested: () => metrics.maxSpeechRequested(),
+    onOutcome: (outcome, latencyMs) => metrics.maxSpeechCompleted(outcome, latencyMs)
   });
 
   // True for the duration of an embedded-relay-synthesised utterance (device
@@ -1372,9 +1775,19 @@ export function createDoubaoProvider(
   // speaker.speak() call site below so isSpeechOpen (on visionGovernor,
   // further down) can read it.
   let speakerActive = 0;
-  function speakEmbedded(text: string, options?: SpeakOptions): Promise<void> {
+  /** Says a relay line on the board. Unless the caller decides when it may go (beforeSend), it goes
+   *  as lineMayStart has it: one that `interrupts` cuts Doubao's answer under way, any other waits
+   *  for that answer to end. */
+  function speakEmbedded(text: string, options?: SpeakOptions, interrupts = false, waitMs?: number): Promise<void> {
     speakerActive += 1;
-    return speaker.speak(text, options).finally(() => {
+    const timed = options?.beforeSend
+      ? options
+      : {
+          ...options,
+          beforeSend: () => lineMayStart(interrupts, false, undefined, waitEnd(waitMs, options?.expiresAt))
+        };
+    // In the session's language, like the caption sendClient sends for the same line.
+    return speaker.speak(relaySpeech(text, speechLanguage), { ...timed, interrupts }).finally(() => {
       speakerActive -= 1;
     });
   }
@@ -1385,15 +1798,15 @@ export function createDoubaoProvider(
    *  that method's non-interrupt branch waits on waitForOrdinarySpeech before
    *  it will even start, but the correction is replacing speech that was just
    *  truncated and must not wait to begin. It is still serialized against
-   *  other embedded speech, just not by anything in this file — speakEmbedded
-   *  (below) goes through createSpeaker's own shared `tail` promise chain
-   *  (server/speech.ts), which is what actually queues every speak() call on
-   *  the embedded audio channel, this one included. */
+   *  other lines that interrupt, just not by anything in this file —
+   *  speakEmbedded (below) goes through createSpeaker's own queue for lines
+   *  that interrupt (server/speech.ts), which never waits behind a line that
+   *  waits for Doubao's answer to end. */
   function speakFabricationGuardLine(text: string): void {
     if (closedByProvider) return;
     const delivery = createTranscriptDelivery();
     sendClient(transcriptEvent(delivery, "agent", text, { final: true, useBrowserSpeech: true }));
-    void speakEmbedded(text).catch(() => {});
+    void speakEmbedded(text, {}, true).catch(() => {});
   }
 
   /** The fabrication guard's clearClientPlayback dep — server/nav-fabrication-
@@ -1447,13 +1860,31 @@ export function createDoubaoProvider(
     return true;
   }
 
+  /** Doubao's answer is coming, being spoken, or still going out to the client. */
   function ordinarySpeechOpen(): boolean {
-    return awaitingReply || receivedTtsAudio;
+    return awaitingReply || receivedTtsAudio || releasing.length > 0;
   }
 
-  async function waitForOrdinarySpeech(): Promise<void> {
-    while (!closedByProvider && ordinarySpeechOpen()) {
-      await new Promise<void>((resolve) => ordinarySpeechWaiters.add(resolve));
+  /** When a line that begins to wait now stops waiting: after its wait (LINE_WAIT_MS unless it says),
+   *  or when it expires, if that is sooner. An expired line is not said, so it waits no longer. */
+  function waitEnd(waitMs = LINE_WAIT_MS, expiresAt?: number): number {
+    return Math.min(Date.now() + waitMs, expiresAt ?? Infinity);
+  }
+
+  /** Waits until Doubao's answer is over, a hold puts lines ahead of it, or `deadline` (see waitEnd). */
+  async function waitForOrdinarySpeech(deadline = waitEnd()): Promise<void> {
+    while (!closedByProvider && linesFirst === 0 && ordinarySpeechOpen()) {
+      const left = deadline - Date.now();
+      if (left <= 0) return;
+      let timer: NodeJS.Timeout | undefined;
+      await new Promise<void>((resolve) => {
+        ordinarySpeechWaiters.add(resolve);
+        timer = setTimeout(() => {
+          ordinarySpeechWaiters.delete(resolve);
+          resolve();
+        }, left);
+      });
+      clearTimeout(timer);
     }
   }
 
@@ -1495,7 +1926,8 @@ export function createDoubaoProvider(
    *  recentGalleryCommands above) — never the live `agentDelivery` binding. */
   function speakGalleryLine(delivery: TranscriptDelivery, line: string): void {
     sendClient(transcriptEvent(delivery, "agent", line, { final: true, useBrowserSpeech: true }));
-    void speakEmbedded(line).catch(() => {});
+    // The answer to what the rider asked: it takes the place of whatever Doubao says meanwhile.
+    void speakEmbedded(line, {}, true).catch(() => {});
   }
 
   /** Speaks a watch observation (V-C) the same way speakGalleryLine speaks a
@@ -1734,7 +2166,7 @@ export function createDoubaoProvider(
           // then start the session. Doubao sends nothing until StartSession, so
           // awaiting here only defers our own next send.
           await config.weatherRolePromise;
-          let systemRole = config.baseSystemRole + currentWeatherRole + riderLocation.role();
+          let systemRole = config.baseSystemRole + currentWeatherRole + locationRole();
           if (resumedSession) {
             // Context replay for an in-place upstream reconnect: same ride, same
             // conversation — carry the live session memory forward and stop the
@@ -1765,6 +2197,34 @@ export function createDoubaoProvider(
           const sessionPayload = parseJsonPayload(frame);
           providerDialogId = stringField(sessionPayload, "dialog_id") ?? providerDialogId;
           sessionReady = true;
+          // A fresh upstream session carries on no reply of the old one, nor its turn: what the
+          // close handler had to show of them is shown, and the next turn begins at the next AsrInfo.
+          // Until then nothing is under way for a relay line to cut, and nothing to truncate.
+          replyCut = false;
+          endHolds();
+          staleReplyAudio = false;
+          clearTtsFallbackTimer();
+          resetPendingReply();
+          clearUndecidedTtsAudio();
+          receivedTtsAudio = false;
+          currentReplyId = undefined;
+          supersededReplyId = undefined;
+          forwardedReplyBytes = 0;
+          sentReplyBytes = 0;
+          firstForwardedReplyAt = undefined;
+          downstreamAudioAbandoned = false;
+          ttsEndedBeforeWakeDecision = false;
+          fabricationSuppressed = false;
+          fabricationGuard.beginReply();
+          fallbackSpoke = false;
+          riderTurnText = "";
+          // riderTurnFinalized stays as it is: no turn of the rider's is in flight (isSpeechOpen).
+          asrStartedAt = 0;
+          riderTurnAddressed = false;
+          replyDecided = false;
+          replyAddressed = false;
+          agentDelivery = createTranscriptDelivery();
+          agentFinalDelivered = false;
           // Defensive: the close handler above already clears this on every
           // drop, but a resumed session must never start believing a reply
           // is still owed to a turn whose socket is gone — a dead socket
@@ -1790,7 +2250,11 @@ export function createDoubaoProvider(
         }
 
         if (frame.event === EventReceive.TtsResponse) {
-          if (fallbackSpoke) return;
+          if (staleReplyAudio) {
+            if (Date.now() - lastStaleAudioAt > STALE_REPLY_GAP_MS) staleReplyAudio = false;
+            else lastStaleAudioAt = Date.now();
+          }
+          if (fallbackSpoke || replyCut || staleReplyAudio) return;
           if (frame.payload.length) noteReplyProgress();
           // ASR and TTS may overlap. Hold a short bounded prefix until the wake
           // decision is final; otherwise background speech can leak audible Max
@@ -1852,12 +2316,19 @@ export function createDoubaoProvider(
           // A new rider utterance means the currently playing reply was
           // interrupted. Tell the provider how much was plausibly heard so its
           // next turn does not rely on text that never reached the rider.
-          if (fallbackSpoke && currentReplyId) {
+          // A reply the relay cut was truncated at the cut, to what had been heard: neither deleted
+          // nor truncated again (with the audio count frozen at the cut, that would claim more was heard).
+          if (replyCut) {
+            // Nothing to tell Doubao.
+          } else if (fallbackSpoke && currentReplyId) {
             markCurrentTurnSuppressed();
             deleteSuppressedTurns();
           } else {
             truncateInterruptedReply();
           }
+          // The interrupted reply's audio may still be on its way.
+          staleReplyAudio = currentReplyId !== undefined || receivedTtsAudio || awaitingReply;
+          lastStaleAudioAt = Date.now();
           // New rider turn: the previous turn's reply machinery must be torn
           // down first. A still-armed fallback timer would fire mid-turn,
           // speak the stale turn's text via browser speech, and set
@@ -1866,7 +2337,12 @@ export function createDoubaoProvider(
           // If the interrupted reply was partially spoken, record it in the
           // transcript (without re-speaking); otherwise drop it so it can't
           // prepend itself to the next turn's flush.
-          if (receivedTtsAudio && pendingReplyText()) flushPendingAgentText(false);
+          if (receivedTtsAudio && !replyHeldBack() && pendingReplyText())
+            flushPendingAgentText(false, heardReplyText());
+          // An answer held back behind a relay line was talked over before it played; one talked over
+          // before any of it went out keeps the caption it was shown.
+          dropHeldReply();
+          finishShownCaption();
           resetPendingReply();
           clearUndecidedTtsAudio();
           receivedTtsAudio = false;
@@ -1888,6 +2364,7 @@ export function createDoubaoProvider(
           supersededReplyId = currentReplyId;
           currentReplyId = undefined;
           forwardedReplyBytes = 0;
+          sentReplyBytes = 0;
           firstForwardedReplyAt = undefined;
           latencyMetricSent = false;
           telemetrySent = false;
@@ -1897,6 +2374,7 @@ export function createDoubaoProvider(
           fabricationSuppressed = false;
           fabricationGuard.beginReply();
           fallbackSpoke = false;
+          replyCut = false;
           riderTurnText = "";
           riderTurnFinalized = false;
           armAsrTurnTimer(socket);
@@ -1910,6 +2388,7 @@ export function createDoubaoProvider(
           replyDecided = false;
           replyAddressed = false;
           riderDelivery = createTranscriptDelivery();
+          riderCaptionShown = "";
           agentDelivery = createTranscriptDelivery();
           agentFinalDelivered = false;
           // This contains no transcript content, but gives every client an
@@ -1965,15 +2444,20 @@ export function createDoubaoProvider(
               fabricationGuard.announceIfDetected();
               sendClient({ type: "status", state: "asr", detail: `豆包听到：${text}` });
               sendClient(transcriptEvent(riderDelivery, "rider", text, { final: false }));
+              riderCaptionShown = text;
             }
           }
           return;
         }
 
         if (frame.event === EventReceive.ChatResponse) {
+          // This turn's reply has begun: audio from here on is its own.
+          staleReplyAudio = false;
           if (fallbackSpoke && asksCurrentLocation(riderTurnText)) return;
           currentQuestionId = stringField(payload, "question_id") ?? currentQuestionId;
           currentReplyId = stringField(payload, "reply_id") ?? stringField(payload, "item_id") ?? currentReplyId;
+          // The rest of a reply the relay cut short is neither shown nor spoken.
+          if (replyCut) return;
           if (!chatStartedAt) chatStartedAt = Date.now();
           const text = extractChatText(payload);
           if (text) {
@@ -2000,12 +2484,20 @@ export function createDoubaoProvider(
         }
 
         if (frame.event === EventReceive.TtsSentenceStart || frame.event === EventReceive.TtsSentenceEnd) {
+          staleReplyAudio = false;
           if (fallbackSpoke && asksCurrentLocation(riderTurnText)) return;
           currentQuestionId = stringField(payload, "question_id") ?? currentQuestionId;
           currentReplyId = stringField(payload, "reply_id") ?? stringField(payload, "item_id") ?? currentReplyId;
+          if (replyCut) return;
           const text = extractChatText(payload);
           if (text && text !== lastTtsSentence) {
             if (text.trim()) noteReplyProgress();
+            // Where the sentence starts in the reply's audio: after what was forwarded, and after
+            // what still waits for the wake decision, which goes out ahead of anything that follows.
+            ttsSentenceMarks.push({
+              bytes: forwardedReplyBytes + pendingUndecidedAudioBytes,
+              end: ttsText.length + text.length
+            });
             ttsText += text;
             lastTtsSentence = text;
             // Navigation truth may come only from the relay's own nav.*
@@ -2098,6 +2590,8 @@ export function createDoubaoProvider(
           // earlier could suppress a turn whose later hypothesis contains Max.
           if (riderTurnFinalized) return;
           riderTurnFinalized = true;
+          // Long after the barge-in, audio is this turn's, even if no text of it came first.
+          staleReplyAudio = false;
           asrEndedAt = Date.now();
           traceTurnStage("asr-ended");
           recordFirstAudioLatency();
@@ -2115,6 +2609,7 @@ export function createDoubaoProvider(
             if (text) {
               memory = updateSessionMemory(memory, text, rideContext.mode);
               sendClient(transcriptEvent(riderDelivery, "rider", text, { final: true }));
+              riderCaptionShown = "";
               turns.remember("user", text);
               dispatchDeviceCommand(text);
               emitMemory();
@@ -2200,7 +2695,23 @@ export function createDoubaoProvider(
       sessionReady = false;
       log.info("doubao upstream closed");
       clearTtsFallbackTimer();
-      if (pendingReplyText()) flushPendingAgentText(true);
+      // What Doubao had already spoken was heard: only a reply with no sound yet is the client's to say.
+      // One still held behind a relay line was not heard, and is not kept as said.
+      if (pendingReplyText() && !replyHeldBack()) {
+        flushPendingAgentText(!receivedTtsAudio, receivedTtsAudio ? heardReplyText() : undefined);
+      }
+      finishShownCaption();
+      if (replyHeldBack()) {
+        resetPendingReply();
+        endHolds();
+      }
+      // The rider's turn that was being heard is over with the connection: what was shown of it stays,
+      // finished, and nothing more comes of it.
+      if (riderCaptionShown) {
+        sendClient(transcriptEvent(riderDelivery, "rider", riderCaptionShown, { final: true }));
+        riderCaptionShown = "";
+      }
+      receivedTtsAudio = false;
       // A dead socket can deliver no reply — an addressed turn that reached
       // AsrEnded but dropped before TtsEnded would otherwise leave this flag
       // stuck true, silencing watching (isSpeechOpen) until the rider's next
@@ -2340,7 +2851,19 @@ export function createDoubaoProvider(
       // The owner's instructions survive a DOUBAO_SYSTEM_ROLE override, which
       // replaces the persona only, and come before remembered conversation text.
       const instructions = assistant().instructions;
-      if (promptAudience(assistant()) === "rider") {
+      if (general) {
+        // A software assistant: the persona and the owner's instructions, with none of the device
+        // actions, riding context or weather a wearable carries. Doubao calls no functions, so it
+        // has no tools to offer either.
+        systemRole +=
+          `\n\n${buildIdentityPrompt()}` +
+          "\n\n[能力边界] 你没有任何工具，无法查询实时数据或执行操作；被要求时如实说明。" +
+          `\n${buildVoiceSettingPrompt(event.voiceGender ?? "female")}` +
+          sessionLanguageRule +
+          `\n${speakingStyle}` +
+          (instructions ? `\n\n${instructions}` : "") +
+          (previousConversationPrompt ? `\n\n${previousConversationPrompt}` : "");
+      } else if (promptAudience(assistant()) === "rider") {
         systemRole +=
           `\n\n${buildIdentityPrompt()}` +
           `\n\n${buildToolGroundingPrompt()}` +
@@ -2384,14 +2907,17 @@ export function createDoubaoProvider(
       // Always resolved: a rider location wins, otherwise the configured or demo
       // fallback (see config.resolveDefaultWeatherLocation), so there is no
       // "no weather location" branch to handle here.
-      weatherLocation =
-        typeof event.lat === "number" && typeof event.lon === "number"
+      // A software assistant gets neither: it has no use for the user's position, and looking
+      // it up would spend the relay owner's quota.
+      const initialLocation = general
+        ? undefined
+        : typeof event.lat === "number" && typeof event.lon === "number"
           ? { lat: event.lat, lon: event.lon, source: "rider" as const }
           : appConfig.defaultWeatherLocation;
-      if (weatherLocation.source === "rider") {
-        void riderLocation.update(weatherLocation.lat, weatherLocation.lon).then(() => updateProviderConfig());
+      weatherLocation = initialLocation;
+      if (initialLocation?.source === "rider") {
+        void riderLocation.update(initialLocation.lat, initialLocation.lon).then(() => updateProviderConfig());
       }
-      const initialLocation = weatherLocation;
       const initialWeatherEpoch = ++weatherRequestEpoch;
 
       // Kick the weather fetch off WITHOUT awaiting it here: it now runs
@@ -2401,6 +2927,7 @@ export function createDoubaoProvider(
       // pushing the rider's opening words past the pending-audio buffer. This
       // promise resolves to the weather system-prompt addendum and never rejects.
       const weatherRolePromise = (async (): Promise<string> => {
+        if (!initialLocation) return "";
         try {
           const weather = await fetchRiderWeather(initialLocation.lat, initialLocation.lon);
           if (closedByProvider || initialWeatherEpoch !== weatherRequestEpoch) return currentWeatherRole;
@@ -2443,7 +2970,7 @@ export function createDoubaoProvider(
       // (kept fresh by location.update events). UpdateConfig keeps the model's
       // location and weather context aligned
       // with the HUD during the same live session.
-      if (appConfig.weatherRefreshMs > 0) {
+      if (initialLocation && appConfig.weatherRefreshMs > 0) {
         weatherRefreshTimer = setInterval(() => void refreshWeather("interval"), appConfig.weatherRefreshMs);
       }
 
@@ -2473,7 +3000,7 @@ export function createDoubaoProvider(
       });
       // Fire simulated ADAS hazards only when the rider picked the ADAS scenario,
       // so normal Doubao voice sessions stay uninterrupted.
-      if (rideContext.scenario === "adas") hazardInjector.start(5000, 2000);
+      if (!general && rideContext.scenario === "adas") hazardInjector.start(5000, 2000);
     },
     async sendAudio(chunk: Buffer) {
       if (!audioActive) return;
@@ -2494,6 +3021,9 @@ export function createDoubaoProvider(
       if (sessionReady && socket?.readyState === WebSocket.OPEN) startPendingAudioFlush();
     },
     async updateLocation(lat: number, lon: number, speedKmh?: number) {
+      // A software assistant has no use for the user's position (and its
+      // lookup would spend the relay owner's Amap quota).
+      if (general) return;
       // The phone's GPS is the only source of real speed. A fix without one
       // means the speed is unknown now, not that the last value still holds.
       const speed = speedKmh === undefined ? undefined : Math.round(speedKmh);
@@ -2573,7 +3103,8 @@ export function createDoubaoProvider(
         const description = await visionProvider.describe([event.image], issued.question);
         const line = description ?? "我看不清。";
         sendClient(transcriptEvent(delivery, "agent", line, { final: true, useBrowserSpeech: true }));
-        void speakEmbedded(line).catch(() => {});
+        // The answer to what the rider asked: it takes the place of whatever Doubao says meanwhile.
+        void speakEmbedded(line, {}, true).catch(() => {});
       })().catch((error) => {
         log.warn("camera frame description failed unexpectedly", { error: String(error) });
       });
@@ -2628,7 +3159,9 @@ export function createDoubaoProvider(
     async close() {
       clearReplyTurnTimer();
       cancelMaxSpeech();
+      speaker.stop();
       closedByProvider = true;
+      endHolds();
       audioActive = false;
       hazardInjector.stop();
       clearTtsFallbackTimer();
@@ -2668,52 +3201,79 @@ export function createDoubaoProvider(
     // one already shown and get it silently dropped. Same fix as
     // speakWatchLine above: allocate a FRESH delivery inline, at speak time.
     // The RDK also needs the generated PCM on its binary audio channel.
-    speakNavLine(text: string) {
+    speakNavLine(text: string, options?: NavLineOptions) {
       if (closedByProvider) return;
       const delivery = createTranscriptDelivery();
+      // On a phone the caption queues the line (see sendClient): with how long it may wait.
+      if (options?.waitMs !== undefined) deliveryWaits.set(delivery.deliveryId, options.waitMs);
       sendClient(transcriptEvent(delivery, "agent", text, { final: true, useBrowserSpeech: true }));
-      void speakEmbedded(text).catch(() => {});
+      deliveryWaits.delete(delivery.deliveryId);
+      void speakEmbedded(text, {}, false, options?.waitMs).catch(() => {});
     },
     speakNavPrompt(speech) {
       if (closedByProvider) return;
+      // A turn that is already behind the rider is neither shown nor allowed to cut a reply short.
+      if (speech.expiresAt !== undefined && Date.now() >= speech.expiresAt) return;
       if (sessionPlatform === "web" || sessionPlatform === "ios" || sessionPlatform === "android") {
+        let release: (() => void) | undefined;
         if (speech.interrupt) {
           cancelMaxSpeech();
-          truncateInterruptedReply();
-          fallbackSpoke = true;
-          clearTtsFallbackTimer();
-          resetPendingReply();
-          awaitingReply = false;
-          receivedTtsAudio = false;
+          // A reply it cut stays silent; one the rider has not finished asking for is heard after it.
+          if (cutCurrentReply()) fallbackSpoke = true;
+          else release = holdReplyForLine();
           sendClient({ type: "status", state: "hearing", detail: "MAX 正在播报转向提示", cause: "relay" });
           releaseOrdinarySpeechWaiters();
         }
+        // Sent without the client-speech mark (Max Speech says it), so the
+        // outgoing translation does not see it: put it in the session's
+        // language here. A fixed line or an instruction the routing grammar
+        // covers comes out in English; road and place names stay as written,
+        // and an instruction outside that grammar stays Chinese.
+        const text = relaySpeech(speech.text, speechLanguage);
         const delivery = createTranscriptDelivery();
-        sendClient(transcriptEvent(delivery, "agent", speech.text, { final: true, useBrowserSpeech: false }));
-        queueMaxSpeech(speech.text, speech.expiresAt);
+        // Shown when it is said: a prompt that expires in the queue is neither.
+        queueMaxSpeech(
+          text,
+          speech.expiresAt,
+          () => sendClient(transcriptEvent(delivery, "agent", text, { final: true, useBrowserSpeech: false })),
+          speech.interrupt,
+          speech.waitMs
+        );
+        if (release) void lastMaxSpeechLine.finally(release);
         return;
       }
       const deliverTranscript = () => {
         const delivery = createTranscriptDelivery();
         sendClient(transcriptEvent(delivery, "agent", speech.text, { final: true, useBrowserSpeech: true }));
       };
-      if (speech.interrupt) truncateInterruptedReply();
+      // A reply it cut stays silent; one the rider has not finished asking for is heard after it.
+      const releaseEmbedded = speech.interrupt && !cutCurrentReply() ? holdReplyForLine() : undefined;
+      const current = () => speech.expiresAt === undefined || Date.now() < speech.expiresAt;
       void (async () => {
         if (sessionPlatform === "embedded") {
-          await speakEmbedded(speech.text, {
-            expiresAt: speech.expiresAt,
-            beforeStart: speech.interrupt
-              ? undefined
-              : async () => {
-                  await waitForOrdinarySpeech();
-                  return !closedByProvider;
-                },
-            onStart: deliverTranscript
-          });
+          // One wait, before synthesis and again (for an answer begun meanwhile) before the line is sent.
+          let deadline: number | undefined;
+          await speakEmbedded(
+            speech.text,
+            {
+              expiresAt: speech.expiresAt,
+              beforeStart: speech.interrupt
+                ? undefined
+                : async () => {
+                    deadline = waitEnd(speech.waitMs, speech.expiresAt);
+                    await waitForOrdinarySpeech(deadline);
+                    return !closedByProvider;
+                  },
+              beforeSend: () => lineMayStart(speech.interrupt === true, false, current, deadline),
+              onStart: deliverTranscript
+            },
+            speech.interrupt === true
+          ).finally(() => releaseEmbedded?.());
           return;
         }
-        if (!speech.interrupt) await waitForOrdinarySpeech();
-        if (closedByProvider || (speech.expiresAt !== undefined && Date.now() >= speech.expiresAt)) return;
+        releaseEmbedded?.();
+        if (!(await lineMayStart(speech.interrupt === true, false, current, waitEnd(speech.waitMs, speech.expiresAt))))
+          return;
         deliverTranscript();
       })().catch(() => {});
     }

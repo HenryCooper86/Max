@@ -21,38 +21,32 @@ class HealthClientTest {
     @After fun stop() = relay.close()
 
     /** Fetches /health and waits for the relay to answer; null means the callback stayed silent. */
-    private fun fetch(token: String = ""): HealthInfo? {
+    private fun fetch(): HealthInfo? {
         val answered = CountDownLatch(1)
         val requestsBefore = relay.requests.size
         val previous = relay.reply
         relay.reply = { request -> previous(request).also { answered.countDown() } }
         var info: HealthInfo? = null
         val delivered = CountDownLatch(1)
-        client.fetch(relay.agentUrl, token, allowSelfSignedTls = false) { info = it; delivered.countDown() }
+        client.fetch(relay.agentUrl, allowSelfSignedTls = false) { info = it; delivered.countDown() }
         assertTrue("relay never asked", answered.await(5, TimeUnit.SECONDS))
         delivered.await(500, TimeUnit.MILLISECONDS)
         assertEquals(requestsBefore + 1, relay.requests.size)
         return info
     }
 
+    /** /health is public: any typed address is asked for it, so it never carries a credential. */
     @Test
-    fun `health is a GET on the relay root with the bearer token`() {
+    fun `health is a GET on the relay root with no credential`() {
         relay.reply = { LocalRelay.Reply(200, """{"assistant":{"name":"Nova"}}""") }
 
-        val info = fetch(token = " t1 ")
+        val info = fetch()
 
         val request = relay.requests.single()
         assertEquals("GET", request.method)
         assertEquals("/health", request.path)
-        assertEquals("Bearer t1", request.headers["authorization"])
+        assertNull(request.headers["authorization"])
         assertEquals("Nova", info!!.assistant!!.name)
-    }
-
-    @Test
-    fun `no token means no authorization header`() {
-        relay.reply = { LocalRelay.Reply(200, "{}") }
-        fetch(token = "  ")
-        assertNull(relay.requests.single().headers["authorization"])
     }
 
     @Test
@@ -66,24 +60,50 @@ class HealthClientTest {
     @Test
     fun `an invalid relay address sends nothing`() {
         var called = false
-        client.fetch("relay.example.com", "", allowSelfSignedTls = false) { called = true }
+        client.fetch("relay.example.com", allowSelfSignedTls = false) { called = true }
         Thread.sleep(100)
         assertFalse(called)
         assertTrue(relay.requests.isEmpty())
     }
 
-    @Test
-    fun `an svg logo is reported as unsupported without decoding`() {
-        relay.reply = { LocalRelay.Reply(200, "<svg/>", "image/svg+xml") }
+    private fun fetchLogo(relayUrl: String = relay.agentUrl, path: String = "/brand/logo?v=1"): LogoAnswer? {
         val done = CountDownLatch(1)
-        var delivered = false
-        client.fetchLogo(relay.agentUrl, "t1", allowSelfSignedTls = false, path = "/brand/logo.svg") { bitmap ->
-            delivered = bitmap == null; done.countDown()
-        }
-        assertTrue(done.await(5, TimeUnit.SECONDS))
-        assertTrue(delivered)
+        var answer: LogoAnswer? = null
+        client.fetchLogo(relayUrl, allowSelfSignedTls = false, path = path) { answer = it; done.countDown() }
+        assertTrue("no answer", done.await(5, TimeUnit.SECONDS))
+        return answer
+    }
+
+    @Test
+    fun `an svg logo is reported as unsupported without decoding or a credential`() {
+        relay.reply = { LocalRelay.Reply(200, "<svg/>", "image/svg+xml") }
+        assertEquals(LogoAnswer.None, fetchLogo(path = "/brand/logo.svg"))
         assertEquals("/brand/logo.svg", relay.requests.single().path)
-        assertEquals("Bearer t1", relay.requests.single().headers["authorization"])
+        assertNull(relay.requests.single().headers["authorization"])
+    }
+
+    /** Only "there is no logo" is remembered; a failure on the way is asked again on the next refresh. */
+    @Test
+    fun `a missing logo is final and a failed request is tried again`() {
+        // What the relay sends when it has no logo.
+        relay.reply = { LocalRelay.Reply(404, """{"ok":false}""") }
+        assertEquals(LogoAnswer.None, fetchLogo())
+        relay.reply = { LocalRelay.Reply(503, "") }
+        assertEquals(LogoAnswer.Retry, fetchLogo())
+        relay.reply = { LocalRelay.Reply(401, "") }
+        assertEquals(LogoAnswer.Retry, fetchLogo())
+        val gone = LocalRelay().also { it.close() }
+        assertEquals("no connection", LogoAnswer.Retry, fetchLogo(relayUrl = gone.agentUrl))
+    }
+
+    @Test
+    fun `the status and type alone settle every answer but a png`() {
+        assertEquals(LogoAnswer.None, logoAnswerFor(404, "application/json"))
+        assertEquals(LogoAnswer.None, logoAnswerFor(200, "image/svg+xml"))
+        assertEquals(LogoAnswer.None, logoAnswerFor(200, "text/html"))
+        assertEquals(LogoAnswer.Retry, logoAnswerFor(500, "image/png"))
+        assertEquals(LogoAnswer.Retry, logoAnswerFor(429, null))
+        assertNull(logoAnswerFor(200, "image/png; charset=binary"))
     }
 
     @Test

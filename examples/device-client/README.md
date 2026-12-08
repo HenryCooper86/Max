@@ -17,7 +17,10 @@ device has to do:
 It does not come back when the relay says not to: after close code 4003 (the voice minutes are used up) or 1008 (the
 relay refused its credentials) it logs why, quoting the relay's reason, and exits. A Max Cloud project refused as not
 ready (close reason `project not ready`) stops it too: add the project's model key in the console, then start the
-client again. After 4001 (a quiet session closed) it waits before reconnecting.
+client again. Close code 4001 is final for that conversation: the client never resumes it or reconnects on its own. If
+the relay sent `session.ended` with reason `agent`, `guardrail` or `max_duration` the client exits. After a plain idle close it
+sleeps until the wearer speaks and then starts a new conversation (no `resume`), as the web app does when its user
+taps to start again.
 
 The audio rules it follows are in [the audio contract](../../docs/audio/contract.md).
 

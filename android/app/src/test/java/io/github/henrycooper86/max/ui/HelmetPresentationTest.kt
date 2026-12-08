@@ -1,5 +1,7 @@
 package io.github.henrycooper86.max.ui
 
+import io.github.henrycooper86.max.AppLanguageReset
+import org.junit.Rule
 import io.github.henrycooper86.max.agent.AgentSession
 import io.github.henrycooper86.max.agent.ConnectionState
 import io.github.henrycooper86.max.agent.HazardLevel
@@ -15,6 +17,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HelmetPresentationTest {
+    @get:Rule val language = AppLanguageReset()
+
     private fun hazardState(handsFree: Boolean, connection: ConnectionState) = AgentSession.State(
         handsFree = handsFree,
         connection = connection,

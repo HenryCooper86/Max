@@ -118,9 +118,9 @@ final class RideSpeedTests: XCTestCase {
     }
 
     func testSmsIsRefusedWhenSpeedIsUnknownOrMoving() async {
-        struct Presenter: MessagePresenting { func present(number: String, body: String) async -> Bool { true } }
+        struct Presenter: MessagePresenting { func present(number: String?, body: String) async -> Bool { true } }
         final class Resolver: ContactResolving, @unchecked Sendable {
-            func isAuthorized() async -> Bool { true }
+            func authorization() -> ContactAuthorization { .authorized }; func requestAccess() async -> Bool { true }
             func number(matching name: String) async -> String? { "13800000000" }
         }
         func compose(_ speed: Double?) async -> DeviceActionResult {

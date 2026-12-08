@@ -170,3 +170,59 @@ it("tells the barge-in witness how loud every captured frame is, sent or dropped
 
   expect(onFrameRms.mock.calls.map(([rms]) => Math.round(rms))).toEqual([3000, 4243]);
 });
+
+it.each(["a closed audio context", "an ended microphone track"] as const)(
+  "builds the microphone again after %s instead of reusing it",
+  async (cause) => {
+    const tracks: Array<{ stop: () => void; getSettings: () => object; readyState: string }> = [];
+    const contexts: Array<{ state: string }> = [];
+    const getUserMedia = vi.fn(async () => {
+      const track = { stop: () => {}, getSettings: () => ({}), readyState: "live" };
+      tracks.push(track);
+      return { getAudioTracks: () => [track], getTracks: () => [track] };
+    });
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        state = "running";
+        destination = {};
+        audioWorklet = { addModule: () => Promise.resolve() };
+        constructor() {
+          contexts.push(this);
+        }
+        createMediaStreamSource() {
+          return { connect: () => {} };
+        }
+        async close() {
+          this.state = "closed";
+        }
+      }
+    );
+    vi.stubGlobal(
+      "AudioWorkletNode",
+      class {
+        port = { onmessage: null };
+        connect() {}
+        disconnect() {}
+      }
+    );
+    renderMic();
+    await act(async () => {
+      await mic.ensureMic();
+    });
+    await act(async () => {
+      await mic.ensureMic();
+    });
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+
+    if (cause === "a closed audio context") contexts[0]!.state = "closed";
+    else tracks[0]!.readyState = "ended";
+    await act(async () => {
+      await mic.ensureMic();
+    });
+
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    act(() => mic.releaseMic());
+  }
+);

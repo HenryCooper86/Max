@@ -17,20 +17,20 @@
  */
 // The relay reads its settings from .env in the app directory, and so does this script; exported variables win.
 import "dotenv/config";
-import fs from "node:fs";
 import { createPasswordReset } from "../server/cloud/customers";
 import { cloudPublicUrl, relayPublicUrl } from "../server/cloud/context";
-import { cloudDatabasePath, customerByEmail } from "../server/cloud/store";
+import { customerByEmail } from "../server/cloud/store";
 import { config } from "../server/runtime-config";
+import { missingCloudDatabase } from "./cloud-database";
 
 const [argument] = process.argv.slice(2);
 if (!argument || argument.startsWith("-")) {
   console.error("Usage: npm run cloud:reset-password -- <customer email>");
   process.exit(1);
 }
-const source = cloudDatabasePath();
-if (source === ":memory:" || !fs.existsSync(source)) {
-  console.error(`There is no Max Cloud database at ${source}. Run this where the relay keeps its data.`);
+const missing = missingCloudDatabase();
+if (missing) {
+  console.error(missing);
   process.exit(1);
 }
 const email = argument.trim().toLowerCase();

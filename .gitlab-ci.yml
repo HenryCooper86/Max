@@ -67,6 +67,7 @@ rdk:aec-build:
   stage: test
   script:
     - make -C rdk/aec
+    - python3 rdk/aec/tools/wav_input_test.py --bin rdk/aec/max-aec
   artifacts:
     paths:
       - rdk/aec/max-aec

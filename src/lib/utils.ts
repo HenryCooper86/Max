@@ -118,15 +118,6 @@ export function formatDuration(ms: number) {
   return `${hours}h ${(minutes % 60).toString().padStart(2, "0")}m`;
 }
 
-export function formatRelativeTime(timestamp: number) {
-  if (!Number.isFinite(timestamp) || timestamp <= 0) return "—";
-  const elapsedMs = Date.now() - timestamp;
-  if (elapsedMs < 60_000) return "just now";
-  if (elapsedMs < 3_600_000) return `${Math.round(elapsedMs / 60_000)}m ago`;
-  if (elapsedMs < 86_400_000) return `${Math.round(elapsedMs / 3_600_000)}h ago`;
-  return `${Math.round(elapsedMs / 86_400_000)}d ago`;
-}
-
 /** The server-side stats row for this browser's tester id, if any. */
 function currentTesterSnapshot(health: AgentHealth | null, testerId: string) {
   return health?.testing?.users

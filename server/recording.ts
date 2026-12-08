@@ -482,21 +482,32 @@ export function createRecordings(
     if (!settings.keepDays) return 0;
     const before = now() - settings.keepDays * 24 * 3600 * 1000;
     let removed = 0;
+    let names: string[];
     try {
-      for (const name of await fs.promises.readdir(settings.dir)) {
-        // Only what the relay itself put here.
-        if (!RECORDING_NAME.test(name)) continue;
-        const file = path.join(settings.dir, name);
-        const stat = await fs.promises.lstat(file);
-        if (!stat.isFile() || stat.mtimeMs >= before || writing.has(name)) continue;
-        await fs.promises.rm(file, { force: true });
-        removed += 1;
-      }
+      names = await fs.promises.readdir(settings.dir);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
         log?.warn("old recordings could not be removed", { reason: reasonOf(error) });
       }
+      return 0;
     }
+    // One file at a time: a recording someone deleted since the listing, or one that cannot be
+    // removed, is no reason to keep every older one after it.
+    let failed: unknown;
+    for (const name of names) {
+      // Only what the relay itself put here.
+      if (!RECORDING_NAME.test(name)) continue;
+      const file = path.join(settings.dir, name);
+      try {
+        const stat = await fs.promises.lstat(file);
+        if (!stat.isFile() || stat.mtimeMs >= before || writing.has(name)) continue;
+        await fs.promises.rm(file, { force: true });
+        removed += 1;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") failed ??= error;
+      }
+    }
+    if (failed !== undefined) log?.warn("old recordings could not be removed", { reason: reasonOf(failed) });
     if (removed > 0) log?.info("old recordings removed", { removed });
     return removed;
   }

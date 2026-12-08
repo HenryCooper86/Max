@@ -23,11 +23,8 @@ data class VisorSwatch(val bg: Color, val surface: Color, val text: Color, val a
 
 @Immutable
 data class VisorTemplate(
+    /** Also the key of its name and description in the current language (ui `name` / `blurb`). */
     val id: String,
-    /** Display name (Chinese, like the rest of the app). */
-    /** Chinese display name; use [name] / [blurb] for the current language. */
-    val label: String,
-    val description: String,
     val scheme: VisorScheme,
     val colors: VisorColors,
     val radii: VisorRadii,
@@ -67,7 +64,7 @@ private val WHITE = Color.White
  * colour or white, whichever reads better).
  */
 private fun define(
-    id: String, label: String, description: String, scheme: VisorScheme,
+    id: String, scheme: VisorScheme,
     base: Base, softAlpha: Float? = null, extras: Extras = Extras()
 ): VisorTemplate {
     val dark = scheme == VisorScheme.DARK
@@ -101,7 +98,7 @@ private fun define(
         softAlpha = soft
     )
     return VisorTemplate(
-        id = id, label = label, description = description, scheme = scheme,
+        id = id, scheme = scheme,
         colors = colors, radii = extras.radii, type = extras.type,
         metrics = VisorMetrics(extras.lineWidth, extras.focusWidth, extras.glow, extras.disabledOpacity, isLight = !dark)
     )
@@ -110,7 +107,7 @@ private fun define(
 object VisorTemplates {
     /** The original look: a calm dark instrument with one lime signal colour. */
     val VISOR = define(
-        "visor", "护目镜", "默认深色界面，一种信号色", VisorScheme.DARK,
+        "visor", VisorScheme.DARK,
         Base(
             0x0B0C0E, 0x131518, 0x1A1D21, 0x23272C, 0xF2F4F5, 0xA3ABB3, 0x6B737C,
             0xC6F432, 0xFF7A45, 0xFF5A4D, 0xFFC53D, 0x3DDC97
@@ -119,7 +116,7 @@ object VisorTemplates {
 
     /** Bright outdoor use: white surfaces, ink text, deep cobalt; semantic colours darkened to read on white. */
     val DAYLIGHT = define(
-        "daylight", "日光", "浅色高亮，适合户外阳光和太阳镜", VisorScheme.LIGHT,
+        "daylight", VisorScheme.LIGHT,
         Base(
             0xF4F5F3, 0xFFFFFF, 0xECEEE9, 0xDFE2DC, 0x0D1014, 0x3D444D, 0x5A626C,
             0x1336E8, 0xA83808, 0xB5121A, 0x7D4A00, 0x08662F
@@ -129,7 +126,7 @@ object VisorTemplates {
 
     /** Low vision: pure black, white text, strong yellow, larger type, 2dp lines, 3dp focus ring, no glow. */
     val BEACON = define(
-        "beacon", "灯塔", "高对比、大字号，适合低视力辅助眼镜", VisorScheme.DARK,
+        "beacon", VisorScheme.DARK,
         Base(
             0x000000, 0x000000, 0x0D0D0D, 0x2E2E2E, 0xFFFFFF, 0xF0F0F0, 0xD6D6D6,
             0xFFE500, 0x7FE3FF, 0xFF6E61, 0xFFAB4A, 0x5DF5A8
@@ -146,7 +143,7 @@ object VisorTemplates {
 
     /** Night riding without blue light: warm charcoal, amber accent. */
     val EMBER = define(
-        "ember", "余烬", "暖色深色，夜骑时减少蓝光", VisorScheme.DARK,
+        "ember", VisorScheme.DARK,
         Base(
             0x14100D, 0x1C1713, 0x251E19, 0x30271F, 0xF7E9D7, 0xCBB59C, 0x9A846C,
             0xFFA631, 0xFF8F6B, 0xFF6A52, 0xFFD45A, 0xB8D65C
@@ -161,7 +158,7 @@ object VisorTemplates {
 
     /** AR/VR headsets: deep blue-black, cyan signal, cool-tinted lines, rounder corners. */
     val HOLO = define(
-        "holo", "全息", "冷色深空，适合 AR 与 VR 头显", VisorScheme.DARK,
+        "holo", VisorScheme.DARK,
         Base(
             0x060914, 0x0C1122, 0x121A30, 0x1B2541, 0xEAF2FF, 0xA4B4D3, 0x7282A6,
             0x4AE3FF, 0xB995FF, 0xFF5F7E, 0xFFC95A, 0x4FF0B6

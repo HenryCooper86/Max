@@ -420,11 +420,7 @@ final class RDKCompanionClientTests: XCTestCase {
             XCTAssertEqual(sockets[0].resumeCount, 0, "boundary \(boundary)")
             XCTAssertEqual(sockets[0].pendingReceiveCount, 0, "boundary \(boundary)")
             if boundary == "connect" {
-                XCTAssertEqual(
-                    URLComponents(url: requests[1].url!, resolvingAgainstBaseURL: false)?
-                        .queryItems?.first?.value,
-                    "account-b"
-                )
+                XCTAssertEqual(requests[1].value(forHTTPHeaderField: "Authorization"), "Bearer account-b")
                 XCTAssertEqual(sockets[1].cancelCount, 0)
                 XCTAssertEqual(sockets[1].resumeCount, 1)
                 XCTAssertEqual(sockets[1].pendingReceiveCount, 1)
@@ -462,7 +458,8 @@ final class RDKCompanionClientTests: XCTestCase {
         )
 
         XCTAssertEqual(requests.count, 2)
-        XCTAssertEqual(URLComponents(url: requests[1].url!, resolvingAgainstBaseURL: false)?.queryItems?.first?.value, "account-b")
+        XCTAssertEqual(requests[1].value(forHTTPHeaderField: "Authorization"), "Bearer account-b")
+        XCTAssertNil(requests[1].url?.query, "the token is not in the URL")
         XCTAssertEqual(sockets[0].cancelCount, 1)
         XCTAssertEqual(sockets[0].resumeCount, 0)
         XCTAssertEqual(sockets[0].pendingReceiveCount, 0)

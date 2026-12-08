@@ -149,7 +149,7 @@ export function createSelectableProvider(create: (requested: string | undefined)
     cameraFrame: async (event) => chosen?.cameraFrame?.(event),
     visionFrames: async (event) => chosen?.visionFrames?.(event),
     attachNavOkSpeech: (speech) => chosen?.attachNavOkSpeech?.(speech),
-    speakNavLine: (text) => chosen?.speakNavLine?.(text),
+    speakNavLine: (text, options) => chosen?.speakNavLine?.(text, options),
     speakNavPrompt: (speech) => chosen?.speakNavPrompt?.(speech),
     textInput: async (text) => (chosen?.textInput ? chosen.textInput(text) : false),
     imageInput: async (image, text) => (chosen?.imageInput ? chosen.imageInput(image, text) : false),

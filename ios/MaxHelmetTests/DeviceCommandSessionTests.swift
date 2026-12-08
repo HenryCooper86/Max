@@ -18,9 +18,13 @@ final class DeviceCommandSessionTests: XCTestCase {
             }, send: { sent.append($0) })
         await fulfillment(of: [started], timeout: 1)
         session.invalidate()
+        // Answered once, at the end of the session (the relay wants one result
+        // for every command); the late reply is dropped.
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertTrue(sent.first?.contains("action.cancelled") ?? false, "\(sent)")
         continuation?.resume(returning: .ok)
         await fulfillment(of: [cancelled], timeout: 1)
-        XCTAssertTrue(sent.isEmpty)
+        XCTAssertEqual(sent.count, 1)
     }
 
     @MainActor

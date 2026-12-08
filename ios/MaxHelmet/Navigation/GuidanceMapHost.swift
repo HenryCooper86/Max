@@ -8,17 +8,24 @@ enum GuidanceMapHostViewState: Equatable {
 }
 
 enum GuidanceMapHostLifecycleEvent {
+    /// The host is on screen, on top of any other: it takes the prompt over.
     case appeared
+    /// SwiftUI removed the host (the details sheet closed, navigation ended):
+    /// a prompt it held passes to the host that is left.
+    case disappeared
 }
 
 @MainActor
 func handleGuidanceMapHostLifecycle(
     _ event: GuidanceMapHostLifecycleEvent,
-    consent: AMapConsentStore
+    consent: AMapConsentStore,
+    host: UUID = AMapConsentStore.defaultPromptOwner
 ) {
     switch event {
     case .appeared:
-        consent.requestIfNeeded()
+        consent.hostAppeared(host)
+    case .disappeared:
+        consent.hostDisappeared(host)
     }
 }
 
@@ -107,7 +114,10 @@ struct GuidanceMapHost: View {
     var interactive = false
     var followsRider = false
 
-    @StateObject private var consent = AMapConsentStore()
+    /// Shared by every host, so a decision made in one prompt reaches them all.
+    @ObservedObject private var consent = AMapConsentStore.shared
+    /// This host, as the owner of a prompt it asked for.
+    @State private var hostID = UUID()
     @State private var loadFailed = false
     private let configuration = AMapConfiguration()
 
@@ -137,17 +147,26 @@ struct GuidanceMapHost: View {
         Group {
             switch presentation.viewState {
             case .consentRequired:
-                placeholder(title: L("map.waiting"), actionTitle: nil, action: nil)
+                // A prompt swiped away (or closed for a crash) can be asked for again here.
+                placeholder(
+                    title: L("map.waiting"),
+                    actionTitle: consent.promptOwner == nil ? L("map.enable") : nil,
+                    action: consent.promptOwner == nil ? { consent.reconsider(owner: hostID) } : nil
+                )
             case .notEnabled:
-                placeholder(title: L("map.disabled"), actionTitle: L("map.enable"), action: consent.reconsider)
+                placeholder(title: L("map.disabled"), actionTitle: L("map.enable"), action: { consent.reconsider(owner: hostID) })
             case .unavailable:
                 placeholder(title: L("map.unavailable"), actionTitle: nil, action: nil)
             case let .nativeMap(acceptedConsent):
                 map(consent: acceptedConsent)
             }
         }
-        .onAppear { handleGuidanceMapHostLifecycle(.appeared, consent: consent) }
-        .sheet(isPresented: $consent.isPromptPresented) {
+        .onAppear { handleGuidanceMapHostLifecycle(.appeared, consent: consent, host: hostID) }
+        .onDisappear { handleGuidanceMapHostLifecycle(.disappeared, consent: consent, host: hostID) }
+        .gatedSheet(isPresented: Binding(
+            get: { consent.promptOwner == hostID },
+            set: { if !$0 { consent.promptDismissed(by: hostID) } }
+        )) {
             AMapConsentSheet(onAccept: consent.accept, onDecline: consent.decline)
         }
     }

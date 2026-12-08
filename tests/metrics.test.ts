@@ -412,6 +412,36 @@ describe("relay metrics", () => {
     expect(testingSessionDetail("note-write-failure")?.notes).toBe("");
   });
 
+  it("filters the in-memory session list by build prefix, tester and search like the durable list", () => {
+    seedValidCompletedSession("parity-a", "baseline-live-session", "abcdef1234567890abcd");
+    seedValidCompletedSession("parity-b", "emergency-safe-guidance", "1234567fffffffff");
+    const ids = (page: { items: Array<{ sessionId: string }> }) =>
+      page.items.map((session) => session.sessionId).sort();
+    const queries: Array<[Parameters<typeof testingSessionPage>[0], string | undefined]> = [
+      [{ build: "ABCDEF1" }, undefined],
+      [{ build: "abcdef123456" }, undefined],
+      [{ build: "abcdef1234567890" }, undefined],
+      [{ build: "1234567" }, undefined],
+      [{ build: "fffffff" }, undefined],
+      [{ testerId: "qa-emergency-safe-guidance" }, undefined],
+      [{ testerId: "  qa-emergency-safe-guidance " }, undefined],
+      // The requester's own id wins over the query's.
+      [{ testerId: "qa-emergency-safe-guidance" }, "qa-baseline-live-session"],
+      [{ search: "  PULL OVER\u0000 safely " }, undefined],
+      [{ search: "ride   safely" }, undefined]
+    ];
+    const durable = queries.map(([query, requester]) => ids(testingSessionPage(query, requester)));
+    expect(durable[0]).toEqual(["parity-a"]);
+    expect(durable[7]).toEqual(["parity-a"]);
+
+    vi.spyOn(testingStore, "storedTestingSessionPage").mockImplementation(() => {
+      throw new Error("SQLite unavailable");
+    });
+    queries.forEach(([query, requester], index) => {
+      expect(ids(testingSessionPage(query, requester)), JSON.stringify([query, requester])).toEqual(durable[index]);
+    });
+  });
+
   it("serves transcript, feedback, and metadata search from the in-memory window without broadening tester scope", () => {
     beginTesterSession(
       "fallback-search",

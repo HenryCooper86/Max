@@ -166,6 +166,53 @@ describe("studio", () => {
     expect(removed.assistant.name).toBe("Nova");
   });
 
+  it("keeps the logo it has when the config cannot be written for a new one, or for its removal", () => {
+    saveStudioLogo(SVG);
+    const svg = path.join(directory, "brand-logo.svg");
+    // A directory where the temporary file goes: the write fails.
+    const blocker = `${studioConfigPath()}.${process.pid}.tmp`;
+    fs.mkdirSync(blocker);
+
+    expect(() => saveStudioLogo(PNG)).toThrow(ConfigFileError);
+    expect(() => removeStudioLogo()).toThrow(ConfigFileError);
+    expect(fs.readFileSync(svg)).toEqual(SVG);
+    expect(assistant().logo?.path).toBe(svg);
+    // Nothing of the upload that did not go through is left lying about.
+    expect(fs.readdirSync(directory).filter((name) => name.startsWith("brand-logo"))).toEqual(["brand-logo.svg"]);
+
+    fs.rmdirSync(blocker);
+    saveStudioLogo(PNG);
+    expect(fs.readdirSync(directory).filter((name) => name.startsWith("brand-logo"))).toEqual(["brand-logo.png"]);
+  });
+
+  it("puts a logo into the config the relay started from when the Studio has no file yet", () => {
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "studio-elsewhere-"));
+    try {
+      const raw = { name: "Iris", instructions: "You work for Acme.", toolsModule: "./tools.mjs" };
+      const loaded = { file: path.join(elsewhere, "assistant.config.json"), raw };
+      setAssistantProfileForTests(assistantProfileFrom(raw, elsewhere));
+      const started = { ...raw, toolsModule: path.join(elsewhere, "tools.mjs") };
+
+      // Nothing but the logo changes: the file the next start reads still holds the whole config.
+      expect(saveStudioLogo(SVG, loaded).customLogo).toBe(true);
+      expect(JSON.parse(fs.readFileSync(studioConfigPath(), "utf8"))).toEqual({
+        ...started,
+        logo: path.join(directory, "brand-logo.svg")
+      });
+      expect(assistant().name).toBe("Iris");
+      expect(assistant().instructions).toContain("You work for Acme.");
+
+      // And the same for taking a logo away before the Studio has a file.
+      fs.rmSync(studioConfigPath());
+      const withLogo = { file: loaded.file, raw: { ...raw, logo: path.join(directory, "brand-logo.svg") } };
+      expect(removeStudioLogo(withLogo).customLogo).toBe(false);
+      expect(JSON.parse(fs.readFileSync(studioConfigPath(), "utf8"))).toEqual(started);
+      expect(assistant().name).toBe("Iris");
+    } finally {
+      fs.rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
   it("only accepts a plain drawing as a logo", () => {
     expect(checkLogoUpload(SVG)).toBe("svg");
     expect(checkLogoUpload(PNG)).toBe("png");

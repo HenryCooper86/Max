@@ -49,6 +49,8 @@ const LINES: Record<string, string> = {
   "我没有相机权限，去设置里开启后我再帮你拍。": "I don't have camera access. Turn it on in Settings and I'll take it.",
   "存储快满了，导出或删除一些内容后我再帮你拍。":
     "Storage is nearly full. Export or delete something and I'll take it.",
+  "正在处理疑似摔车，先不做这个。需要的话，我可以帮你打电话或发短信。":
+    "There may have been a crash, so not now. I can still call or text someone for you.",
   "手机过热，这个操作先暂停，语音和摔车检测照常。":
     "The phone is too hot, so that's paused for now. Voice and crash detection keep running.",
   "手机在省电模式，暂时不录像。": "The phone is in power-saving mode, so I'm not recording video for now.",
@@ -87,7 +89,9 @@ const LINES: Record<string, string> = {
   "上一首。": "Previous track.",
   // Navigation and vision.
   "已重新规划路线。": "Route updated.",
-  "我看不清。": "I can't make that out."
+  "我看不清。": "I can't make that out.",
+  // The connection went before a command the user heard answered was done.
+  "连接断了，刚才的事没有做，请再说一遍。": "The connection dropped, so that wasn't done. Please say it again."
 };
 
 const ACTIONS: Record<string, string> = {

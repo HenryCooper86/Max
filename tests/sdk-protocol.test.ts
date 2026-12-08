@@ -7,6 +7,7 @@ import {
   buildSessionStart,
   downsample,
   mergeTranscript,
+  microphoneAudio,
   parseRelayEvent,
   pcm16ToFloat32,
   reconnectDelayMs,
@@ -16,6 +17,21 @@ import {
   shouldReconnect,
   type TranscriptItem
 } from "../sdk/src/protocol";
+
+describe("microphoneAudio", () => {
+  it("keeps only what a microphone track reports for certain", () => {
+    expect(
+      microphoneAudio({
+        deviceId: "mic",
+        echoCancellation: "remote-only",
+        noiseSuppression: false,
+        autoGainControl: true
+      })
+    ).toEqual({ noiseSuppression: false, autoGainControl: true });
+    expect(microphoneAudio({ deviceId: "mic" })).toBeUndefined();
+    expect(microphoneAudio(undefined)).toBeUndefined();
+  });
+});
 
 describe("relayUrl", () => {
   it("maps http(s) to ws(s) and appends /agent", () => {

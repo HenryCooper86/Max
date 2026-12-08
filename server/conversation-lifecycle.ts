@@ -146,6 +146,15 @@ function redactedEvent(payload: unknown, kinds: readonly RedactionKind[]): unkno
   return payload;
 }
 
+/**
+ * Why a web session's connection ended, for its record. When the relay itself closed it (a time limit),
+ * that is the reason: its close code alone would read as the visitor leaving. Otherwise a normal close is
+ * the client's, and any other close is a dropped connection.
+ */
+export function connectionEndReason(code: number, relayReason?: string): string {
+  return relayReason ?? (code === 1000 || code === 1005 ? "client" : "disconnected");
+}
+
 export function createConversationLifecycle(options: ConversationLifecycleOptions = {}): ConversationLifecycle {
   const env = options.env ?? process.env;
   const now = options.now ?? Date.now;
@@ -353,9 +362,14 @@ export function createConversationLifecycle(options: ConversationLifecycleOption
         timer = setTimeout(resolve, timeoutMs);
         timer.unref?.();
       });
-      await Promise.race([Promise.allSettled([...pending]).then(() => undefined), timeout]);
-      if (timer) clearTimeout(timer);
-      await Promise.race([exporter?.flush().catch(() => undefined) ?? Promise.resolve(), timeout]);
+      // One limit for both waits. The timer is cleared only once the flush is over too: cleared in
+      // between, the flush would be raced against a promise that can no longer settle.
+      try {
+        await Promise.race([Promise.allSettled([...pending]).then(() => undefined), timeout]);
+        await Promise.race([exporter?.flush().catch(() => undefined) ?? Promise.resolve(), timeout]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
     },
     traceStats: () => exporter?.stats()
   };

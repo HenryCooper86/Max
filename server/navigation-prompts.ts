@@ -13,6 +13,21 @@ const NAV_FIXED_TEXT = {
   locationLost: "手机定位已断开，导航已暂停。"
 } as const;
 
+/** How long a "far" or "near" turn prompt stays worth saying: past it the turn is closer than it says. */
+const MANEUVER_PROMPT_LIFETIME_MS = 3_000;
+/**
+ * How long each prompt that does not interrupt may wait for an answer under way to end before it cuts
+ * it (docs/max-helmet.md). Leaving the route is said at once: at speed, every second takes the rider
+ * further the wrong way. Guidance that stopped or paused is due soon; an arrival, and the question
+ * that asks the rider to confirm a destination, can let an answer finish.
+ */
+const NAV_PROMPT_WAIT_MS = {
+  rerouteFailed: 3_000,
+  locationLost: 3_000,
+  arrived: 8_000,
+  confirm: 10_000
+} as const;
+
 function validId(value: unknown): value is string {
   return typeof value === "string" && Boolean(value.trim()) && Buffer.byteLength(value) <= MAX_ID_BYTES;
 }
@@ -67,13 +82,15 @@ export function createNavPromptHandler(options: {
         speech = {
           text: `前方${Math.round(event.distanceMeters / 50) * 50}米，${instruction}`,
           interrupt: false,
-          expiresAt: receivedAt + 3_000
+          expiresAt: receivedAt + MANEUVER_PROMPT_LIFETIME_MS,
+          waitMs: MANEUVER_PROMPT_LIFETIME_MS
         };
       }
     } else if (event.kind === "confirm") {
       speech = {
         text: `请确认目的地：${route.destinationName}。请说“确认导航”或点击确认，确认后开始逐向导航。`,
-        interrupt: false
+        interrupt: false,
+        waitMs: NAV_PROMPT_WAIT_MS.confirm
       };
     } else {
       if (
@@ -85,7 +102,10 @@ export function createNavPromptHandler(options: {
         return;
       }
       const text = NAV_FIXED_TEXT[event.kind];
-      speech = { text, interrupt: false };
+      speech =
+        event.kind === "offRoute"
+          ? { text, interrupt: true }
+          : { text, interrupt: false, waitMs: NAV_PROMPT_WAIT_MS[event.kind] };
     }
 
     if (seenPromptIds.has(event.promptId)) return;

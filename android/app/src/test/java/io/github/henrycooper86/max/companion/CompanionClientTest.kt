@@ -53,6 +53,11 @@ class CompanionClientTest {
         s.error("location.timestamp"); runCurrent(); assertTrue(c.state.value.riding)
         s.drop(); runCurrent(); advanceTimeBy(1000); runCurrent()
         assertEquals(2, f.sockets.size); s = f.sockets.last(); s.open(); s.state("ready"); runCurrent()
+        // The reconnect presents the account in the header, as the first upgrade did, and never in the URL.
+        for (socket in f.sockets) {
+            assertEquals("Bearer account", socket.request().header("Authorization"))
+            assertNull(socket.request().url.queryParameter("token"))
+        }
         c.sendFix(CompanionFix(1.0, 2.0, 5.0, 2000), 2000, 2000)
         assertTrue(s.sent.last().contains("\"sequence\":2"))
     }

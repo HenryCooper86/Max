@@ -152,6 +152,16 @@ describe("detailed HUD route display", () => {
     expect(h.get("weather-temperature").textContent).toBe("—");
     expect(h.get("weather-condition").textContent).toBe("天气暂不可用");
   });
+  it("shows the arrival flag even when the instruction also names a side of the road", () => {
+    const h = harness();
+    const arrow = (instruction: string) => h.value(`arrow(${JSON.stringify(instruction)})`);
+    expect(arrow("到达目的地，目的地在道路右侧")).toBe("⚑");
+    expect(arrow("You have arrived, the destination is on the left")).toBe("⚑");
+    expect(arrow("右转进入南京东路")).toBe("↱");
+    expect(arrow("Turn left")).toBe("↰");
+    expect(arrow("掉头")).toBe("↶");
+    expect(arrow("直行")).toBe("↑");
+  });
   it("shows upcoming phone instructions and switches between follow and overview", () => {
     const h = harness();
     h.render();

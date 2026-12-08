@@ -62,6 +62,12 @@ final class AgentSession: NSObject, ObservableObject {
         /// code 1008 once connected — so a login (or token) is required. The UI
         /// opens the account settings when this flips on.
         var authRequired = false
+        /// A sign-in asked for now may restart hands-free by itself: only when
+        /// the refusal ended a running session (a 401 upgrade, a 1008), never
+        /// for a refused crash POST.
+        var authRequiredRestartsHandsFree = false
+        /// The relay and credential the sign-in is asked for because they were refused.
+        var authRequiredCredential: CrashRelayEndpoint?
         /// Transcript ids above this floor belong to the CURRENT relay session
         /// and may be flagged via turn.feedback (the relay matches inside its
         /// live session transcript, so a restored/previous-session turn could
@@ -92,6 +98,13 @@ final class AgentSession: NSObject, ObservableObject {
         var thermalShedding = false
         /// Human-readable coordinates for the active incident, or nil.
         var crashLocationText: String?
+        /// A cancel owed to the emergency contact did not reach them: the
+        /// contact may not know the rider is safe. Shown on the main screen
+        /// until that cancel lands or the rider dismisses it.
+        var crashCancelNotice: String?
+        /// Counts each time the rider is told: the same text for a second
+        /// incident is announced again.
+        var crashCancelNoticeSerial = 0
 
         /// Whether the flag control should show for a transcript item at all
         /// (mirrors canFlagTurn in useHelmetAgent.ts). The connection check
@@ -113,11 +126,15 @@ final class AgentSession: NSObject, ObservableObject {
     /// crash.alert keeps retrying at this slower, indefinite cadence instead
     /// of giving up — the alert queues and survives reconnect; the network
     /// is delivery-only, and an unconscious rider can't re-toggle hands-free.
-    static let crashOutageRetryDelayS: TimeInterval = 30
+    /// CrashController resends an un-acked alert on the same steps, over the
+    /// socket or, while no session is started, by HTTP
+    /// (`CrashController.alertRetryDelay(afterAttempts:)`).
+    static let crashOutageRetryDelayS: TimeInterval = ReconnectPolicy.outageRetryDelayS
 
     /// Process-wide owner of the single session, mirroring AgentSessionHolder in
     /// android/.../AgentSession.kt.
-    static let shared = AgentSession()
+    /// The app's own session: an owed crash cancel it records outlives the app.
+    static let shared = AgentSession(owedCancelStore: UserDefaultsOwedCrashCancelStore())
 
     @Published private(set) var state = State()
 
@@ -153,15 +170,15 @@ final class AgentSession: NSObject, ObservableObject {
         let outputSession = AVAudioSession.sharedInstance()
         try outputSession.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         try outputSession.setActive(true)
-        player.prepare()
+        prepareOutput()
         voiceEngine.prepare()
         try voiceEngine.start()
-        player.flushPending()
+        flushOutput()
     }
 
     func finishSyntheticAudioQA() {
         stop()
-        player.release()
+        releaseOutput()
         voiceEngine.stop()
         try? AVAudioSession.sharedInstance().setActive(false)
         syntheticAudioQAEvent = nil
@@ -197,9 +214,10 @@ final class AgentSession: NSObject, ObservableObject {
     private var urlSession: URLSession!
     private var allowSelfSigned = false
 
-    private var webSocket: URLSessionWebSocketTask?
+    private var webSocket: (any RelaySocket)?
     private var relayURL = ""
-    /// Optional shared relay auth token, appended to the /agent URL as ?token=….
+    /// Optional relay credential, sent as `Authorization: Bearer …` on the
+    /// /agent upgrade and on the crash endpoints.
     private var authToken = ""
     private var testerId = ""
     private var testingCampaignId = "release-readiness"
@@ -229,7 +247,7 @@ final class AgentSession: NSObject, ObservableObject {
     @MainActor private lazy var mediaResetObserver = MediaServicesResetObserver()
     /// The socket session.start (and any audio.start) went out on. Pausing
     /// and resuming the microphone sends audio.stop/audio.start only on it.
-    private weak var handshakeSocket: URLSessionWebSocketTask?
+    private weak var handshakeSocket: (any RelaySocket)?
     /// The 150 ms deferred reconnect of a settings-change restart, so stop()
     /// can cancel it — otherwise it would resurrect the session (and clobber
     /// intentionalClose) after the rider ended hands-free inside that window.
@@ -290,19 +308,31 @@ final class AgentSession: NSObject, ObservableObject {
     /// into the mic. Mirrors the web's single shared AudioContext.
     private var voiceEngine = AVAudioEngine()
     private lazy var player = PcmPlayer(engine: voiceEngine)
+    /// The crash siren's own node on the same engine, so barge-in, a new reply
+    /// or the check-in's cut of agent speech never silences the siren, and
+    /// stopping the siren never cuts speech.
+    private lazy var sirenPlayback = PcmPlayer.siren(engine: voiceEngine)
+    private lazy var siren = SirenPlayer(
+        play: { [weak self] pcm in self?.sirenPlayback.play(pcm, gain: PcmPlayer.playbackGain) },
+        stop: { [weak self] in self?.sirenPlayback.stopPlayback() },
+        queued: { [weak self] in self?.sirenPlayback.queuedChunkCount ?? 0 }
+    )
     /// The one capture store shared by the camera handler (writes) and the
     /// gallery UI (reads).
     let captureStore = CaptureStore()
     /// Supplied by MainViewModel (Task 12); safe defaults until then.
     var crashSettingsProvider: () -> CrashSettings = {
-        CrashSettings(contactNumber: nil, relayOptIn: false, callTarget: "120", logOnly: false)
+        CrashSettings(contactNumber: nil, relayOptIn: false, logOnly: false)
     }
     private let audioRouter = AudioRouter()
+    /// The clock the session's timers run on: a crash line's finish watchdog,
+    /// and the coordinator's own. The main queue's, or a test's.
+    @MainActor private var timers: any ResilienceScheduling = MainQueueResilienceScheduler()
     @MainActor private lazy var resilience: VoiceSessionResilience = {
         let resilience = VoiceSessionResilience(
             audioEvents: SystemAudioSessionEvents(),
             network: SystemNetworkPathMonitor(),
-            scheduler: MainQueueResilienceScheduler(),
+            scheduler: timers,
             calls: SystemCallState()
         )
         resilience.actions = self
@@ -332,6 +362,8 @@ final class AgentSession: NSObject, ObservableObject {
     )
 
     private let synthesizer = AVSpeechSynthesizer()
+    /// Where speech goes: the synthesizer, or a test's recorder.
+    private lazy var speechOutput: SpeechOutput = synthesizer
     private let locationProvider = LocationProvider()
 
     /// One-shot location resolver for crash escalation, separate from the
@@ -347,23 +379,155 @@ final class AgentSession: NSObject, ObservableObject {
     /// `DispatchQueue.main.async` — so `onCrash` asserts that isolation rather
     /// than restructuring the class. This is the one deviation Step 5 forced;
     /// see the task report.
-    private(set) lazy var crashController: CrashController = MainActor.assumeIsolated {
-        CrashController(
+    private lazy var productionCrashController: CrashController = MainActor.assumeIsolated {
+        makeCrashController(
             motion: SystemMotionFeed(
                 speedProvider: { [weak self] in self?.rideSpeed.crashSpeedKmh },
                 gateSpeedProvider: { [weak self] in self?.rideSpeed.crashGateSpeedKmh }
             ),
-            locate: { [weak self] completion in self?.crashLocationProvider.resolve(completion) ?? completion(nil) },
-            speak: { [weak self] line in self?.speak(line) },
-            interruptPlayback: { [weak self] in self?.stopAgentSpeech() },
-            siren: SirenPlayer(
-                play: { [weak self] pcm in self?.player.play(pcm) },
-                stop: { [weak self] in self?.player.stopPlayback() }
-            ),
+            locate: { [weak self] completion in
+                self?.crashLocationProvider.resolveOnce(completion) ?? completion(nil)
+            },
+            siren: self.siren,
             send: { [weak self] json in self?.webSocket?.send(.string(json)) { _ in } },
-            settings: { [weak self] in self?.crashSettingsProvider() ?? CrashSettings(contactNumber: nil, relayOptIn: false, callTarget: "120", logOnly: false) }
+            // A session is started on the socket only once session.started arrived:
+            // the relay takes crash.alert on /agent only after session.start.
+            socketReady: { [weak self] in
+                guard let self else { return false }
+                return self.socketOpen && self.webSocket != nil
+            },
+            // Without a started session to its relay, an alert (or its cancel)
+            // goes by HTTP to the relay it was first sent to, with the
+            // credential it first carried, and the TLS setting of the socket.
+            post: { [weak self] route, json, endpoint, completion in
+                guard let self, let request = CrashRelayHTTP.request(
+                    route: route, json: json, relayURL: endpoint.relayURL, authToken: endpoint.authToken
+                ) else {
+                    completion(.retryLater)
+                    return
+                }
+                CrashRelayHTTP.post(request, on: self.urlSession, completion: completion)
+            },
+            now: { [weak self] in ProcessInfo.processInfo.systemUptime + (self?.crashClockOffset ?? 0) },
+            backgroundTask: UIApplicationCrashBackgroundTime(),
+            ticking: RunLoopCrashTicking(),
+            wallClock: Date.init
         )
     }
+
+    #if DEBUG
+    /// A controller a test built from fakes (see `debugReplaceCrashController`).
+    private var replacedCrashController: CrashController?
+    #endif
+
+    /// The crash controller: speech, crash screen, notice and sign-in wired to
+    /// this session (`wireCrashController`).
+    var crashController: CrashController {
+        #if DEBUG
+        if let replacedCrashController { return replacedCrashController }
+        #endif
+        return productionCrashController
+    }
+
+    /// A controller whose speech, interruption, settings and relay endpoint
+    /// are this session's; the rest is given.
+    @MainActor
+    private func makeCrashController(
+        motion: MotionStreaming,
+        locate: @escaping (@escaping (CLLocationCoordinate2D?) -> Void) -> Void,
+        siren: SirenPlayer,
+        send: @escaping (String) -> Void,
+        socketReady: @escaping () -> Bool,
+        post: @escaping CrashRelayPost,
+        now: @escaping () -> TimeInterval,
+        backgroundTask: CrashBackgroundTasking,
+        ticking: CrashTicking,
+        wallClock: @escaping () -> Date
+    ) -> CrashController {
+        CrashController(
+            motion: motion,
+            locate: locate,
+            speak: { [weak self] line in self?.speakCrashLine(line) },
+            interruptPlayback: { [weak self] in self?.stopAgentSpeech() },
+            siren: siren,
+            send: send,
+            socketReady: socketReady,
+            // The relay and credential hands-free last used: where a new alert goes.
+            endpoint: { [weak self] in
+                self?.crashEndpoint ?? CrashRelayEndpoint(relayURL: "", authToken: "")
+            },
+            post: post,
+            settings: { [weak self] in self?.crashSettingsProvider() ?? CrashSettings(contactNumber: nil, relayOptIn: false, logOnly: false) },
+            now: now,
+            backgroundTask: backgroundTask,
+            ticking: ticking,
+            owedStore: owedCancelStore,
+            wallClock: wallClock
+        )
+    }
+
+    #if DEBUG
+    /// Tests: this session's crash controller, wired to it as in the app, with
+    /// the world around it (motion, location, siren, socket, HTTP, clocks,
+    /// background time, tick) replaced by fakes.
+    @MainActor
+    func debugReplaceCrashController(
+        motion: MotionStreaming,
+        locate: @escaping (@escaping (CLLocationCoordinate2D?) -> Void) -> Void,
+        siren: SirenPlayer,
+        send: @escaping (String) -> Void,
+        socketReady: @escaping () -> Bool,
+        post: @escaping CrashRelayPost,
+        now: @escaping () -> TimeInterval,
+        backgroundTask: CrashBackgroundTasking,
+        ticking: CrashTicking,
+        wallClock: @escaping () -> Date
+    ) {
+        crashController.disarm()
+        let controller = makeCrashController(
+            motion: motion, locate: locate, siren: siren, send: send, socketReady: socketReady, post: post,
+            now: now, backgroundTask: backgroundTask, ticking: ticking, wallClock: wallClock
+        )
+        replacedCrashController = controller
+        wireCrashController(controller)
+        signInDeferred = nil
+        incidentShowing.value = false
+        PresentationGate.shared.setIncidentShowing(false)
+        update {
+            $0.crashPhase = .hidden
+            $0.crashCancelNotice = nil
+            $0.authRequired = false
+            $0.authRequiredCredential = nil
+        }
+    }
+
+    /// Tests: the relay and credential hands-free uses, as a start would set them.
+    func debugSetCrashEndpoint(_ endpoint: CrashRelayEndpoint) {
+        // As `start` does: a sign-in still waiting is for the old credential.
+        if endpoint != crashEndpoint { signInDeferred = nil }
+        relayURL = endpoint.relayURL
+        authToken = endpoint.authToken
+    }
+
+    /// Tests: speech goes to `output` instead of the synthesizer.
+    func debugUseSpeechOutput(_ output: SpeechOutput) {
+        speechOutput = output
+    }
+
+    /// Tests: a relay event handled at once, as the socket's receive loop
+    /// would hand it over.
+    func debugReceive(text: String) {
+        handleEvent(parseAgentEvent(text))
+    }
+
+    /// Tests: the assistant's PCM, as the socket would hand it over.
+    func debugReceive(pcm: Data) {
+        handleReceivedPCM(pcm)
+    }
+
+    /// Tests: the assistant's audio goes here instead of the player.
+    var debugReplyAudioSink: ((Data) -> Void)?
+    #endif
 
     /// Runs `body` against `crashController` while asserting the main-actor
     /// isolation its every call site already guarantees at runtime (see the
@@ -393,7 +557,8 @@ final class AgentSession: NSObject, ObservableObject {
         },
         onOpenGallery: { [weak self] in self?.update { $0.galleryRequestToken += 1 } },
         onAutoStopped: { [weak self] in self?.speak(L("st.recordingSaved")) },
-        capturePolicy: { [weak self] in self?.thermalGovernor.policy ?? .unrestricted }
+        capturePolicy: { [weak self] in self?.thermalGovernor.policy ?? .unrestricted },
+        incidentShowing: { [flag = self.incidentShowing] in flag.value }
     )
 
     func stopCameraForSession() {
@@ -421,66 +586,79 @@ final class AgentSession: NSObject, ObservableObject {
         sendRelayPrompt: { [weak self] json in self?.webSocket?.send(.string(json)) { _ in } }
     )
 
+    /// True while the crash UI is up (check-in, alarm, escalated). Read by the
+    /// device router and by handlers off the main actor, hence the lock.
+    let incidentShowing = IncidentFlag()
+
     /// Routes relay-issued device commands to one handler each. Built lazily so
     /// `player` (the volume handler's gain target) is available. The message
     /// presenter is main-actor isolated, so it is created on demand inside its
     /// own handler rather than here.
-    @MainActor private lazy var deviceRouter = DeviceActionRouter(
-        handlers: [
-            .torch: TorchController(device: torchDevice),
-            .volume: PlaybackVolumeController(gain: player),
-            .music: MusicController(player: music),
-            .sms: MessageComposer(
-                presenter: MainActorMessagePresenter(),
-                // Unknown speed is refused by the composer itself.
-                speedProvider: { [weak self] in self?.rideSpeed.currentSpeedKmh },
-                resolver: SystemContactResolver()
-            ),
-            .call: CallDialer(),
-            .navigation: navigationController,
-            .camera: cameraController,
-            .galleryDescribe: GalleryDescribeController(
-                store: captureStore,
-                send: { [weak self] json in
-                    guard !Task.isCancelled else { return }
-                    self?.webSocket?.send(.string(json)) { _ in }
-                },
-                capturePolicy: { [snapshot = thermalGovernor.snapshot] in snapshot.value }
-            )
-        ],
-        isDeviceUnlocked: { UIApplication.shared.isProtectedDataAvailable },
-        loadRefusal: { [snapshot = thermalGovernor.snapshot] action in loadRefusal(for: action, policy: snapshot.value) }
-    )
+    @MainActor private lazy var deviceRouter = makeDeviceRouter(handlers: [
+        .torch: TorchController(device: torchDevice),
+        .volume: PlaybackVolumeController(gain: player),
+        .music: MusicController(player: music),
+        .sms: MessageComposer(
+            presenter: MainActorMessagePresenter(),
+            // Unknown speed is refused by the composer itself.
+            speedProvider: { [weak self] in self?.rideSpeed.currentSpeedKmh },
+            resolver: SystemContactResolver(),
+            incidentShowing: { [flag = self.incidentShowing] in flag.value }
+        ),
+        .call: CallDialer(incidentShowing: { [flag = self.incidentShowing] in flag.value }),
+        .navigation: navigationController,
+        .camera: cameraController,
+        .galleryDescribe: GalleryDescribeController(
+            store: captureStore,
+            send: { [weak self] json in
+                guard !Task.isCancelled else { return }
+                self?.webSocket?.send(.string(json)) { _ in }
+            },
+            capturePolicy: { [snapshot = thermalGovernor.snapshot] in snapshot.value }
+        )
+    ])
+
+    @MainActor private func makeDeviceRouter(handlers: [DeviceActionRoute: DeviceActionHandler]) -> DeviceActionRouter {
+        DeviceActionRouter(
+            handlers: handlers,
+            isDeviceUnlocked: { UIApplication.shared.isProtectedDataAvailable },
+            loadRefusal: { [snapshot = thermalGovernor.snapshot] action in loadRefusal(for: action, policy: snapshot.value) },
+            incidentShowing: { [flag = incidentShowing] in flag.value }
+        )
+    }
+
+    #if DEBUG
+    /// Device commands in a synthetic session go to these handlers, through
+    /// the same router wiring as the real ones. Nil: refused as before.
+    @MainActor private var debugDeviceHandlersInstalled = false
+    @MainActor func debugUseDeviceHandlers(_ handlers: [DeviceActionRoute: DeviceActionHandler]) {
+        deviceRouter = makeDeviceRouter(handlers: handlers)
+        debugDeviceHandlersInstalled = true
+    }
+
+    /// The navigation controller the session confirms routes with and stops
+    /// at a crash check-in.
+    @MainActor func debugUseNavigation(_ controller: NavigationController) {
+        navigationController = controller
+    }
+
+    /// How many times the agent's reply audio was cut.
+    var debugReplyAudioCuts = 0
+    #endif
     private let torchDevice = SystemTorchDevice()
 
-    override init() {
+    /// Where an owed crash cancel is kept (see `OwedCrashCancel`).
+    private let owedCancelStore: OwedCrashCancelStoring
+
+    init(owedCancelStore: OwedCrashCancelStoring = MemoryOwedCrashCancelStore()) {
+        self.owedCancelStore = owedCancelStore
         super.init()
-        #if DEBUG
         synthesizer.delegate = self
-        #endif
         urlSession = makeSession()
         // The legacy cache was device-global and cannot be assigned safely to
         // whichever account logs in first after an upgrade.
         UserDefaults.standard.removeObject(forKey: Self.legacyTranscriptStoreKey)
-        onCrash { controller in
-            controller.onUIChange = { [weak self] phase in self?.update { $0.crashPhase = phase } }
-            controller.onLocationText = { [weak self] text in self?.update { $0.crashLocationText = text } }
-            controller.onIncidentResolved = { [weak self] in
-                guard let self, !self.state.value.handsFree else { return }
-                // stop() skipped this teardown while the incident was active
-                // (see stop()'s hasActiveIncident branch) so the siren could
-                // keep sounding through a dead session. The incident has now
-                // resolved and the session is still dead, so finish what
-                // stop() deferred — otherwise the engine, the AVAudioSession,
-                // the mic tap, and CrashController's 0.5 s tick timer would
-                // all keep running forever with no session behind them.
-                self.mic.stop()
-                self.player.release()
-                self.audioRouter.stopVoiceRouting()
-                MainActor.assumeIsolated { self.resilience.deactivate() }
-                self.onCrash { $0.disarm() }
-            }
-        }
+        onCrash { wireCrashController($0) }
         MainActor.assumeIsolated {
             thermalGovernor.start()
             mediaResetObserver.onReset = { [weak self] in
@@ -494,11 +672,100 @@ final class AgentSession: NSObject, ObservableObject {
         }
     }
 
+    /// The crash controller's hooks into this session: the crash screen, the
+    /// sign-in, the notice and the speech it cuts.
+    @MainActor
+    private func wireCrashController(_ controller: CrashController) {
+        controller.onUIChange = { [weak self] phase in
+            guard let self else { return }
+            // From check-in to resolution nothing may cover the crash screen.
+            let showing = phase != .hidden
+            let started = showing && !self.incidentShowing.value
+            self.incidentShowing.value = showing
+            MainActor.assumeIsolated {
+                PresentationGate.shared.setIncidentShowing(showing)
+                if started { self.incidentStarted() }
+            }
+            self.update { $0.crashPhase = phase }
+        }
+        controller.onLocationText = { [weak self] text in self?.update { $0.crashLocationText = text } }
+        controller.onIncidentResolved = { [weak self] in
+            guard let self else { return }
+            // What a call held about this incident is not said about the next.
+            self.dropHeldIncidentLines()
+            // A sign-in refused during the incident is asked for now that
+            // nothing is left on screen for the request to cover.
+            if let deferred = self.signInDeferred {
+                self.signInDeferred = nil
+                self.update {
+                    $0.authRequired = true
+                    $0.authRequiredRestartsHandsFree = deferred.restartsHandsFree
+                    $0.authRequiredCredential = deferred.endpoint
+                    $0.statusText = L("st.signInAgain")
+                }
+            }
+            guard !self.state.value.handsFree else { return }
+            // stop() skipped this teardown while the incident was active
+            // (see stop()'s hasActiveIncident branch) so the siren could
+            // keep sounding through a dead session. The incident has now
+            // resolved and the session is still dead, so finish what
+            // stop() deferred — otherwise the engine, the AVAudioSession,
+            // the mic tap, and CrashController's 0.5 s tick timer would
+            // all keep running forever with no session behind them.
+            self.mic.stop()
+            self.releaseOutput()
+            self.audioRouter.stopVoiceRouting()
+            self.stopWatchingForTheCall()
+            self.onCrash { $0.disarm() }
+        }
+        // A 401/403 on a crash POST: the controller has stopped delivery
+        // with that credential and, mid-incident, said so on the crash
+        // screen. Hands-free is not ended by it; the sign-in is asked for
+        // once no incident is on screen.
+        controller.onCredentialsRefused = { [weak self] in
+            guard let self else { return }
+            // A refused crash POST never starts a voice session: the
+            // sign-in it asks for does not restart hands-free.
+            if self.requestSignIn(for: self.crashEndpoint, restartsHandsFree: false) {
+                self.update { $0.statusText = L("st.signInAgain") }
+            }
+        }
+        // The relay accepted the credential a held-back sign-in was for:
+        // the session is valid, and the request is dropped.
+        controller.onCredentialAccepted = { [weak self] accepted in
+            guard let self, self.signInDeferred?.endpoint == accepted else { return }
+            self.signInDeferred = nil
+        }
+        controller.onCancelUnconfirmed = { [weak self] line in
+            self?.update {
+                $0.crashCancelNotice = line
+                $0.crashCancelNoticeSerial += 1
+            }
+        }
+        controller.onCancelNoticeCleared = { [weak self] in
+            self?.update { $0.crashCancelNotice = nil }
+        }
+        // A cancelling tap or answer ends the crash line being spoken,
+        // before anything the cancel itself has to say.
+        controller.onRiderCancelling = { [weak self] in
+            self?.silenceSpeech()
+            self?.dropHeldIncidentLines()
+        }
+    }
+
+    /// Cancels owed when the app last stopped: shown again, and tried again
+    /// within their ten minutes with the credential the app now has for
+    /// their relay.
+    func resumeOwedCrashCancels(credentialFor: @escaping (String) -> CrashRelayEndpoint?) {
+        onCrash { $0.resumeOwedCancels(credentialFor: credentialFor) }
+    }
+
     // MARK: - public API
 
     /// Activates hands-free: route audio, resolve location, open the relay, and
-    /// start the mic. `authToken`, when non-empty, is appended to the /agent URL
-    /// as ?token=… (relays without a configured token ignore it).
+    /// start the mic. `authToken`, when non-empty, is sent in the upgrade's
+    /// Authorization header (relays without a configured token ignore it); a
+    /// `token` pasted into `url` is moved there too, never left in the URL.
     /// `allowSelfSignedTls` opts into trusting the test server's self-signed
     /// certificate for wss:// URLs.
     func start(
@@ -512,6 +779,8 @@ final class AgentSession: NSObject, ObservableObject {
         testingAssignmentId: String = ""
     ) {
         guard let generation = lifecycle.begin() else { return }
+        // A sign-in still waiting from a refusal is for the old credential.
+        if url != relayURL || authToken != self.authToken { signInDeferred = nil }
         relayURL = url
         self.authToken = authToken
         self.testerId = testerId.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -540,7 +809,9 @@ final class AgentSession: NSObject, ObservableObject {
         reconnectPolicy.reset()
         protocolWarned = false
         captureStarted = false
-        audioSuspended = false
+        // A call that still has the audio keeps it until the call ends (the
+        // coordinator is waiting for that): crash lines are held until then.
+        if !(MainActor.assumeIsolated { resilience.isActive && resilience.isInterrupted }) { audioSuspended = false }
         toolActivity.reset()
         withTransportLock {
             transmitting = true
@@ -631,13 +902,13 @@ final class AgentSession: NSObject, ObservableObject {
                     // shared engine before the mic starts it — the engine's output
                     // is the echo-cancellation reference signal.
                     if self.engineRebuildPending { self.replaceVoiceEngine() }
-                    self.player.prepare()
+                    self.prepareOutput()
                     try self.mic.start()
                     self.captureStarted = true
                     // Any agent audio that arrived while the permission dialog was
                     // up (e.g. the opening greeting) was buffered — play it now
                     // that the shared engine is running.
-                    self.player.flushPending()
+                    self.flushOutput()
                 } catch {
                     self.failHandsFreeStart(generation: generation, message: L("st.micUnavailable"))
                 }
@@ -702,11 +973,12 @@ final class AgentSession: NSObject, ObservableObject {
             music.stopPlayback()
             navigationController.teardown()
         }
-        synthesizer.stopSpeaking(at: .immediate)
+        // Ending hands-free does not cut a crash line: the rider is still told.
+        if crashLineSpeaking { stopAgentReplyAudio() } else { silenceSpeech() }
         // An incident past check-in owns the shared engine until it resolves:
         // the siren renders through the same AVAudioEngine as agent speech
-        // (see SirenPlayer's play/stop closures below), and both
-        // `player.release()` and `audioRouter.stopVoiceRouting()` (which
+        // (on its own node, `sirenPlayback`), and both
+        // `releaseOutput()` and `audioRouter.stopVoiceRouting()` (which
         // deactivates the whole AVAudioSession) would silence it along with
         // everything else. `mic.stop()` would too — it calls `engine.stop()`,
         // halting every node on the engine — so this uses `pauseCapture()`
@@ -714,20 +986,25 @@ final class AgentSession: NSObject, ObservableObject {
         // touching the engine. Consulted before any of that teardown runs.
         let hasActiveIncident = onCrash { $0.hasActiveIncident }
         captureStarted = false
-        audioSuspended = false
+        // With no incident open only the "contact may not know" line can be
+        // owed. A call that has the audio goes on holding it, and the session
+        // goes on listening for the call to end, so that it is said then.
+        if !hasActiveIncident, audioSuspended {
+            crashLinesHeldByCall.removeAll { $0 != CrashController.Lines().cancelUnconfirmed }
+        }
         toolActivity.reset()
         if hasActiveIncident {
             mic.pauseCapture()
         } else {
-            // An open incident keeps listening so its siren comes back after a
-            // call; onIncidentResolved deactivates it.
-            MainActor.assumeIsolated { resilience.deactivate() }
+            // A call that has the audio is listened for to its end, so that a
+            // line it holds is said then; otherwise the coordinator is let go.
+            self.stopWatchingForTheCall()
             #if DEBUG
             if syntheticAudioQA { voiceEngine.stop() } else { mic.stop() }
             #else
             mic.stop()
             #endif
-            player.release()
+            releaseOutput()
             audioRouter.stopVoiceRouting()
         }
         // Not disarm(): an incident past check-in outlives the session — its
@@ -749,6 +1026,12 @@ final class AgentSession: NSObject, ObservableObject {
             $0.networkWaiting = false
             $0.toolActivityBusy = false
         }
+    }
+
+    /// The rider closed the "contact may not know the rider is safe" notice.
+    func dismissCrashCancelNotice() {
+        onCrash { $0.cancelNoticeDismissed() }
+        update { $0.crashCancelNotice = nil }
     }
 
     /// The UI handled the 401 (opened the account settings): consume the flag
@@ -999,25 +1282,24 @@ final class AgentSession: NSObject, ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
     }
 
-    /// The relay endpoint with the optional shared auth token appended as a
-    /// `token` query parameter (URL-encoded, preserving any existing query).
-    private func relayEndpointURL() -> URL? {
-        guard var components = URLComponents(string: relayURL),
+    /// The upgrade request for the relay endpoint: the credential (the app's, or
+    /// one pasted into the URL) goes in the Authorization header, and no `token`
+    /// stays in the URL (see RelayCredential).
+    static func relayEndpointRequest(relayURL: String, authToken: String) -> URLRequest? {
+        guard let (components, token) = RelayCredential.split(relayURL: relayURL, appToken: authToken),
               let scheme = components.scheme?.lowercased(),
               scheme == "ws" || scheme == "wss",
-              components.host != nil else { return nil }
-        if !authToken.isEmpty {
-            // Replace, never duplicate: a pasted URL may already carry ?token=.
-            var items = (components.queryItems ?? []).filter { $0.name != "token" }
-            items.append(URLQueryItem(name: "token", value: authToken))
-            components.queryItems = items
-        }
-        return components.url
+              components.host != nil,
+              let url = components.url else { return nil }
+        var request = URLRequest(url: url)
+        RelayCredential.authorize(&request, token: token)
+        return request
     }
 
     @discardableResult
     private func connect() -> Bool {
-        guard !intentionalClose, let url = relayEndpointURL() else { return false }
+        guard !intentionalClose,
+              let request = Self.relayEndpointRequest(relayURL: relayURL, authToken: authToken) else { return false }
         withTransportLock { socketOpen = false }
         rideSpeed.relayConnectionLost()
         update {
@@ -1026,7 +1308,7 @@ final class AgentSession: NSObject, ObservableObject {
             $0.networkWaiting = false
         }
 
-        let task = urlSession.webSocketTask(with: url)
+        let task = relaySocket(request)
         withTransportLock { webSocket = task }
         task.resume()
 
@@ -1039,7 +1321,7 @@ final class AgentSession: NSObject, ObservableObject {
 
     /// The relay accepted the WebSocket upgrade: report ready and run the
     /// handshake — session.start, then resume audio if transmitting.
-    private func handleSocketOpened(_ task: URLSessionWebSocketTask) {
+    private func handleSocketOpened(_ task: any RelaySocket) {
         assert(Thread.isMainThread)
         guard task === webSocket else { return }
         reconnectPolicy.connected()
@@ -1085,7 +1367,7 @@ final class AgentSession: NSObject, ObservableObject {
         withTransportLock { socketOpen = false }
     }
 
-    private func receive(on task: URLSessionWebSocketTask) {
+    private func receive(on task: any RelaySocket) {
         task.receive { [weak self] result in
             guard let self, self.isCurrentSocket(task) else { return }
             switch result {
@@ -1124,19 +1406,33 @@ final class AgentSession: NSObject, ObservableObject {
             // and that ASR event then cuts the agent's own new response.
             DispatchQueue.main.async { [weak self] in
                 guard let self, accepts() else { return }
-                #if DEBUG
-                if self.syntheticAudioQA { self.qaReceivedPCMBytes += data.count }
-                #endif
-                guard !self.audioSuspended else { return }
-                // Conversion/scheduling still runs on PcmPlayer's own queue.
-                self.player.play(data)
+                self.handleReceivedPCM(data)
             }
         @unknown default:
             break
         }
     }
 
-    private func schedulePing(on task: URLSessionWebSocketTask) {
+    /// The assistant's reply audio from the relay.
+    private func handleReceivedPCM(_ data: Data) {
+        #if DEBUG
+        if syntheticAudioQA { qaReceivedPCMBytes += data.count }
+        #endif
+        guard !audioSuspended else { return }
+        // The assistant is not heard during an incident (see the transcript
+        // case), nor over a crash line said after one: it is dropped.
+        guard !incidentShowing.value, !crashLineSpeaking else { return }
+        #if DEBUG
+        if let debugReplyAudioSink {
+            debugReplyAudioSink(data)
+            return
+        }
+        #endif
+        // Conversion/scheduling still runs on PcmPlayer's own queue.
+        player.play(data)
+    }
+
+    private func schedulePing(on task: any RelaySocket) {
         DispatchQueue.global().asyncAfter(deadline: .now() + 20) { [weak self] in
             guard let self, self.isCurrentSocket(task) else { return }
             task.sendPing { _ in }
@@ -1144,7 +1440,7 @@ final class AgentSession: NSObject, ObservableObject {
         }
     }
 
-    private func handleSocketClosed(_ task: URLSessionWebSocketTask) {
+    private func handleSocketClosed(_ task: any RelaySocket) {
         assert(Thread.isMainThread)
         // Ignore a socket already superseded by a newer one (e.g. a restart).
         if let current = webSocket, task !== current { return }
@@ -1185,24 +1481,35 @@ final class AgentSession: NSObject, ObservableObject {
         }
 
         // The relay answered but refused the WebSocket upgrade. Retrying can't
-        // fix either case: 401 means the relay requires a login token (accounts
-        // are active on the shared relay — see the web HUD's 复制令牌 button),
-        // anything else is a configuration problem (e.g. wrong path → HTTP 400).
-        if let status = (task.response as? HTTPURLResponse)?.statusCode, status != 101 {
+        // fix a credential problem: 401 means the relay requires a login token
+        // (accounts are active on the shared relay — see the web HUD's 复制令牌
+        // button), and anything else outside the retryable statuses is a
+        // configuration problem (e.g. wrong path → HTTP 400). Rate limiting (429),
+        // a relay that is shutting down or full (503) and the like pass with time,
+        // so those take the unexpected-drop path below, with its backoff and limit.
+        if let status = (task.response as? HTTPURLResponse)?.statusCode, status != 101,
+           !Self.isRetryableUpgradeRefusal(status) {
             reconnectPolicy.reset()
             // End hands-free entirely, like the idle-close branch: a rejected
             // upgrade left a zombie session (mic capturing, audio route
             // claimed, no reconnect), the token field hidden behind the
             // read-only 连接 view, and the next helmet tap STOPPING the
             // zombie instead of retrying with the fresh login.
+            // Only a 401 refuses the credential. A 403 here is this relay's
+            // "origin not allowed" (or a proxy's): crash delivery with the
+            // credential carries on, on its own cadence, as for any failure.
+            let refused = crashEndpoint
             stop()
+            // After stop(), which silences speech: the crash screen's line is heard.
+            if status == 401 { onCrash { $0.credentialsRefused(refused) } }
             update {
                 $0.connection = .degraded
-                $0.authRequired = status == 401
+                $0.authRequired = false
                 $0.statusText = status == 401
                     ? L("st.authRequired")
                     : L("st.relayRefused", ("status", String(status)))
             }
+            if status == 401 { requestSignIn(for: refused, restartsHandsFree: true) }
             return
         }
 
@@ -1215,7 +1522,7 @@ final class AgentSession: NSObject, ObservableObject {
             update {
                 $0.connection = .offline
                 $0.networkWaiting = true
-                $0.statusText = L("st.networkWaiting")
+                $0.statusText = L("st.networkWaiting", ("name", Visor.assistantName))
             }
             scheduleReconnect(after: .seconds(Int(Self.crashOutageRetryDelayS)))
 
@@ -1251,6 +1558,12 @@ final class AgentSession: NSObject, ObservableObject {
         }
     }
 
+    /// Refusals of the WebSocket upgrade that docs/protocol.md says to retry
+    /// with backoff (429, 503), plus the other statuses that mean "not now".
+    static func isRetryableUpgradeRefusal(_ status: Int) -> Bool {
+        status == 408 || status == 429 || (500...599).contains(status)
+    }
+
     private func scheduleReconnect(after delay: DispatchTimeInterval) {
         reconnectWorkItem?.cancel()
         reconnectWorkItem = nil
@@ -1266,14 +1579,92 @@ final class AgentSession: NSObject, ObservableObject {
     /// FinalRelayClose) and leaves its reason on the HUD.
     private func endHandsFree(for close: FinalRelayClose) {
         reconnectPolicy.reset()
+        let refused = crashEndpoint
         stop()
+        // After stop(), which silences speech: the crash screen's line is heard.
+        if close == .credentialsRejected { onCrash { $0.credentialsRefused(refused) } }
         update {
             if close.isFailure { $0.connection = .degraded }
             $0.statusText = close.statusText
-            // Refused credentials get the HTTP 401 treatment: the UI opens
-            // the account settings, and a sign-in restarts hands-free.
-            $0.authRequired = close == .credentialsRejected
+            $0.authRequired = false
         }
+        // Refused credentials get the HTTP 401 treatment: the UI opens the
+        // account settings, and a sign-in restarts hands-free.
+        if close == .credentialsRejected { requestSignIn(for: refused, restartsHandsFree: true) }
+    }
+
+    /// A sign-in the relay refused while a crash incident was on screen. The
+    /// request waits for the incident to resolve (`onIncidentResolved`); a new
+    /// credential (`start` with another one, `accountChanged`) drops it, and so
+    /// does the relay accepting the same credential again (the session is valid).
+    private var signInDeferred: (endpoint: CrashRelayEndpoint, restartsHandsFree: Bool)?
+
+    /// The relay and credential hands-free uses: the socket's when one is up.
+    private var crashEndpoint: CrashRelayEndpoint {
+        CrashRelayEndpoint(relayURL: relayURL, authToken: authToken)
+    }
+
+    /// The rider signed in at `relay`: a sign-in waiting from an earlier
+    /// refusal is done, and that relay has accepted `token` (a cancel owed
+    /// there whose credential was refused goes out with it).
+    func accountChanged(relay: String, token: String) {
+        signInDeferred = nil
+        let accepted = CrashRelayEndpoint(relayURL: relay, authToken: token)
+        onCrash { $0.credentialAccepted(accepted) }
+    }
+
+    /// The rider signed out of `token` at `relay` on purpose: a refusal of it
+    /// never asks for a sign-in, and nothing owed with it is dropped.
+    func riderSignedOut(relay: String, token: String) {
+        let ended = CrashRelayEndpoint(relayURL: relay, authToken: token)
+        onCrash { $0.riderSignedOut(ended) }
+        // A sign-in held back during an incident for this credential is not
+        // asked for: the rider ended it.
+        if signInDeferred?.endpoint == ended { signInDeferred = nil }
+    }
+
+    /// A crash check-in has started. What is under way and may not go on
+    /// over it stops: device commands the incident table refuses are answered
+    /// `crash.incident` and their late completion does nothing; a destination
+    /// waiting for the rider's yes is not confirmed; music the app plays is
+    /// paused and not resumed by the app afterwards. (The keyboard, menus and
+    /// sheets are closed by the presentation gate.)
+    @MainActor private func incidentStarted() {
+        deviceCommands.abandon { incidentRule(for: $0, duringIncident: true).refusal }
+        navigationController.abandonPendingStart()
+        music.stopPlayback()
+    }
+    /// Always zero in the app; DEBUG builds let tests move the crash clock on.
+    private var crashClockOffset: TimeInterval = 0
+    #if DEBUG
+    /// What was said ("speak:<line>") and every cut of speech ("stop"), oldest first.
+    var debugSpeechLog: [String] = []
+    #endif
+
+    /// Asks the rider to sign in again: the UI opens the account settings and
+    /// drops the refused session. Never over a crash incident, whose alarm and
+    /// buttons must stay on top: then it waits. Returns whether it was asked now.
+    /// `restartsHandsFree`: whether the sign-in may restart hands-free by
+    /// itself, true only when the refusal ended a running session (a 401
+    /// upgrade, a 1008).
+    @discardableResult
+    private func requestSignIn(for refused: CrashRelayEndpoint, restartsHandsFree: Bool) -> Bool {
+        // A later refusal of the same pair never downgrades an earlier request
+        // that may restart hands-free.
+        // A credential the rider ended (a sign-out, or a sign-in elsewhere that
+        // replaced it) being refused asks for nothing.
+        if onCrash({ $0.riderEnded(refused) }) { return false }
+        let restarts = restartsHandsFree || (signInDeferred?.endpoint == refused && signInDeferred?.restartsHandsFree == true)
+        if onCrash({ $0.hasActiveIncident }) {
+            signInDeferred = (refused, restarts)
+            return false
+        }
+        update {
+            $0.authRequired = true
+            $0.authRequiredRestartsHandsFree = restarts
+            $0.authRequiredCredential = refused
+        }
+        return true
     }
 
     // MARK: - event handling
@@ -1302,7 +1693,12 @@ final class AgentSession: NSObject, ObservableObject {
             // A reconnect sends this back, so the conversation carries on (docs/protocol.md, Resuming).
             resumeId = resume
             warnIfRelayIsAhead(relayProtocol)
-            onCrash { $0.socketBecameReady() }
+            // The relay just accepted this credential: it is not refused any more.
+            let accepted = crashEndpoint
+            onCrash {
+                $0.credentialAccepted(accepted)
+                $0.socketBecameReady()
+            }
 
         case let .connection(connState, detail):
             update {
@@ -1311,7 +1707,9 @@ final class AgentSession: NSObject, ObservableObject {
             }
 
         case let .status(connState, detail):
-            if connState == "hearing" { stopAgentSpeech() }
+            // The relay's detector heard speech: the agent's reply stops, but a
+            // crash line (whose own echo it may be hearing) goes on.
+            if connState == "hearing" { cutAgentSpeech() }
             update {
                 let connection: ConnectionState
                 switch connState {
@@ -1328,18 +1726,33 @@ final class AgentSession: NSObject, ObservableObject {
             }
 
         case let .transcript(turnId, deliveryId, speaker, text, final, useBrowserSpeech):
-            // Barge-in: the rider talking always silences the agent.
             if speaker == .rider {
-                stopAgentSpeech()
-                onCrash { $0.riderTranscript(text) }
-                if final { Task { @MainActor [weak self] in self?.navigationController.handleConfirmationReply(text) } }
+                // Barge-in: the rider talking silences the agent's reply. A
+                // crash line being spoken is not cut: the recogniser hears it
+                // back (the synthesizer is outside echo cancellation), and the
+                // rider must hear how to answer. Only a cancel cuts it (through
+                // the controller's onRiderCancelling, before the cancel speaks).
+                cutAgentSpeech()
+                let duringIncident = incidentShowing.value
+                // Only a final transcript can answer the check-in. The
+                // recogniser's partials grow word by word, so the check-in
+                // line heard back starts as a bare "我没事" or "I'm OK".
+                if final { onCrash { _ = $0.riderTranscript(text) } }
+                // During an incident nothing the rider says confirms a route.
+                if final, !duringIncident {
+                    Task { @MainActor [weak self] in self?.navigationController.handleConfirmationReply(text) }
+                }
             }
             pushTranscript(
                 speaker: speaker, text: text, final: final,
                 turnId: turnId, deliveryId: deliveryId
             )
             let shouldSpeak = useBrowserSpeech ?? final
-            if speaker == .agent && shouldSpeak && spokenDeliveryIds.insert(deliveryId).inserted {
+            // During an incident the assistant is not heard: it would talk over
+            // the check-in, the alarm and the crash lines (it is answering the
+            // check-in line's own echo). Its words still show in the transcript.
+            if speaker == .agent && shouldSpeak && !incidentShowing.value
+                && spokenDeliveryIds.insert(deliveryId).inserted {
                 spokenDeliveryOrder.append(deliveryId)
                 if spokenDeliveryOrder.count > 512 {
                     let oldest = spokenDeliveryOrder.removeFirst()
@@ -1380,7 +1793,7 @@ final class AgentSession: NSObject, ObservableObject {
             #if DEBUG
             // Synthetic QA cannot operate real device actions, including calls
             // or message composition. Report a real command-result failure.
-            if syntheticAudioQA {
+            if syntheticAudioQA, !MainActor.assumeIsolated({ debugDeviceHandlersInstalled }) {
                 let json = buildDeviceResult(commandId: command.commandId, result: .failed("device.synthetic-qa-disabled"))
                 webSocket?.send(.string(json)) { _ in }
                 return
@@ -1481,7 +1894,7 @@ final class AgentSession: NSObject, ObservableObject {
     /// Audio-thread mic gate: the socket to send this frame on — retained under
     /// the lock so a concurrent main-thread teardown can't over-release it — or
     /// nil to stay silent (not transmitting / muted / provider not yet ready).
-    private func micSendTarget() -> URLSessionWebSocketTask? {
+    private func micSendTarget() -> (any RelaySocket)? {
         transportLock.lock()
         defer { transportLock.unlock() }
         return (transmitting && !micMuted && socketOpen) ? webSocket : nil
@@ -1502,7 +1915,7 @@ final class AgentSession: NSObject, ObservableObject {
 
     /// Off-main identity check (URLSession delegate / ping queues) against the
     /// socket currently owned by the session.
-    private func isCurrentSocket(_ task: URLSessionWebSocketTask) -> Bool {
+    private func isCurrentSocket(_ task: any RelaySocket) -> Bool {
         transportLock.lock()
         defer { transportLock.unlock() }
         return task === webSocket
@@ -1511,7 +1924,7 @@ final class AgentSession: NSObject, ObservableObject {
     /// URLSession has no public buffered-byte counter. Bound concurrent sends
     /// so slow links shed stale 20 ms frames instead of growing without limit.
     /// The target socket is captured on the audio thread via `micSendTarget()`.
-    private func sendMicFrame(_ frame: Data, on task: URLSessionWebSocketTask) {
+    private func sendMicFrame(_ frame: Data, on task: any RelaySocket) {
         micSendLock.lock()
         guard micSendsInFlight < Self.maxMicSendsInFlight else {
             micSendLock.unlock()
@@ -1571,6 +1984,9 @@ final class AgentSession: NSObject, ObservableObject {
     /// A proactive ADAS alert: cut any in-progress agent speech so the warning is
     /// heard immediately, surface the banner, speak it, then auto-clear it.
     private func handleHazardAlert(_ alert: HazardAlert) {
+        // Nothing is said or shown over a crash incident: the hazard is dropped,
+        // not kept for later (the Android app does the same).
+        guard !incidentShowing.value else { return }
         #if DEBUG
         let qaBefore = syntheticAudioQA ? player.syntheticAudioQASnapshot : nil
         #endif
@@ -1605,9 +2021,143 @@ final class AgentSession: NSObject, ObservableObject {
 
     // MARK: - speech output
 
-    /// Barge-in: silence whatever the agent is currently saying.
+    /// Cuts whatever the synthesizer is saying. A crash line cut here is over
+    /// for good: it is not said again after a call.
+    private func silenceSpeech() {
+        #if DEBUG
+        debugSpeechLog.append("stop")
+        #endif
+        forgetCrashLinesUnderWay()
+        speechOutput.stopAll()
+    }
+
+    /// A crash line given to the synthesizer and not finished yet.
+    private struct CrashLineUnderWay {
+        /// Tells entries with the same words apart: a watchdog fires for its own.
+        let id: Int
+        /// Kept, so that the synthesizer's callback is matched to this very utterance.
+        let utterance: AVSpeechUtterance
+        /// Fires when the synthesizer has not reported the line finished by
+        /// the end of its bound.
+        var watchdog: ResilienceTimer?
+        var text: String { utterance.speechString }
+    }
+    /// The crash lines given to the synthesizer and not finished: the one
+    /// being said and those waiting behind it. One leaves when the synthesizer
+    /// reports it finished, or when its watchdog gives up on that report. It
+    /// is not read off the synthesizer's `isSpeaking`: a call can cancel an
+    /// utterance before the app is told the audio was taken, and that line is
+    /// still to be said again.
+    private var crashLinesUnderWay: [CrashLineUnderWay] = []
+    private var nextCrashLineId = 0
+    /// Crash lines a call cut, or that came due while it had the audio: said
+    /// once the audio is back.
+    private var crashLinesHeldByCall: [String] = []
+    #if DEBUG
+    /// Tests: whether the synthesizer is audibly speaking, in place of asking
+    /// it (for the log of what a new line cuts).
+    var debugSynthesizerSpeaking: Bool?
+    /// Tests: makes the relay's socket, so a whole relay session runs without
+    /// the network.
+    private var debugSocketFactory: ((URLRequest) -> any RelaySocket)?
+    #endif
+
+    /// How long a crash line is given to be said: a second to start, about
+    /// three Chinese characters or ten Latin letters a second, and a grace
+    /// period for a slow voice. Past it a line counts as finished.
+    static func crashLineBound(_ text: String) -> TimeInterval {
+        var seconds: TimeInterval = 1 + crashLineGrace
+        for scalar in text.unicodeScalars {
+            if (0x3400...0x9FFF).contains(scalar.value) { seconds += 0.35 }
+            else if CharacterSet.alphanumerics.contains(scalar) { seconds += 0.1 }
+        }
+        return seconds
+    }
+    static let crashLineGrace: TimeInterval = 10
+
+    /// A crash line (the check-in, "not notified, call now", the ack) is being
+    /// said, or waits behind one that is.
+    private var crashLineSpeaking: Bool { !crashLinesUnderWay.isEmpty }
+
+    /// Whether anything is being said now.
+    private var speechOutputSpeaking: Bool {
+        #if DEBUG
+        if let debugSynthesizerSpeaking { return debugSynthesizerSpeaking }
+        #endif
+        return speechOutput.isSpeaking
+    }
+
+    /// The audio is back after a call: the crash lines it cut or held are
+    /// said, in order. Those about an incident (the check-in, its ack or
+    /// signed-out line) only while an incident is still open; the "contact
+    /// may not know" line once no incident is open, while the notice of the
+    /// incident it was said for is still up.
+    private func sayCrashLinesHeldByCall() {
+        let held = crashLinesHeldByCall
+        crashLinesHeldByCall = []
+        let open = onCrash { $0.hasActiveIncident }
+        let told = CrashController.Lines().cancelUnconfirmed
+        for line in held {
+            if line == told {
+                onCrash { $0.sayToldLineWhenNoIncidentIsOpen() }
+            } else if open {
+                speakCrashLine(line)
+            }
+        }
+    }
+
+    /// The synthesizer finished an utterance: a call can no longer cut that
+    /// line, so it is not said again after one.
+    private func utteranceFinished(_ utterance: AVSpeechUtterance) {
+        finishCrashLine(where: { $0.utterance === utterance })
+    }
+
+    /// The synthesizer has not reported a line finished by the end of its
+    /// bound: it counts as finished, so that nothing waits for it for ever.
+    private func crashLineTimedOut(_ id: Int) {
+        finishCrashLine(where: { $0.id == id })
+    }
+
+    private func finishCrashLine(where matches: (CrashLineUnderWay) -> Bool) {
+        guard let index = crashLinesUnderWay.firstIndex(where: matches) else { return }
+        crashLinesUnderWay.remove(at: index).watchdog?.cancel()
+    }
+
+    /// The crash lines under way are over: their watchdogs go with them.
+    private func forgetCrashLinesUnderWay() {
+        for line in crashLinesUnderWay { line.watchdog?.cancel() }
+        crashLinesUnderWay = []
+    }
+
+    /// The incident a call held lines about has ended: only the "contact may
+    /// not know" line is still to be said.
+    private func dropHeldIncidentLines() {
+        let told = CrashController.Lines().cancelUnconfirmed
+        crashLinesHeldByCall.removeAll { $0 != told }
+    }
+
+    private func speakCrashLine(_ line: String) {
+        speak(line, crashLine: true)
+    }
+
+    /// Barge-in: silence whatever the agent is currently saying. A crash line
+    /// is not the agent's: it is stopped only by a cancel.
     private func stopAgentSpeech() {
-        synthesizer.stopSpeaking(at: .immediate)
+        cutAgentSpeech()
+    }
+
+    /// Cuts the agent's reply audio and whatever the synthesizer says, except
+    /// a crash line: that is stopped only by a cancelling tap or answer.
+    private func cutAgentSpeech() {
+        if !crashLineSpeaking { silenceSpeech() }
+        stopAgentReplyAudio()
+    }
+
+    /// Cuts the agent's reply audio, leaving the synthesizer alone.
+    private func stopAgentReplyAudio() {
+        #if DEBUG
+        debugReplyAudioCuts += 1
+        #endif
         player.stopPlayback()
         if transmitting {
             update {
@@ -1617,11 +2167,35 @@ final class AgentSession: NSObject, ObservableObject {
         }
     }
 
-    private func speak(_ text: String) {
+    private func speak(_ text: String, crashLine: Bool = false) {
         #if DEBUG
         if syntheticAudioQA { qaSpeechAttempts += 1 }
         #endif
         guard !text.isEmpty else { return }
+        // A call has the audio: a crash line waits for it to end.
+        if crashLine, audioSuspended {
+            if !crashLinesHeldByCall.contains(text) { crashLinesHeldByCall.append(text) }
+            #if DEBUG
+            debugSpeechLog.append("hold:" + text)
+            #endif
+            return
+        }
+        // While an incident is open, or a crash line is being said, nothing
+        // else is said at all: it is dropped, not kept for later.
+        if !crashLine, incidentShowing.value || crashLineSpeaking {
+            #if DEBUG
+            debugSpeechLog.append("drop:" + text)
+            #endif
+            return
+        }
+        // A crash line never cuts another: it waits behind it, in order.
+        let queuedBehindCrashLine = crashLine && crashLineSpeaking
+        #if DEBUG
+        // A line that starts at once cuts whatever is being said: logged, so a
+        // test can see a crash line cut.
+        if !queuedBehindCrashLine, speechOutputSpeaking { debugSpeechLog.append("stop") }
+        debugSpeechLog.append((queuedBehindCrashLine ? "queue:" : "speak:") + text)
+        #endif
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = AVSpeechSynthesisVoice(language: speechVoiceLanguage(for: text))
         #if DEBUG
@@ -1630,8 +2204,20 @@ final class AgentSession: NSObject, ObservableObject {
             qaNextHazardSpeechGeneration = nil
         }
         #endif
-        synthesizer.stopSpeaking(at: .immediate)
-        synthesizer.speak(utterance)
+        if !queuedBehindCrashLine { speechOutput.stopAll() }
+        speechOutput.speak(utterance)
+        // The assistant's reply already queued does not play over a crash line.
+        if crashLine, !queuedBehindCrashLine, player.queuedChunkCount > 0 { stopAgentReplyAudio() }
+        if crashLine {
+            // Watched here, so that a finish report that never comes is not
+            // waited for for ever.
+            nextCrashLineId += 1
+            let id = nextCrashLineId
+            let watchdog = MainActor.assumeIsolated {
+                timers.schedule(after: Self.crashLineBound(text)) { [weak self] in self?.crashLineTimedOut(id) }
+            }
+            crashLinesUnderWay.append(CrashLineUnderWay(id: id, utterance: utterance, watchdog: watchdog))
+        }
     }
 
     // MARK: - state plumbing
@@ -1710,9 +2296,9 @@ func relayEndedStatusText(_ reason: String) -> String {
 }
 
 // Reads like the Kotlin `_state.value`; `state` is already the current snapshot.
-#if DEBUG
 extension AgentSession: AVSpeechSynthesizerDelegate {
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
+        #if DEBUG
         DispatchQueue.main.async { [weak self] in
             guard let self, self.syntheticAudioQA else { return }
             self.qaSpeechStarts += 1
@@ -1720,17 +2306,24 @@ extension AgentSession: AVSpeechSynthesizerDelegate {
                 self.qaStartedHazardGenerations.insert(entry.generation)
             }
         }
+        #endif
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        #if DEBUG
         DispatchQueue.main.async { [weak self] in self?.qaHazardUtterances.removeValue(forKey: ObjectIdentifier(utterance)) }
+        #endif
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        DispatchQueue.main.async { [weak self] in self?.qaHazardUtterances.removeValue(forKey: ObjectIdentifier(utterance)) }
+        DispatchQueue.main.async { [weak self] in
+            self?.utteranceFinished(utterance)
+            #if DEBUG
+            self?.qaHazardUtterances.removeValue(forKey: ObjectIdentifier(utterance))
+            #endif
+        }
     }
 }
-#endif
 
 extension AgentSession.State {
     var value: AgentSession.State { self }
@@ -1791,7 +2384,7 @@ extension AgentSession: URLSessionDelegate {
 /// The startup callback is bounded, but fresh fixes continue throughout the
 /// hands-free session. A slow first fix must not become a permanently missing location.
 final class LocationProvider: NSObject, CLLocationManagerDelegate, RideLocationSource {
-    private let manager = CLLocationManager()
+    private let manager: CLLocationManager
     var onUpdate: ((CLLocationCoordinate2D) -> Void)?
     /// Every accepted fix, speed included, for the ride-speed tracker.
     var onFix: ((CLLocation) -> Void)?
@@ -1799,7 +2392,9 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate, RideLocationS
     private var generation = 0
     private var tracking = false
 
-    override init() {
+    /// `manager` is replaced only by tests.
+    init(manager: CLLocationManager = CLLocationManager()) {
+        self.manager = manager
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
@@ -1819,6 +2414,15 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate, RideLocationS
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
             guard let self, self.generation == owner else { return }
             self.finish(nil)
+        }
+    }
+
+    /// A single lookup: location updates stop as soon as it ends, however it
+    /// ends (a fix, a failure, the timeout); the next resolve starts them again.
+    func resolveOnce(_ completion: @escaping (CLLocationCoordinate2D?) -> Void) {
+        resolve { [weak self] coordinate in
+            self?.stop()
+            completion(coordinate)
         }
     }
 
@@ -1860,7 +2464,12 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate, RideLocationS
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         if let fix = locations.last(where: { Self.isFresh($0) }) { accept(fix) }
     }
-    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) { finish(nil) }
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        // Core Location keeps trying after "location unknown"; the timeout in
+        // resolve() still ends the wait.
+        if (error as? CLError)?.code == .locationUnknown { return }
+        finish(nil)
+    }
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         guard tracking else { return }
         switch manager.authorizationStatus {
@@ -1888,7 +2497,13 @@ extension AgentSession: VoiceResilienceActions {
     /// audio.start/audio.stop are a protocol error. The relay session stays.
     func suspendAudio() {
         audioSuspended = true
-        synthesizer.stopSpeaking(at: .immediate)
+        // A crash line the call cuts is said again once the call is over. The
+        // lines under way are kept track of here, not read off the
+        // synthesizer: it may have cancelled the utterance already, before the
+        // app is told the audio was taken.
+        let cut = crashLinesUnderWay.map(\.text).filter { !crashLinesHeldByCall.contains($0) }
+        crashLinesHeldByCall = cut + crashLinesHeldByCall
+        silenceSpeech()
         player.stopPlayback()
         if captureStarted { mic.pauseCapture() }
         let wasTransmitting = transmitting
@@ -1899,7 +2514,7 @@ extension AgentSession: VoiceResilienceActions {
             $0.audioRecoveryFailed = false
             $0.voiceLevel = 0
             $0.turnState = .idle
-            $0.statusText = L("st.audioInterrupted")
+            $0.statusText = L("st.audioInterrupted", ("name", Visor.assistantName))
         }
     }
 
@@ -1930,16 +2545,110 @@ extension AgentSession: VoiceResilienceActions {
         return true
     }
 
+    /// Attaches both output nodes (agent speech and the siren) to the shared
+    /// engine; runs before the engine starts.
+    private func prepareOutput() {
+        player.prepare()
+        sirenPlayback.prepare()
+    }
+
+    /// Plays what either output held while the engine was down.
+    private func flushOutput() {
+        player.flushPending()
+        sirenPlayback.flushPending()
+    }
+
+    private func releaseOutput() {
+        player.release()
+        sirenPlayback.release()
+    }
+
     private func replaceVoiceEngine() {
         let engine = AVAudioEngine()
         voiceEngine = engine
         mic.rebind(to: engine)
         player.rebind(to: engine)
+        sirenPlayback.rebind(to: engine)
         engineRebuildPending = false
     }
 
     #if DEBUG
     var debugAudioSuspended: Bool { audioSuspended }
+    /// The siren and the agent's speech, each on its own player, for tests.
+    var debugSiren: SirenPlayer { siren }
+    /// Moves the crash controller's clock on, so a test can walk an incident
+    /// through its check-in and alarm windows.
+    func debugAdvanceCrashClock(by seconds: TimeInterval) { crashClockOffset += seconds }
+    var debugSirenPendingChunks: Int { sirenPlayback.pendingChunkCount }
+    var debugSpeechPendingChunks: Int { player.pendingChunkCount }
+    func debugQueueSpeech(_ pcm: Data) { player.play(pcm) }
+    func debugStopAgentSpeech() { stopAgentSpeech() }
+    func debugEndHandsFree(for close: FinalRelayClose) { endHandsFree(for: close) }
+    /// Tests: the audio is back after a call (what `resumeAudio` does once the
+    /// engine runs again).
+    func debugAudioCameBack() { resumeTransmitting() }
+
+    /// Tests: the synthesizer finished `utterance` (what its delegate reports).
+    func debugUtteranceFinished(_ utterance: AVSpeechUtterance) { utteranceFinished(utterance) }
+
+    /// Tests: the synthesizer finished the line `text`, where the utterance
+    /// itself is not at hand (the first one under way with that text).
+    func debugUtteranceFinished(_ text: String) { finishCrashLine(where: { $0.text == text }) }
+
+    /// Tests: hands-free running as far as `stop()` and the crash screen are
+    /// concerned, with no socket, microphone or location behind it, and the
+    /// coordinator watching as a start makes it. Mirrors `start()`'s rule for
+    /// a call that still holds the audio: a fresh start clears the suspension
+    /// unless the coordinator is still active and interrupted.
+    func debugBeginHandsFree() {
+        guard lifecycle.begin() != nil else { return }
+        if !(MainActor.assumeIsolated { resilience.isActive && resilience.isInterrupted }) { audioSuspended = false }
+        update { $0.handsFree = true }
+        MainActor.assumeIsolated { resilience.activate() }
+    }
+
+    /// Tests: the coordinator with `events`, `network`, `scheduler` and
+    /// `calls` in place of the system's, from the next hands-free start; the
+    /// session's own timers (a crash line's finish watchdog) run on `scheduler`
+    /// from now on.
+    @MainActor func debugUseResilience(events: AudioSessionEventSource, network: NetworkPathSource,
+                                       scheduler: ResilienceScheduling, calls: CallStateSource) {
+        timers = scheduler
+        let coordinator = VoiceSessionResilience(audioEvents: events, network: network, scheduler: scheduler, calls: calls)
+        coordinator.actions = self
+        resilience = coordinator
+    }
+
+    /// Tests: a call still has the audio, and the session is listening for
+    /// the call to end.
+    var debugWatchingForCallEnd: Bool {
+        audioSuspended && MainActor.assumeIsolated { resilience.isActive }
+    }
+
+    /// The relay's socket for `request`: the session's own, or one in memory in a test.
+    private func relaySocket(_ request: URLRequest) -> any RelaySocket {
+        #if DEBUG
+        if let debugSocketFactory { return debugSocketFactory(request) }
+        #endif
+        return urlSession.webSocketTask(with: request)
+    }
+
+    #if DEBUG
+    /// Tests: the relay's socket is made by `factory` (one in memory), so that
+    /// a whole relay session runs without the network.
+    func debugUseSockets(_ factory: @escaping (URLRequest) -> any RelaySocket) {
+        debugSocketFactory = factory
+    }
+    /// Tests: the relay socket that was opened (the upgrade finished).
+    func debugSocketOpened(_ task: any RelaySocket) { handleSocketOpened(task) }
+    /// Tests: the relay socket that closed.
+    func debugSocketClosed(_ task: any RelaySocket) { handleSocketClosed(task) }
+    #endif
+    var debugCrashEndpoint: CrashRelayEndpoint { crashEndpoint }
+    /// Whether a crash line is being spoken now.
+    var debugCrashLineSpeaking: Bool { crashLineSpeaking }
+    /// Whether the crash path refuses the relay and credential in use now.
+    var debugCrashRefusesCurrentCredential: Bool { onCrash { $0.refuses(crashEndpoint) } }
     var debugEngineRebuildPending: Bool { engineRebuildPending }
     #endif
 
@@ -1948,7 +2657,7 @@ extension AgentSession: VoiceResilienceActions {
         guard lifecycle.active, webSocket == nil else { return }
         update {
             $0.networkWaiting = true
-            $0.statusText = L("st.networkWaiting")
+            $0.statusText = L("st.networkWaiting", ("name", Visor.assistantName))
         }
     }
 
@@ -2001,24 +2710,37 @@ extension AgentSession: VoiceResilienceActions {
                 if mic.isCapturing {
                     guard mic.ensureRunning() else { return false }
                 } else {
-                    player.prepare()
+                    prepareOutput()
                     try mic.start()
                 }
             } else if !voiceEngine.isRunning {
-                player.prepare()
+                prepareOutput()
                 voiceEngine.prepare()
                 try voiceEngine.start()
             }
         } catch {
             return false
         }
-        player.flushPending()
+        flushOutput()
         update { $0.bluetoothRouted = self.audioRouter.hasBluetoothHeadset }
         return true
     }
 
+    /// Hands-free is off and no incident is open. A call that still has the
+    /// audio keeps the coordinator on until it ends, so that a line the call
+    /// holds is said then; otherwise the coordinator is let go.
+    private func stopWatchingForTheCall() {
+        MainActor.assumeIsolated {
+            if !(audioSuspended && resilience.isActive) { resilience.deactivate() }
+        }
+    }
+
     private func resumeTransmitting() {
         audioSuspended = false
+        sayCrashLinesHeldByCall()
+        // With hands-free off and no incident open, the coordinator was kept
+        // only for a call that held lines: it is let go now.
+        if !lifecycle.active, !onCrash({ $0.hasActiveIncident }) { stopWatchingForTheCall() }
         guard lifecycle.active else { return }
         let wasTransmitting = transmitting
         // audio.start goes out before frames can: the mic callback only sends

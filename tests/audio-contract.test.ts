@@ -1,10 +1,10 @@
 import http from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
-import { SilenceFiller, normalizeDeviceAudio, planAudio } from "../server/audio-contract";
+import { SilenceFiller, normalizeDeviceAudio, planAudio, relaySuppressesNoise } from "../server/audio-contract";
 import { metrics } from "../server/metrics";
 import { createMockProvider } from "../server/providers/mock";
-import { AgentSessionController } from "../server/session-controller";
+import { AgentSessionController, parseClientEvent } from "../server/session-controller";
 
 describe("what a device may declare", () => {
   it("keeps the well-formed fields and drops the rest", () => {
@@ -29,6 +29,17 @@ describe("what a device may declare", () => {
     expect(normalizeDeviceAudio([true])).toBeUndefined();
     expect(normalizeDeviceAudio("aec")).toBeUndefined();
     expect(normalizeDeviceAudio(null)).toBeUndefined();
+  });
+
+  it("is read the same way in audio.start as in session.start", () => {
+    const parse = (event: unknown) => parseClientEvent(Buffer.from(JSON.stringify(event)));
+    expect(parse({ type: "audio.start", audio: { noiseSuppression: true, autoGainControl: "on", extra: 1 } })).toEqual({
+      type: "audio.start",
+      audio: { noiseSuppression: true }
+    });
+    expect(parse({ type: "audio.start", audio: { microphones: 99 } })).toEqual({ type: "audio.start" });
+    expect(parse({ type: "audio.start", audio: "aec" })).toEqual({ type: "audio.start" });
+    expect(parse({ type: "audio.stop", audio: { noiseSuppression: true } })).toEqual({ type: "audio.stop" });
   });
 });
 
@@ -60,6 +71,17 @@ describe("what the relay does about it", () => {
     expect(planAudio({ echoCancellation: true, speaker: "open" }, true).bargeIn).toBe("relay");
     // Unknown is not "no": a device that does not say keeps today's behaviour.
     expect(planAudio({ speaker: "open" }, true).bargeIn).toBe("relay");
+  });
+});
+
+describe("the relay's noise suppression", () => {
+  it("runs only when the relay is set to, and not for a device that suppresses noise itself", () => {
+    expect(relaySuppressesNoise(undefined, true)).toBe(true);
+    expect(relaySuppressesNoise({}, true)).toBe(true);
+    expect(relaySuppressesNoise({ noiseSuppression: false }, true)).toBe(true);
+    expect(relaySuppressesNoise({ noiseSuppression: true }, true)).toBe(false);
+    expect(relaySuppressesNoise(undefined, false)).toBe(false);
+    expect(relaySuppressesNoise({ noiseSuppression: false }, false)).toBe(false);
   });
 });
 

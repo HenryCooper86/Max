@@ -70,7 +70,7 @@ final class RelayConfigurationTests: XCTestCase {
             locationStream: IdleLocationStream(),
             helmetDiscovery: IdleDiscovery(),
             authLogout: { _, _, _ in },
-            persistSecret: { _, _ in },
+            persistSecret: { _, _ in true },
             monotonicNow: { 0 },
             wallClock: { Date(timeIntervalSince1970: 0) },
             schedule: { _, _ in },

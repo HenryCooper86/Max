@@ -63,6 +63,8 @@ type ServerMessage = {
   protocol?: string;
   /** `ready`: whether the live recognizer can bias towards keyterms (absent on older servers). */
   keyterms?: boolean;
+  /** `transcript.final`: why the turn ended. `dropped` is a turn the server gave up on, not one of no words. */
+  reason?: string;
 };
 
 type Reply = {
@@ -104,6 +106,9 @@ export function createMaxSpeechEngine(
   const shownWarnings = new Set<string>();
   /** Warnings that arrived before `ready`, shown once the connection is up. */
   const earlyWarnings: ServerMessage[] = [];
+  /** Errors that arrived before `ready`. A connect that fails says the last of them itself; one
+   *  that goes on to succeed (a voice the server does not have, say) reports them once it is up. */
+  const earlyErrors: ServerMessage[] = [];
 
   function onWarning(message: ServerMessage): void {
     log.warn("max-speech warning", { code: message.code, message: message.message });
@@ -245,8 +250,9 @@ export function createMaxSpeechEngine(
         const finalText = (message.text ?? "").trim();
         log.debug("max-speech transcript", { ms: message.ms });
         pendingUser = finalText || undefined;
-        // An empty transcript still closes the turn the server opened.
-        events?.onRiderTranscript(finalText, true);
+        // An empty transcript still closes the turn the server opened. It is a turn of no words, unless the
+        // server dropped the turn (an engine failed, the audio overran): then its words were never transcribed.
+        events?.onRiderTranscript(finalText, true, !finalText && message.reason !== "dropped");
         break;
       }
       case "audio.start":
@@ -264,6 +270,8 @@ export function createMaxSpeechEngine(
       case "error":
         log.warn("max-speech error", { code: message.code, message: message.message });
         lastError = { code: message.code, message: message.message };
+        // "loading" is where the server is at, not something that went wrong with a session that then starts.
+        if (!closed && !ready && message.code !== "loading" && earlyErrors.length < 8) earlyErrors.push(message);
         if (!closed && ready) {
           // One failing reply can draw an error per message; say it once.
           const key = message.id ? `${message.id}:${message.code ?? ""}` : undefined;
@@ -346,7 +354,12 @@ export function createMaxSpeechEngine(
               if (engineConfig.keyterms.length > 0 && message.keyterms !== false)
                 sendJson({ type: "session.update", keyterms: engineConfig.keyterms });
               resolve();
-              for (const warning of earlyWarnings.splice(0)) onWarning(warning);
+              // Said after whoever awaited the connection has announced it. Said before, their
+              // "connected" would be the last word and the problem would never be seen.
+              setTimeout(() => {
+                for (const warning of earlyWarnings.splice(0)) onWarning(warning);
+                for (const error of earlyErrors.splice(0)) handle(error);
+              }, 0);
             }
             return;
           }

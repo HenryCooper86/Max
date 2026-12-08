@@ -42,6 +42,32 @@ final class NavigationDetailsTests: XCTestCase {
         XCTAssertEqual(navigationManeuverSymbol("直行"), "arrow.up")
     }
 
+    func testTheCardAndTheSheetCountTheSameMinutesRoundedUp() {
+        XCTAssertEqual(navigationRemainingMinutes(370), 7, "the card said 6 while the sheet over it said 7")
+        XCTAssertEqual(navigationRemainingMinutes(360), 6)
+        XCTAssertEqual(navigationRemainingMinutes(1), 1)
+        XCTAssertEqual(navigationRemainingMinutes(0), 0)
+        XCTAssertEqual(navigationRemainingMinutes(-5), 0)
+        var state = guidance()
+        state.remainingSeconds = 370
+        XCTAssertTrue(navigationETA(state).hasPrefix(L("nav.min", ("v", "7"))), navigationETA(state))
+    }
+
+    func testTheRemainingDistanceIsInMetresUnderAKilometre() {
+        var state = guidance()
+        state.remainingSeconds = 120
+        for (meters, zh, en) in [(400.0, "400 米", "400 m"), (999, "999 米", "999 m"), (1000, "1.0 公里", "1.0 km")] {
+            state.remainingDistanceMeters = meters
+            let theme = VisorTheme.shared
+            let before = theme.languageChoice
+            theme.selectLanguage(.zh)
+            XCTAssertEqual(navigationETA(state), "2 分钟 · \(zh)")
+            theme.selectLanguage(.en)
+            XCTAssertEqual(navigationETA(state), "2 min · \(en)")
+            theme.selectLanguage(before)
+        }
+    }
+
     func testDetailedLayoutSnapshot() async throws {
         try await captureLayout(size: CGSize(width: 402, height: 874), name: "riding-map-portrait")
     }
@@ -69,7 +95,11 @@ final class NavigationDetailsTests: XCTestCase {
     private func captureLayout(size: CGSize, name: String, expanded: Bool = false) async throws {
         let previous = UserDefaults.standard.object(forKey: AMapConsentStore.defaultsKey)
         UserDefaults.standard.set("accepted", forKey: AMapConsentStore.defaultsKey)
-        defer { UserDefaults.standard.set(previous, forKey: AMapConsentStore.defaultsKey) }
+        AMapConsentStore.shared.reload()
+        defer {
+            UserDefaults.standard.set(previous, forKey: AMapConsentStore.defaultsKey)
+            AMapConsentStore.shared.reload()
+        }
         let music = MusicPlaybackModel(prefersQQMusic: false, player: NavigationPreviewMusicDriver(), requestAuthorization: { .authorized })
         let controller = UIHostingController(rootView: NavigationDetailsView(guidance: guidance(), music: music, initiallyShowsSteps: expanded))
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)

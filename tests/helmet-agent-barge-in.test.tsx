@@ -25,6 +25,7 @@ const mic = vi.hoisted(() => ({
     voiceLevel: 0,
     packetStats: {},
     audioProcessing: {},
+    readAudioProcessing: () => ({}),
     setPacketStats: vi.fn(),
     ensureMic: vi.fn(async () => {}),
     releaseMic: vi.fn(),

@@ -121,7 +121,8 @@ export async function createTopup(customerId: string, body: Record<string, unkno
     }));
     if (typeof qrCode !== "string" || !qrCode) throw new Error("the provider returned no QR code");
   } catch (error) {
-    closePendingOrder(order.id);
+    // Nobody was shown a code, so nothing can have been paid: the sweep is not to ask about it.
+    closePendingOrder(order.id, true);
     log.warn("top-up order not created", {
       provider: provider.id,
       orderId: order.id,

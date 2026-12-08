@@ -123,8 +123,21 @@ instead.
 | `vr-headset`        | VR headsets                         | Remembers the wearer cannot see the room                                      |
 | `wearable`          | Any other wearable                  |                                                                               |
 
-`web`, `website`, `software`, `kiosk` and `phone` are accepted as aliases of `app`. Adding a device is adding an entry
-to `server/device-presets.ts`.
+Capitals, surrounding spaces and `_` are ignored (`Bike_Helmet` is `bike-helmet`). These aliases name the same devices:
+
+| Alias                                                     | Device              |
+| --------------------------------------------------------- | ------------------- |
+| `web`, `website`, `software`, `general`, `kiosk`, `phone` | `app`               |
+| `motorcycle`, `moto`                                      | `motorcycle-helmet` |
+| `bicycle`, `bike`, `bike-helmet`                          | `bicycle-helmet`    |
+| `smart-sunglasses`                                        | `sunglasses`        |
+| `assistive`, `low-vision`, `visually-impaired`            | `assistive-glasses` |
+| `ar`, `ar-glasses`                                        | `ar-headset`        |
+| `vr`, `xr`                                                | `vr-headset`        |
+
+A family name resolves to its default device: `helmet` to `motorcycle-helmet`, `glasses` to `smart-glasses` and `other`
+to `wearable`. A value that matches none of these, or none at all, gives `motorcycle-helmet`. Adding a device is adding
+an entry to `server/device-presets.ts`.
 
 ### A complete example
 
@@ -292,7 +305,9 @@ See [phone calls](telephony.md).
 A browser cleans up its own microphone. A phone call from a street, or a device with a bare microphone, does not, and
 a fan or traffic can make a model think the user is speaking. With `NOISE_SUPPRESSION=phone` or `on`, the relay runs
 [RNNoise](https://jmvalin.ca/demo/rnnoise/), a small neural noise suppressor, over the microphone audio before any
-backend hears it. It works the same for every backend.
+backend hears it. It works the same for every backend. A device that says it suppresses noise itself
+(`audio.noiseSuppression: true` in `session.start`, or with `audio.start`, which the web app and the web SDK send
+from what the browser reports about its microphone) is left alone: cleaning audio twice costs speech.
 
 - It costs about 0.2 ms of CPU for each 10 ms of audio, and adds 20 ms of delay.
 - Steady noise (fans, hum, hiss, road noise) is removed almost entirely. A second person talking is not noise to it.

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { registerUser, resetAccounts, setUserRole } from "../server/accounts";
 import {
   authorizeAccountUpgrade,
+  authorizeCrashPost,
   authorizeUpgrade,
   reauthorizeUpgrade,
   upgradeIdentity,
@@ -109,6 +110,37 @@ describe("authorizeUpgrade", () => {
     expect(authorizeUpgrade(request)).toEqual({ ok: true });
     cloudSessionTokens.revoke(grant.token);
     expect(authorizeUpgrade(request)).toMatchObject({ ok: false, code: 401 });
+  });
+
+  it("takes a crash report from the relay's own credentials and not from a Max Cloud project's token", () => {
+    config.relayAuthToken = "relay-token";
+    config.allowedOrigins = [];
+    const post = (authorization?: string) => authorizeCrashPost(fakeRequest({ url: "/crash/alert", authorization }));
+    expect(post()).toMatchObject({ ok: false, code: 401 });
+    expect(post("Bearer relay-token")).toEqual({ ok: true });
+    const own = sessionTokens.mint({ userId: "rider-1" });
+    if (!own.ok) throw new Error(own.error);
+    expect(post(`Bearer ${own.token}`)).toEqual({ ok: true });
+    // A visitor of a customer's site: let in to talk, never into the owner's audit log or notifier.
+    const embed = cloudSessionTokens.mint({}, { source: "embed", projectId: "p", customerId: "c", keyHash: "hash" });
+    if (!embed.ok) throw new Error(embed.error);
+    expect(authorizeUpgrade(fakeRequest({ url: `/agent?token=${embed.token}` }))).toEqual({ ok: true });
+    expect(post(`Bearer ${embed.token}`)).toMatchObject({ ok: false, code: 403 });
+  });
+
+  it("counts crash reports apart from connection attempts", () => {
+    config.relayAuthToken = "";
+    config.allowedOrigins = [];
+    config.connPerMinute = 2;
+    const now = Date.now();
+    const request = fakeRequest({ url: "/crash/alert" });
+    // A phone that used up its connection attempts reconnecting can still report.
+    expect(authorizeUpgrade(request, now)).toEqual({ ok: true });
+    expect(authorizeUpgrade(request, now)).toEqual({ ok: true });
+    expect(authorizeUpgrade(request, now)).toMatchObject({ ok: false, code: 429 });
+    for (let sent = 0; sent < 30; sent += 1) expect(authorizeCrashPost(request, now)).toEqual({ ok: true });
+    expect(authorizeCrashPost(request, now)).toMatchObject({ ok: false, code: 429 });
+    expect(authorizeCrashPost(fakeRequest({ url: "/crash/alert", address: "203.0.113.8" }), now)).toEqual({ ok: true });
   });
 
   it("requires the shared token when configured", () => {

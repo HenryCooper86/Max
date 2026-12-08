@@ -2,6 +2,7 @@ import { act, StrictMode } from "react";
 import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountSessionControls } from "../src/components/AccountBar";
+import { LanguageProvider } from "../src/components/LanguageToggle";
 import * as auth from "../src/lib/auth";
 import type { AuthUser } from "../src/lib/auth";
 
@@ -160,6 +161,33 @@ describe("AccountSessionControls", () => {
     await flush();
     expect(auth.logoutAccount).toHaveBeenCalledTimes(1);
     expect(onSignedOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("announces a failed memory clear as an alert in English too", async () => {
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) =>
+        key === "max.ui.language.v1" ? "en-US" : key === "max.authToken" ? "sess_admin" : null,
+      setItem: vi.fn(),
+      removeItem: vi.fn()
+    });
+    vi.mocked(auth.forgetUserMemory).mockResolvedValueOnce(false);
+    await act(async () => {
+      renderer = create(
+        <LanguageProvider>
+          <AccountSessionControls user={user("reviewer")} onSignedOut={vi.fn()} />
+        </LanguageProvider>
+      );
+    });
+    await flush();
+
+    const clear = () =>
+      renderer!.root.find((node) => node.type === "button" && String(node.props.className).includes("danger"));
+    act(() => clear().props.onClick());
+    await act(async () => clear().props.onClick());
+    await flush();
+
+    const notice = renderer!.root.find((node) => node.type === "p" && text(node) === "Memory clear failed");
+    expect(notice.props.role).toBe("alert");
   });
 
   it("cleans polling, confirmation, and feedback timers on unmount", async () => {

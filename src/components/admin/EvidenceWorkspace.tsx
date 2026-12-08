@@ -35,6 +35,7 @@ import { readWorkspaceLocation, setWorkspaceLocation, useWorkspaceLocation } fro
 import {
   testingFeedbackLabel,
   testingInvalidReasonLabel,
+  testingCheckStatusLabel,
   testingPlatformLabel,
   testingQualityLabel,
   testingSessionResult,
@@ -226,8 +227,10 @@ function emptyQualityCounts(): QualityCounts {
   return { pass: 0, watch: 0, fail: 0 };
 }
 
-function qualityBreakdownLabel(counts: QualityCounts) {
-  return `${counts.fail} FAIL · ${counts.watch} WATCH · ${counts.pass} PASS`;
+function qualityBreakdownLabel(counts: QualityCounts, language: Language) {
+  return (["fail", "watch", "pass"] as const)
+    .map((quality) => `${counts[quality]} ${testingQualityLabel(quality, language)}`)
+    .join(" · ");
 }
 
 function flaggedTurns(session: { turns: { feedback?: string }[] }) {
@@ -903,7 +906,7 @@ export function EvidenceWorkspace({
     const routeKey = `${current.workspace}/${current.section}?${url}`;
     if (lastEvidenceUrlRef.current === null) {
       lastEvidenceUrlRef.current = routeKey;
-      if (location.params.size > 0 && !requestedSessionId) applyEvidenceParams(location.params);
+      if (location.params.toString() !== "" && !requestedSessionId) applyEvidenceParams(location.params);
       return;
     }
     if (routeKey === lastEvidenceUrlRef.current && !sawOtherSectionRef.current) return;
@@ -911,7 +914,7 @@ export function EvidenceWorkspace({
       lastEvidenceUrlRef.current = routeKey;
       return;
     }
-    if (sawOtherSectionRef.current && location.params.size === 0) {
+    if (sawOtherSectionRef.current && location.params.toString() === "") {
       // Arriving at a bare URL in this section (a section switch or a return
       // from another section): preserve the working state, then make the URL
       // describe it again under the section the operator is in.
@@ -2201,7 +2204,7 @@ export function EvidenceWorkspace({
                         {localized(language, "网络", "Network")}
                       </span>
                       <span>
-                        <b>{selectedSession.platform}</b>
+                        <b>{testingPlatformLabel(selectedSession.platform, language)}</b>
                         {localized(language, "平台", "Platform")}
                       </span>
                       <span>
@@ -2242,10 +2245,11 @@ export function EvidenceWorkspace({
                     selectedSession.capturedEvaluation.quality !== selectedSession.evaluation.quality ? (
                       <p className="evaluationDriftNotice">
                         {localized(language, "捕获结果", "Captured")}{" "}
-                        {selectedSession.capturedEvaluation.quality.toUpperCase()} /{" "}
+                        {testingQualityLabel(selectedSession.capturedEvaluation.quality, language)} /{" "}
                         {selectedSession.capturedEvaluation.score}；
                         {localized(language, "当前策略回放", "current policy replay")}{" "}
-                        {selectedSession.evaluation.quality.toUpperCase()} / {selectedSession.evaluation.score}。
+                        {testingQualityLabel(selectedSession.evaluation.quality, language)} /{" "}
+                        {selectedSession.evaluation.score}。
                       </p>
                     ) : null}
                     <div className="sessionFlags">
@@ -2259,7 +2263,7 @@ export function EvidenceWorkspace({
                       {selectedSession.evaluation.checks.map((check) => (
                         <div className={`evaluationCheck ${check.status}`} key={check.id}>
                           <strong>{check.label}</strong>
-                          <span>{check.status.toUpperCase()}</span>
+                          <span>{testingCheckStatusLabel(check.status, language)}</span>
                           <p>{check.detail}</p>
                         </div>
                       ))}
@@ -2616,7 +2620,7 @@ export function EvidenceWorkspace({
                           </td>
                           <td>{tester.totalSessions}</td>
                           <td>
-                            <span className="qualityBreakdown">{qualityBreakdownLabel(counts)}</span>
+                            <span className="qualityBreakdown">{qualityBreakdownLabel(counts, language)}</span>
                           </td>
                           <td>
                             <span className={testerIssues ? "issueCount active" : "issueCount"}>{testerIssues}</span>
@@ -2651,7 +2655,8 @@ export function EvidenceWorkspace({
                   {selectedTester ? (
                     <p>
                       {selectedTester.ipAddress} · {selectedTester.region} · {selectedTester.totalSessions}{" "}
-                      {localized(language, "次会话", "sessions")} · {qualityBreakdownLabel(selectedTesterCounts)} ·{" "}
+                      {localized(language, "次会话", "sessions")} ·{" "}
+                      {qualityBreakdownLabel(selectedTesterCounts, language)} ·{" "}
                       {formatAdminRelativeTime(selectedTester.lastSeenAt, language)}
                     </p>
                   ) : null}
@@ -2749,10 +2754,10 @@ export function EvidenceWorkspace({
                       : qualityTone === "invalid"
                         ? localized(language, "无效证据", "INVALID EVIDENCE")
                         : qualityTone === "good"
-                          ? "PASS"
+                          ? testingQualityLabel("pass", language)
                           : qualityTone === "warn"
-                            ? "WATCH"
-                            : "FAIL"}
+                            ? testingQualityLabel("watch", language)
+                            : testingQualityLabel("fail", language)}
                 </strong>
               </div>
               <div>

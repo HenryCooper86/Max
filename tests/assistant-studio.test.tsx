@@ -301,6 +301,25 @@ describe("admin Studio", () => {
     expect(nameInput().props.value).toBe("Max");
   });
 
+  it("shows the reset settings and the error when the logo cannot be removed afterwards", async () => {
+    const api = fakeApi(studioState({ name: "Iris", languages: ["en"] }, { customLogo: true }));
+    api.saveStudio.mockResolvedValueOnce(ok(studioState({}, { customLogo: true })));
+    api.removeStudioLogo.mockResolvedValueOnce({
+      ok: false,
+      error: { kind: "server", status: 500, message: "The logo could not be removed." }
+    });
+    const { onSaved } = await mount(api);
+    confirmAnswer = true;
+    await act(async () =>
+      root()
+        .find((node) => node.type === "button" && node.props.className === "danger")
+        .props.onClick()
+    );
+    expect(nameInput().props.value).toBe("Max");
+    expect(status()).toBe("The logo could not be removed.");
+    expect(onSaved).toHaveBeenCalled();
+  });
+
   it("signs the admin out when the relay no longer accepts the token", async () => {
     const api = fakeApi(studioState());
     api.fetchStudio.mockResolvedValueOnce({ ok: false, error: { kind: "unauthorized", status: 401, message: "no" } });

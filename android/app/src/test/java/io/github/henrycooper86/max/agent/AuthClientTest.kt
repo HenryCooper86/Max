@@ -1,5 +1,7 @@
 package io.github.henrycooper86.max.agent
 
+import io.github.henrycooper86.max.AppLanguageReset
+import org.junit.Rule
 import io.github.henrycooper86.max.BuildConfig
 import io.github.henrycooper86.max.ui.AppLanguage
 import io.github.henrycooper86.max.ui.Localization
@@ -7,6 +9,7 @@ import io.github.henrycooper86.max.ui.Str
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
@@ -19,12 +22,14 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class AuthClientTest {
+    @get:Rule val language = AppLanguageReset()
+
     private val relay = LocalRelay()
     // Results are delivered on the calling thread instead of Android's main looper.
     private val client = AuthClient(debugBuild = false, deliver = { it() })
 
     @Before fun english() = Localization.forTest(AppLanguage.EN)
-    @After fun cleanUp() { relay.close(); Localization.forTest(AppLanguage.ZH) }
+    @After fun cleanUp() { relay.close() }
 
     private fun login(url: String = relay.agentUrl, username: String = "rider", password: String = "pw"): Pair<AuthClient.Login?, String?> {
         val done = CountDownLatch(1)
@@ -41,6 +46,17 @@ class AuthClientTest {
         assertEquals("https://relay.example.com", AuthClient.authBaseUrl("https://relay.example.com/anything"))
         assertNull(AuthClient.authBaseUrl("relay.example.com/agent"))
         assertNull(AuthClient.authBaseUrl("ftp://relay.example.com"))
+    }
+
+    @Test
+    fun `two addresses are the same relay only when scheme host and port agree`() {
+        assertTrue(AuthClient.sameRelay("wss://relay.example.com/agent", " https://relay.example.com/other?token=x "))
+        assertTrue(AuthClient.sameRelay("ws://10.0.2.2:8787/agent", "http://10.0.2.2:8787"))
+        assertFalse(AuthClient.sameRelay("wss://relay.example.com/agent", "wss://relay.example.net/agent"))
+        assertFalse(AuthClient.sameRelay("wss://relay.example.com/agent", "ws://relay.example.com/agent"))
+        assertFalse(AuthClient.sameRelay("ws://10.0.2.2:8787/agent", "ws://10.0.2.2:8788/agent"))
+        assertFalse(AuthClient.sameRelay("", ""))
+        assertFalse(AuthClient.sameRelay("relay.example.com", "relay.example.com"))
     }
 
     @Test

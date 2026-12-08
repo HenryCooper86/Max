@@ -69,7 +69,15 @@ class RideRecorder:
         if not self._cameras:
             raise RuntimeError("no camera opened; nothing to record")
 
-        self._ride = ride_id(datetime.now())
+        # The board has no battery-backed clock, so two rides can start in the
+        # same second. Frames are appended to an existing ride directory and its
+        # manifest is overwritten, so never reuse one.
+        base = ride_id(datetime.now())
+        self._ride = base
+        suffix = 1
+        while (self.root / self._ride).exists():
+            suffix += 1
+            self._ride = f"{base}-{suffix}"
         self._ride_dir = self.root / self._ride
         write_ride_manifest(
             self._ride_dir, ride=self._ride, cameras=self.active_cameras, started_wall_ms=now_wall_ms

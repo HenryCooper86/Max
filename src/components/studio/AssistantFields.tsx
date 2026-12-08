@@ -4,6 +4,7 @@ import type { VoiceEqualizerOptions } from "../../../shared/agent";
 import type { AssistantDraft, DraftErrors } from "../../lib/assistant-config";
 import { BACKENDS, DEVICES, deviceLogoUrl, findDevice, LANGUAGES, type BackendInfo } from "../../lib/device-catalog";
 import { localized } from "../../lib/i18n";
+import { STUDIO_LOGO_MAX_BYTES } from "../../lib/studio-api";
 import { findTemplate } from "../../lib/templates";
 import { VISUALIZERS } from "../../lib/visualizer";
 import { useLanguage } from "../LanguageToggle";
@@ -148,6 +149,20 @@ export function IdentityFields({ draft, onChange, errors }: FieldProps) {
         error={errors.languages}
       >
         <div className="languageChips" role="group" aria-label={say("语言", "Languages")}>
+          {draft.languages
+            .filter((code) => !LANGUAGES.some((entry) => entry.code === code))
+            .map((code) => (
+              <button
+                type="button"
+                key={code}
+                className="languageChip active"
+                aria-pressed
+                onClick={() => toggleLanguage(code)}
+              >
+                <span className="languageOrder">{draft.languages.indexOf(code) + 1}</span>
+                {code}
+              </button>
+            ))}
           {LANGUAGES.map((entry) => {
             const position = draft.languages.indexOf(entry.code);
             return (
@@ -213,6 +228,8 @@ export function IdentityFields({ draft, onChange, errors }: FieldProps) {
 export type LogoControls = {
   /** URL of the logo in use, if the owner has their own. */
   customUrl?: string;
+  /** Path the config names for the logo when there is no preview to show. */
+  path?: string;
   busy?: boolean;
   error?: string;
   note?: string;
@@ -224,17 +241,24 @@ function LogoField({ deviceId, logo }: { deviceId: string; logo: LogoControls })
   const { language } = useLanguage();
   const input = useRef<HTMLInputElement>(null);
   const say = (zh: string, en: string) => localized(language, zh, en);
-  const shown = logo.customUrl ?? deviceLogoUrl(deviceId);
+  const custom = Boolean(logo.customUrl || logo.path);
+  const shown = logo.customUrl ?? (logo.path ? undefined : deviceLogoUrl(deviceId));
   return (
     <Field
       label={say("标志", "Logo")}
-      hint={logo.note ?? say("正方形的 SVG 或 PNG，最大 512 KB。", "A square SVG or PNG, up to 512 KB.")}
+      hint={
+        logo.note ??
+        say(
+          `正方形的 SVG 或 PNG，最大 ${STUDIO_LOGO_MAX_BYTES / 1024} KB。`,
+          `A square SVG or PNG, up to ${STUDIO_LOGO_MAX_BYTES / 1024} KB.`
+        )
+      }
       error={logo.error}
     >
       <div className="logoRow">
         {shown ? <img className="logoPreview" src={shown} alt="" width={56} height={56} /> : null}
         <span className="logoSource">
-          {logo.customUrl ? say("你的标志", "Your logo") : say("设备标志", "The device's mark")}
+          {logo.customUrl ? say("你的标志", "Your logo") : logo.path ? logo.path : say("设备标志", "The device's mark")}
         </span>
         <input
           ref={input}
@@ -250,9 +274,9 @@ function LogoField({ deviceId, logo }: { deviceId: string; logo: LogoControls })
         />
         <button type="button" className="studioButton" disabled={logo.busy} onClick={() => input.current?.click()}>
           <UploadSimple size={16} aria-hidden="true" />
-          {logo.customUrl ? say("换一个", "Replace") : say("用自己的标志", "Use your own")}
+          {custom ? say("换一个", "Replace") : say("用自己的标志", "Use your own")}
         </button>
-        {logo.customUrl ? (
+        {custom ? (
           <button type="button" className="studioButton quiet" disabled={logo.busy} onClick={logo.onRemove}>
             <X size={16} aria-hidden="true" />
             {say("改回设备标志", "Use the device mark")}

@@ -31,10 +31,10 @@ class VisorTemplatesTest {
     fun `every template is complete and readable`() {
         VisorTemplates.ALL.forEach { t ->
             val c = t.colors
-            assertTrue(t.id, t.label.isNotBlank() && t.description.isNotBlank())
+            assertTrue(t.id, t.name.isNotBlank() && t.blurb.isNotBlank())
             listOf(c.bg, c.surface1, c.surface2, c.surface3, c.text, c.textSecondary, c.textTertiary, c.accent, c.onAccent, c.user, c.danger, c.warn, c.ok, c.onDanger, c.onWarn)
                 .forEach { assertEquals("${t.id} opaque", 1f, it.alpha, 0f) }
-            listOf(c.line, c.lineStrong, c.lineHover, c.scrim, c.accentSoft, c.userSoft, c.dangerSoft, c.warnSoft, c.okSoft)
+            listOf(c.line, c.lineStrong, c.lineHover, c.scrim, c.accentSoft, c.userSoft, c.dangerSoft)
                 .forEach { assertTrue("${t.id} translucent token present", it.alpha > 0f) }
             assertTrue(t.id, t.radii.control < t.radii.card && t.radii.card < t.radii.sheet)
             assertTrue(t.id, t.type.fs12 < t.type.fs13 && t.type.fs13 < t.type.fs15 && t.type.fs15 < t.type.fs17 && t.type.fs17 < t.type.fs22 && t.type.fs22 < t.type.fs32)

@@ -2633,6 +2633,124 @@ describe("EvidenceWorkspace testing panel presentation", () => {
     expect(window.location.hash).toBe("#/testing/evidence?session=plain-session");
   });
 
+  it("reads the technical details in the interface's language", async () => {
+    stubLocation("#/testing/evidence?session=tech-session&tab=diagnostics");
+    vi.stubGlobal("localStorage", {
+      getItem: () => "en-US",
+      setItem: () => undefined,
+      removeItem: () => undefined
+    });
+    const base = session("tech-session", "tech-key", "tech-tester", "watch", "备注");
+    const tech: TesterSessionSummary = {
+      ...base,
+      platform: "ios",
+      capturedEvaluation: { ...base.capturedEvaluation, quality: "pass", score: 100 },
+      evaluation: {
+        ...base.evaluation,
+        quality: "watch",
+        score: 70,
+        checks: [{ id: "latency", label: "P95 latency", status: "warn", detail: "Slow." }]
+      }
+    };
+    const sharedData = data([tech], [tester("tech-key", "tech-tester", { pass: 0, watch: 1, fail: 0 })]);
+    await act(async () => {
+      renderer = create(
+        <LanguageProvider>
+          <EvidenceWorkspace
+            active
+            technical
+            requestedSessionId={null}
+            onRequestedSessionHandled={vi.fn()}
+            agent={agent()}
+            user={user()}
+            data={sharedData}
+          />
+        </LanguageProvider>
+      );
+    });
+    await flush();
+
+    const panel = text(mounted().root.findByProps({ className: "adminCollapsible evidenceTechnical" }));
+    expect(panel).toContain("iPhone");
+    expect(panel).not.toMatch(/\bios\b/);
+    expect(panel).toContain("Captured Passed / 100");
+    expect(panel).toContain("current policy replay Needs attention / 70");
+    expect(panel).toContain("Needs attention");
+    expect(panel).not.toMatch(/PASS|WATCH|FAIL|WARN/);
+  });
+
+  describe.each([
+    {
+      language: "zh-CN",
+      breakdown: "3 未通过 · 2 需关注 · 1 通过",
+      failed: "未通过",
+      passed: "通过",
+      invalid: "无效证据"
+    },
+    {
+      language: "en-US",
+      breakdown: "3 Failed · 2 Needs attention · 1 Passed",
+      failed: "Failed",
+      passed: "Passed",
+      invalid: "INVALID EVIDENCE"
+    }
+  ])("quality labels in $language", ({ language, breakdown, failed, passed, invalid }) => {
+    async function renderTesterView(counts: TesterStats["qualityCounts"], mutate?: (stats: TestingStats) => void) {
+      stubLocation("#/testing/evidence?tester=count-tester");
+      vi.stubGlobal("localStorage", {
+        getItem: () => language,
+        setItem: () => undefined,
+        removeItem: () => undefined
+      });
+      const rows = [tester("count-key", "count-tester", counts)];
+      const sharedData = data([session("count-session", "count-key", "count-tester", "fail", "备注")], rows);
+      mutate?.(sharedData.testing!);
+      await act(async () => {
+        renderer = create(
+          <LanguageProvider>
+            <EvidenceWorkspace
+              active
+              technical
+              requestedSessionId={null}
+              onRequestedSessionHandled={vi.fn()}
+              agent={agent()}
+              user={user()}
+              data={sharedData}
+            />
+          </LanguageProvider>
+        );
+      });
+      await flush();
+      return mounted().root;
+    }
+
+    it("shows the per-quality counts in the tester table and its detail line", async () => {
+      const root = await renderTesterView({ pass: 1, watch: 2, fail: 3 });
+      const cell = root.findByProps({ className: "qualityBreakdown" });
+      expect(text(cell)).toBe(breakdown);
+      expect(text(root)).toContain(`${breakdown} ·`);
+      expect(text(root)).not.toMatch(/\b(FAIL|WATCH|PASS)\b/);
+    });
+
+    it("names a failing overall quality in the testing header", async () => {
+      const root = await renderTesterView({ pass: 1, watch: 2, fail: 3 });
+      expect(text(root.findByProps({ className: "testQuality alert" }).findByType("strong"))).toBe(failed);
+    });
+
+    it("names a passing overall quality in the testing header", async () => {
+      const root = await renderTesterView({ pass: 2, watch: 0, fail: 0 });
+      expect(text(root.findByProps({ className: "testQuality good" }).findByType("strong"))).toBe(passed);
+    });
+
+    it("names evidence that is all invalid", async () => {
+      const root = await renderTesterView({ pass: 0, watch: 0, fail: 1 }, (stats) => {
+        stats.totals.validTestSessions = 0;
+        stats.totals.invalidTestSessions = 1;
+      });
+      expect(text(root.findByProps({ className: "testQuality invalid" }).findByType("strong"))).toBe(invalid);
+    });
+  });
+
   it("never grants a tester technical mode, even when the technical prop is forged", async () => {
     stubLocation("#/testing/evidence?session=plain-session&tab=diagnostics");
     const plain = session("plain-session", "plain-key", "plain-tester", "fail", "普通备注");

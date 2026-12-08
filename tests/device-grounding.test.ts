@@ -76,6 +76,14 @@ describe("redactContactNames", () => {
     expect(redactContactNames("Max call Wang")).toBe("Max call [联系人]");
   });
 
+  it("redacts the name whatever the message says and whether or not a command came of it", () => {
+    expect(redactContactNames("给老王发短信说别迟到")).toBe("给[联系人]发短信说别迟到");
+    expect(redactContactNames("给老王发短信说我开始录像了")).toBe("给[联系人]发短信说我开始录像了");
+    expect(redactContactNames("text Wang saying don't wait")).toBe("text [联系人] saying don't wait");
+    expect(redactContactNames("打给老王，不要挂")).toBe("打给[联系人]，不要挂");
+    expect(redactContactNames("call the police")).toBe("call the police");
+  });
+
   it("leaves emergency numbers and non-command text alone", () => {
     expect(redactContactNames("Max 报警")).toBe("Max 报警");
     expect(redactContactNames("Max 今天天气怎么样")).toBe("Max 今天天气怎么样");

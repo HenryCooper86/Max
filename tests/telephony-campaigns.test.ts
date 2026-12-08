@@ -147,6 +147,13 @@ describe("validating a campaign", () => {
     expect(setup().campaigns.create({ ...base, ...edges }).ok).toBe(true);
   });
 
+  it("refuses a call's userId that the relay keeps for its own usage", () => {
+    for (const userId of ["anonymous", "phone", "other", "project:shop"]) {
+      expect(problem({ calls: [{ to: "+14155550123", userId }] })).toContain("calls[0].userId");
+    }
+    expect(setup().campaigns.create({ calls: [{ to: "+14155550123", userId: "phone-17" }] }).ok).toBe(true);
+  });
+
   it("checks the carrier and the start time", () => {
     const base = { calls: [{ to: "+14155550123" }] };
     expect(problem({ ...base, carrier: "vonage" })).toContain("carrier");
@@ -350,6 +357,33 @@ describe("placing calls", () => {
     });
     expect(campaigns.create({ calls: numbers(1) }).ok).toBe(true);
     expect(campaigns.list()).toHaveLength(1);
+  });
+
+  it("refuses a voicemail message the carrier cannot leave, before any number is dialled", async () => {
+    const place = vi.fn(async () => ({ ok: true as const, callSid: "CA1" }));
+    const problem = "voicemailMessage needs answering-machine detection, which the relay does not do on Telnyx yet.";
+    const campaigns = createCampaigns({
+      log: logger(),
+      place,
+      voicemailProblem: (carrier) => (carrier === "telnyx" ? problem : undefined)
+    });
+    const [first, second] = numbers(2);
+    expect(campaigns.create({ carrier: "telnyx", voicemailMessage: "Call us back.", calls: [first] })).toEqual({
+      ok: false,
+      status: 400,
+      problem
+    });
+    // A message on one call of the list is enough.
+    expect(
+      campaigns.create({ carrier: "telnyx", calls: [first, { ...second, voicemailMessage: "Call us back." }] })
+    ).toEqual({ ok: false, status: 400, problem });
+    expect(campaigns.list()).toEqual([]);
+    // Without one, or on a carrier that can leave it, the campaign goes ahead.
+    expect(campaigns.create({ carrier: "telnyx", calls: [first] }).ok).toBe(true);
+    expect(campaigns.create({ carrier: "twilio", voicemailMessage: "Call us back.", calls: [second] }).ok).toBe(true);
+    await advance(5_000);
+    expect(place).toHaveBeenCalledTimes(2);
+    await campaigns.close();
   });
 
   it("hands the creating request's address to every placement", async () => {

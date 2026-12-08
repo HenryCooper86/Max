@@ -365,6 +365,9 @@ describe("studio voices: one voice", () => {
     expect(logged.some((line) => line.message.includes("renamed") && line.fields?.by === "root")).toBe(true);
     expect((await send(`/voices/${VOICE}`, "PATCH", {})).status).toBe(400);
     expect((await send(`/voices/${VOICE}`, "PATCH", { name: "x".repeat(65) })).status).toBe(400);
+    expect((await send(`/voices/${VOICE}`, "PATCH", { name: "   " })).status).toBe(400);
+    // An empty name is refused even beside a field that could be changed.
+    expect((await send(`/voices/${VOICE}`, "PATCH", { name: "", gender: "female" })).status).toBe(400);
   });
 
   it("deletes with 204 and logs it", async () => {

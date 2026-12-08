@@ -28,7 +28,7 @@ from max_speech.audio import (
     resample,
     wav_bytes,
 )
-from max_speech.engines.base import UnknownVoiceError
+from max_speech.engines.base import UnknownVoiceError, legacy_voice_ids
 from max_speech.engines.mlx_gate import Abandoned, Ticket, working_for
 from max_speech.engines.router import speech_engine_id
 from max_speech.languages import whisper_language
@@ -90,7 +90,7 @@ class SpeechRequest(BaseModel):
 
 def resolve_voice(tts, requested: str) -> str:
     ids = [v.id for v in tts.voices()]
-    if requested in ids:
+    if requested in ids or requested in legacy_voice_ids(tts):
         return requested
     if requested in FEMALE_VOICES:
         return tts.default_voice("female")
@@ -156,7 +156,16 @@ class SynthJob:
         self._cancelled = False
         self._running = False
         self.queue: asyncio.Queue = asyncio.Queue()
+        self._closed = False
         self._task = asyncio.create_task(self._run())
+        # A task cancelled before its first step never runs `_run`, so the end of the stream is queued here too.
+        self._task.add_done_callback(lambda _t: self._close(_END))
+
+    def _close(self, last) -> None:
+        """Queue the last item of the stream (the end, or the error to re-raise), once."""
+        if not self._closed:
+            self._closed = True
+            self.queue.put_nowait(last)
 
     def cancel(self) -> None:
         self._cancelled = True
@@ -201,12 +210,12 @@ class SynthJob:
                         finally:
                             # The worker thread is idle here (we never cancel mid-chunk), so close is safe.
                             await self._on_thread(self._gen.close)
-            self.queue.put_nowait(_END)
+            self._close(_END)
         except asyncio.CancelledError:
-            self.queue.put_nowait(_END)
+            self._close(_END)
         except Exception as exc:  # noqa: BLE001 - handed to the consumer, which re-raises it
             # Once cancelled nobody wants the audio, and the failure may only be the abandoned wait for the gate.
-            self.queue.put_nowait(_END if self._cancelled else exc)
+            self._close(_END if self._cancelled else exc)
 
     async def chunks(self) -> AsyncIterator[bytes]:
         while True:
@@ -530,7 +539,8 @@ async def _transcribe(request, slots, stt, file, stt_language, prompt, response_
     if response_format == "verbose_json":
         return {
             "task": "transcribe",
-            "language": result.language,
+            # whisper_mlx can report no language; the field is a string for OpenAI clients.
+            "language": result.language or stt_language or "",
             "duration": result.duration_s,
             "text": result.text,
             "segments": [

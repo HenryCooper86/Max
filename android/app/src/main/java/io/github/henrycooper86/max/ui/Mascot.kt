@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleStartEffect
 import io.github.henrycooper86.max.R
 import io.github.henrycooper86.max.agent.AgentSession
 
@@ -148,17 +149,18 @@ internal fun Modifier.mascotFollowsTouches(): Modifier = pointerInput(Unit) {
     }
 }
 
-/** Feeds the phone's tilt to the bird while this is on screen. */
+/** Feeds the phone's tilt to the bird while this is on screen and the app is
+ *  started: a stopped app (screen off, another app in front) holds no sensor. */
 @Composable
-private fun MascotTiltSensor(enabled: Boolean) {
+internal fun MascotTiltSensor(enabled: Boolean) {
     val context = LocalContext.current
-    DisposableEffect(enabled) {
+    LifecycleStartEffect(enabled) {
         val manager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         val sensor = manager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
             ?: manager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         if (!enabled || manager == null || sensor == null) {
             MascotPilot.tilt = Offset.Zero
-            return@DisposableEffect onDispose { }
+            return@LifecycleStartEffect onStopOrDispose { }
         }
         val filter = MascotTilt()
         var last = 0L
@@ -172,7 +174,7 @@ private fun MascotTiltSensor(enabled: Boolean) {
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
         manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
-        onDispose {
+        onStopOrDispose {
             manager.unregisterListener(listener)
             MascotPilot.tilt = Offset.Zero
         }

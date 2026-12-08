@@ -18,6 +18,8 @@ vi.mock("../sdk/src/client", async (importOriginal) => {
     startError: Error | undefined;
     private handlers = new Map<string, Set<Handler>>();
     constructor(readonly options: VoiceAgentOptions) {
+      // As the real client does for a tool the relay would refuse.
+      if (options.tools?.some((tool) => !tool.description)) throw new TypeError("Tool needs a description");
       fake.agents.push(this);
     }
     on(type: string, handler: Handler) {
@@ -265,6 +267,30 @@ describe("lifecycle", () => {
     expect(agents()).toHaveLength(2);
     expect(first.destroyed).toBe(true);
     expect(lastAgent().options.language).toBe("zh");
+  });
+
+  it("says so when the page's settings give it nothing to start with, and keeps the client it had", async () => {
+    const el = mount({ relay: "https://r.example.com" });
+    const first = await open(el);
+    fab(el).click();
+    const errors: unknown[] = [];
+    el.addEventListener("voice-agent:error", (event) => errors.push((event as CustomEvent).detail.error.message));
+    el.tools = [{ name: "broken", description: "", handler: () => "" }];
+    fab(el).click();
+    await flush();
+
+    expect(errors).toEqual(["Tool needs a description"]);
+    expect(panel(el).hidden).toBe(false);
+    expect(note(el).textContent).not.toBe("");
+    expect(agents()).toHaveLength(1);
+    expect(first.destroyed).toBe(false);
+
+    // Put right, the next click starts a conversation with a new client.
+    el.tools = [{ name: "fixed", description: "Works.", handler: () => "" }];
+    await open(el);
+    expect(agents()).toHaveLength(2);
+    expect(first.destroyed).toBe(true);
+    expect(note(el).textContent).toBe("");
   });
 
   it("does not swap the client in the middle of a conversation", async () => {

@@ -10,14 +10,15 @@ import {
   MAX_IMAGE_BASE64_CHARS,
   PROTOCOL_VERSION,
   type AudioPlan,
+  type DeviceAudio,
   type NavPromptEvent
 } from "../shared/agent";
-import { SilenceFiller, normalizeDeviceAudio, planAudio } from "./audio-contract";
+import { SilenceFiller, normalizeDeviceAudio, planAudio, relaySuppressesNoise } from "./audio-contract";
 import { CLIENT_EVENT_TYPES } from "../shared/generated/agent-protocol";
 import { TESTING_PLATFORMS as CANONICAL_TESTING_PLATFORMS } from "../shared/testing";
 import type { Logger } from "./logger";
 import type { AgentProvider, ClientEvent, ProviderSessionContext, ProviderTelemetry } from "./providers/types";
-import { handleCrashAlert, handleCrashCancel, selectCrashNotifier } from "./crash-escalation";
+import { crashIncidents, handleCrashAlert, handleCrashCancel, selectCrashNotifier } from "./crash-escalation";
 import { config } from "./config";
 import { createNavHandler, selectRouteProvider } from "./routing";
 import { createNavPromptHandler } from "./navigation-prompts";
@@ -119,6 +120,12 @@ function recordingTap(client: WebSocket, recording: SessionRecording, playedBy: 
 }
 
 const MAX_TEXT_INPUT_CHARS = 2_000;
+/** How long the line that announces a new route, after the rider left the old one, may wait for an
+ *  answer under way to end (docs/max-helmet.md): the rider is riding that route now. */
+const REROUTE_LINE_WAIT_MS = 3_000;
+/** How long the helmet's pairing prompts may wait for an answer under way to end: a confirmation
+ *  is asked for with time to answer it (the companion registry's confirm lifetime). */
+const PAIRING_LINE_WAIT_MS = 5_000;
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const IMAGE_MAGIC = {
   "image/jpeg": Buffer.from([0xff, 0xd8, 0xff]),
@@ -302,7 +309,12 @@ export function parseClientEvent(data: RawData): ClientEvent {
     throw new Error(`Unsupported client event ${value.type}`);
   }
 
-  if (value.type === "audio.start" || value.type === "audio.stop") {
+  if (value.type === "audio.start") {
+    // Sanitised as session.start's is: a device built against a newer contract still starts.
+    const audio = value.audio === undefined ? undefined : normalizeDeviceAudio(value.audio);
+    return audio ? { type: "audio.start", audio } : { type: "audio.start" };
+  }
+  if (value.type === "audio.stop") {
     return { type: value.type };
   }
 
@@ -819,6 +831,11 @@ export class AgentSessionController {
   private tokenUserMemoryKey?: string;
   private silenceFiller?: SilenceFiller;
   private noiseSuppressor?: NoiseSuppressor;
+  /** The relay's setting, unless the device cleans its own microphone: decided at session.start,
+   *  and again when audio.start says what the microphone does. */
+  private suppressNoise = false;
+  /** What the device said its audio does, in session.start and since. */
+  private deviceAudio?: DeviceAudio;
   private sessionStartReceived = false;
   /** Whether this connection was already told that the backend takes no video. */
   private videoRefused = false;
@@ -873,7 +890,7 @@ export class AgentSessionController {
         if (this.acceptingMessages) this.provider.attachNavOkSpeech?.(speech);
       },
       onRerouteAnnounced: (speech) => {
-        if (this.acceptingMessages) this.provider.speakNavLine?.(speech);
+        if (this.acceptingMessages) this.provider.speakNavLine?.(speech, { waitMs: REROUTE_LINE_WAIT_MS });
       }
     });
     this.navPromptHandler = createNavPromptHandler({
@@ -914,8 +931,8 @@ export class AgentSessionController {
         metrics.clientAudio(chunk.byteLength);
         recordTesterClientAudio(this.relaySessionId, chunk.byteLength);
         // Until the model has loaded, audio passes through as it came.
-        if (this.hooks?.noiseSuppression) this.noiseSuppressor ??= createNoiseSuppressor();
-        const audio = this.noiseSuppressor ? this.noiseSuppressor.process(chunk) : chunk;
+        if (this.suppressNoise) this.noiseSuppressor ??= createNoiseSuppressor();
+        const audio = this.suppressNoise && this.noiseSuppressor ? this.noiseSuppressor.process(chunk) : chunk;
         if (audio.byteLength > 0) {
           // What the backend heard, which is the cleaned audio when the relay cleans it.
           try {
@@ -1056,6 +1073,8 @@ export class AgentSessionController {
             platform: event.platform
           });
         this.audioPlan = planAudio(event.audio, wakeWordActive(config.wakeWord));
+        this.deviceAudio = event.audio;
+        this.suppressNoise = relaySuppressesNoise(event.audio, Boolean(this.hooks?.noiseSuppression));
         if (event.audio) this.log?.info("device audio declared", { ...event.audio, ...this.audioPlan });
         if (this.audioPlan.silenceFill) {
           this.silenceFiller = new SilenceFiller((frame) => {
@@ -1090,7 +1109,7 @@ export class AgentSessionController {
               deviceLabel: event.deviceLabel?.trim() || "RDK X5",
               send: (payload) => this.sendEphemeral(payload),
               speak: (text) => {
-                if (this.acceptingMessages) this.provider.speakNavLine?.(text);
+                if (this.acceptingMessages) this.provider.speakNavLine?.(text, { waitMs: PAIRING_LINE_WAIT_MS });
               }
             });
           } catch (error) {
@@ -1102,6 +1121,7 @@ export class AgentSessionController {
           }
         }
       }
+      if (event.type === "audio.start" && event.audio) this.declareMicrophone(event.audio);
       if (event.type === "audio.start" && !this.audioActive) {
         await this.provider.startAudio();
         this.audioActive = true;
@@ -1156,8 +1176,10 @@ export class AgentSessionController {
       if (event.type === "camera.frame") await this.provider.cameraFrame?.(event);
       if (event.type === "vision.frames") await this.provider.visionFrames?.(event);
       if (event.type === "crash.alert")
-        await handleCrashAlert(event, this.crashNotifier, (payload) => this.send(payload));
-      if (event.type === "crash.cancel") await handleCrashCancel(event, this.crashNotifier);
+        await handleCrashAlert(event, this.crashNotifier, (payload) => this.send(payload), undefined, crashIncidents);
+      if (event.type === "crash.cancel") {
+        await handleCrashCancel(event, this.crashNotifier, undefined, crashIncidents);
+      }
       // Detached from the caller, same rationale as camera.frame in
       // server/providers/doubao.ts (~line 1737): this handler runs inside the
       // same strictly serialized messageQueue that also carries the rider's
@@ -1209,6 +1231,22 @@ export class AgentSessionController {
       })();
     }
     return this.cleanupPromise;
+  }
+
+  /**
+   * What audio.start says the microphone does: a browser only knows it once the
+   * track is open. Its fields replace session.start's. Only the relay's noise
+   * suppression follows it; the rest of the audio plan was sent in
+   * session.started and the upstream was opened with it, and stays as it was.
+   */
+  private declareMicrophone(audio: DeviceAudio): void {
+    this.deviceAudio = { ...this.deviceAudio, ...audio };
+    this.suppressNoise = relaySuppressesNoise(this.deviceAudio, Boolean(this.hooks?.noiseSuppression));
+    if (!this.suppressNoise) {
+      this.noiseSuppressor?.close();
+      this.noiseSuppressor = undefined;
+    }
+    this.log?.info("microphone declared", { ...audio, relaySuppressesNoise: this.suppressNoise });
   }
 
   private terminate(code: number, reason: string): void {

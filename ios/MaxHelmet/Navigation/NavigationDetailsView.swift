@@ -15,11 +15,18 @@ func navigationDistance(_ meters: Double, rounding: FloatingPointRoundingRule = 
         : L("nav.m", ("v", String(Int(max(0, meters).rounded(rounding)))))
 }
 
-/// "6 分钟 · 1.4 公里" / "6 min · 1.4 km".
+/// Whole minutes left, rounded up as the Android app does (HelmetPresentationModel.kt,
+/// NavigationDetailsDialog.kt): the route card and the details sheet over it
+/// must never disagree, and 370 s is 7 minutes, not 6.
+func navigationRemainingMinutes(_ seconds: Double) -> Int {
+    Int(ceil(max(0, seconds) / 60))
+}
+
+/// "6 分钟 · 1.4 公里" / "6 min · 400 m": metres under a kilometre, as on Android.
 func navigationETA(_ guidance: GuidanceState) -> String {
     L("nav.eta",
-      ("min", String(Int((guidance.remainingSeconds / 60).rounded()))),
-      ("km", String(format: "%.1f", guidance.remainingDistanceMeters / 1000)))
+      ("min", String(navigationRemainingMinutes(guidance.remainingSeconds))),
+      ("dist", navigationDistance(guidance.remainingDistanceMeters)))
 }
 
 struct NavigationDetailsView: View {
@@ -135,7 +142,7 @@ struct NavigationDetailsView: View {
         VStack(spacing: 10) {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(L("nav.min", ("v", String(Int(ceil(guidance.remainingSeconds / 60))))))
+                    Text(L("nav.min", ("v", String(navigationRemainingMinutes(guidance.remainingSeconds)))))
                         .visorFont(.title, .bold, mono: true).foregroundStyle(Visor.accent)
                     Text(L("nav.remaining", ("dist", navigationDistance(guidance.remainingDistanceMeters))))
                         .visorFont(.caption).foregroundStyle(Visor.textSecondary)

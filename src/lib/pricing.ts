@@ -156,8 +156,8 @@ export const PRICING_FAQ: readonly Question[] = [
   {
     question: { zh: "Max Cloud 现在可以用吗？", en: "Can I use Max Cloud today?" },
     answer: {
-      zh: "抢先体验期间凭邀请使用：发邮件到 henry.cooper86@gmail.com 申请邀请，收到邀请链接后在控制台注册。每月前 1,000 分钟免费。",
-      en: "By invitation during early access: email henry.cooper86@gmail.com for an invite, then sign up in the console with your invitation link. The first 1,000 minutes every month are free."
+      zh: `抢先体验期间凭邀请使用：发邮件到 ${CONTACT_EMAIL} 申请邀请，收到邀请链接后在控制台注册。每月前 1,000 分钟免费。`,
+      en: `By invitation during early access: email ${CONTACT_EMAIL} for an invite, then sign up in the console with your invitation link. The first 1,000 minutes every month are free.`
     }
   },
   {

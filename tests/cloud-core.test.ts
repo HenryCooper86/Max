@@ -617,6 +617,32 @@ describe("top-ups", () => {
       expect(remainingSeconds(customerId)).toBe(140_000);
     });
 
+    it("never asks about an order the provider could not create: nobody was shown a code to pay", async () => {
+      const fake = fakeProvider("wechat");
+      const createQrOrder = fake.provider.createQrOrder;
+      fake.provider.createQrOrder = async () => {
+        throw new Error("provider down");
+      };
+      setCloudPaymentProviders([fake.provider]);
+      process.env.CLOUD_PUBLIC_URL = "https://max.example.com";
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const customerId = await newCustomer();
+      expect(await createTopup(customerId, { pack: "cny50", provider: "wechat" })).toMatchObject({ status: 502 });
+      // And one the customer was shown, and left unpaid.
+      fake.provider.createQrOrder = createQrOrder;
+      const shown = await createTopup(customerId, { pack: "cny50", provider: "wechat" });
+      if (!shown.ok) throw new Error(shown.error);
+      const queried = vi.spyOn(fake.provider, "queryOrder");
+
+      // Through the day after both would have expired, only the one that was shown is asked about.
+      for (let minutes = 16; minutes <= 25 * 60; minutes += 15) {
+        clock = START + minutes * 60_000;
+        await sweepTopups();
+      }
+      expect(new Set(queried.mock.calls.map(([orderId]) => orderId))).toEqual(new Set([shown.value.orderId]));
+      expect(queried.mock.calls.length).toBeGreaterThan(90);
+    });
+
     it("goes round the closed orders: a second sweep asks about ones the first did not", async () => {
       const fake = fakeProvider("wechat");
       setCloudPaymentProviders([fake.provider]);

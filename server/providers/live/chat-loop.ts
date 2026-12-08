@@ -170,6 +170,7 @@ export type ChatLoop = {
   readonly generation: number;
   /** Reports the reply done, once. */
   endReply(cancelled: boolean): void;
+  /** Something the model should know (a device's result, a rule it broke): it reads it with its next turn. */
   addContext(text: string): void;
   /** Holds a picture for the next user turn; it starts nothing and stops nothing. */
   addImage(image: EngineImage): void;
@@ -206,8 +207,12 @@ const STALLED_PROMISE =
   /\b(?:let me|allow me to)\s+(?:just\s+|quickly\s+)?(?:check|look|find|search|pull|see|get|verify|confirm|transfer|connect)\b|\b(?:i(?:'|’)ll|i will|i am going to|i(?:'|’)m going to)\s+(?:just\s+|quickly\s+)?(?:check|look (?:that|this|it|into|up|for)|find out|search|pull (?:that|this|it) up|pull up|transfer you|connect you)\b|^\W*(?:one moment|just a moment|hold on|give me a (?:second|moment))(?:,? please)?\W*$|(?:我|让我|帮你|帮您|为您|给您)(?:来|先|去)?(?:查一下|查查|查询|查看|看一下|看看|确认一下|找一下|转接)|稍等|请稍候/i;
 // Sent as the user's turn, marked as not theirs: several local chat templates
 // refuse a system message anywhere but first.
+const RELAY_NOTE = "(Automatic note, not from the user.)";
+/** Notes kept for the next turn: the newest, when a long silence gathers more. */
+const MAX_PENDING_NOTES = 8;
 const STALLED_NUDGE =
-  "(Automatic note, not from the user.) You said you would look something up or take an action, but you called no tool. Call the tool now. Do not repeat what you already said.";
+  RELAY_NOTE +
+  " You said you would look something up or take an action, but you called no tool. Call the tool now. Do not repeat what you already said.";
 
 /** Whether a reply with no tool call reads as an unkept promise to use one:
  *  short, not a question, and ending on the promise rather than on an answer. */
@@ -303,6 +308,8 @@ function joined(sentences: string[]): string {
 export function createChatLoop(options: ChatLoopOptions): ChatLoop {
   const { log, request } = options;
   let history: ChatMessage[] = [];
+  /** Things the relay has to tell the model, waiting for the next turn. */
+  let pendingNotes: string[] = [];
   /** Pictures shown without words, waiting for the next user turn. */
   let pendingImages: EngineImage[] = [];
   /** The newest frame of live video, until a turn takes it or a newer one comes. */
@@ -514,6 +521,9 @@ export function createChatLoop(options: ChatLoopOptions): ChatLoop {
     let shown: EngineImage[] = [];
     /** How many of them were shown as pictures: the rest is the frame of live video this turn took. */
     let waited = 0;
+    /** The relay's notes this turn carries, and whether the turn reached history with them. */
+    let noted: string[] = [];
+    let kept = false;
     let settled = false;
 
     try {
@@ -535,10 +545,15 @@ export function createChatLoop(options: ChatLoopOptions): ChatLoop {
           image_url: { url: `data:${image.mimeType};base64,${image.data}` }
         }));
         for (const part of pictureParts.slice(waited)) frameParts.add(part);
-        const userMessage: ChatMessage | undefined = userText
+        // What the relay has to tell the model goes at the head of this turn, marked as not the
+        // user's. It is not a system message: several local chat templates refuse one anywhere but first.
+        noted = pendingNotes;
+        pendingNotes = [];
+        const said = [...noted.map((note) => `${RELAY_NOTE} ${note}`), ...(userText ? [userText] : [])].join("\n\n");
+        const userMessage: ChatMessage | undefined = said
           ? {
               role: "user",
-              content: shown.length ? [{ type: "text", text: userText }, ...pictureParts] : userText
+              content: shown.length ? [{ type: "text", text: said }, ...pictureParts] : said
             }
           : undefined;
         const turn: ChatMessage[] = userMessage ? [userMessage] : [];
@@ -577,6 +592,8 @@ export function createChatLoop(options: ChatLoopOptions): ChatLoop {
               waiting.length = 0;
               if (!settled) {
                 settled = true;
+                // The turn reaches history with its notes: they are not carried to the next one as well.
+                kept = Boolean(userMessage);
                 history.splice(
                   Math.min(known, history.length),
                   0,
@@ -698,6 +715,7 @@ export function createChatLoop(options: ChatLoopOptions): ChatLoop {
         // History keeps what was said; tool chatter stays inside its turn.
         if (userMessage) history.push(userMessage);
         settled = true;
+        kept = true;
         if (full.trim()) history.push({ role: "assistant", content: full.trim() });
         history = withPictures(history, MAX_PICTURES_IN_HISTORY, isFrame);
         if (history.length > MAX_HISTORY_MESSAGES) history = history.slice(-MAX_HISTORY_MESSAGES);
@@ -735,6 +753,9 @@ export function createChatLoop(options: ChatLoopOptions): ChatLoop {
       if (!settled && waited > 0) {
         pendingImages = [...shown.slice(0, waited), ...pendingImages].slice(-MAX_PICTURES_IN_HISTORY);
       }
+      // Notes of a turn that never reached history, superseded or failed, go with the next one,
+      // ahead of any added since.
+      if (!kept && noted.length > 0) pendingNotes = [...noted, ...pendingNotes].slice(-MAX_PENDING_NOTES);
     }
   }
 
@@ -749,7 +770,7 @@ export function createChatLoop(options: ChatLoopOptions): ChatLoop {
     },
     endReply,
     addContext(text) {
-      history.push({ role: "system", content: text });
+      pendingNotes = [...pendingNotes, text].slice(-MAX_PENDING_NOTES);
     },
     addImage(image) {
       pendingImages = [...pendingImages, image].slice(-MAX_PICTURES_IN_HISTORY);

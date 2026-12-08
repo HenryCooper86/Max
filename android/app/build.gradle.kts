@@ -17,6 +17,18 @@ val localConfig = Properties().apply {
 val amapAndroidKey = providers.environmentVariable("AMAP_ANDROID_KEY").orNull
     ?: localConfig.getProperty("amap.android.key", "")
 
+// The relay a release install starts with: wss://<host>/agent. Debug builds start on the
+// emulator's address instead. A host name or address with an optional port, from
+// -PmaxRelayHost=, the MAX_RELAY_HOST environment variable or max.relay.host in local.properties;
+// unset, the app starts on a placeholder that names what to configure.
+val maxRelayHost = (providers.gradleProperty("maxRelayHost").orNull
+    ?: providers.environmentVariable("MAX_RELAY_HOST").orNull
+    ?: localConfig.getProperty("max.relay.host", "")).trim()
+if (maxRelayHost.isNotEmpty() && !maxRelayHost.matches(Regex("^[A-Za-z0-9.-]+(:[0-9]{1,5})?$|^\\[[0-9A-Fa-f:.]+](:[0-9]{1,5})?$"))) {
+    // A scheme or path here would make an address that can never connect.
+    throw GradleException("MAX_RELAY_HOST must be a host name or address with an optional port, got '$maxRelayHost'")
+}
+
 val maxGitCommitRaw = (providers.environmentVariable("MAX_GIT_COMMIT").orNull
     ?.trim()
     ?.takeIf { it.isNotEmpty() }
@@ -86,6 +98,7 @@ android {
         // The default matches the iOS marketing version.
         versionName = maxVersionName
         buildConfigField("String", "GIT_COMMIT", "\"$maxGitCommit\"")
+        buildConfigField("String", "MAX_RELAY_HOST", "\"$maxRelayHost\"")
         buildConfigField("String", "AMAP_ANDROID_KEY", "\"${amapAndroidKey.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     }
 

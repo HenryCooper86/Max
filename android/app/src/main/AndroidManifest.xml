@@ -47,12 +47,13 @@
             <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
         </service>
 
-        <!-- Keeps the hands-free session (mic + relay WebSocket) alive when the
-             screen turns off or the app is backgrounded. -->
+        <!-- Keeps the hands-free session (mic, location updates and the relay WebSocket)
+             alive when the screen turns off or the app is backgrounded. Each type is claimed
+             at start only while its permission is granted (see voiceServiceTypes). -->
         <service
             android:name=".service.VoiceAgentService"
             android:exported="false"
-            android:foregroundServiceType="microphone" />
+            android:foregroundServiceType="microphone|location" />
         <service android:name=".companion.HelmetRideService" android:exported="false" android:foregroundServiceType="location" />
         <!-- Shares exported conversation logs (JSON) with other apps. -->
         <provider

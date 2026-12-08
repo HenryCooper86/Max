@@ -3,3 +3,6 @@ sdk.dir=/Users/you/Library/Android/sdk
 # Native map display only. Register io.github.henrycooper86.max and the signing SHA-1
 # in the AMap console. The relay and iOS keys are different key types.
 amap.android.key=
+# The relay a release build starts on (wss://<host>/agent): a host name or address with an
+# optional :port. Debug builds start on the emulator's address whatever is set here.
+max.relay.host=

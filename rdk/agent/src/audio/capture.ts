@@ -13,7 +13,7 @@ export type ChildProcessLike = {
 
 export type SpawnLike = (command: string, args: string[]) => ChildProcessLike;
 
-export type AecOptions = {
+type AecOptions = {
   bin: string;
   delayMs: number;
   /** 0 low, 1 moderate, 2 high. See the sweep in rdk/aec/src/apm.h. */

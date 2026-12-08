@@ -53,6 +53,24 @@ final class AuthClient: NSObject {
         return components.url
     }
 
+    /// The server a relay address reaches: scheme (ws and http alike), host
+    /// and port, with a default port the same as leaving it out. Nil for an
+    /// address that is not a relay's.
+    static func relayOrigin(_ relayURL: String) -> String? {
+        guard let base = authBaseURL(fromRelay: relayURL),
+              let components = URLComponents(url: base, resolvingAgainstBaseURL: false),
+              let scheme = components.scheme, let host = components.host?.lowercased(), !host.isEmpty
+        else { return nil }
+        let defaultPort = scheme == "https" ? 443 : 80
+        return "\(scheme)://\(host):\(components.port ?? defaultPort)"
+    }
+
+    /// Whether two relay addresses reach the same server; never for an invalid one.
+    static func sameRelay(_ a: String, _ b: String) -> Bool {
+        guard let origin = relayOrigin(a) else { return false }
+        return origin == relayOrigin(b)
+    }
+
     /// POST /auth/login. The completion always runs on the main thread.
     func login(
         relayURL: String,
@@ -88,8 +106,15 @@ final class AuthClient: NSObject {
     }
 
     /// POST /auth/logout — best-effort; the caller drops the token regardless.
-    func logout(relayURL: String, token: String, allowSelfSignedTls: Bool) {
-        guard !token.isEmpty, let base = Self.authBaseURL(fromRelay: relayURL) else { return }
+    /// `completion` (main thread) says whether the relay was reached: it
+    /// answered, other than with a server error. A session that is already
+    /// gone there (401) counts as ended.
+    func logout(relayURL: String, token: String, allowSelfSignedTls: Bool, completion: ((Bool) -> Void)? = nil) {
+        guard !token.isEmpty, let base = Self.authBaseURL(fromRelay: relayURL) else {
+            // Nothing to end there: no token, or no relay to reach.
+            if let completion { DispatchQueue.main.async { completion(true) } }
+            return
+        }
         allowSelfSigned = allowSelfSignedTls
 
         var request = URLRequest(url: base.appendingPathComponent("auth/logout"))
@@ -98,7 +123,17 @@ final class AuthClient: NSObject {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.httpBody = try? JSONSerialization.data(withJSONObject: ["token": token])
-        session.dataTask(with: request) { _, _, _ in }.resume()
+        session.dataTask(with: request) { _, response, _ in
+            let status = (response as? HTTPURLResponse)?.statusCode
+            guard let completion else { return }
+            DispatchQueue.main.async { completion(Self.logoutReached(status: status)) }
+        }.resume()
+    }
+
+    /// Whether a logout reached its relay: any answer but a server error.
+    static func logoutReached(status: Int?) -> Bool {
+        guard let status else { return false }
+        return status < 500
     }
 
     private static func parseLogin(data: Data?, transportError: Error?) -> Result<Login, Failure> {

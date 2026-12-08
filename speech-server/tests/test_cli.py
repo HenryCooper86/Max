@@ -409,3 +409,11 @@ def test_serve_returns_nonzero_when_the_load_failed(clean_env, monkeypatch):
     monkeypatch.setattr(uvicorn, "Server", FakeServer)
     monkeypatch.setattr(cli, "_load_engines", lambda *a, **k: False)
     assert cli.main(["serve", "--profile", "cpu"]) == 1
+
+
+def test_a_bad_setting_is_an_error_line_not_a_traceback(capsys, clean_env):
+    clean_env.setenv("SPEECH_SECOND_PASS", "bogus")
+    for command in ("engines", "download", "serve"):
+        assert cli.main([command]) == 1
+        captured = capsys.readouterr()
+        assert captured.err.startswith("error: ") and "Traceback" not in captured.err

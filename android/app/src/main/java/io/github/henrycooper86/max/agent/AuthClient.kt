@@ -55,6 +55,12 @@ class AuthClient(
             return url.newBuilder().encodedPath("/").query(null).fragment(null).build()
                 .toString().trimEnd('/')
         }
+
+        /** Whether two relay addresses reach the same server (scheme, host and port); never for an invalid one. */
+        fun sameRelay(a: String, b: String): Boolean {
+            val origin = authBaseUrl(a) ?: return false
+            return origin == authBaseUrl(b)
+        }
     }
 
     /** POST /auth/login. `onResult` always runs on the main thread. */

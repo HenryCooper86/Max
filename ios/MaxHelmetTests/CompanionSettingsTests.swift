@@ -226,7 +226,8 @@ final class CompanionSettingsTests: XCTestCase {
         XCTAssertTrue(source.contains("VisorGroup(title: L(\"set.rdk\"))"))   // "RDK 头盔" / "RDK helmet"
         XCTAssertTrue(source.contains("CompanionSettingsPresentation.make"))
         XCTAssertTrue(source.contains(".keyboardType(.numberPad)"))
-        XCTAssertTrue(source.contains(".confirmationDialog"))
+        // The confirmation goes through the presentation gate like every dialog.
+        XCTAssertTrue(source.contains(".gatedConfirmationDialog"))
         XCTAssertTrue(source.contains("viewModel.unpairHelmet()"))
         XCTAssertFalse(source.contains("Map("))
     }

@@ -17,7 +17,7 @@ struct HUDCastControl: View {
         .frame(minHeight: Visor.hit)
         .accessibilityIdentifier("castToHUD")
         .onAppear { address = client.savedAddress }
-        .sheet(isPresented: $showingSetup) {
+        .gatedSheet(isPresented: $showingSetup) {
             NavigationStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Visor.Space.s6) {

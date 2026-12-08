@@ -42,6 +42,29 @@ describe("reduceHud", () => {
     expect(state.connection).toBe("ready");
   });
 
+  it("shows a lost relay connection as offline and idle, and takes the pairing code down", () => {
+    let state = initialHudState();
+    for (const event of [
+      { type: "connection", state: "ready", detail: "" },
+      { type: "status", state: "speaking", detail: "" },
+      { type: "companion.pairing", code: "123456", expiresAt: 99, paired: false }
+    ] as const) {
+      state = reduceHud(state, event as never);
+    }
+    state = reduceHud(state, { type: "rdk.relay.closed" });
+    expect(state).toMatchObject({ connection: "offline", turnState: "idle" });
+    expect(state.companion).not.toHaveProperty("pairingCode");
+    expect(state.companion).not.toHaveProperty("pairingExpiresAt");
+  });
+
+  it("drops the last session's error once a session is ready again", () => {
+    let state = reduceHud(initialHudState(), { type: "error", message: "upstream closed" });
+    state = reduceHud(state, { type: "connection", state: "connecting", detail: "" });
+    expect(state.lastError).toBe("upstream closed");
+    state = reduceHud(state, { type: "connection", state: "ready", detail: "" });
+    expect(state.lastError).toBeNull();
+  });
+
   it("tracks turn state from status events", () => {
     const state = reduceHud(initialHudState(), { type: "status", state: "thinking", detail: "" });
     expect(state.turnState).toBe("thinking");

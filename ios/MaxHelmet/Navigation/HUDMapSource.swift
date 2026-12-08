@@ -37,7 +37,7 @@ final class HUDMapSource: NSObject, CLLocationManagerDelegate {
         guard active, rendersMap, foreground, UIApplication.shared.applicationState == .active,
               let guidance, let model = AMapRouteDisplayModel.make(guidance: guidance, followsRider: true) else { return }
         #if !targetEnvironment(simulator)
-        guard let consent = AMapAcceptedConsent(decision: AMapConsentStore().decision),
+        guard let consent = AMapAcceptedConsent(decision: AMapConsentStore.shared.decision),
               let key = AMapConfiguration().apiKey,
               AMapSDKBootstrapper.shared.prepare(consent: consent, apiKey: key, configuration: liveAMapSDKPrivacyConfiguration()) else { return }
         if map == nil {

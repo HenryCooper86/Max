@@ -1,5 +1,7 @@
 package io.github.henrycooper86.max.navigation
 
+import io.github.henrycooper86.max.AppLanguageReset
+import org.junit.Rule
 import io.github.henrycooper86.max.agent.AgentEvent
 import io.github.henrycooper86.max.agent.HazardSpeech
 import io.github.henrycooper86.max.agent.hazardSpeechPath
@@ -9,15 +11,14 @@ import io.github.henrycooper86.max.ui.AppLanguage
 import io.github.henrycooper86.max.ui.Localization
 import io.github.henrycooper86.max.ui.Str
 import io.github.henrycooper86.max.ui.tr
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Locale
 
 class NavLocalizationTest {
-    @After
-    fun reset() = Localization.forTest(AppLanguage.ZH)
+    @get:Rule val language = AppLanguageReset()
 
     private fun routeJson(withLocalized: Boolean) = """
         {"type":"nav.route","commandId":"c1","destinationName":"人民广场","destination":{"lat":31.24,"lon":121.47},
@@ -75,6 +76,15 @@ class NavLocalizationTest {
         assertEquals("右转", NavGuidanceState("终点", "右转", 1.0, 1.0, 1.0, false, false).displayInstruction)
     }
 
+    // The assistant can be renamed by the relay, so no line may hard-code its
+    // default name; the no-fix line points at the app's own permission instead.
+    @Test
+    fun `no line in the string table hard-codes the assistant's default name`() {
+        val named = Str.entries.filter { "Max" in it.zh || "Max" in it.en }
+        assertEquals(emptyList<Str>(), named)
+        assertTrue(tr(Str.NAV_NO_FIX).contains("本应用"))
+    }
+
     @Test
     fun `navigation speech comes from the table in the app language`() {
         assertEquals("已到达目的地。", tr(Str.NAV_ARRIVED))
@@ -85,6 +95,7 @@ class NavLocalizationTest {
         assertEquals("正在定位…", tr(Str.NAV_LOCATING))
         Localization.forTest(AppLanguage.EN)
         assertEquals("You have arrived.", tr(Str.NAV_ARRIVED))
+        assertEquals("I haven't got a precise location yet. Check this app's location and precise location permissions, and try again outdoors or in the open.", tr(Str.NAV_NO_FIX))
         assertEquals("You're off the route. Recalculating.", tr(Str.NAV_OFF_ROUTE))
         assertEquals("I couldn't find a new route. Navigation has stopped.", tr(Str.NAV_REROUTE_FAILED))
         assertEquals("Confirm the destination: 人民广场. Say “confirm navigation” or tap Confirm to start turn-by-turn guidance.", tr(Str.NAV_CONFIRM_PROMPT, "name" to "人民广场"))

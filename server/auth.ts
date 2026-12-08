@@ -270,7 +270,8 @@ export type AuthRateBucket =
   | "tool-test"
   | "amap-proxy"
   | "cloud-pay-notify"
-  | "cloud-topup";
+  | "cloud-topup"
+  | "crash";
 const authHits = new AttemptLimiter(RATE_LIMIT_MAX_ENTRIES);
 
 /**
@@ -623,6 +624,28 @@ export function authorizeUpgrade(request: IncomingMessage, now = Date.now()): Up
     return { ok: false, code: 429, reason: "Too many connection attempts" };
   }
   return credentialDecision(request);
+}
+
+/** Crash posts one address may make in a minute: a phone sends an alert again every few seconds at first. */
+const CRASH_POSTS_PER_MINUTE = 30;
+
+/**
+ * Lets in a crash alert, or its cancel, sent over HTTP. It takes the credentials `/agent` takes, less a
+ * Max Cloud project's tokens: the relay drops these events from a project's session on the socket too,
+ * since a visitor of somebody's site has no business in the owner's audit log or with their notifier.
+ * The attempts are counted apart from connection attempts, so a phone that has been reconnecting, or
+ * shares its address with others that have, is not refused the alert for it.
+ */
+export function authorizeCrashPost(request: IncomingMessage, now = Date.now()): UpgradeDecision {
+  if (!checkAuthRateLimit(clientAddress(request), now, "crash", CRASH_POSTS_PER_MINUTE)) {
+    return { ok: false, code: 429, reason: "Too many crash reports" };
+  }
+  const decision = credentialDecision(request);
+  if (!decision.ok) return decision;
+  const project = presentedTokens(request).some(
+    (token) => (sessionTokens.grant(token) ?? cloudSessionTokens.grant(token))?.project
+  );
+  return project ? { ok: false, code: 403, reason: "This token cannot report a crash" } : decision;
 }
 
 /** What a request's credentials stood for when it was let in. */

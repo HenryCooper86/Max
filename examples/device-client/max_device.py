@@ -49,7 +49,7 @@ VOICE_RATE = 24_000  # what the relay sends
 FRAME_SAMPLES = 320  # 20 ms at 16 kHz
 FRAME_BYTES = FRAME_SAMPLES * 2
 FRAME_SECONDS = FRAME_SAMPLES / MIC_RATE
-IDLE_CLOSE_CODE = 4001  # the relay closed a quiet session; do not reconnect at once
+IDLE_CLOSE_CODE = 4001  # final: the session is over, resume or reconnect never (docs/protocol.md, "Close codes")
 USAGE_LIMIT_CLOSE_CODE = 4003  # the account's voice minutes are used up; do not reconnect
 POLICY_CLOSE_CODE = 1008  # the relay refused the credentials; do not retry with the same ones
 
@@ -371,6 +371,7 @@ class Device:
         self.events: List[Dict[str, object]] = []  # everything the relay said, for tests and the bench
         self.frames_sent = 0
         self.sessions = 0
+        self.ended_reason: Optional[str] = None  # what the last session.ended said, if it came
         self._gate = VoiceGate(settings.gate_threshold)
         self._guard = InterruptionGuard(settings.gate_threshold)
         self._recent: Deque[float] = collections.deque(maxlen=5)
@@ -415,10 +416,17 @@ class Device:
                 self.log(f"[link] {final.format(reason=close_reason or 'no reason given')}")
                 return
             if close_code == IDLE_CLOSE_CODE:
-                # The relay hung up because nobody was talking. Coming straight
-                # back would only be hung up on again: wait for a voice.
-                self.log("[link] idle; waiting for speech before reconnecting")
+                # 4001 is final: this conversation is over and is never resumed or
+                # reconnected. If the relay ended it (the assistant finished, a guardrail
+                # stopped it, or the time limit), coming back would only start another one
+                # nobody asked for, so stop like for 4003. After a plain idle close a sleeping
+                # device may start a NEW conversation once the wearer speaks.
+                if self.ended_reason in ("agent", "guardrail", "max_duration"):
+                    self.log(f"[link] the relay ended the conversation ({self.ended_reason}); not reconnecting")
+                    return
+                self.log("[link] idle; a new conversation starts when the wearer speaks")
                 await self._wait_for_speech()
+                attempt = 0
                 continue
             if self.settings.max_reconnects is not None and attempt >= self.settings.max_reconnects:
                 return
@@ -428,8 +436,11 @@ class Device:
             await asyncio.sleep(wait)
 
     async def _session(self, socket) -> None:
+        from websockets.exceptions import ConnectionClosed
+
         self.sessions += 1
         self.plan = {}
+        self.ended_reason = None
         await socket.send(json.dumps(session_start(self.settings.label, self.settings.audio)))
         sender: Optional[asyncio.Task] = None
         try:
@@ -445,7 +456,12 @@ class Device:
                     # is an error, and after a reconnect it must be said again.
                     self.plan = event.get("audio") or {}
                     self.log(f"[relay] session started; audio plan {self.plan or '(none)'}")
-                    await socket.send(json.dumps({"type": "audio.start"}))
+                    try:
+                        await socket.send(json.dumps({"type": "audio.start"}))
+                    except ConnectionClosed:
+                        # The relay has already hung up. What it said first (session.ended)
+                        # is still waiting to be read, and decides what happens next.
+                        continue
                     sender = asyncio.ensure_future(self._send_microphone(socket))
                 elif kind == "status" and event.get("state") == "hearing":
                     if event.get("cause") == "relay":
@@ -458,6 +474,9 @@ class Device:
                     self.speaker.flush()  # a safety alert always cuts in
                 elif kind == "transcript" and event.get("final"):
                     self.log(f"[{event.get('speaker')}] {event.get('text')}")
+                elif kind == "session.ended":
+                    self.ended_reason = str(event.get("reason") or "")
+                    self.log(f"[relay] session ended: {self.ended_reason or 'no reason given'}")
                 elif kind == "error":
                     self.log(f"[relay] error: {event.get('message')}")
         finally:

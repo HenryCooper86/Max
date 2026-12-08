@@ -159,7 +159,7 @@ function speaker(overrides: Partial<Parameters<typeof createSpeaker>[0]> = {}) {
     platform: () => "embedded",
     ...overrides
   });
-  return { speak: made.speak, sent };
+  return { speak: made.speak, stop: made.stop, sent };
 }
 
 describe("createSpeaker", () => {
@@ -300,5 +300,176 @@ describe("createSpeaker", () => {
 
     expect(synthesized).toEqual(["占用语音。"]);
     expect(Buffer.concat(sent).toString()).toBe("first-pcm");
+  });
+
+  it("lets a synthesized line wait before any of it is sent, and drops it if it expired meanwhile", async () => {
+    let now = 1_000;
+    let channelFree!: () => void;
+    const waited = new Promise<void>((resolve) => (channelFree = resolve));
+    const order: string[] = [];
+    const { speak, sent } = speaker({ synthesize: async (text) => (order.push(`made ${text}`), Buffer.from(text)) });
+
+    const waiting = speak("提示", {
+      beforeSend: async () => {
+        order.push("waiting");
+        await waited;
+        return true;
+      }
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(order).toEqual(["made 提示", "waiting"]);
+    expect(sent).toEqual([]);
+    channelFree();
+    await waiting;
+    expect(Buffer.concat(sent).toString()).toBe("提示");
+
+    await speak("过期", { expiresAt: 1_500, now: () => now, beforeSend: () => ((now = 1_501), true) });
+    await speak("不说", { beforeSend: () => false });
+    expect(Buffer.concat(sent).toString()).toBe("提示");
+  });
+
+  it("says a line has started only when its sound goes out next, or when it cannot be made", async () => {
+    let now = 1_000;
+    const order: string[] = [];
+    const { speak } = speaker({
+      synthesize: async (text) => (order.push(`made ${text}`), text === "无声" ? null : Buffer.from(text)),
+      sendAudio: (pcm) => order.push(`sent ${pcm.toString()}`)
+    });
+    await speak("提示", { onStart: () => order.push("start 提示") });
+    await speak("过期", {
+      expiresAt: 1_500,
+      now: () => now,
+      beforeSend: () => ((now = 1_501), true),
+      onStart: () => order.push("start 过期")
+    });
+    await speak("无声", { onStart: () => order.push("start 无声") });
+    expect(order).toEqual(["made 提示", "start 提示", "sent 提示", "made 过期", "made 无声", "start 无声"]);
+  });
+
+  it("does not hold the lines behind one that expires while it is being made", async () => {
+    vi.useFakeTimers();
+    try {
+      const order: string[] = [];
+      const { speak } = speaker({
+        synthesize: (text) =>
+          new Promise((resolve) => setTimeout(() => resolve(Buffer.from(text)), text === "慢" ? 3_000 : 0)),
+        sendAudio: (pcm) => order.push(pcm.toString())
+      });
+      const slow = speak("慢", { interrupts: true, expiresAt: Date.now() + 1_000 });
+      const next = speak("右转", { interrupts: true });
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(order).toEqual(["右转"]);
+      await vi.advanceTimersByTimeAsync(3_000);
+      await Promise.all([slow, next]);
+      expect(order).toEqual(["右转"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts a line that goes out of date while it is being made as expired, and stops its request", async () => {
+    vi.useFakeTimers();
+    try {
+      let aborted = 0;
+      const fetchImpl = vi.fn(
+        (_url: string, init: { signal: AbortSignal }) =>
+          new Promise<Response>((_resolve, reject) =>
+            init.signal.addEventListener("abort", () => {
+              aborted += 1;
+              reject(new Error("aborted"));
+            })
+          )
+      );
+      const onFailure = vi.fn();
+      const synthesize = createSynthesizer({
+        appid: "app",
+        token: "tok",
+        timeoutMs: 60_000,
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        onFailure
+      });
+      const outcomes: string[] = [];
+      const onRequested = vi.fn();
+      const { speak, sent } = speaker({
+        synthesize,
+        onRequested,
+        onOutcome: (outcome) => outcomes.push(outcome)
+      });
+      const line = speak("第1个路口右转。", { expiresAt: Date.now() + 1_000 });
+      await vi.advanceTimersByTimeAsync(1_100);
+      await line;
+      expect(onRequested).toHaveBeenCalledTimes(1);
+      expect(outcomes).toEqual(["Expired"]);
+      expect(aborted).toBe(1);
+      // Given up, not failed.
+      expect(onFailure).not.toHaveBeenCalled();
+      expect(sent).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts what came of each line on the board", async () => {
+    vi.useFakeTimers();
+    try {
+      const outcomes: string[] = [];
+      const { speak } = speaker({
+        synthesize: async (text) => (text === "坏" ? null : Buffer.from(text)),
+        onOutcome: (outcome) => outcomes.push(outcome)
+      });
+      await speak("好");
+      await speak("坏");
+      await speak("拒", { beforeSend: () => false });
+      await speak("迟", { expiresAt: Date.now() - 1 });
+      const late = speak("等", {
+        expiresAt: Date.now() + 1_000,
+        beforeSend: () => new Promise((resolve) => setTimeout(() => resolve(true), 2_000))
+      });
+      await vi.advanceTimersByTimeAsync(2_100);
+      await late;
+      expect(outcomes).toEqual(["Delivered", "Failed", "Cancelled", "Expired", "Expired"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves no line waiting on its synthesis once it is stopped", async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      const made = speaker({
+        synthesize: (_text, given) => {
+          signal = given;
+          return new Promise(() => undefined);
+        }
+      });
+      const line = made.speak("慢", { expiresAt: Date.now() + 60_000 });
+      await vi.advanceTimersByTimeAsync(0);
+      made.stop();
+      await line;
+      expect(made.sent).toEqual([]);
+      expect(signal?.aborted).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not hold a line that interrupts behind one that waits for the channel, and keeps each kind in order", async () => {
+    const order: string[] = [];
+    const { speak } = speaker({
+      synthesize: async (text) => Buffer.from(text),
+      sendAudio: (pcm) => order.push(pcm.toString())
+    });
+    let channelFree!: () => void;
+    const free = new Promise<boolean>((resolve) => (channelFree = () => resolve(true)));
+    const waiting = speak("到了", { beforeSend: () => free });
+    const after = speak("然后", {});
+    await speak("看到一辆车", { interrupts: true });
+    await speak("右转", { interrupts: true });
+    expect(order).toEqual(["看到一辆车", "右转"]);
+    channelFree();
+    await Promise.all([waiting, after]);
+    expect(order).toEqual(["看到一辆车", "右转", "到了", "然后"]);
   });
 });

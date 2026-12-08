@@ -144,6 +144,11 @@ class KokoroTts:
     def voices(self) -> list[VoiceInfo]:
         return list(self._voices)
 
+    @property
+    def legacy_voice_ids(self) -> frozenset[str]:
+        """Ids that `voices()` does not list but `synthesize` still accepts."""
+        return self._legacy_zh_ids
+
     def default_voice(self, gender: str = "female", language: str | None = None) -> str:
         lang = language or "en"
         if lang == "zh" and self._zh_ids and _ZH_DEFAULTS.get(gender) in self._zh_ids:

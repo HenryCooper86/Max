@@ -482,19 +482,27 @@ The limits, which are real:
 
 - **In memory only.** Resume state is kept in the relay's memory. It is lost when the relay restarts, and it is not
   shared between relay instances: a reconnect that lands on another instance starts fresh.
-- **Ten minutes.** An entry expires 10 minutes after its last update, which is the conversation's last turn. The relay
-  also keeps at most 5000 entries and drops the oldest first.
+- **Ten minutes.** An entry expires 10 minutes after its last update, which is the conversation's last turn. On a
+  live or pipeline backend that holds for wearables too: a wearable's turns are not kept, but each one keeps its entry
+  fresh. Doubao does not update a wearable's entry, which expires 10 minutes after the session started; it restores
+  nothing from it either (a Doubao wearable carries on from the session memory its client sends back). The relay also
+  keeps at most 5000 entries and drops the oldest first.
 - **The last 40 turns**, each cut to 600 characters. It is the text of what the user and the assistant said, including
   the greeting and the relay's own check-ins. Tool calls and their results, audio and images are not kept.
-- **Only for software assistants.** Turns are recorded only when the assistant's `device` is `app` (or one of its
-  aliases: `web`, `website`, `software`, `general`, `kiosk` or `phone`). Wearable devices such as the motorcycle helmet
-  have their own session memory and do not use this. See [devices](configuration.md#devices).
+- **Turns only for software assistants.** Turns are recorded only when the assistant's `device` is `app` (or one of
+  its aliases: `web`, `website`, `software`, `general`, `kiosk` or `phone`). Wearable devices such as the motorcycle
+  helmet have their own session memory for what was said, and a resumed wearable session (on a live or pipeline
+  backend) gets back only where its flow was: the agent, the flow's values, what its start did (as the model was told
+  it) and the lines of the start the user has not heard yet. It is not greeted again either. See
+  [devices](configuration.md#devices).
 - **Only for the same user.** The id works only for the user who got it: the signed-in account or the `userId` of the
   session token, and the same deployment (a Max Cloud project cannot read another's). Sessions without a user are
   protected by the id alone, which is a random 32-character value.
 - **Phone calls are not resumable.** A dropped call is a new call.
 - An unknown, expired or malformed id is ignored, and the conversation starts fresh. Nothing fails.
-- The same turns are used if the relay has to reconnect to the model provider in the middle of a session.
+- The same turns are used if the relay has to reconnect to the model provider in the middle of a session, except with
+  Doubao: there the new Doubao session gets the old one's dialog id, a summary of the session's short-term memory and a
+  note not to greet the user again, and not the turns themselves.
 
 The post-conversation record (below) is per connection: a resumed conversation produces a second record that contains
 only what was said after the reconnect.

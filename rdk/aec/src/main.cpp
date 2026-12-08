@@ -30,6 +30,17 @@ int run_offline(const std::string& ref_path, const std::string& mic_path,
     return 1;
   }
 
+  // Only 16 kHz and 48 kHz are understood: anything else would be processed as
+  // if it were 16 kHz, and the two files must agree so the streams stay aligned.
+  const bool rates_ok = (ref_rate == 16000 || ref_rate == 48000) && ref_rate == mic_rate;
+  if (!rates_ok) {
+    std::fprintf(stderr,
+                 "max-aec: offline input must be 16000 or 48000 Hz, both files the same "
+                 "(ref %d Hz, mic %d Hz)\n",
+                 ref_rate, mic_rate);
+    return 1;
+  }
+
   Decimator3 ref_dec, mic_dec;
   std::vector<int16_t> ref16 = ref_rate == 48000 ? ref_dec.process(ref.data(), ref.size()) : ref;
   std::vector<int16_t> mic16 = mic_rate == 48000 ? mic_dec.process(mic.data(), mic.size()) : mic;

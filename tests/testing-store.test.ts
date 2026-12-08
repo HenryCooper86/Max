@@ -177,6 +177,15 @@ describe("testing operations store", () => {
     expect(fail.total).toBe(1);
   });
 
+  it("finds a search term whatever the case of its letters, accented ones included", () => {
+    saveTestingSession(sessionEvidence("accented", "", "", { deviceLabel: "CAFÉ Racer ÉCLAIR" }));
+    saveTestingSession(sessionEvidence("plain", "", "", { deviceLabel: "test browser" }));
+    const found = (search: string) => storedTestingSessionPage({ search }).items.map((session) => session.sessionId);
+    expect(found("café racer")).toEqual(["accented"]);
+    expect(found("Éclair")).toEqual(["accented"]);
+    expect(found("TEST BROWSER")).toEqual(["plain"]);
+  });
+
   it("paginates the quality-filtered evidence page with a cursor", () => {
     for (const [sessionId, endedAt] of [
       ["fail-a", 3_000],

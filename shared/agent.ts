@@ -211,8 +211,8 @@ export type SessionMemorySnapshot = {
 
 /**
  * What a device's own hardware and firmware already do to the microphone
- * signal, declared in `session.start` so the relay does not do the same job
- * twice or work against it. Every field is optional; leaving one out means
+ * signal, declared in `session.start` (or, for the microphone, in
+ * `audio.start`) so the relay does not do the same job twice or work against it. Every field is optional; leaving one out means
  * "unknown", and the relay then behaves as it always has.
  * docs/audio/contract.md is the builder's guide to this.
  */
@@ -438,7 +438,14 @@ export type ClientEvent =
       ttcSeconds?: number;
       handoverMs?: number;
     }
-  | { type: "audio.start" }
+  | {
+      type: "audio.start";
+      /** What the microphone being started already does to its signal, when the client
+       *  only knows it now (a browser learns it from the track it opens). Its fields
+       *  replace those of session.start's `audio`; only the relay's noise suppression
+       *  follows it (see docs/audio/contract.md). */
+      audio?: DeviceAudio;
+    }
   | { type: "audio.stop" }
   // Guided demo ride: the mock provider auto-advances through the scenario
   // catalog so a hands-off demo shows every capability. Live provider ignores it.
@@ -880,6 +887,13 @@ export const IDLE_CLOSE_CODE = 4001;
  * reason comes first.
  */
 export const USAGE_LIMIT_CLOSE_CODE = 4003;
+
+/**
+ * WebSocket close code (the standard "policy violation") when the relay will
+ * not serve these credentials: signed out, an expired session or token, a
+ * removed account. Final too: only new credentials change the answer.
+ */
+export const UNAUTHORIZED_CLOSE_CODE = 1008;
 
 export const MOCK_CAPABILITIES: ProviderCapabilities = {
   serverVad: true,

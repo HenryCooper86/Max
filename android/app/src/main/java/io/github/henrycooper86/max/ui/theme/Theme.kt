@@ -76,8 +76,6 @@ data class VisorColors(
     val accentSoft: Color get() = accent.copy(alpha = softAlpha)
     val userSoft: Color get() = user.copy(alpha = softAlpha)
     val dangerSoft: Color get() = danger.copy(alpha = softAlpha)
-    val warnSoft: Color get() = warn.copy(alpha = softAlpha)
-    val okSoft: Color get() = ok.copy(alpha = softAlpha)
 
     /** A translucent tint of any semantic colour, for chips, banners and selected fills. */
     fun soft(color: Color): Color = color.copy(alpha = softAlpha)
@@ -86,9 +84,6 @@ data class VisorColors(
         val DEFAULT_ACCENT = Color(0xFFC6F432)
     }
 }
-
-/** Builds the token set for a (possibly branded) accent over the default (visor) palette. */
-fun visorColors(accent: Color = VisorColors.DEFAULT_ACCENT): VisorColors = VisorColors(accent = accent)
 
 /** Parses a relay-provided `#RRGGBB` accent; null when malformed. */
 fun parseAccentHex(value: String?): Color? {
@@ -104,9 +99,7 @@ object VisorSpace {
     val x2 = 8.dp
     val x3 = 12.dp
     val x4 = 16.dp
-    val x5 = 20.dp
     val x6 = 24.dp
-    val x8 = 32.dp
 }
 
 /** Corner radii of a template: controls, cards, sheets and pills. */

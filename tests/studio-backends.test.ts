@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { voiceProviderSummaries } from "../server/providers/catalog";
 import { config } from "../server/runtime-config";
+import { ConfigFileError } from "../server/studio";
 import {
   BACKEND_FIELDS,
   loadStudioBackends,
@@ -91,6 +92,18 @@ describe("studio voice backends", () => {
     const file = path.join(directory, "voice-backends.json");
     expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     expect(JSON.parse(fs.readFileSync(file, "utf8")).values.XAI_API_KEY).toBe("xai-secret-123");
+  });
+
+  it("leaves the relay on what it had when the settings cannot be written", () => {
+    saveStudioBackends({ values: { XAI_API_KEY: "xai-first" } });
+    // A directory where the temporary file goes: the write fails.
+    fs.mkdirSync(path.join(directory, `voice-backends.json.${process.pid}.tmp`));
+    expect(() => saveStudioBackends({ values: { XAI_API_KEY: "xai-second", XAI_VOICE: "ara" } })).toThrow(
+      ConfigFileError
+    );
+    expect(process.env.XAI_API_KEY).toBe("xai-first");
+    expect(process.env.XAI_VOICE).toBeUndefined();
+    expect(field("grok", "XAI_API_KEY")).toMatchObject({ set: true, source: "studio" });
   });
 
   it("falls back to the environment's value when a field is cleared", () => {

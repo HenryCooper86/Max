@@ -14,8 +14,8 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from corpus.labels import HazardWindow, LabelError, read_labels, write_labels
-from corpus.library import scan_corpus, scan_ride
+from corpus.labels import HazardWindow, LabelError, read_labels, validate_window, write_labels
+from corpus.library import MANIFEST_NAME, scan_corpus, scan_ride
 
 
 def parse_window_arg(text: str) -> HazardWindow:
@@ -33,11 +33,26 @@ def parse_window_arg(text: str) -> HazardWindow:
     )
 
 
+def require_ride(ride_dir: Path | str) -> None:
+    """A mistyped --ride must not create a new directory holding a lone
+    labels.json. Every recorded ride has a manifest, so its absence means the
+    path is not a ride."""
+    if not (Path(ride_dir) / MANIFEST_NAME).is_file():
+        raise LabelError(f"{ride_dir} is not a recorded ride (no {MANIFEST_NAME}); check --ride")
+
+
 def add_window(ride_dir: Path | str, window: HazardWindow) -> list[HazardWindow]:
     """Append and re-persist. write_labels validates and merges, so a repeated
     label of the same event does not inflate the hazard count."""
-    windows = read_labels(ride_dir) + [window]
-    write_labels(ride_dir, windows)
+    return add_windows(ride_dir, [window])
+
+
+def add_windows(ride_dir: Path | str, new_windows: list[HazardWindow]) -> list[HazardWindow]:
+    """All-or-nothing: the ride and every window are checked before anything is written."""
+    require_ride(ride_dir)
+    for window in new_windows:
+        validate_window(window)
+    write_labels(ride_dir, read_labels(ride_dir) + new_windows)
     return read_labels(ride_dir)
 
 
@@ -75,8 +90,7 @@ def main() -> None:
         return
 
     try:
-        for raw in args.windows:
-            add_window(args.ride, parse_window_arg(raw))
+        add_windows(args.ride, [parse_window_arg(raw) for raw in args.windows])
     except LabelError as error:
         raise SystemExit(f"[label] {error}") from None
     print(f"{len(read_labels(args.ride))} window(s) on {args.ride}")

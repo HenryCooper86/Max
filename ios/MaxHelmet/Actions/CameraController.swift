@@ -40,6 +40,8 @@ final class CameraController: DeviceActionHandler {
     private let onAutoStopped: () -> Void
     /// What the phone's heat and Low Power Mode allow right now.
     private let capturePolicy: () -> CapturePolicy
+    /// True while the crash UI is up; see `incidentRule(for:duringIncident:)`.
+    private let incidentShowing: () -> Bool
 
     private var recording = false
     /// Called before the camera is taken for a photo or a recording: live video,
@@ -65,7 +67,8 @@ final class CameraController: DeviceActionHandler {
         onRecordingChange: @escaping (Bool) -> Void,
         onOpenGallery: @escaping () -> Void,
         onAutoStopped: @escaping () -> Void,
-        capturePolicy: @escaping () -> CapturePolicy = { .unrestricted }
+        capturePolicy: @escaping () -> CapturePolicy = { .unrestricted },
+        incidentShowing: @escaping () -> Bool = { false }
     ) {
         self.session = session
         self.store = store
@@ -73,6 +76,7 @@ final class CameraController: DeviceActionHandler {
         self.onOpenGallery = onOpenGallery
         self.onAutoStopped = onAutoStopped
         self.capturePolicy = capturePolicy
+        self.incidentShowing = incidentShowing
         session.setRecordingCompletion { [weak self] result in
             Task { @MainActor in
                 guard let self else { return }
@@ -96,10 +100,14 @@ final class CameraController: DeviceActionHandler {
         }
     }
 
-    private func ensureAuthorized() async -> Bool {
+    /// During a crash incident the rider is not asked (no system prompt): a
+    /// camera permission not already held counts as refused.
+    private func ensureAuthorized(for action: DeviceAction) async -> Bool {
         switch session.authorization() {
         case .authorized: return true
-        case .notDetermined: return await session.requestAccess()
+        case .notDetermined:
+            guard incidentRule(for: action, duringIncident: incidentShowing()).mayAskPermission else { return false }
+            return await session.requestAccess()
         case .denied: return false
         }
     }
@@ -111,7 +119,7 @@ final class CameraController: DeviceActionHandler {
         takingPhoto = true
         defer { takingPhoto = false }
         let generation = operationGeneration
-        guard await ensureAuthorized() else { return .denied("permission.camera") }
+        guard await ensureAuthorized(for: .cameraPhoto) else { return .denied("permission.camera") }
         guard !Task.isCancelled, generation == operationGeneration else { return .failed("capture.cancelled") }
         guard store.hasSpace() else { return .denied("storage.full") }
         do {
@@ -131,7 +139,7 @@ final class CameraController: DeviceActionHandler {
         startingRecording = true
         defer { startingRecording = false }
         let generation = operationGeneration
-        guard await ensureAuthorized() else { return .denied("permission.camera") }
+        guard await ensureAuthorized(for: .cameraRecord(start: true)) else { return .denied("permission.camera") }
         guard !Task.isCancelled, generation == operationGeneration else { return .failed("capture.cancelled") }
         guard store.hasSpace() else { return .denied("storage.full") }
         recording = true

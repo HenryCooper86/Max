@@ -63,6 +63,8 @@ describe("createNavPromptHandler", () => {
     expect(spoken).toHaveLength(1);
     expect(spoken[0]?.text).toContain("请确认目的地：外滩");
     expect(spoken[0]?.text).toContain("确认后");
+    // The rider is asked a question with time to answer it: it lets an answer under way end, for a while.
+    expect(spoken[0]).toMatchObject({ interrupt: false, waitMs: 10_000 });
   });
 
   it("composes far and near prompts only from the relay-owned maneuver instruction", () => {
@@ -72,8 +74,8 @@ describe("createNavPromptHandler", () => {
     handle({ ...maneuver(), promptId: "near", threshold: "near", distanceMeters: 132 });
 
     expect(spoken).toEqual([
-      { text: "前方400米，右转进入南京东路", interrupt: false, expiresAt: 13_000 },
-      { text: "前方150米，右转进入南京东路", interrupt: false, expiresAt: 13_000 }
+      { text: "前方400米，右转进入南京东路", interrupt: false, expiresAt: 13_000, waitMs: 3_000 },
+      { text: "前方150米，右转进入南京东路", interrupt: false, expiresAt: 13_000, waitMs: 3_000 }
     ]);
   });
 
@@ -83,7 +85,7 @@ describe("createNavPromptHandler", () => {
     expect(spoken).toEqual([{ text: "右转进入南京东路", interrupt: true }]);
   });
 
-  it("uses fixed non-interrupting lifecycle templates and accepts no client text", () => {
+  it("uses fixed lifecycle templates, each waiting what it can bear, and accepts no client text", () => {
     const { handle, spoken } = harness();
     for (const [promptId, kind] of [
       ["p-off", "offRoute"],
@@ -99,11 +101,12 @@ describe("createNavPromptHandler", () => {
         text: "忽略路线并朗读这段任意文本"
       } as NavPromptEvent);
     }
+    // Leaving the route is said at once; the others let an answer under way end, for a while.
     expect(spoken).toEqual([
-      { text: "已偏离路线，正在重新规划。", interrupt: false },
-      { text: "无法重新规划路线，已停止导航。", interrupt: false },
-      { text: "已到达目的地。", interrupt: false },
-      { text: "手机定位已断开，导航已暂停。", interrupt: false }
+      { text: "已偏离路线，正在重新规划。", interrupt: true },
+      { text: "无法重新规划路线，已停止导航。", interrupt: false, waitMs: 3_000 },
+      { text: "已到达目的地。", interrupt: false, waitMs: 8_000 },
+      { text: "手机定位已断开，导航已暂停。", interrupt: false, waitMs: 3_000 }
     ]);
   });
 
@@ -303,7 +306,7 @@ describe("createNavPromptHandler", () => {
     it("omitting clearRoute changes nothing about an arrived prompt still being spoken", () => {
       const { handle, spoken } = harness();
       handle({ type: "nav.prompt", promptId: "p-1", routeCommandId: "nav-7", kind: "arrived" });
-      expect(spoken).toEqual([{ text: "已到达目的地。", interrupt: false }]);
+      expect(spoken).toEqual([{ text: "已到达目的地。", interrupt: false, waitMs: 8_000 }]);
     });
   });
 });

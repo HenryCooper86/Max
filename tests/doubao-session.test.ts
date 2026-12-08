@@ -563,8 +563,8 @@ describe("createDoubaoProvider — carrying a conversation across a dropped conn
       await provider.close();
       return systemRole;
     };
-    // A helmet speaks to the rider and an app to the wearer: both branches carry it.
-    for (const profile of [DEFAULT_ASSISTANT_PROFILE, APP]) {
+    // A helmet speaks to the rider, glasses to the wearer and an app to its user: every branch carries it.
+    for (const profile of [DEFAULT_ASSISTANT_PROFILE, assistantProfileFrom({ device: "glasses" }), APP]) {
       const withInstructions = await systemRoleOf({ ...profile, instructions });
       const without = await systemRoleOf(profile);
       expect(withInstructions).toContain(`\n\n${instructions}`);
@@ -575,6 +575,53 @@ describe("createDoubaoProvider — carrying a conversation across a dropped conn
       // The owner's word comes before what was said in earlier conversations.
       expect(withInstructions.indexOf(instructions)).toBeLessThan(withInstructions.indexOf(remembered));
     }
+  });
+
+  it("gives a software assistant none of what a wearable carries", async () => {
+    const fetched = vi.fn(async () => ({ ok: false }) as Response);
+    const sent: Record<string, unknown>[] = [];
+    const session = async (profile?: AssistantProfile) => {
+      setAssistantProfileForTests(profile);
+      sent.length = 0;
+      vi.stubGlobal("fetch", fetched);
+      fetched.mockClear();
+      const provider = createDoubaoProvider(
+        { readyState: 1, OPEN: 1, send: (data: string) => void sent.push(JSON.parse(data)), close: vi.fn() } as never,
+        silentLog
+      );
+      // The device spots the wake word itself, so whatever is said is addressed.
+      await provider.start({ ...START_EVENT, platform: "web", audio: { wakeWord: true } });
+      const upstream = upstreamInstances[upstreamInstances.length - 1]!;
+      upstream.emit("open");
+      await upstream.emit("message", serverFrame(EVENT_CONNECTION_STARTED));
+      const systemRole = metadataOf(upstream.sent.at(-1) as Buffer).dialog.system_role;
+      await upstream.emit("message", serverFrame(EVENT_SESSION_STARTED));
+      await provider.startAudio();
+      await provider.updateLocation!(31.2, 121.5, 30);
+      await upstream.emit("message", serverFrame(EVENT_ASR_INFO));
+      await upstream.emit("message", serverFrame(EVENT_ASR_RESPONSE, "", { results: [{ text: "打开手电筒" }] }));
+      await upstream.emit("message", serverFrame(EVENT_ASR_ENDED));
+      const types = new Set(sent.map((event) => event.type));
+      const weatherLookups = fetched.mock.calls.length;
+      await provider.close();
+      return { systemRole, types, weatherLookups };
+    };
+
+    const app = await session(APP);
+    expect(app.systemRole).toContain("你没有任何工具");
+    for (const wearable of ["手电筒", "设备动作", "手机实时定位", "骑行"])
+      expect(app.systemRole).not.toContain(wearable);
+    expect(
+      [...app.types].filter((type) => ["device.command", "ride.context", "weather"].includes(type as string))
+    ).toEqual([]);
+    expect(app.weatherLookups).toBe(0);
+
+    // The helmet, for comparison, is told what its device can do and is asked to do it.
+    const helmet = await session();
+    expect(helmet.systemRole).toContain("手电筒");
+    expect(helmet.types.has("device.command")).toBe(true);
+    expect(helmet.types.has("ride.context")).toBe(true);
+    expect(helmet.weatherLookups).toBeGreaterThan(0);
   });
 
   it("keeps the assistant's instructions when DOUBAO_SYSTEM_ROLE replaces the persona", async () => {

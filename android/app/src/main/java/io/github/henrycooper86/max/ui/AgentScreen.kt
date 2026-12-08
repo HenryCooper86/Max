@@ -44,6 +44,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalLocale
 import androidx.core.content.ContextCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -51,6 +53,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
+import io.github.henrycooper86.max.BuildConfig
 import io.github.henrycooper86.max.agent.ImageRefusal
 import io.github.henrycooper86.max.agent.imageInputReady
 import androidx.compose.material.icons.filled.Mic
@@ -66,7 +69,12 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import kotlinx.coroutines.delay
+import io.github.henrycooper86.max.crash.CrashPhase
+import io.github.henrycooper86.max.crash.incident
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,6 +88,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
@@ -138,7 +152,7 @@ internal fun hazardColor(c: VisorColors, hazard: HazardLevel): Color = when (haz
 @Composable
 internal fun hazardColor(hazard: HazardLevel): Color = hazardColor(Visor.colors, hazard)
 
-private fun connectionLabel(state: ConnectionState): String = when (state) {
+internal fun connectionLabel(state: ConnectionState): String = when (state) {
     ConnectionState.OFFLINE -> tr(Str.CONN_OFFLINE)
     ConnectionState.CONNECTING -> tr(Str.CONN_CONNECTING)
     ConnectionState.RELAY -> tr(Str.CONN_RELAY)
@@ -188,11 +202,32 @@ internal fun orbCaption(state: AgentSession.State, assistantName: String = DEFAU
 }
 
 /**
+ * Whether the refused credential's sign-in request may open now: not while a crash incident is on
+ * screen, whose own line already says the account is signed out and to call for help directly.
+ */
+internal fun signInRequestDue(authRequired: Boolean, crashPhase: CrashPhase): Boolean =
+    authRequired && !crashCoversScreen(crashPhase)
+
+/** The phases in which the crash screen is shown, on top of everything else of the app's. */
+internal fun crashCoversScreen(phase: CrashPhase): Boolean = phase.incident
+
+/**
+ * True while the crash screen is up: dialogs and menus drawn by components (confirmations, the
+ * map consent, the turn-flag menu) close themselves rather than open over it.
+ */
+internal val LocalCrashCovers = compositionLocalOf { false }
+
+/**
  * Why the last hands-free session ended. Shown instead of how to start one while hands-free
  * is off and the session ended in an error; the next start resets both fields.
  */
-internal fun endedSessionNotice(state: AgentSession.State): String? =
-    if (!state.handsFree && state.connection == ConnectionState.DEGRADED) relocalize(state.statusText) else null
+internal fun endedSessionNotice(state: AgentSession.State, name: String = AssistantBranding.name): String? = when {
+    state.handsFree -> null
+    // Stored as the reason, so it follows a language switch.
+    state.startRefusal != null -> tr(state.startRefusal, "name" to name)
+    state.connection == ConnectionState.DEGRADED -> relocalize(state.statusText)
+    else -> null
+}
 
 /**
  * Voice-mode main screen: wordmark and connection state on top, the Visor hero,
@@ -210,8 +245,16 @@ fun AgentScreen(
         viewModel.relayTemplate, viewModel.wearerTemplate, viewModel.templateSwitching,
         viewModel.themeOverrides, viewModel.accentHex
     ) { viewModel.appearance }
+    val crashUi by viewModel.crash.ui.collectAsStateWithLifecycle()
+    val covered = crashCoversScreen(crashUi.phase)
+    // The crash screen comes up over everything of ours, the keyboard included.
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    LaunchedEffect(covered) { if (covered) { keyboard?.hide(); focus.clearFocus(force = true) } }
     VisorTheme(template = appearance.template) {
-        AgentScreenContent(viewModel, onToggleHandsFree, onExportTranscript)
+        CompositionLocalProvider(LocalCrashCovers provides covered) {
+            AgentScreenContent(viewModel, onToggleHandsFree, onExportTranscript)
+        }
     }
 }
 
@@ -228,14 +271,22 @@ private fun AgentScreenContent(
 
     // The relay requires a login (HTTP 401): open the settings sheet on the
     // 账号 section so the rider can sign in right where the fix is.
-    LaunchedEffect(state.authRequired) {
+    // During a crash incident the crash screen comes first: sign-in is asked for once it is over.
+    val crashUi by viewModel.crash.ui.collectAsStateWithLifecycle()
+    val signInDue = signInRequestDue(state.authRequired, crashUi.phase)
+    LaunchedEffect(signInDue) {
         // Handles the stale-identity case too: a 401 while "logged in" means
         // the stored session died server-side; the view model drops it so
         // the login form (not the identity row) is what opens. The flag is
         // consumed there, so rotation/recomposition can't re-open the sheet.
-        if (state.authRequired) {
+        if (signInDue) {
             viewModel.handleAuthRequired()
         }
+    }
+    // The details sheet's state is kept above the layout, so turning the phone does not reopen it.
+    val guidance = state.navGuidance
+    LaunchedEffect(guidance?.destinationName, guidance?.confirmationId) {
+        viewModel.navDetails.follow(guidance?.destinationName, guidance?.confirmationId)
     }
     // Opening settings refreshes /health so the backend list is current.
     LaunchedEffect(viewModel.showPreferences) { if (viewModel.showPreferences) viewModel.refreshHealth() }
@@ -246,19 +297,26 @@ private fun AgentScreenContent(
     ) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = VisorSpace.x4, vertical = VisorSpace.x3)) {
             val landscape = maxWidth > maxHeight
-            val musicState by viewModel.music.state.collectAsStateWithLifecycle()
             val recording by viewModel.camera.isRecording.collectAsStateWithLifecycle()
             val galleryRequest by viewModel.deviceActions.galleryRequest.collectAsStateWithLifecycle()
-            LaunchedEffect(galleryRequest) { if (galleryRequest > 0) viewModel.showGallery = true }
+            LaunchedEffect(galleryRequest) {
+                if (!galleryRequest || !viewModel.deviceActions.takeGalleryRequest()) return@LaunchedEffect
+                viewModel.showGallery = true
+                // Refused while the crash screen is up: the command is answered with what happened.
+                viewModel.deviceActions.galleryShown(viewModel.showGallery)
+            }
             val videoPreview by viewModel.videoPreview.collectAsStateWithLifecycle()
             val videoNote by viewModel.videoNote.collectAsStateWithLifecycle()
             val name = viewModel.assistantName
             val alerts: @Composable () -> Unit = {
+                // First, so a route card or a hazard never pushes it out of sight: the rider must call their contact.
+                CrashCancelNotice(crashUi.notice, viewModel.crash.controller::dismissNotice)
                 state.hazardAlert?.let { HazardBanner(it) }
                 if (isNavPresentationActive(state)) state.navGuidance?.let {
-                    GuidanceCard(it, viewModel::confirmNavigation, viewModel.music, viewModel.hudCast, mapPaused = state.extrasShed)
+                    GuidanceCard(it, viewModel.navDetails, viewModel::confirmNavigation, viewModel.music, viewModel.hudCast, mapPaused = state.extrasShed)
                 }
                 if (recording) RecordingNotice()
+                DevModeNotice(viewModel)
             }
             val utilities: @Composable () -> Unit = {
                 MusicPlaybackCard(viewModel.music, assistantName = name)
@@ -382,12 +440,16 @@ private fun connectionTone(state: AgentSession.State): Color {
 @Composable
 private fun TopBar(state: AgentSession.State, name: String, viewModel: MainViewModel) {
     val c = Visor.colors
-    val tone = connectionTone(state)
+    val setupRequired = relaySetupRequired(viewModel.relayUrl)
+    val tone = if (setupRequired && !state.handsFree) c.warn else connectionTone(state)
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        DeviceLogo(viewModel.deviceProfile, viewModel.deviceKind, viewModel.logoBitmap, size = 28.dp)
+        DeviceLogo(
+            viewModel.deviceProfile, viewModel.deviceKind, viewModel.logoBitmap, size = 28.dp,
+            modifier = Modifier.developerModeSwitch(viewModel.devMode, name, viewModel::toggleDevMode)
+        )
         Spacer(Modifier.width(VisorSpace.x2))
         // The name takes the remaining width, which pins the connection state to
         // the trailing edge. (A second weighted spacer split the space in two and
@@ -402,13 +464,71 @@ private fun TopBar(state: AgentSession.State, name: String, viewModel: MainViewM
             }
             Box(Modifier.size(8.dp).clip(CircleShape).background(tone))
             Text(
-                text = if (state.handsFree) connectionLabel(state.connection) else tr(Str.NOT_CONNECTED),
+                text = topBarStatus(state, setupRequired),
                 color = c.textSecondary,
                 style = VisorType.caption,
                 maxLines = 1
             )
         }
     }
+}
+
+/**
+ * Debug builds only: a long press on the logo switches developer mode. The same switch is an
+ * accessibility action on the named logo, so it does not depend on the gesture; the new state
+ * is shown and read out by [DevModeNotice]. Release builds get nothing.
+ */
+@Composable
+private fun Modifier.developerModeSwitch(on: Boolean, name: String, onSwitch: () -> Unit): Modifier {
+    if (!BuildConfig.DEBUG) return this
+    val haptics = LocalHapticFeedback.current
+    val label = tr(if (on) Str.DEV_MODE_OFF else Str.DEV_MODE_ON)
+    val description = tr(Str.DEVICE_LOGO, "name" to name)
+    val latest by rememberUpdatedState(onSwitch)
+    val switch = {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        latest()
+    }
+    return semantics { contentDescription = description; onLongClick(label) { switch(); true } }
+        .pointerInput(Unit) { detectTapGestures(onLongPress = { switch() }) }
+}
+
+/** The connection state at the top bar: the live state, or why there is none. */
+internal fun topBarStatus(state: AgentSession.State, relaySetupRequired: Boolean): String = when {
+    state.handsFree -> connectionLabel(state.connection)
+    relaySetupRequired -> tr(Str.RELAY_UNSET)
+    else -> tr(Str.NOT_CONNECTED)
+}
+
+/**
+ * A contact who was told of a crash may not know the rider is safe (the cancel could not go out): said
+ * aloud once, and kept here until the cancel goes or the rider puts it away with its own labelled button.
+ * Its text does nothing when tapped, so a stray touch never hides it.
+ */
+@Composable
+private fun CrashCancelNotice(notice: String?, onDismiss: () -> Unit) {
+    notice ?: return
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(VisorSpace.x2)) {
+        Text(
+            notice, color = Visor.colors.danger, style = VisorType.body,
+            modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Assertive }
+        )
+        VisorButton(tr(Str.CRASH_NOTICE_DISMISS), onDismiss, style = VisorButtonStyle.DANGER)
+    }
+}
+
+/** What developer mode just became, for a few seconds; a live region reads it out. */
+@Composable
+private fun DevModeNotice(viewModel: MainViewModel) {
+    val notice = viewModel.devModeNotice ?: return
+    LaunchedEffect(notice, viewModel.devMode) {
+        delay(3_000)
+        viewModel.devModeNotice = null
+    }
+    Text(
+        tr(notice), color = Visor.colors.textSecondary, style = VisorType.bodySmall,
+        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }
+    )
 }
 
 // ---- greeting / hint -------------------------------------------------------------------
@@ -421,7 +541,7 @@ private fun SessionReadout(state: AgentSession.State, name: String, wakePhrase: 
     val idle = !state.handsFree
     val headline = if (idle) tr(Str.GREETING, "name" to name) else orbCaption(state, name)
     val hint = when {
-        idle -> endedSessionNotice(state) ?: when {
+        idle -> endedSessionNotice(state, name) ?: when {
             wakePhrase.isNullOrBlank() -> orbCaption(state, name)
             else -> tr(Str.HINT_WAKE, "caption" to orbCaption(state, name), "wake" to wakePhrase)
         }
@@ -785,6 +905,8 @@ private fun ChatBubble(
                 } else if (flaggable) {
                     // One tap opens the preset reasons: no typing mid-ride.
                     var reasonsOpen by remember { mutableStateOf(false) }
+                    val crashCovers = LocalCrashCovers.current
+                    LaunchedEffect(crashCovers) { if (crashCovers) reasonsOpen = false }
                     Box {
                         Text(
                             text = tr(Str.FLAG_ISSUE),
@@ -794,11 +916,11 @@ private fun ChatBubble(
                                 .minimumInteractiveComponentSize()
                                 .clip(VisorShapes.pill)
                                 .background(c.dangerSoft)
-                                .clickable(role = Role.Button) { reasonsOpen = true }
+                                .clickable(role = Role.Button) { reasonsOpen = !crashCovers }
                                 .padding(horizontal = VisorSpace.x2, vertical = 2.dp)
                         )
                         DropdownMenu(
-                            expanded = reasonsOpen,
+                            expanded = reasonsOpen && !crashCovers,
                             onDismissRequest = { reasonsOpen = false },
                             containerColor = c.surface2
                         ) {
@@ -861,20 +983,14 @@ private fun HazardBanner(alert: AgentEvent.HazardAlert) {
 @Composable
 private fun GuidanceCard(
     guidance: NavGuidanceState,
+    details: NavDetailsPresentation,
     onConfirm: (String, Boolean) -> Unit,
     music: io.github.henrycooper86.max.music.MusicController,
     hudCast: io.github.henrycooper86.max.navigation.HudCastClient,
     mapPaused: Boolean = false
 ) {
     val c = Visor.colors
-    var showingDetails by remember { mutableStateOf(guidance.confirmationId == null) }
-    var awaitingApproval by remember { mutableStateOf(guidance.confirmationId != null) }
-    LaunchedEffect(guidance.confirmationId) {
-        if (awaitingApproval && guidance.confirmationId == null) showingDetails = true
-        awaitingApproval = guidance.confirmationId != null
-        if (awaitingApproval) showingDetails = false
-    }
-    if (showingDetails) NavigationDetailsDialog(guidance, music, hudCast, mapPaused) { showingDetails = false }
+    if (details.showing) NavigationDetailsDialog(guidance, music, hudCast, mapPaused, details::close)
     VisorCard(borderColor = if (guidance.offRoute) c.warn else null) {
         Row(verticalAlignment = Alignment.Top) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(VisorSpace.x1)) {
@@ -907,7 +1023,7 @@ private fun GuidanceCard(
             }
         }
         if (guidance.confirmationId == null) {
-            VisorButton(tr(Str.OPEN_NAV), onClick = { showingDetails = true }, style = VisorButtonStyle.GHOST)
+            VisorButton(tr(Str.OPEN_NAV), onClick = details::open, style = VisorButtonStyle.GHOST)
         }
         GuidanceRouteMap(guidance, paused = mapPaused)
     }

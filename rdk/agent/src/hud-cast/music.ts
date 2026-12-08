@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 
 const exec = promisify(execFile);
 const actions = { play: "Play", pause: "Pause", next: "Next", previous: "Previous" } as const;
-export type MusicAction = keyof typeof actions;
+type MusicAction = keyof typeof actions;
 type Player = {
   path: string;
   name: string;

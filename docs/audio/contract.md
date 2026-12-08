@@ -35,9 +35,15 @@ The relay does not adjust the microphone level, and it has no automatic gain.
 ### What the relay does not do for you
 
 The relay passes microphone audio to the voice backend untouched. It does
-**not** cancel echo, suppress noise, control gain, or resample. If the device
-does none of those, nothing does. Echo cancellation in particular has to
-happen on the device, because only the device has the speaker signal.
+**not** cancel echo, control gain, or resample. If the device does none of
+those, nothing does. Echo cancellation in particular has to happen on the
+device, because only the device has the speaker signal.
+
+Noise is the one exception, and only when the relay's owner turns it on:
+with `NOISE_SUPPRESSION=on` the relay runs a noise suppressor over every
+session's microphone audio (with `phone`, over phone calls only), except for a
+device that declares `noiseSuppression: true`, in `session.start` or with
+`audio.start`. See [configuration](../configuration.md#noise-suppression).
 
 ## What the device receives
 
@@ -83,7 +89,7 @@ behaves exactly as it does for a device that says nothing.
 | Field              | Say `true` when                                                                                | What the relay does                                                                                                 |
 | ------------------ | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `echoCancellation` | The device removes its own speaker from the microphone signal.                                 | With `false` and a speaker the microphone can hear, the relay asks the device to confirm interruptions (see below). |
-| `noiseSuppression` | A DSP, beamformer or "ENC" cleans background noise.                                            | Recorded in the relay's log. Nothing changes today: the relay has no noise stage to skip.                           |
+| `noiseSuppression` | A DSP, beamformer or "ENC" cleans background noise.                                            | The relay's own noise suppressor, when it is on, leaves this device's audio alone instead of cleaning it twice.     |
 | `autoGainControl`  | The device levels the microphone gain.                                                         | Recorded. Nothing changes today.                                                                                    |
 | `voiceGate`        | The device stops sending audio when nobody is speaking.                                        | The relay supplies the missing silence, so a turn still ends.                                                       |
 | `wakeWord`         | The device spots the wake word itself and sends only speech meant for the assistant.           | The relay skips its own check for the assistant's name.                                                             |
@@ -92,6 +98,15 @@ behaves exactly as it does for a device that says nothing.
 
 A declaration the relay does not understand is ignored field by field; it
 never refuses the connection.
+
+A client that only learns what its microphone does once it is open (a browser
+learns it from the track it gets) can send the same `audio` object with
+`audio.start`, with the same fields and rules. Its fields replace those of
+`session.start`. Only the relay's noise suppression follows it, from the next
+frame on: the plan below was decided at `session.start`, sent in
+`session.started`, and the voice backend was opened with it, so it stays as it
+was. Declare `voiceGate`, `wakeWord`, `echoCancellation` and `speaker` in
+`session.start`.
 
 ### The relay's answer
 
@@ -134,8 +149,10 @@ its speaker is anything but `sealed`.
 - Back off: 1, 2, 4, 8, 16, then 30 seconds between attempts.
 - A new connection is a new session: send `session.start` again, wait for
   `session.started`, send `audio.start` again.
-- Close code **4001** means the relay closed a session nobody was talking in.
-  Do not reconnect at once. Wait until the microphone hears something.
+- Close code **4001** means the relay closed that session (idle, or it ended the
+  conversation). Do not resume it or reconnect on your own. After a plain idle
+  close, a sleeping device may start a fresh conversation when the wearer speaks;
+  after `session.ended` with reason `agent`, `guardrail` or `max_duration`, it stays stopped.
 - Drop any audio not yet played when the link drops.
 - Answer the relay's WebSocket pings, and send your own: a dead mobile link
   often delivers no close at all.
@@ -143,7 +160,8 @@ its speaker is anything but `sealed`.
 ## Signing in
 
 A relay with accounts or a relay token refuses the WebSocket without a
-credential. Pass it as `?token=…` on the `/agent` address.
+credential. Browsers pass it as `?token=…` on the `/agent` address; native
+clients should send `Authorization: Bearer …` instead.
 
 ## What Max's own clients do
 

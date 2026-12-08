@@ -111,6 +111,68 @@ describe("extractDeviceCommand — sms", () => {
   });
 });
 
+describe("extractDeviceCommand — what a dictated message says", () => {
+  const to = (name: string, body: string) => ({ action: "sms.compose", args: { name, body } });
+
+  it("is not read as a refusal", () => {
+    expect(extractDeviceCommand("给老王发短信说别迟到")).toEqual(to("老王", "别迟到"));
+    expect(extractDeviceCommand("text Wang saying don't wait")).toEqual(to("Wang", "don't wait"));
+  });
+
+  it("is not read as another command", () => {
+    expect(extractDeviceCommand("给老王发短信说我开始录像了")).toEqual(to("老王", "我开始录像了"));
+    expect(extractDeviceCommand("给老王发短信说我声音大")).toEqual(to("老王", "我声音大"));
+    expect(extractDeviceCommand("给老王发短信说别关机")).toEqual(to("老王", "别关机"));
+    expect(extractDeviceCommand("给老王发短信说我报警了")).toEqual(to("老王", "我报警了"));
+    expect(extractDeviceCommand("text Wang saying turn on the flashlight")).toEqual(
+      to("Wang", "turn on the flashlight")
+    );
+  });
+
+  it("still gives way to a refusal or an emergency said before it", () => {
+    expect(extractDeviceCommand("别给老王发短信说我到了")).toBeNull();
+    expect(extractDeviceCommand("don't text Wang saying hi")).toBeNull();
+    expect(extractDeviceCommand("快报警，再给老王发短信说我出事了")).toEqual({
+      action: "call.dial",
+      args: { number: "110" }
+    });
+  });
+});
+
+describe("extractDeviceCommand — what a dictated message does not hide", () => {
+  const to = (name: string, body: string) => ({ action: "sms.compose", args: { name, body } });
+  const dial = (number: string) => ({ action: "call.dial", args: { number } });
+
+  it("places the call for help that the message asks for", () => {
+    expect(extractDeviceCommand("给妈妈发消息说我出车祸了，快叫救护车")).toEqual(dial("120"));
+    expect(extractDeviceCommand("给老婆发短信说有人跟踪我，帮我报警")).toEqual(dial("110"));
+    expect(extractDeviceCommand("send a text to mom saying I crashed, call an ambulance")).toEqual(dial("120"));
+    expect(extractDeviceCommand("text Wang saying call the police")).toEqual(dial("110"));
+  });
+
+  it("sends the message when the help is only reported", () => {
+    expect(extractDeviceCommand("给老王发短信说我已经报警")).toEqual(to("老王", "我已经报警"));
+    expect(extractDeviceCommand("给老王发短信说救护车到了")).toEqual(to("老王", "救护车到了"));
+    expect(extractDeviceCommand("text Wang saying I called the police")).toEqual(to("Wang", "I called the police"));
+    expect(extractDeviceCommand("text Wang saying the ambulance is here")).toEqual(to("Wang", "the ambulance is here"));
+  });
+
+  it("does the command said before the message", () => {
+    expect(extractDeviceCommand("停止录像，给老婆发消息说视频录好了")).toEqual({
+      action: "camera.record",
+      args: { start: false }
+    });
+    expect(extractDeviceCommand("把音乐声音调大，给他发个消息说我在路上")).toEqual({
+      action: "volume.set",
+      args: { direction: "up" }
+    });
+    expect(extractDeviceCommand("别录了，给老王发短信说录好了")).toEqual({
+      action: "camera.record",
+      args: { start: false }
+    });
+  });
+});
+
 describe("extractDeviceCommand — calling", () => {
   it("extracts a spoken contact name", () => {
     expect(extractDeviceCommand("Max 打给老王")).toEqual({ action: "call.dial", args: { name: "老王" } });
@@ -140,6 +202,13 @@ describe("extractDeviceCommand — negatives", () => {
 });
 
 describe("deviceFailureSpeech", () => {
+  it("says why a phone refuses a command during a crash incident, and what it will still do", () => {
+    const line = deviceFailureSpeech("gallery.open", "denied", "crash.incident");
+    expect(line).toContain("摔车");
+    expect(line).toContain("打电话");
+    expect(line).not.toContain("操作没成功");
+  });
+
   it("explains a denied permission", () => {
     expect(deviceFailureSpeech("call.dial", "denied", "permission.contacts")).toContain("通讯录");
   });

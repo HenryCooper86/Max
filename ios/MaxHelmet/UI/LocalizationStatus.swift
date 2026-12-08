@@ -62,11 +62,14 @@ extension LocalizationTable {
         ("loc.unavailable", "定位不可用。请开启系统定位服务，并在 {name} 的位置权限中允许使用期间访问和精确位置。", "Location isn't available. Turn on Location Services and allow While Using the App and Precise Location for {name}."),
         ("loc.noFix", "还没获取到精确位置。请检查 {name} 的定位和精确位置权限，并到室外或空旷处重试。", "No precise location yet. Check {name}'s location and Precise Location permissions, then try again outdoors or in the open."),
         // crash
-        ("crash.line.checkIn", "检测到疑似摔车。你还好吗？没事请回答“我没事”，或点一下屏幕。", "Possible crash detected. Are you OK? Tap the screen to cancel."),
+        ("crash.line.checkIn", "检测到疑似摔车。你还好吗？没事请回答“我没事”，或点一下屏幕。", "Possible crash detected. Are you OK? If you're fine, say I'm OK, or tap the screen."),
         ("crash.ack.notified", "已通知紧急联系人。", "Your emergency contact has been notified."),
-        ("crash.ack.failed", "紧急联系人通知失败，请手动拨打求助电话。", "Couldn't notify your emergency contact. Please call for help yourself."),
-        ("crash.ack.unconfigured", "服务器没有配置通知通道，请手动拨打求助电话。", "The server has no notification channel set up. Please call for help yourself."),
-        ("crash.ack.none", "服务器未确认 — 请手动拨打", "The server hasn't confirmed — please call yourself"),
+        ("crash.ack.failed", "紧急联系人通知失败，请立即手动拨打求助电话。", "Couldn't notify your emergency contact. Call for help yourself now."),
+        ("crash.ack.unconfigured", "服务器没有配置通知通道，请立即手动拨打求助电话。", "The server has no notification channel set up. Call for help yourself now."),
+        ("crash.ack.none", "服务器没有确认，请立即手动拨打求助电话。", "The server didn't confirm. Call for help yourself now."),
+        ("crash.cancel.unconfirmed", "紧急联系人可能还不知道你没事，请打电话告诉他们。", "Your emergency contact may not know you are safe. Call them."),
+        ("crash.cancel.notice.dismiss", "关闭提醒", "Dismiss notice"),
+        ("crash.ack.signedOut", "登录已失效，未能通知紧急联系人。请立即手动拨打求助电话，事后再重新登录。", "Your sign-in was refused, so your emergency contact was not notified. Call for help yourself now; sign in again later."),
         // navigation spoken / status
         ("nav.locating", "正在定位…", "Locating…"),
         ("nav.confirmSpoken", "请确认目的地：{dest}。确认后开始导航。", "Confirm the destination: {dest}. Say “confirm navigation” or tap Confirm to start turn-by-turn guidance."),

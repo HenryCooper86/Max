@@ -220,6 +220,48 @@ class NavigationControllerTest {
         h.controller.teardown()
     }
 
+    /** A crash check-in begins while a destination awaits confirmation: it is not confirmed, and nothing confirms it later. */
+    @Test
+    fun `a destination awaiting confirmation is declined when a check-in begins`() = runBlocking {
+        val h = Harness(requiresConfirmation = true)
+        val start = launch(Dispatchers.Default) { h.controller.handleCommand("start", "navigation.start", "终点") }
+        feedFixUntil(h, neutralWgsFix, description = "route request") { h.sent.isNotEmpty() }
+        h.relay.handleNavRoute(sampleRouteData(JSONObject(h.sent.last()).getString("commandId")))
+        awaitCondition(description = "preview") { h.guidanceUpdates.lastOrNull()?.confirmationId != null }
+        val preview = h.guidanceUpdates.last()!!
+        h.controller.abandonStart()
+        withTimeout(2_000) { start.join() }
+        assertEquals("the card goes", null, h.guidanceUpdates.last())
+        assertFalse("GPS stops", h.locationSource.started)
+        assertEquals("navigation.cancelled", JSONObject(h.results.single()).getString("reason"))
+        h.controller.handleConfirmationReply("好的")
+        h.controller.confirmDestination(preview.confirmationId!!, true)
+        assertEquals("nothing confirms it afterwards", 1, h.results.size)
+        assertEquals(null, h.guidanceUpdates.last())
+        h.controller.teardown()
+    }
+
+    /** A start still locating ends when a check-in begins; a route already being followed carries on. */
+    @Test
+    fun `a start still locating ends when a check-in begins and a route followed carries on`() = runBlocking {
+        val locating = Harness(firstFixTimeoutMillis = 10_000)
+        val start = launch(Dispatchers.Default) { locating.controller.handleCommand("start", "navigation.start", "终点") }
+        awaitCondition(description = "locating") { locating.locationSource.started }
+        locating.controller.abandonStart()
+        withTimeout(2_000) { start.join() }
+        assertFalse(locating.locationSource.started)
+        assertTrue("no route was asked for", locating.sent.isEmpty())
+        locating.controller.teardown()
+
+        val following = Harness()
+        commitRoute(following)
+        val updates = following.guidanceUpdates.size
+        following.controller.abandonStart()
+        assertTrue("still followed", following.locationSource.started)
+        assertEquals(updates, following.guidanceUpdates.size)
+        following.controller.teardown()
+    }
+
     @Test
     fun `cancel preview stops GPS without navigation success`() = runBlocking {
         val h = Harness(requiresConfirmation = true)
@@ -332,7 +374,7 @@ class NavigationControllerTest {
     }
 
     private val locatingSpoken = "正在定位…"
-    private val noFixDetail = "还没获取到精确位置。请检查 Max 的定位和精确位置权限，并到室外或空旷处重试。"
+    private val noFixDetail = "还没获取到精确位置。请检查本应用的定位和精确位置权限，并到室外或空旷处重试。"
 
     // Nav-first-fix-retry Task 3 (Android parity with iOS commit af85730): a
     // fix that is merely slow must not sound like a routing failure — the

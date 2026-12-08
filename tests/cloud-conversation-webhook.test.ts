@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
+import { getEventListeners } from "node:events";
 import { describe, expect, it, vi } from "vitest";
-import { createProjectWebhooks, type ProjectConversationPayload } from "../server/cloud/conversation-webhook";
+import { createProjectWebhooks, pause, type ProjectConversationPayload } from "../server/cloud/conversation-webhook";
 import type { ConversationTurn } from "../server/cloud/conversations";
 
 const START = Date.UTC(2026, 10, 23, 9, 0, 0);
@@ -257,5 +258,17 @@ describe("a Max Cloud project's conversation webhook", () => {
       ok: false,
       error: "the address must be public, not a private one"
     });
+  });
+
+  it("leaves nothing on the relay's stop signal after a pause between tries", async () => {
+    const stopping = new AbortController();
+    for (let wait = 0; wait < 3; wait += 1) await pause(1, stopping.signal);
+    expect(getEventListeners(stopping.signal, "abort")).toHaveLength(0);
+    // A pause the stop cuts short ends at once.
+    const long = pause(60_000, stopping.signal);
+    expect(getEventListeners(stopping.signal, "abort")).toHaveLength(1);
+    stopping.abort();
+    await long;
+    expect(getEventListeners(stopping.signal, "abort")).toHaveLength(0);
   });
 });

@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { createLogger } from "./logger";
 import { signatureHeaders, urlAllowed } from "./tools/webhook";
+import { ANONYMOUS_USAGE_USER, OVERFLOW_USAGE_USER } from "./usage-users";
 
 /**
  * Usage metering: how many voice minutes each user spent, so the relay's
@@ -26,7 +27,7 @@ import { signatureHeaders, urlAllowed } from "./tools/webhook";
  * so on /ready (readinessIssue below).
  */
 
-const ANONYMOUS = "anonymous";
+const ANONYMOUS = ANONYMOUS_USAGE_USER;
 
 type SessionUsage = {
   sessionId: string;
@@ -273,7 +274,7 @@ export function createUsageMeter(
 
   function add(month: string, userKey: string, usage: SessionUsage): void {
     const users = (store.months[month] ??= {});
-    if (!users[userKey] && Object.keys(users).length >= MAX_USERS_PER_MONTH) userKey = "other";
+    if (!users[userKey] && Object.keys(users).length >= MAX_USERS_PER_MONTH) userKey = OVERFLOW_USAGE_USER;
     const totals = (users[userKey] ??= { sessions: 0, seconds: 0, toolCalls: 0 });
     totals.sessions += 1;
     totals.seconds = Math.round((totals.seconds + usage.seconds) * 1000) / 1000;

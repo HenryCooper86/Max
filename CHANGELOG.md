@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **A working agent in a minute: `npm create max-agent`.** It asks what you are building and which voice backend to
+  use, downloads the kit, puts the template's assistant, tools and test conversations at the project's root, writes
+  `.env` with fresh secrets, installs, and opens a page to talk to the agent (`npm run try`). Three templates, each
+  with three tools on sample data: a receptionist that books appointments, store support for orders, stock and
+  returns, and a smart home for lights and heating. In a checkout, `npm run template` applies one in place. CI runs
+  every template's conversations through a relay, and makes, installs and talks to a project made from the commit.
+  See [templates](templates/README.md).
+
 ## 2026-12-05 — Crash alerts without a voice session and fixes across the kit
 
 Most of what changed fixes behaviour a working setup would not notice. These it would:

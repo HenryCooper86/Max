@@ -1,0 +1,15 @@
+[
+  {
+    "name": "demo: store support looks up an order and starts a return",
+    "turns": [
+      {
+        "user": "get_order_status {\"orderId\": \"J-2001\"}",
+        "expect": { "toolCalled": "get_order_status", "replyContains": ["shipped", "UPS"] }
+      },
+      {
+        "user": "start_return {\"orderId\": \"J-2002\", \"reason\": \"wrong size\"}",
+        "expect": { "toolCalled": "start_return", "replyContains": "R-" }
+      }
+    ]
+  }
+]

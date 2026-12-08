@@ -1,0 +1,10 @@
+{
+  "id": "receptionist",
+  "title": "Receptionist",
+  "description": "Answers questions about a clinic, finds free appointment times and books them. Works on a website and on the phone.",
+  "try": [
+    "What are your opening hours?",
+    "Can I get a cleaning on Tuesday?",
+    "Book the 11:30 for Sam Lee, phone 555 0142."
+  ]
+}

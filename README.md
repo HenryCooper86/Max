@@ -38,6 +38,28 @@ few lines of JavaScript, and the agent can call your own code and APIs while it 
 
 You need Node.js 22.13 or newer.
 
+### From a template, in a minute
+
+```bash
+npm create max-agent@latest my-agent
+```
+
+It asks what you are building and which voice backend to use, then makes the project, installs it and opens a page to
+talk to your agent. Pick one of three templates:
+
+| Template        | What the agent does                                                                       |
+| --------------- | ----------------------------------------------------------------------------------------- |
+| `receptionist`  | Answers questions about a clinic, finds free appointment times and books them.            |
+| `store-support` | Tells shoppers where an order is, what is in stock and at what price, and starts returns. |
+| `smart-home`    | Switches lights by room, sets the heating and says what is on.                            |
+
+Each comes with its assistant (`assistant.config.json`), working tools on sample data (`agent-tools.ts`) and test
+conversations (`agent-tests/`). The demo backend needs no key; for a real conversation, choose OpenAI, Gemini or Grok
+and give your key, or add it to `.env` later. Start it again with `npm run try`. In a checkout of this repository,
+`npm run template -- --template receptionist` does the same to the checkout. See [templates](templates/README.md).
+
+### By hand, with the example shop
+
 ```bash
 git clone https://github.com/HenryCooper86/Max.git && cd Max
 npm install

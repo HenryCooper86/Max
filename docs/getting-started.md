@@ -3,6 +3,10 @@
 This guide takes you from a fresh clone to a voice agent inside your own web app, then to a production setup. It
 takes about fifteen minutes. You need Node.js 22.13 or newer. An API key for a voice model is optional until step 4.
 
+To skip ahead, `npm create max-agent@latest my-agent` makes a working agent from a template (a receptionist, store
+support or a smart home) and opens a page to talk to it; see [templates](../templates/README.md). This guide builds the
+same thing step by step, so you know what each part does.
+
 ## 1. Install
 
 ```bash

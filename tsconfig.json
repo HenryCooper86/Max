@@ -28,6 +28,7 @@
     "shared",
     "browser-tests",
     "examples",
+    "templates",
     "playwright.config.ts",
     "vite.config.ts",
     "vite.sdk.config.ts"

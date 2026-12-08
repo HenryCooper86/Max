@@ -1,0 +1,15 @@
+[
+  {
+    "name": "demo: smart home switches a light and reports it",
+    "turns": [
+      {
+        "user": "set_light {\"room\": \"kitchen\", \"on\": true}",
+        "expect": { "toolCalled": "set_light", "replyMatches": "\"on\":\\s?true" }
+      },
+      {
+        "user": "home_status {\"room\": \"kitchen\"}",
+        "expect": { "toolCalled": "home_status", "replyMatches": "kitchen.{0,10}\"on\":\\s?true" }
+      }
+    ]
+  }
+]

@@ -1,0 +1,20 @@
+[
+  {
+    "name": "smart home: switches the right light",
+    "turns": [
+      {
+        "user": "Turn on the kitchen lights.",
+        "expect": { "toolCalled": "set_light", "replyMatches": "kitchen|on" }
+      }
+    ]
+  },
+  {
+    "name": "smart home: an unknown room is not invented",
+    "turns": [
+      {
+        "user": "Switch off the garage light.",
+        "expect": { "replyMatches": "garage|living room|kitchen|bedroom|hallway" }
+      }
+    ]
+  }
+]

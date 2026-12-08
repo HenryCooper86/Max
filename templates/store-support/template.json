@@ -1,0 +1,10 @@
+{
+  "id": "store-support",
+  "title": "Store support",
+  "description": "Helps shoppers on an online store: where an order is, what is in stock and at what price, and starting a return.",
+  "try": [
+    "Where is my order J-2001?",
+    "Do you have the Canvas Tote in stock?",
+    "I want to return order J-2002, it's the wrong size."
+  ]
+}

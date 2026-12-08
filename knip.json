@@ -11,7 +11,8 @@
     "tests/fixtures/not-array-tools.ts",
     "tests/fixtures/mcp-stdio-server.mjs",
     "examples/web-embed/agent-tools.ts",
-    "rdk/agent/src/main.ts"
+    "rdk/agent/src/main.ts",
+    "templates/*/agent-tools.ts"
   ],
   "ignore": ["public/wav-capture-worklet.js"],
   "ignoreBinaries": ["rsvg-convert", "magick", "say", "ffmpeg", "uv", "shellcheck", "amixer", "systemd-notify"]

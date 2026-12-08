@@ -1,0 +1,15 @@
+[
+  {
+    "name": "demo: receptionist books a free time",
+    "turns": [
+      {
+        "user": "find_appointment_slots {\"service\": \"cleaning\", \"day\": \"Tuesday\"}",
+        "expect": { "toolCalled": "find_appointment_slots", "replyContains": "11:30" }
+      },
+      {
+        "user": "book_appointment {\"name\": \"Sam Lee\", \"phone\": \"555 0142\", \"service\": \"cleaning\", \"day\": \"Tuesday\", \"time\": \"11:30\"}",
+        "expect": { "toolCalled": "book_appointment", "replyContains": "BK-" }
+      }
+    ]
+  }
+]

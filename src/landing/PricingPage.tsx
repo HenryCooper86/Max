@@ -2,6 +2,7 @@ import { useLanguage } from "../components/LanguageToggle";
 import { Mascot } from "../components/Mascot";
 import { localized } from "../lib/i18n";
 import { BILLING_GUIDE_URL, PLANS, PRICING_FAQ, type Plan } from "../lib/pricing";
+import { useScrollReveal } from "./motion";
 
 function PlanCard({ plan }: { plan: Plan }) {
   const { language } = useLanguage();
@@ -36,6 +37,9 @@ function PlanCard({ plan }: { plan: Plan }) {
 export function PricingPage() {
   const { language } = useLanguage();
   const say = (zh: string, en: string) => localized(language, zh, en);
+  // The plans and the questions arrive as they are scrolled to, as the
+  // landing page's sections do.
+  useScrollReveal();
   return (
     <div className="pricingPage">
       <header className="buildIntro">
@@ -48,15 +52,17 @@ export function PricingPage() {
         </p>
       </header>
 
-      <div className="planGrid">
+      <div className="planGrid revealStagger" data-reveal="">
         {PLANS.map((plan) => (
           <PlanCard key={plan.id} plan={plan} />
         ))}
       </div>
 
       <section className="pricingFaq" aria-labelledby="pricing-faq">
-        <h2 id="pricing-faq">{say("常见问题", "Questions")}</h2>
-        <dl>
+        <h2 id="pricing-faq" data-reveal="">
+          {say("常见问题", "Questions")}
+        </h2>
+        <dl className="revealStagger" data-reveal="">
           {PRICING_FAQ.map((item) => (
             <div key={item.question.en}>
               <dt>{localized(language, item.question.zh, item.question.en)}</dt>
@@ -64,7 +70,7 @@ export function PricingPage() {
             </div>
           ))}
         </dl>
-        <p className="pricingFootnote">
+        <p className="pricingFootnote" data-reveal="">
           {say("向自己的客户收费？请看", "Charging your own customers? Read")}{" "}
           <a className="siteTextLink" href={BILLING_GUIDE_URL} rel="noreferrer noopener">
             {say("用量与计费指南", "the usage and billing guide")}

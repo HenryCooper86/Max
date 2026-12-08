@@ -42,6 +42,24 @@ python3 max_device.py --relay ws://localhost:8787/agent --play question.wav --re
 A relay with accounts or a relay token needs `--token` (or `MAX_RELAY_TOKEN`).
 `MAX_RELAY_URL` sets the address.
 
+Max Cloud session tokens (`vst_...`) expire within minutes, so a board cannot hold one. Give it the address of a small
+endpoint on your own server instead, with `--token-url` (or `MAX_TOKEN_URL`):
+
+```bash
+python3 max_device.py --relay wss://cloud.example/agent --token-url https://your-server.example/max-token
+```
+
+Before every connect and reconnect the client sends an empty `POST` (`content-type: application/json`, 10 s timeout) to
+that address and uses the `token` string of the JSON reply, which your server mints with the project key (the key never
+reaches the board). It is used in place of `--token`; give only one of the two. If the fetch fails or the reply has no
+`token`, the client logs why and backs off like a failed connect. A 401 or 403 from the token URL ends it, as a
+refusal from the relay does.
+
+If your token endpoint is protected with a device key (the console's Studio generates one that is), pass it with
+`--token-url-key KEY` (or `MAX_TOKEN_URL_KEY`). It is sent as `Authorization: Bearer KEY` on the token `POST` and works
+only with `--token-url`. `--device-id ID` (or `MAX_DEVICE_ID`, default the machine's hostname) is sent as `x-device-id`
+so usage is counted per device. Anyone holding the board can read the key, so give each device its own in production.
+
 On a Raspberry Pi, `sounddevice` needs PortAudio: `sudo apt install libportaudio2`.
 List sound devices with `python3 -m sounddevice`, and pick one with
 `--input-device` and `--output-device`.

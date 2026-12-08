@@ -9703,7 +9703,7 @@ button.opsCard:disabled {
   }
 }
 
-/* ---- Shared assistant controls (configurator + admin Studio) -----------
+/* ---- Shared assistant controls (configurator + Assistant settings) -----------
    Prefixed with .studioScope so they hold their own inside the admin
    workspace, whose element rules (button, input) would otherwise win. */
 .studioScope .studioField {
@@ -11367,6 +11367,46 @@ button.opsCard:disabled {
     50% {
       box-shadow: 0 0 24px 2px color-mix(in srgb, var(--accent) 55%, transparent);
     }
+  }
+
+  /* The Studio and its test recording swing in from an angle, as the demo
+     screen does. */
+  [data-reveal-ready] .siteStudioLayout[data-reveal],
+  [data-reveal-ready] .stageStudio[data-reveal] {
+    transition:
+      opacity 640ms var(--ease-out),
+      transform 900ms var(--ease-out);
+  }
+
+  [data-reveal-ready] .siteStudioLayout[data-reveal=""],
+  [data-reveal-ready] .stageStudio[data-reveal=""] {
+    transform: perspective(1200px) rotateY(-12deg) rotateX(4deg) scale(0.95);
+  }
+
+  /* Pricing: the questions' heading is underlined as it arrives, the questions
+     slide in from the left, and the plan we suggest glows until pointed at. */
+  .pricingFaq h2::after {
+    content: "";
+    display: block;
+    width: 64px;
+    height: 3px;
+    margin-top: 18px;
+    border-radius: 2px;
+    background: var(--accent);
+    transform-origin: 0 50%;
+    transition: transform 700ms var(--ease-out) 240ms;
+  }
+
+  [data-reveal-ready] .pricingFaq h2[data-reveal=""]::after {
+    transform: scaleX(0);
+  }
+
+  [data-reveal-ready] .pricingFaq dl.revealStagger[data-reveal=""] > * {
+    transform: translateX(-24px);
+  }
+
+  .planCard.featured .siteButton:not(:hover) {
+    animation: siteBeckon 2.6s ease-in-out infinite;
   }
 
   .siteBird {

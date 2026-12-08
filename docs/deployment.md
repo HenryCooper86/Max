@@ -259,8 +259,8 @@ or two replicas behind one address, give wrong answers rather than more capacity
 - **State in process memory.** Minted session tokens, live voice sessions, the per-customer session caps of Max Cloud,
   the per-IP rate limits and the per-account login backoff exist only inside the process. A second process has its own
   copies, so a token minted on one is refused by the other, and every cap and limit doubles.
-- **Whole-file rewrites.** `accounts.json`, `companion-bindings.json`, `user-memory.json`, the usage file, the Studio
-  files and the session history archive are each loaded into memory and rewritten in full on every change (write a
+- **Whole-file rewrites.** `accounts.json`, `companion-bindings.json`, `user-memory.json`, the usage file, Assistant
+  settings' files and the session history archive are each loaded into memory and rewritten in full on every change (write a
   temporary file, then rename). Two processes writing the same file do not merge: the last writer wins, and the other's
   change (a new account, a logout, a pairing, a booked minute) is silently lost.
 - **The exception.** Max Cloud's SQLite database is the only store that is safe for concurrent access. Even so, run one
@@ -311,16 +311,16 @@ both are under `/data`.
 | `testing.sqlite`          | QA evidence, runs, reviews, policies and audit log.                                                            | `TESTING_DATABASE` (`off` for ephemeral runs)                                         |
 | `sessions.jsonl`          | Append-only archive of completed sessions, with transcripts.                                                   | `TESTING_HISTORY_DIR` (`off` disables it), or `TESTING_HISTORY_FILE` to name the file |
 | `companion-bindings.json` | Phone pairing for the wearable companion app.                                                                  | `COMPANION_BINDINGS_FILE`                                                             |
-| `assistant.config.json`   | The assistant saved from the Studio admin screen. Wins over `./assistant.config.json`.                         | `STUDIO_DIR`, or `ASSISTANT_CONFIG` to name a file                                    |
-| `voice-backends.json`     | Voice backend keys and models entered in the Studio (mode 600).                                                | `STUDIO_DIR`                                                                          |
-| `brand-logo.svg` / `.png` | A logo uploaded in the Studio.                                                                                 | `STUDIO_DIR`                                                                          |
-| `config-history/`         | The last 50 assistant configs that went live, for restoring one from the Studio.                               | `STUDIO_DIR`                                                                          |
+| `assistant.config.json`   | The assistant saved from Admin → Assistant settings. Wins over `./assistant.config.json`.                      | `STUDIO_DIR`, or `ASSISTANT_CONFIG` to name a file                                    |
+| `voice-backends.json`     | Voice backend keys and models entered in Assistant settings (mode 600).                                        | `STUDIO_DIR`                                                                          |
+| `brand-logo.svg` / `.png` | A logo uploaded in Assistant settings.                                                                         | `STUDIO_DIR`                                                                          |
+| `config-history/`         | The last 50 assistant configs that went live, for restoring one from Assistant settings.                       | `STUDIO_DIR`                                                                          |
 | `usage.json`              | The voice-minutes meter, kept whether or not `USAGE_MONTHLY_MINUTES` is set.                                   | `STUDIO_DIR`                                                                          |
 | `cloud.sqlite`            | Max Cloud customers and their balances, when Max Cloud is on.                                                  | `STUDIO_DIR`                                                                          |
 | `knowledge-embeddings/`   | Cached knowledge-base vectors, when `KNOWLEDGE_EMBEDDINGS_MODEL` is set.                                       | `STUDIO_DIR`, or `KNOWLEDGE_EMBEDDINGS_CACHE` (`off` disables it)                     |
 | the `CAMPAIGNS_FILE` path | Call campaigns, and beside it `<path>.journal`. Written only when `CAMPAIGNS_FILE` is set; it can be anywhere. | `CAMPAIGNS_FILE`                                                                      |
 
-Back this directory up if you use accounts or the Studio. It contains transcripts of user conversations, so protect
+Back this directory up if you use accounts, Max Cloud or Assistant settings. It contains transcripts of user conversations, so protect
 it like user data, and set a retention policy (`TESTING_HISTORY_MAX_SESSIONS`, `TESTING_ARCHIVE_MAX_SESSIONS`). If you
 embed the SDK only and want no persistence, you can set `ACCOUNTS_FILE=off`, `USER_MEMORY_FILE=off` and
 `TESTING_DATABASE=off`.

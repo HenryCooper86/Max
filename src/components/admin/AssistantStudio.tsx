@@ -63,7 +63,7 @@ type Props = {
 const DEFAULT_API = { fetchStudio, saveStudio, uploadStudioLogo, removeStudioLogo };
 
 /**
- * Admin → Studio: edit the running relay's assistant with the configurator's
+ * Admin → Assistant settings: edit the running relay's assistant with the configurator's
  * controls and a live preview. Saves apply to new sessions and /health at
  * once. API keys are never shown or edited here.
  */

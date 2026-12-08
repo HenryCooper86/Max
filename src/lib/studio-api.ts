@@ -1,4 +1,4 @@
-// The admin Studio's relay API: read and replace the running assistant's
+// Assistant settings' relay API: read and replace the running assistant's
 // config, and upload or remove its logo. Every call carries the admin's
 // bearer token; API keys are never part of this exchange.
 

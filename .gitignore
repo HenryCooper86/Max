@@ -56,3 +56,6 @@ speech-server/bench/out/
 # Playwright output (npm run test:browser)
 test-results/
 playwright-report/
+
+# The ESP32 example's Wi-Fi password and token (copy config.example.h to config.h).
+examples/esp32-client/config.h

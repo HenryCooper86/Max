@@ -408,7 +408,7 @@ function StepName({
 }
 
 /**
- * Admin → Studio → Flow: the assistant's agents drawn as steps, with an arrow
+ * Admin → Assistant settings → Flow: the assistant's agents drawn as steps, with an arrow
  * for each handover and the condition written on it. What is drawn here is the
  * `agents` key of the assistant config.
  */

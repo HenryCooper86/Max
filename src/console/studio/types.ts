@@ -98,3 +98,20 @@ export function studioTestDone(projectId: string): boolean {
     return false;
   }
 }
+
+/** The last "where will it run" choice for a project, kept in this browser only. */
+export function rememberRunScenario(projectId: string, scenario: string): void {
+  try {
+    window.localStorage.setItem(`max-cloud:run-scenario:${projectId}`, scenario);
+  } catch {
+    /* private mode: the tab just starts on the website again */
+  }
+}
+
+export function recalledRunScenario(projectId: string): string | null {
+  try {
+    return window.localStorage.getItem(`max-cloud:run-scenario:${projectId}`);
+  } catch {
+    return null;
+  }
+}

@@ -63,7 +63,7 @@ curl -i -H "Origin: https://your-site.example" \
   [security](security.md).
 - `401`: the token is missing, expired or wrong. See below.
 - `429`: too many attempts from one IP. Wait a minute.
-- With Max Cloud and `project="pub_..."`, the page's origin must be listed in the console's **Install** tab. A refusal
+- With Max Cloud and `project="pub_..."`, the page's origin must be listed in the console's **Where it runs** tab (Website). A refusal
   there is a `token` error whose message comes from the relay.
 
 ## Token endpoint failures

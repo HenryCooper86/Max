@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Admin → Studio is now Admin → Assistant settings** (管理 → 助手设置), and so is its row in the app's settings
+  sheet. Only the name changed: it edits the running relay's assistant, as before, and `#/admin/studio` links still
+  open it. "Studio" now means only the Max Cloud project editor in the console.
+- **The Studio's Install tab is now Where it runs**, and covers every place an agent can live, for someone who has
+  never set up voice before: website (as before), phone app, Linux board, ESP32 microcontroller, phone calls and your
+  own server, online or fully offline. It asks plain questions (who runs the voice, live or step by step or offline,
+  what the hardware already does) and gives finished files with placeholders for every key, steps to run them, and a
+  glossary of voice terms. See [Running Max Cloud](docs/cloud.md#the-studio).
+- **`examples/esp32-client`**: a reference client for an ESP32-S3 with an I2S microphone and amplifier, as an Arduino
+  sketch. It has not yet been compiled or run on hardware.
+- **The reference device client takes `--token-url`** (`MAX_TOKEN_URL`) to fetch a fresh session token before every
+  connect, so a board can use a Max Cloud project, and `--token-url-key` and `--device-id` for the endpoint that
+  hands them out.
 - **A working agent in a minute: `npm create max-agent`.** It asks what you are building and which voice backend to
   use, downloads the kit, puts the template's assistant, tools and test conversations at the project's root, writes
   `.env` with fresh secrets, installs, and opens a page to talk to the agent (`npm run try`). Three templates, each

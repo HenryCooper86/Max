@@ -160,6 +160,21 @@ describe("pricing page", () => {
     </LanguageProvider>
   );
 
+  it("marks its plans and questions to arrive as they are scrolled to, and hides nothing until a script says so", () => {
+    const html = renderToStaticMarkup(
+      <LanguageProvider>
+        <PricingPage />
+      </LanguageProvider>
+    );
+    expect(html).toMatch(/class="planGrid revealStagger" data-reveal=""/);
+    expect(html).toMatch(/<h2 id="pricing-faq" data-reveal="">/);
+    expect(html).toMatch(/<dl class="revealStagger" data-reveal="">/);
+    // Elements are hidden only while data-reveal-ready is on <html>, which
+    // only the running page sets: the markup alone shows everything.
+    expect(html).not.toContain("data-reveal-ready");
+    expect(html).not.toContain('data-reveal="in"');
+  });
+
   it("shows every plan with its price and a way to act on it", () => {
     for (const plan of PLANS) {
       expect(html).toContain(plan.name.zh);

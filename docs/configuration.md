@@ -16,6 +16,10 @@ The first of these that exists wins:
 2. The file Assistant settings saved: `$STUDIO_DIR/assistant.config.json` (default `~/.max-relay/`). It lives
    outside the app directory so a deploy does not erase it.
 3. `assistant.config.json` in the directory the relay was started from.
+4. A starter template's, when `MAX_TEMPLATE` names one: `templates/<name>/assistant.config.json`, such as
+   `MAX_TEMPLATE=store-support`. This is how a relay deployed straight from the repository runs a template (see
+   [one click on Render](deployment.md#one-click-on-render)); edits saved from Assistant settings still win over it.
+   A name with no such folder stops the relay at startup.
 
 With none of them, the relay runs the built-in reference assistant, Max (a motorcycle-helmet assistant). A file that
 exists but is not valid JSON stops the relay at startup instead of quietly running a different assistant. Relative
@@ -331,15 +335,16 @@ Set `WEBRTC=on` to let web clients send audio over WebRTC instead of the WebSock
 
 ### Behaviour
 
-| Variable                                    | Default        | What it does                                                                              |
-| ------------------------------------------- | -------------- | ----------------------------------------------------------------------------------------- |
-| `ASSISTANT_CONFIG`                          | none           | Path of the config file, or `off`.                                                        |
-| `STUDIO_DIR`                                | `~/.max-relay` | Where Assistant settings keeps its config, its history, the logo and saved backend keys.  |
-| `AGENT_WAKE_WORD`                           | `on`           | `off` turns the wake word off for every assistant.                                        |
-| `NOISE_SUPPRESSION`                         | `off`          | `phone` cleans the audio of phone calls, `on` of every session. See below.                |
-| `VOICE_EQUALIZER_ADJUSTABLE`                | `on`           | `off` stops users changing the voice equaliser.                                           |
-| `RELAY_IDLE_TIMEOUT_MS`                     | `600000`       | Closes a session with no client traffic after this long (close code 4001).                |
-| `RELAY_HEARTBEAT_MS`                        | `30000`        | How often the relay pings clients to find dead connections.                               |
-| `PORT`                                      | `8787`         | The relay's port.                                                                         |
-| `USAGE_MONTHLY_MINUTES`                     | off            | Voice minutes each user may use per month. See [usage and billing](usage-and-billing.md). |
-| `USAGE_WEBHOOK_URL`, `USAGE_WEBHOOK_SECRET` | off            | Where each finished session's usage is POSTed, and its signing secret.                    |
+| Variable                                    | Default        | What it does                                                                                             |
+| ------------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------- |
+| `ASSISTANT_CONFIG`                          | none           | Path of the config file, or `off`.                                                                       |
+| `MAX_TEMPLATE`                              | none           | A starter template to run when there is no config file: `receptionist`, `store-support` or `smart-home`. |
+| `STUDIO_DIR`                                | `~/.max-relay` | Where Assistant settings keeps its config, its history, the logo and saved backend keys.                 |
+| `AGENT_WAKE_WORD`                           | `on`           | `off` turns the wake word off for every assistant.                                                       |
+| `NOISE_SUPPRESSION`                         | `off`          | `phone` cleans the audio of phone calls, `on` of every session. See below.                               |
+| `VOICE_EQUALIZER_ADJUSTABLE`                | `on`           | `off` stops users changing the voice equaliser.                                                          |
+| `RELAY_IDLE_TIMEOUT_MS`                     | `600000`       | Closes a session with no client traffic after this long (close code 4001).                               |
+| `RELAY_HEARTBEAT_MS`                        | `30000`        | How often the relay pings clients to find dead connections.                                              |
+| `PORT`                                      | `8787`         | The relay's port.                                                                                        |
+| `USAGE_MONTHLY_MINUTES`                     | off            | Voice minutes each user may use per month. See [usage and billing](usage-and-billing.md).                |
+| `USAGE_WEBHOOK_URL`, `USAGE_WEBHOOK_SECRET` | off            | Where each finished session's usage is POSTed, and its signing secret.                                   |

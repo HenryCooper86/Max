@@ -517,7 +517,14 @@ function loadAssistantProfile(): AssistantProfile {
     process.env.STUDIO_DIR?.trim() || path.join(os.homedir(), ".max-relay"),
     "assistant.config.json"
   );
-  const candidates = configured ? [path.resolve(configured)] : [studioFile, path.resolve("assistant.config.json")];
+  // MAX_TEMPLATE names a starter template (templates/<id>/), used when there is no config of your own: a relay
+  // deployed straight from the repository runs the template, and edits saved from Assistant settings still win.
+  const template = process.env.MAX_TEMPLATE?.trim();
+  const fromTemplate =
+    template && /^[a-z0-9-]+$/.test(template) ? [path.resolve("templates", template, "assistant.config.json")] : [];
+  const candidates = configured
+    ? [path.resolve(configured)]
+    : [studioFile, path.resolve("assistant.config.json"), ...fromTemplate];
   let file = candidates[0]!;
   let contents: string | undefined;
   for (const candidate of candidates) {
@@ -531,6 +538,12 @@ function loadAssistantProfile(): AssistantProfile {
   }
   if (contents === undefined) {
     if (configured) throw new Error(`ASSISTANT_CONFIG points at ${file}, which cannot be read`);
+    if (template)
+      throw new Error(
+        fromTemplate.length
+          ? `MAX_TEMPLATE is "${template}", but there is no templates/${template}/assistant.config.json`
+          : `MAX_TEMPLATE is "${template}"; it must be a template's folder name, such as store-support`
+      );
     return DEFAULT_ASSISTANT_PROFILE;
   }
   try {

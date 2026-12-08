@@ -45,6 +45,8 @@ COPY package.json tsconfig.json assistant.config.example.json ./
 COPY server ./server
 COPY shared ./shared
 COPY brand ./brand
+# The starter templates, so MAX_TEMPLATE can choose one (a deploy straight from the repository, such as render.yaml).
+COPY templates ./templates
 COPY --from=build /app/dist ./dist
 # Accounts, testing history, Studio settings and companion bindings live under
 # HOME. Create it owned by the unprivileged user so a named volume inherits that.

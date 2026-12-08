@@ -388,7 +388,8 @@ This repository runs both tools every night against real vendors
 ([`.github/workflows/live-backends.yml`](../.github/workflows/live-backends.yml)): for each of `openai`, `gemini`,
 `grok`, `pipeline` and `doubao`, it starts the relay and the [example shop](../examples/web-embed/README.md), speaks the
 question, and on the backends that take typed turns runs the [live shop scenarios](../examples/agent-tests/live/),
-which must call the shop's tools. Each backend's key is a repository secret (`OPENAI_API_KEY`, `GEMINI_API_KEY`,
+which must call the shop's tools, and each [starter template](../templates/README.md)'s `agent-tests/live.json` on a
+relay of its own. Each backend's key is a repository secret (`OPENAI_API_KEY`, `GEMINI_API_KEY`,
 `XAI_API_KEY`, `DOUBAO_API_KEY`); a backend without one is skipped. Run it by hand from the Actions tab, optionally for
 some backends only. The run's summary has a row per backend, and the JSON reports are kept for 30 days.
 

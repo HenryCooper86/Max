@@ -3,7 +3,8 @@ name: Live backends
 # Every night, each live voice backend is spoken to through a real relay, with real keys: a recorded question goes
 # in as microphone audio, and the run checks that the backend heard it, answered, and answered out loud
 # (`npm run voice:check`). The backends that take typed turns then run the live shop scenarios, which check that
-# the model calls the right tool (`npm run agent:test`, examples/agent-tests/live).
+# the model calls the right tool (`npm run agent:test`, examples/agent-tests/live), and each starter template's
+# conversations (templates/*/agent-tests/live.json) on a relay of its own.
 #
 # Keys are repository secrets. A backend whose key is not set is skipped, not failed. Each backend is its own job,
 # so one vendor's outage does not hide the others. A run costs a few cents per backend.
@@ -155,11 +156,42 @@ jobs:
             --report reports/typed.json | tee typed.txt
           { echo ""; echo '```text'; cat typed.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+      # The starter templates (templates/), each on its own relay: the model must pick the template's tools by itself.
+      - if: "!cancelled() && steps.gate.outputs.run == 'true' && steps.relay.outcome == 'success' && matrix.typed"
+        name: Each template's conversations
+        env:
+          PROVIDER_KEY: ${{ secrets[matrix.key] }}
+          BACKEND: ${{ matrix.backend }}
+          KEY_NAME: ${{ matrix.key }}
+        run: |
+          export "$KEY_NAME=$PROVIDER_KEY"
+          failed=0
+          port=8790
+          for template in receptionist store-support smart-home; do
+            port=$((port + 1))
+            home=$(mktemp -d)
+            PORT=$port VOICE_PROVIDER=$BACKEND ASSISTANT_CONFIG=templates/$template/assistant.config.json \
+              HOME=$home STUDIO_DIR=$home TESTING_DATABASE=off TESTING_HISTORY_DIR=off \
+              nohup node_modules/.bin/tsx server/index.ts > "relay-$template.log" 2>&1 &
+            if ! curl -fsS --retry 60 --retry-connrefused --retry-delay 1 "http://localhost:$port/health" > /dev/null; then
+              echo "The $template relay did not come up."
+              failed=1
+              continue
+            fi
+            npm run --silent agent:test -- --relay "ws://localhost:$port" "templates/$template/agent-tests/live.json" \
+              --report "reports/template-$template.json" > "template-$template.txt" || failed=1
+            cat "template-$template.txt"
+            { echo ""; echo "**Template: $template**"; echo '```text'; cat "template-$template.txt"; echo '```'; } \
+              >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit $failed
+
       # The logs are printed, not uploaded: GitHub hides the secrets in a job's log, not in an uploaded file.
       - if: failure() && steps.gate.outputs.run == 'true'
         name: Show the relay's log
         run: |
           echo "--- relay ---"; tail -n 200 relay.log || true
+          for log in relay-*.log; do [ -f "$log" ] && { echo "--- $log ---"; tail -n 80 "$log"; }; done
           echo "--- shop ---"; tail -n 50 shop.log || true
 
       - if: "!cancelled() && steps.gate.outputs.run == 'true'"

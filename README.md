@@ -58,6 +58,13 @@ conversations (`agent-tests/`). The demo backend needs no key; for a real conver
 and give your key, or add it to `.env` later. Start it again with `npm run try`. In a checkout of this repository,
 `npm run template -- --template receptionist` does the same to the checkout. See [templates](templates/README.md).
 
+To run a template online instead, with your key and nothing to install:
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/HenryCooper86/Max)
+
+It runs the `store-support` template on OpenAI Realtime; then open `/app` on your new address and register (the first
+account is the administrator). Other templates and backends, and Railway: [deployment](docs/deployment.md#one-click-on-render).
+
 ### By hand, with the example shop
 
 ```bash

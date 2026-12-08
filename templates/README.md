@@ -44,6 +44,12 @@ model: the agent answers with a fixed sentence. Typing a tool's name and its arg
 `check_stock {"product": "Canvas Tote"}`, runs that tool, so the tools can be tried before any key. The page lists those
 lines for the template you chose.
 
+## Put it online
+
+The **Deploy to Render** button in the [README](../README.md#quick-start) runs a template on Render in a few minutes;
+choose it with `MAX_TEMPLATE`. Railway and your own server are covered in [deployment](../docs/deployment.md). Do not
+deploy `npm run try`'s page: it gives a voice session to anyone who opens it.
+
 ## Where each one goes next
 
 - **Receptionist:** the same assistant answers the phone. Connect a Twilio or Telnyx number as in

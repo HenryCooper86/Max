@@ -74,7 +74,10 @@ class FakeStt:
     ) -> Transcript:
         duration = len(audio) / rate
         text = prompt if prompt == "echo" else f"heard {duration:.1f}s"
-        return Transcript(text=text, language=language, duration_s=duration)
+        # Like the real engines: always a language string and one segment covering the audio.
+        return Transcript(
+            text=text, language=language or "en", duration_s=duration, segments=((0.0, duration, text),)
+        )
 
     def warm_up(self) -> None:
         pass

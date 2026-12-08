@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import io
 import json
 import os
@@ -667,3 +668,11 @@ async def test_without_a_key_the_caller_is_recorded_as_loopback(app, tmp_path):
         v = (await post_voice(c)).json()
     assert v["consent"]["auth"] == "loopback"
     assert "key_id" not in v["consent"]
+
+
+async def test_create_records_the_hash_of_the_bytes_as_uploaded(app):
+    upload = good_wav()
+    async with client(app) as c:
+        r = await post_voice(c, wav=upload)
+    assert r.status_code == 201
+    assert r.json()["consent"]["upload_sha256"] == hashlib.sha256(upload).hexdigest()

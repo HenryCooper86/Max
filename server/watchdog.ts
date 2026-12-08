@@ -33,6 +33,10 @@ export function markClientActivity(client: WebSocket, now = Date.now()) {
   (client as TrackedSocket).lastActivityAt = now;
 }
 
+// WebSocket.CLOSING and WebSocket.CLOSED.
+const SOCKET_CLOSING = 2;
+const SOCKET_CLOSED = 3;
+
 export type SweepResult = { pinged: number; terminated: number; idled: number };
 
 /**
@@ -56,6 +60,10 @@ export function sweepClients(
       result.terminated += 1;
       continue;
     }
+
+    // Already on its way out (the pass before closed it, or the relay did): the socket's own
+    // close timeout finishes that. Closing it again would count one idle session many times.
+    if (client.readyState === SOCKET_CLOSING || client.readyState === SOCKET_CLOSED) continue;
 
     const lastActivityAt = tracked.lastActivityAt ?? now;
     if (options.idleTimeoutMs > 0 && now - lastActivityAt >= options.idleTimeoutMs) {

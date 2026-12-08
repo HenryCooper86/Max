@@ -114,7 +114,7 @@ stopButton.onclick = () => agent.stop();
 - `startVideo(source?, { intervalMs?, maxSide?, facingMode? })` / `stopVideo()`, `videoSource`, `videoStream`: show the
   agent the camera or the screen while the conversation goes on. See [Live video](#live-video).
 - `setContext(text)`: replaces the context for the **next** session (next `start()` or reconnect). It does not change a running session.
-- `interrupt()`: silence the agent immediately.
+- `interrupt()`: silence the agent immediately. The rest of the reply it was giving is not played; it speaks again from the next turn.
 - `resumeAudio()`: resume audio the browser blocked; call it from a click. Resolves to whether audio is running. `audioBlocked` tells you if it is needed.
 - `destroy()`: stop, remove listeners, release everything.
 - `status`: `idle | connecting | ready | listening | hearing | thinking | speaking | error | closed`. `speaking` comes from what is actually playing, not only from the relay.

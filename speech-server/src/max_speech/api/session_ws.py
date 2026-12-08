@@ -31,6 +31,7 @@ import numpy as np
 from fastapi import APIRouter, WebSocket
 
 from max_speech.audio import INPUT_RATE, OUTPUT_RATE, pcm16_to_float
+from max_speech.engines.base import legacy_voice_ids
 from max_speech.languages import WHISPER_LANGUAGES, primary_language
 from max_speech.session.serial import run_serialized
 from max_speech.session.speaking import ReplySpeaker
@@ -242,7 +243,9 @@ class _Session:
                 self.emit(_error("bad_message", f"gender must be one of {', '.join(GENDERS)}"))
         voice = msg.get("voice")
         if voice is not None:
-            if isinstance(voice, str) and voice in {v.id for v in self.slots.tts.voices()}:
+            if isinstance(voice, str) and (
+                voice in {v.id for v in self.slots.tts.voices()} or voice in legacy_voice_ids(self.slots.tts)
+            ):
                 self.voice = voice
             else:
                 self.emit(_error("unknown_voice", f"voice '{voice}' not found"))

@@ -142,8 +142,9 @@ npm test -- "agent contracts"
 With `VOICE_PROVIDER=mock`, `capabilities.synthesizedAudio` is false (the mock
 emits text only, the client uses browser TTS). With `VOICE_PROVIDER=doubao`,
 `synthesizedAudio` and `serverVad` are true (Doubao sends real PCM voice and
-does its own VAD). The native apps surface this in the hidden developer panel
-(long-press the Max logo → raw status).
+does its own VAD). To read the event, use the web client with the browser's
+developer tools open (Network → WS → `/agent` → Messages); the phone apps have
+no raw-event view.
 
 ---
 
@@ -178,13 +179,14 @@ npm test -- "per-user conversation memory"
 **Live test (mock):** Start the relay and web client, pick the `紧急` scenario.
 The HUD shows `紧急模式` and the safety prompt fragment; speak "帮我回家" and the
 `session.memory` event updates `destination`. Watch the raw event stream in the
-developer panel to confirm `responseMode` and `destination` propagate.
+browser's developer tools (Network → WS → `/agent` → Messages) to confirm
+`responseMode` and `destination` propagate.
 
 **Live test (Doubao):** With `VOICE_PROVIDER=doubao`, say "I crashed, I need
 help" — `inferIntent` flips to `emergency`, `responseModeForRide` returns
-`emergency`, and Max switches to the emergency persona. Confirm the system
-prompt actually changed by inspecting the relay logs (`logger.ts` prints the
-session start). Say “Max, remember that my bike is named Nova”, disconnect,
+`emergency`, and Max switches to the emergency persona. Confirm the change
+through the assistant's behavior: the assembled system prompt is not printed at
+runtime. Say “Max, remember that my bike is named Nova”, disconnect,
 and start a new session with the same login; ask “我的摩托车叫什么？” and
 “上次我们聊到哪里？” and verify Max uses the pinned fact and prior context. Log in as a
 second user and verify it cannot. The account bar shows the saved-turn count
@@ -343,10 +345,10 @@ npm test -- "doubaoSpeaker"
 ```
 
 **Live test (Doubao):** Set `DOUBAO_VOICE=zh_female_custom_bigtts` (or any valid
-voice id) and confirm Max speaks in that voice. In the dev panel, the raw
-session-start log shows the assembled system prompt; confirm it contains the
-identity rule and the language rule, and that the agent
-refuses to attribute itself to ByteDance if asked "你是哪家公司的".
+voice id) and confirm Max speaks in that voice. The assembled system prompt is
+not shown anywhere at run time (the unit tests above cover its identity rule
+and language rule); confirm its effect: the agent refuses to attribute itself
+to ByteDance if asked "你是哪家公司的".
 
 ---
 
@@ -411,7 +413,8 @@ npm test -- "WebSocket relay"
 
 **Live test:** The whole mock layer (any client) is this test, just through a
 real client instead of a raw socket. Open hands-free and confirm the same event
-sequence appears in the dev panel's raw status: `connection` → `session.started`
+sequence appears in the socket's messages (the browser's developer tools on the
+web client): `connection` → `session.started`
 → `ride.context` → `session.memory` → `weather` → `status`/`transcript` cycle.
 
 ---
@@ -435,7 +438,7 @@ npm test -- "client event validation"
 ```
 
 **Live test:** From a client, send `{"type":"session.start","sampleRate":44100}`
-(e.g. via the dev panel or a raw `ws` client) → the relay closes with
+(with a raw `ws` client) → the relay closes with
 "Invalid sampleRate". Send `{"type":"demo.guided","enabled":true}` → the mock
 enters guided-cruise mode ("巡游演示已开启"). Native clients currently do not send
 `demo.guided` (it's a web/dev toggle); if you want it on native, that's a
@@ -570,7 +573,7 @@ QA data uses:
    language requirements.
 3. Assign each requirement. Web testers can select **Use in next session**;
    iOS and Android expose Campaign, Test case, Run, and Assignment fields in
-   the hidden developer panel.
+   the testing group of their settings.
 4. Capture evidence. An assignment receives credit only if assignee, run,
    build, case, platform, network, language, validity, and evidence integrity
    match. It auto-completes only after the required sample count.

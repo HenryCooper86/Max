@@ -2,7 +2,7 @@ import { hostname } from "node:os";
 import makeMdns from "multicast-dns";
 import type { DiscoveryTransport } from "./advertiser";
 
-export type MdnsAnswer =
+type MdnsAnswer =
   | { name: string; type: "PTR"; ttl: number; data: string }
   | { name: string; type: "SRV"; ttl: number; data: { port: number; target: string } }
   | { name: string; type: "TXT"; ttl: number; data: string[] };

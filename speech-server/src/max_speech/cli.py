@@ -156,13 +156,13 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 
     from max_speech.app import create_app
 
-    settings, profile = _settings_with_profile(args.profile)
-    settings = dataclasses.replace(
-        settings,
-        host=args.host or settings.host,
-        port=args.port or settings.port,
-    )
     try:
+        settings, profile = _settings_with_profile(args.profile)
+        settings = dataclasses.replace(
+            settings,
+            host=args.host or settings.host,
+            port=args.port or settings.port,
+        )
         # Fail before listening: a bad engine, unknown/unlicensed model or kind mismatch is a config error.
         registry = load_registry()
         the_plan = plan(settings, profile)
@@ -189,9 +189,9 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 
 
 def _cmd_download(args: argparse.Namespace) -> int:
-    settings, profile = _settings_with_profile(args.profile)
-    registry = load_registry()
     try:
+        settings, profile = _settings_with_profile(args.profile)
+        registry = load_registry()
         the_plan = plan(settings, profile)
         wanted = [(p.role, p.model_id, licensed(p, registry)) for p in the_plan.roles()]
         if zh_id := zh_model_id(settings, the_plan.tts):
@@ -209,14 +209,14 @@ def _cmd_download(args: argparse.Namespace) -> int:
 
 
 def _cmd_engines(args: argparse.Namespace) -> int:
-    settings, profile = _settings_with_profile(args.profile)
-    print(f"profile: {profile}")
-    registry = load_registry()
     try:
+        settings, profile = _settings_with_profile(args.profile)
+        registry = load_registry()
         the_plan = plan(settings, profile)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    print(f"profile: {profile}")
     plans = (
         ("stt", the_plan.stt),
         ("tts", the_plan.tts),

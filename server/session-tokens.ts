@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { reservedUserIdProblem } from "./usage-users";
 
 /**
  * Short-lived session tokens: how a browser on someone else's website talks to
@@ -106,6 +107,10 @@ export function createSessionTokenStore(
       ) {
         return { ok: false, error: `userId must be a non-empty string of at most ${MAX_USER_ID_CHARS} characters` };
       }
+      // Only for the relay's own users. A Max Cloud project's minutes are kept under the project,
+      // and its users' under the project and their id, so none of these names is taken there.
+      const reserved = request.userId === undefined || project ? undefined : reservedUserIdProblem(request.userId);
+      if (reserved) return { ok: false, error: reserved };
       if (
         request.context !== undefined &&
         (typeof request.context !== "string" || request.context.length > maxContext)

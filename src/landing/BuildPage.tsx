@@ -28,6 +28,7 @@ import {
 import { BUILT_IN_EQUALIZER, findBackend, findDevice } from "../lib/device-catalog";
 import { localized } from "../lib/i18n";
 import { APP_PATH } from "../lib/routes";
+import { STUDIO_LOGO_MAX_BYTES } from "../lib/studio-api";
 import { CopyButton } from "./LandingPage";
 
 type StepId = "device" | "identity" | "look" | "sound" | "backend" | "finish";
@@ -40,7 +41,6 @@ const STEP_FIELDS: Record<StepId, DraftField[]> = {
   backend: [],
   finish: []
 };
-const LOGO_MAX_BYTES = 512 * 1024;
 
 function download(filename: string, text: string, type = "application/json") {
   const url = URL.createObjectURL(new Blob([text], { type }));
@@ -95,16 +95,28 @@ export function BuildPage() {
 
   const logo: LogoControls = {
     customUrl: logoUrl,
+    // After a refresh the draft still names the file but the preview is gone.
+    path: typeof draft.extra.logo === "string" ? draft.extra.logo : undefined,
     error: logoError,
     note: logoUrl
       ? say(
           "只在这个页面预览，不会上传。把文件放进项目，配置里已写好它的路径。",
           "Previewed on this page only, never uploaded. Put the file in your project; the config already points at it."
         )
-      : undefined,
+      : draft.extra.logo
+        ? say(
+            "预览没有保留。把文件放进项目，配置里已写好它的路径。",
+            "The preview is not kept. Put the file in your project; the config already points at it."
+          )
+        : undefined,
     onPick: (file) => {
-      if (file.size > LOGO_MAX_BYTES) {
-        setLogoError(say("标志最大 512 KB。", "The logo must be 512 KB or smaller."));
+      if (file.size > STUDIO_LOGO_MAX_BYTES) {
+        setLogoError(
+          say(
+            `标志最大 ${STUDIO_LOGO_MAX_BYTES / 1024} KB。`,
+            `The logo must be ${STUDIO_LOGO_MAX_BYTES / 1024} KB or smaller.`
+          )
+        );
         return;
       }
       if (!/^image\/(svg\+xml|png)$/.test(file.type)) {

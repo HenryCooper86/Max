@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createHazardHandler } from "../rdk/agent/src/hazard";
 import { loadConfig } from "../rdk/agent/src/config";
+import { parseClientEvent } from "../server/session-controller";
 
 const BASE_ENV = { MAX_RELAY_URL: "ws://localhost:8787/agent" } as NodeJS.ProcessEnv;
 
@@ -96,6 +97,17 @@ describe("createHazardHandler", () => {
     const handler = createHazardHandler({ armed: true, player: { play }, report, log: () => {} });
     await handler.handle(EVENT);
     expect(report).toHaveBeenCalled();
+  });
+
+  it("leaves out ttcSeconds and handoverMs when null, so the relay accepts the report", async () => {
+    const play = vi.fn().mockResolvedValue(null);
+    const report = vi.fn();
+    const handler = createHazardHandler({ armed: true, player: { play }, report, log: () => {} });
+    await handler.handle({ ...EVENT, ttcSeconds: null });
+    const sent = report.mock.calls[0]![0] as Record<string, unknown>;
+    expect(sent).not.toHaveProperty("ttcSeconds");
+    expect(sent).not.toHaveProperty("handoverMs");
+    expect(() => parseClientEvent(Buffer.from(JSON.stringify(sent)))).not.toThrow();
   });
 
   it("ignores vision events that are not hazards", async () => {

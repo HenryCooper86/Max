@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  assistantLogoProblem,
   assistantProfileFrom,
   assistantSummary,
   basePersonaPrompt,
@@ -20,6 +21,34 @@ describe("assistant profile", () => {
     );
     expect(assistantProfileFrom({ name: "Nova" }).developer).toBeUndefined();
     expect(assistantProfileFrom({ developer: null }).developer).toBeUndefined();
+  });
+
+  it("names no maker in the prompt when the config removes it", () => {
+    const profile = assistantProfileFrom({ developer: null });
+    expect(profile.developer).toBeUndefined();
+    expect(assistantSummary(true).developer).toBe("Henry (cooph2o)");
+    expect(identityPrompt(profile)).not.toMatch(/Henry|cooph2o/);
+    expect(identityPrompt(profile)).toContain("不要提及任何公司");
+    expect(identityPrompt(assistantProfileFrom({ accentColor: "#0b6bff" }))).toMatch(/Henry/);
+  });
+
+  it("keeps the config's logo problem when variants and the problem check build more profiles", () => {
+    assistantProfileFrom({ logo: "brand/missing-one.svg" });
+    const own = assistantLogoProblem();
+    expect(own).toBeTruthy();
+
+    assistantProfileFrom({ logo: "brand/devices/app.svg" });
+    expect(assistantLogoProblem()).toBeUndefined();
+
+    assistantProfileFrom({
+      logo: "brand/missing-one.svg",
+      conversation: { rememberUsers: "nonsense" },
+      variants: [
+        { id: "a", greeting: "Hi" },
+        { id: "b", conversation: { maxTurns: 0 } }
+      ]
+    });
+    expect(assistantLogoProblem()).toBe(own);
   });
 
   it("keeps the original Max persona when nothing is configured", () => {

@@ -42,8 +42,8 @@ A relay with no `RELAY_AUTH_TOKEN` and no user accounts is open. Otherwise the c
 | The relay token (`RELAY_AUTH_TOKEN`)     | The operator's secret. Use it only from trusted code, not a page.  |
 | A login session token from `/auth/login` | A signed-in user of the relay's own web app.                       |
 
-Browsers cannot set headers on a WebSocket, so they use the query string. Native clients should prefer the header,
-which keeps the token out of URLs and proxy logs. Never put the relay token in a web page. See [security](security.md).
+Browsers cannot set headers on a WebSocket, so they use the query string. Native clients should use the header,
+which keeps the token out of URLs and proxy logs; the iOS and Android apps do. Never put the relay token in a web page. See [security](security.md).
 
 ### Refusals
 
@@ -56,7 +56,9 @@ The relay refuses the upgrade with a plain HTTP status before any WebSocket exis
 | 429    | More than `RELAY_CONN_PER_MINUTE` (default 30) upgrade attempts from this IP in a minute.                                                                                                                                                |
 | 503    | The relay is shutting down, or its usage file is unreadable while `USAGE_MONTHLY_MINUTES` is set, so no new session is taken until that is repaired (see [usage and billing](usage-and-billing.md#what-is-counted)). Retry with backoff. |
 
-Requests to any path other than `/agent` and `/companion` are dropped without a response.
+Requests to any path other than `/agent` and `/companion` are dropped without a response. The exceptions are
+`/telephony/twilio/stream` and `/telephony/telnyx/stream`, which the relay accepts once phone calls are set up (see
+[telephony](telephony.md)); a proxy or firewall allow-list has to pass them too.
 
 ### Close codes
 
@@ -216,7 +218,17 @@ logs say who connected.
 { "type": "audio.stop" }
 ```
 
-No other fields.
+`audio.start` may carry `audio`: what the microphone being started already does to its signal, with the same fields
+and rules as `session.start`'s `audio` (see [the audio contract](audio/contract.md#saying-what-the-device-already-does)).
+It is for a client that only knows this once the microphone is open, as a browser does. Its fields replace those
+`session.start` gave. Only the relay's noise suppression follows it: the rest of the audio plan was already sent in
+`session.started`. The web SDK sends what the browser reports about its microphone.
+
+```json
+{ "type": "audio.start", "audio": { "echoCancellation": true, "noiseSuppression": true, "autoGainControl": true } }
+```
+
+`audio.stop` has no other fields.
 
 ### text.input
 
@@ -507,15 +519,21 @@ close.
 { "type": "session.ended", "reason": "idle" }
 ```
 
-| `reason`       | Why                                                                      |
-| -------------- | ------------------------------------------------------------------------ |
-| `agent`        | The assistant ended a finished conversation (`conversation.endSession`). |
-| `idle`         | The user stayed silent through every check-in.                           |
-| `max_duration` | The conversation reached `conversation.maxDurationSeconds`.              |
+| `reason`       | Why                                                                                                                                       |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `agent`        | The assistant ended a finished conversation (`conversation.endSession`).                                                                  |
+| `idle`         | The user stayed silent through every check-in.                                                                                            |
+| `max_duration` | The conversation reached `conversation.maxDurationSeconds`.                                                                               |
+| `guardrail`    | A guardrail's `endConversation` ended it, after the line that stands in for what was stopped ([guardrails](conversations.md#guardrails)). |
 
 Right after it the relay closes the WebSocket with close code **4001**, with the reason as the close reason. 4001 means
 "do not reconnect", so a client must not resume or reconnect after it. A client that does not know the event still sees
 the close code and does the right thing. See [running a conversation](conversations.md).
+
+"Do not reconnect" is about coming back on its own. After 4001 the person can still start a new conversation: a button
+in an app, or, on a device that sleeps until spoken to, the wearer's next words after a plain idle close. That is a
+fresh `session.start` with no `resume`. Such a device stays stopped when `session.ended` said `agent`, `guardrail` or
+`max_duration`.
 
 ### agent.changed
 
@@ -554,6 +572,20 @@ Notes:
 - The phone companion link uses a separate `/companion` endpoint that needs a user login, not a session token.
 - `crash.alert` carries optional `contactNumber` only when the user opted in. `crash.ack.status` is `notified`,
   `failed` or `unconfigured`. The default notifier only logs, so the ack says `unconfigured`.
+- A crash alert must not depend on a voice session being open. A device with no started session (hands-free is
+  off, or the relay closed the session with 4001 or 4003) sends the same events over HTTP, with the credential it
+  uses for `/agent` in an `Authorization: Bearer` header: `POST /crash/alert` takes a `crash.alert` and answers `200`
+  with the `crash.ack`; `POST /crash/cancel` takes a `crash.cancel` and answers `204`. A body that is not that event
+  gets `400`, and a refused credential `401` or `403`, as on `/agent`. A Max Cloud project's token gets `403`: its
+  sessions cannot send crash events on the socket either. More than 30 posts a minute from one address get `429`,
+  counted apart from connection attempts. Neither post counts against voice minutes. The relay remembers an
+  `incidentId` for an hour: an alert sent again, or sent on both the socket and HTTP, is recorded and notified once
+  and gets the same answer each time, except that a notification that failed is tried again. A cancel waits for an
+  alert of the same incident that is still being handled, and an alert that arrives after its cancel is not taken
+  (the ack says `unconfigured`). A cancel sent again, or sent on both the socket and HTTP, is recorded once and its
+  contact is told of the false alarm once; when the relay knows nobody was told of the crash, nobody is told it was a
+  false alarm. A socket gives no answer to a `crash.cancel`, so a device that needs to know its cancel arrived posts it
+  as well.
 - Field shapes and limits are in the schema file.
 
 ## Minimal Python client

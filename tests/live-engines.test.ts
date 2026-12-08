@@ -53,7 +53,8 @@ function recorder() {
   const log: Array<[string, ...unknown[]]> = [];
   const events: EngineEvents = {
     onSpeechStarted: () => log.push(["speech"]),
-    onRiderTranscript: (text, final) => log.push(["rider", text, final]),
+    // A turn known to hold no words says so as a fourth item.
+    onRiderTranscript: (text, final, noWords) => log.push(["rider", text, final, ...(noWords ? [noWords] : [])]),
     onResponseStarted: () => log.push(["response"]),
     onAgentText: (delta) => log.push(["text", delta]),
     onAgentAudio: (pcm) => log.push(["audio", pcm.length]),
@@ -223,6 +224,37 @@ describe("OpenAI realtime engine", () => {
     expect(socket.ofType("response.cancel")).toHaveLength(1);
   });
 
+  it("does not report the words of a spoken turn a typed one replaced, however late they come", async () => {
+    const { engine, socket, seen } = await connect();
+    const TRANSCRIPT = "conversation.item.input_audio_transcription";
+    // Some of the spoken turn transcribed already: its item is known.
+    socket.receive({ type: "input_audio_buffer.speech_started" });
+    socket.receive({ type: `${TRANSCRIPT}.delta`, item_id: "a", delta: "关" });
+    engine.sendText!("Max 你好");
+    socket.receive({ type: `${TRANSCRIPT}.delta`, item_id: "a", delta: "闭" });
+    socket.receive({ type: `${TRANSCRIPT}.completed`, item_id: "a", transcript: "关闭手电筒" });
+    // None of it yet: the next item transcribed is that turn's.
+    socket.receive({ type: "input_audio_buffer.speech_started" });
+    engine.sendText!("Max 你好");
+    socket.receive({ type: `${TRANSCRIPT}.completed`, item_id: "b", transcript: "关闭手电筒" });
+    // The user speaking again is a turn of its own.
+    socket.receive({ type: "input_audio_buffer.speech_started" });
+    socket.receive({ type: `${TRANSCRIPT}.completed`, item_id: "c", transcript: "Max 开灯" });
+
+    expect(seen).toEqual([["speech"], ["rider", "关", false], ["speech"], ["speech"], ["rider", "Max 开灯", true]]);
+  });
+
+  it("reports the next turn's words after a typed turn that replaced none", async () => {
+    const { engine, socket, seen } = await connect();
+    const TRANSCRIPT = "conversation.item.input_audio_transcription";
+    socket.receive({ type: "input_audio_buffer.speech_started" });
+    socket.receive({ type: `${TRANSCRIPT}.completed`, item_id: "a", transcript: "Max 你好" });
+    engine.sendText!("Max 你好");
+    socket.receive({ type: `${TRANSCRIPT}.completed`, item_id: "b", transcript: "Max 开灯" });
+
+    expect(seen).toEqual([["speech"], ["rider", "Max 你好", true], ["rider", "Max 开灯", true]]);
+  });
+
   it("speaks exact lines out of band and reports later errors without dying", async () => {
     const { engine, socket, seen } = await connect();
     engine.say!("前方右转");
@@ -378,6 +410,256 @@ describe("Gemini live engine", () => {
       ["audio", 480],
       ["speech"],
       ["done", true]
+    ]);
+  });
+
+  it("settles a turn whose words are transcribed while its reply plays when the reply ends, not at the next turn", async () => {
+    process.env.GEMINI_API_KEY = "gem-test";
+    const socket = new FakeSocket();
+    const { log: seen, events } = recorder();
+    const engine = createGeminiLiveEngine(log, () => socket as never);
+    const ready = engine.connect(CONFIG, events);
+    socket.emit("open");
+    socket.receive({ setupComplete: {} }, true);
+    await ready;
+
+    const audio = Buffer.alloc(480).toString("base64");
+    // Gemini answers before its transcription of what it answers has come.
+    socket.receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: audio } }] } } });
+    socket.receive({ serverContent: { inputTranscription: { text: "打开" } } });
+    socket.receive({ serverContent: { inputTranscription: { text: "手电筒" } } });
+    socket.receive({ serverContent: { turnComplete: true } });
+    // The next turn is a turn of its own.
+    socket.receive({ serverContent: { inputTranscription: { text: "谢谢" } } });
+    socket.receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: audio } }] } } });
+
+    expect(seen).toEqual([
+      ["response"],
+      ["audio", 480],
+      ["rider", "打开", false],
+      ["rider", "打开手电筒", false],
+      ["rider", "打开手电筒", true],
+      ["done", false],
+      ["speech"],
+      ["rider", "谢谢", false],
+      ["rider", "谢谢", true],
+      ["response"],
+      ["audio", 480]
+    ]);
+  });
+
+  it("with a wake word, keeps a turn open for the words of a reply that comes before them", async () => {
+    process.env.GEMINI_API_KEY = "gem-test";
+    const socket = new FakeSocket();
+    const { log: seen, events } = recorder();
+    const engine = createGeminiLiveEngine(log, () => socket as never);
+    const ready = engine.connect({ ...CONFIG, wakeWord: true }, events);
+    socket.emit("open");
+    socket.receive({ setupComplete: {} }, true);
+    await ready;
+
+    const audio = Buffer.alloc(480).toString("base64");
+    socket.receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: audio } }] } } });
+    socket.receive({ serverContent: { inputTranscription: { text: "Max 你好" } } });
+    socket.receive({ serverContent: { turnComplete: true } });
+    // A turn the relay typed is not one whose words are awaited.
+    engine.sendText!("hello");
+    socket.receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: audio } }] } } });
+    socket.receive({ serverContent: { turnComplete: true } });
+
+    expect(seen).toEqual([
+      // Opened without a speech start, and with no words: not a turn of no words.
+      ["rider", "", false],
+      ["response"],
+      ["audio", 480],
+      ["rider", "Max 你好", false],
+      ["rider", "Max 你好", true],
+      ["done", false],
+      ["response"],
+      ["audio", 480],
+      ["done", false]
+    ]);
+  });
+
+  it("with a wake word, keeps a turn open for an early reply after a tool round, whichever way the round ended", async () => {
+    process.env.GEMINI_API_KEY = "gem-test";
+    const audio = Buffer.alloc(480).toString("base64");
+    for (const completeFirst of [false, true]) {
+      const socket = new FakeSocket();
+      const { log: seen, events } = recorder();
+      const engine = createGeminiLiveEngine(log, () => socket as never);
+      const ready = engine.connect(
+        { ...CONFIG, wakeWord: true },
+        { ...events, onToolCall: (call) => seen.push(["tool", call.name]) }
+      );
+      socket.emit("open");
+      socket.receive({ setupComplete: {} }, true);
+      await ready;
+
+      socket.receive({ serverContent: { inputTranscription: { text: "Max 开灯" } } });
+      socket.receive({ toolCall: { functionCalls: [{ id: "c1", name: "lights", args: {} }] } });
+      // Gemini may end the turn that asked before the result goes back, or go on with it after.
+      if (completeFirst) socket.receive({ serverContent: { turnComplete: true } });
+      engine.sendToolResult!("c1", "{}");
+      socket.receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: audio } }] } } });
+      socket.receive({ serverContent: { turnComplete: true } });
+      seen.length = 0;
+
+      // The next turn the user speaks, answered before its words are written down.
+      socket.receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: audio } }] } } });
+      socket.receive({ serverContent: { inputTranscription: { text: "随便聊聊" } } });
+      socket.receive({ serverContent: { turnComplete: true } });
+
+      expect(seen, completeFirst ? "turn complete before the result" : "result inside the reply").toEqual([
+        ["rider", "", false],
+        ["response"],
+        ["audio", 480],
+        ["rider", "随便聊聊", false],
+        ["rider", "随便聊聊", true],
+        ["done", false]
+      ]);
+    }
+  });
+
+  it("takes a tool's mark off the next spoken turn whatever order the round came in, and when nothing followed", async () => {
+    process.env.GEMINI_API_KEY = "gem-test";
+    const audio = Buffer.alloc(480).toString("base64");
+    const say = { serverContent: { modelTurn: { parts: [{ inlineData: { data: audio } }] } } };
+    const complete = { serverContent: { turnComplete: true } };
+    type Step = "result" | "complete" | "continue" | "later";
+    const orders: Step[][] = [
+      ["result", "continue", "complete"],
+      ["complete", "result", "continue", "complete"],
+      ["result", "complete", "continue", "complete"],
+      ["result", "complete", "later"],
+      ["complete", "result", "later"]
+    ];
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (const order of orders) {
+        const socket = new FakeSocket();
+        const { log: seen, events } = recorder();
+        const engine = createGeminiLiveEngine(log, () => socket as never);
+        const ready = engine.connect(
+          { ...CONFIG, wakeWord: true },
+          { ...events, onToolCall: (call) => seen.push(["tool", call.name]) }
+        );
+        socket.emit("open");
+        socket.receive({ setupComplete: {} }, true);
+        await ready;
+
+        socket.receive({ serverContent: { inputTranscription: { text: "Max 开灯" } } });
+        socket.receive({ toolCall: { functionCalls: [{ id: "c1", name: "lights", args: {} }] } });
+        for (const step of order) {
+          if (step === "result") engine.sendToolResult!("c1", "{}");
+          if (step === "complete") socket.receive(complete);
+          if (step === "later") vi.advanceTimersByTime(5_001);
+          if (step === "continue") {
+            // Its continuation is the assistant's own: no turn of the user's is opened for it.
+            vi.advanceTimersByTime(3_000);
+            const before = seen.length;
+            socket.receive(say);
+            expect(seen.slice(before), order.join(",")).not.toContainEqual(["rider", "", false]);
+            expect(seen.at(-1), order.join(",")).toEqual(["audio", 480]);
+          }
+        }
+        seen.length = 0;
+
+        // The next turn the user speaks, answered before its words are written down.
+        socket.receive(say);
+        socket.receive({ serverContent: { inputTranscription: { text: "随便聊聊" } } });
+        socket.receive(complete);
+        expect(seen, order.join(",")).toEqual([
+          ["rider", "", false],
+          ["response"],
+          ["audio", 480],
+          ["rider", "随便聊聊", false],
+          ["rider", "随便聊聊", true],
+          ["done", false]
+        ]);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not report what Gemini transcribes of a spoken turn a typed one replaced, with its own detection", async () => {
+    process.env.GEMINI_API_KEY = "gem-test";
+    const socket = new FakeSocket();
+    const { log: seen, events } = recorder();
+    const engine = createGeminiLiveEngine(log, () => socket as never);
+    const ready = engine.connect(CONFIG, events);
+    socket.emit("open");
+    socket.receive({ setupComplete: {} }, true);
+    await ready;
+
+    const audio = Buffer.alloc(480).toString("base64");
+    socket.receive({ serverContent: { inputTranscription: { text: "关" } } });
+    engine.sendText!("Max 你好");
+    seen.length = 0;
+    // Before the typed turn's reply, and during it: the rest of the replaced turn's words.
+    socket.receive({ serverContent: { inputTranscription: { text: "闭" } } });
+    socket.receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: audio } }] } } });
+    socket.receive({ serverContent: { inputTranscription: { text: "手电筒" } } });
+    socket.receive({ serverContent: { turnComplete: true } });
+    // After that reply, words are a turn of their own.
+    socket.receive({ serverContent: { inputTranscription: { text: "Max 开灯" } } });
+
+    expect(seen).toEqual([["response"], ["audio", 480], ["done", false], ["speech"], ["rider", "Max 开灯", false]]);
+  });
+
+  it("does not take what Gemini makes of a tool's result for a turn the user spoke", async () => {
+    process.env.GEMINI_API_KEY = "gem-test";
+    const socket = new FakeSocket();
+    const { log: seen, events } = recorder();
+    const engine = createGeminiLiveEngine(log, () => socket as never);
+    const ready = engine.connect(
+      { ...CONFIG, wakeWord: true },
+      { ...events, onToolCall: (call) => seen.push(["tool", call.name]) }
+    );
+    socket.emit("open");
+    socket.receive({ setupComplete: {} }, true);
+    await ready;
+
+    const audio = Buffer.alloc(480).toString("base64");
+    socket.receive({ serverContent: { inputTranscription: { text: "Max 开灯" } } });
+    // Its reply begins, and ends the user's turn, before the call.
+    socket.receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: audio } }] } } });
+    socket.receive({ toolCall: { functionCalls: [{ id: "c1", name: "lights", args: {} }] } });
+    socket.receive({ serverContent: { turnComplete: true } });
+    engine.sendToolResult!("c1", "{}");
+    seen.length = 0;
+    socket.receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: audio } }] } } });
+    socket.receive({ serverContent: { turnComplete: true } });
+
+    // No turn of the user's is opened for it.
+    expect(seen).toEqual([["response"], ["audio", 480], ["done", false]]);
+  });
+
+  it("settles late words before a turn that talks over their reply", async () => {
+    process.env.GEMINI_API_KEY = "gem-test";
+    const socket = new FakeSocket();
+    const { log: seen, events } = recorder();
+    const engine = createGeminiLiveEngine(log, () => socket as never);
+    const ready = engine.connect(CONFIG, events);
+    socket.emit("open");
+    socket.receive({ setupComplete: {} }, true);
+    await ready;
+
+    const audio = Buffer.alloc(480).toString("base64");
+    socket.receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: audio } }] } } });
+    socket.receive({ serverContent: { inputTranscription: { text: "打开手电筒" } } });
+    socket.receive({ serverContent: { interrupted: true } });
+    socket.receive({ serverContent: { inputTranscription: { text: "算了" } } });
+
+    expect(seen).toEqual([
+      ["response"],
+      ["audio", 480],
+      ["rider", "打开手电筒", false],
+      ["rider", "打开手电筒", true],
+      ["speech"],
+      ["done", true],
+      ["rider", "算了", false]
     ]);
   });
 
@@ -696,6 +978,101 @@ describe("Whisper pipeline engine", () => {
     await vi.waitFor(() => expect(seen.filter(([kind]) => kind === "done")).toHaveLength(2));
     const second = calls.filter((call) => call.url.endsWith("/chat/completions"))[1]!;
     expect((second.body as any).messages).toHaveLength(4);
+  });
+
+  it("keeps the words of a turn while the relay has a line of its own said", async () => {
+    let heard!: () => void;
+    const request = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/audio/transcriptions")) {
+        await new Promise<void>((resolve) => (heard = resolve));
+        return Response.json({ text: "Max 现在几点" });
+      }
+      return new Response(Buffer.alloc(240), { status: 200 });
+    });
+    const { log: seen, events } = recorder();
+    const engine = createPipelineEngine(log, settings, request as never, { endSilenceMs: 200 });
+    await engine.connect(CONFIG, events);
+    engine.sendAudio(ROOM);
+    engine.sendAudio(tone(30, 9000));
+    engine.sendAudio(tone(12, 0));
+    await vi.waitFor(() => expect(request).toHaveBeenCalled());
+    // A turn prompt comes up while the words are still being written down.
+    engine.say!("前方两百米右转。");
+    heard();
+    await vi.waitFor(() => expect(seen).toContainEqual(["rider", "Max 现在几点", true]));
+    engine.close();
+  });
+
+  it("hears its own line out before answering words that were written down during it", async () => {
+    let heard!: () => void;
+    let spoken!: () => void;
+    const asked: string[] = [];
+    const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/audio/transcriptions")) {
+        await new Promise<void>((resolve) => (heard = resolve));
+        return Response.json({ text: "Max 现在几点" });
+      }
+      if (url.endsWith("/chat/completions")) {
+        asked.push(JSON.stringify(JSON.parse(String(init!.body)).messages.at(-1)));
+        return sse(["三点。"]);
+      }
+      // The line's speech takes a while; the answer's does not.
+      if (!spoken) await new Promise<void>((resolve) => (spoken = resolve));
+      return new Response(Buffer.alloc(240), { status: 200 });
+    });
+    const { log: seen, events } = recorder();
+    const engine = createPipelineEngine(log, settings, request as never, { endSilenceMs: 200 });
+    await engine.connect(CONFIG, events);
+    engine.sendAudio(ROOM);
+    engine.sendAudio(tone(30, 9000));
+    engine.sendAudio(tone(12, 0));
+    await vi.waitFor(() => expect(request).toHaveBeenCalled());
+    engine.say!("前方两百米右转。");
+    heard();
+    await vi.waitFor(() => expect(seen).toContainEqual(["rider", "Max 现在几点", true]));
+    engine.respond();
+    await vi.waitFor(() => expect(spoken).toBeTypeOf("function"));
+    // Nothing is asked of the model, and the line is not cut, while it is still being said.
+    expect(asked).toEqual([]);
+    expect(seen.filter(([kind]) => kind === "done")).toEqual([]);
+    spoken();
+    await vi.waitFor(() =>
+      expect(seen.filter(([kind]) => kind === "done")).toEqual([
+        ["done", false],
+        ["done", false]
+      ])
+    );
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain("现在几点");
+    engine.close();
+  });
+
+  it("does not answer words that are written down only after a typed turn", async () => {
+    let heard!: () => void;
+    const request = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/audio/transcriptions")) {
+        await new Promise<void>((resolve) => (heard = resolve));
+        return Response.json({ text: "讲个故事" });
+      }
+      if (url.endsWith("/chat/completions")) return sse(["好的。"]);
+      return new Response(Buffer.alloc(240), { status: 200 });
+    });
+    const { log: seen, events } = recorder();
+    const engine = createPipelineEngine(log, settings, request as never, { endSilenceMs: 200 });
+    await engine.connect(CONFIG, events);
+    engine.sendAudio(ROOM);
+    engine.sendAudio(tone(30, 9000));
+    engine.sendAudio(tone(12, 0));
+    await vi.waitFor(() => expect(request).toHaveBeenCalled());
+    engine.sendText!("几点了");
+    heard();
+    await vi.waitFor(() => expect(seen.some(([kind]) => kind === "done")).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(seen.some(([kind]) => kind === "rider")).toBe(false);
+    engine.close();
   });
 
   it("drops a reply the wearer talks over", async () => {

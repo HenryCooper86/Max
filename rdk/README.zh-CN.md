@@ -2,7 +2,7 @@
 
 简体中文 · [English](README.md)
 
-这是 Max 头盔助手的 RDK X5 嵌入式客户端。`rdk/agent/` 负责语音会话、HUD 与中继连接，`rdk/vision/` 负责双摄、相册、视觉服务和 ADAS 影子模式，`rdk/aec/` 提供进程内回声消除。本文提供中文部署、运行、验收和已知限制；[英文 README](README.md)还保留逐次硬件实验的原始数据、命令、时间线与完整受审部署脚本。设计背景见[嵌入式客户端设计](../docs/superpowers/specs/2026-07-25-rdk-x5-embedded-client-design.md)。
+这是 Max 头盔助手的 RDK X5 嵌入式客户端。`rdk/agent/` 负责语音会话、HUD 与中继连接，`rdk/vision/` 负责双摄、相册、视觉服务和 ADAS 影子模式，`rdk/aec/` 提供进程内回声消除。本文是摘要，只概述部署、运行和已知限制；供应、部署脚本、硬件验收清单和各项设置的完整说明，以及逐次硬件实验的原始数据、命令和时间线，都在[英文 README](README.md)中，请以英文版为准。设计背景见[嵌入式客户端设计](../docs/superpowers/specs/2026-07-25-rdk-x5-embedded-client-design.md)。
 
 ## 初始化
 

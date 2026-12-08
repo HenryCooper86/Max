@@ -7,9 +7,20 @@ import type { TranscriptItem } from "../types";
 import { useAssistant } from "./AssistantContext";
 import { useLanguage } from "./LanguageToggle";
 
-const TURN_FLAG_REASONS = ["听错了", "回答不对", "太慢", "不安全"] as const;
+// The relay stores the reason as sent, and its reports group turns by it, so
+// the values stay the same whatever language the buttons are shown in.
+const TURN_FLAG_REASONS = [
+  { value: "听错了", label: "transcript.flag.misheard" },
+  { value: "回答不对", label: "transcript.flag.wrong" },
+  { value: "太慢", label: "transcript.flag.slow" },
+  { value: "不安全", label: "transcript.flag.unsafe" }
+] as const;
 
-export function VoiceTranscript({ agent }: { agent: HelmetAgent }) {
+export function VoiceTranscript({
+  agent
+}: {
+  agent: Pick<HelmetAgent, "transcript" | "canFlagTurn" | "sendTurnFeedback">;
+}) {
   const { t } = useLanguage();
   const assistant = useAssistant();
   const [flagTargetId, setFlagTargetId] = useState<number | null>(null);
@@ -21,6 +32,11 @@ export function VoiceTranscript({ agent }: { agent: HelmetAgent }) {
       listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
     }
   }, [visibleItems.length]);
+
+  const flagReasonLabel = (value: string) => {
+    const known = TURN_FLAG_REASONS.find((reason) => reason.value === value);
+    return known ? t(known.label) : value;
+  };
 
   const flagTurn = (item: TranscriptItem, reason: string) => {
     if (agent.sendTurnFeedback(item, reason)) setFlagTargetId(null);
@@ -55,12 +71,16 @@ export function VoiceTranscript({ agent }: { agent: HelmetAgent }) {
                 ) : null}
               </div>
               <p>{item.text}</p>
-              {item.feedback ? <span className="voiceFeedback">已标记 · {item.feedback}</span> : null}
+              {item.feedback ? (
+                <span className="voiceFeedback">
+                  {t("transcript.flagged", { reason: flagReasonLabel(item.feedback) })}
+                </span>
+              ) : null}
               {flagTargetId === item.id && agent.canFlagTurn(item) ? (
                 <div className="voiceFlagReasons" role="group" aria-label={t("transcript.feedbackReasons")}>
                   {TURN_FLAG_REASONS.map((reason) => (
-                    <button type="button" key={reason} onClick={() => flagTurn(item, reason)}>
-                      {reason}
+                    <button type="button" key={reason.value} onClick={() => flagTurn(item, reason.value)}>
+                      {t(reason.label)}
                     </button>
                   ))}
                 </div>

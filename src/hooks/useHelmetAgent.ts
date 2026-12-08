@@ -8,6 +8,8 @@ import type { TurnState } from "../components/VisorVisual";
 import { useLanguage } from "../components/LanguageToggle";
 import {
   IDLE_CLOSE_CODE,
+  UNAUTHORIZED_CLOSE_CODE,
+  USAGE_LIMIT_CLOSE_CODE,
   type AgentHealth,
   type AudioPlan,
   type ConnectionState,
@@ -44,7 +46,6 @@ import {
   DEFAULT_PACKET_STATS,
   DEFAULT_RIDE_CONTEXT,
   MAX_RECONNECT_ATTEMPTS,
-  PERSONALITY_LABELS,
   RIDE_MODE_LABELS,
   SAMPLE_RATE,
   SCENARIO_HAZARDS
@@ -56,8 +57,9 @@ import {
   saveStoredSettings,
   saveStoredTranscript
 } from "../lib/persistence";
+import type { TranslationKey } from "../lib/i18n";
 import { equalizerForSession, normalizeEqualizer, usableEqualizerOptions } from "../lib/equalizer";
-import { createNavigationController, type NavPhase } from "../lib/navigation";
+import { createNavigationController, MAX_FIX_ACCURACY_M, FIX_MAX_AGE_MS, type NavPhase } from "../lib/navigation";
 import { createRideSimulator } from "../lib/nav-simulator";
 import {
   createAgentSocket,
@@ -92,6 +94,66 @@ const HEALTH_POLL_MS = 5000;
 const LOCATION_UPDATE_MIN_INTERVAL_MS = 60_000;
 const LOCATION_UPDATE_MIN_MOVE_KM = 0.25;
 const clientEnv = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env ?? {};
+
+/**
+ * Something the rider needs to be told and cannot see from the rest of the
+ * screen. The relay words its own errors; the client's are translation keys, so
+ * they follow the interface language if it changes while they are shown.
+ * `info` is the end of a conversation; `error` is a failure.
+ */
+export type VoiceNotice = ({ kind: "error" | "info"; key: TranslationKey } | { kind: "error"; text: string }) & {
+  /** The conversation carries on after this one (a refused picture, a retry): it is taken down after a while. */
+  passing?: true;
+};
+
+/** How long something the conversation carries on after stays on screen. */
+const PASSING_NOTICE_MS = 8_000;
+
+/** Why hands-free could not start, in words the rider can act on. */
+class StartFailure extends Error {
+  constructor(readonly key: TranslationKey) {
+    super(key);
+  }
+}
+
+/**
+ * The notice for a conversation the relay ended and then closed, with `reason` from its
+ * `session.ended`. Without one the close is the relay's idle timeout. A reason this client
+ * does not know (a newer relay's) is an ended conversation, and no more is claimed.
+ */
+function endedNotice(reason: string | null): VoiceNotice {
+  const key: TranslationKey =
+    reason === null
+      ? "voice.notice.idle"
+      : reason === "idle"
+        ? "voice.notice.endedIdle"
+        : reason === "max_duration"
+          ? "voice.notice.endedLimit"
+          : "voice.notice.endedAgent";
+  return { kind: "info", key };
+}
+
+/** A fix that is well formed but too imprecise for guidance, and current enough to use for weather. */
+function isCoarseFix(
+  point: RiderLocation,
+  accuracy: number,
+  timestamp: number,
+  lastAcceptedAt: number | null
+): boolean {
+  const now = Date.now();
+  return (
+    Number.isFinite(point.lat) &&
+    Number.isFinite(point.lon) &&
+    Math.abs(point.lat) <= 90 &&
+    Math.abs(point.lon) <= 180 &&
+    Number.isFinite(accuracy) &&
+    accuracy > MAX_FIX_ACCURACY_M &&
+    Number.isFinite(timestamp) &&
+    now - timestamp < FIX_MAX_AGE_MS &&
+    timestamp <= now + 1000 &&
+    (lastAcceptedAt === null || timestamp >= lastAcceptedAt)
+  );
+}
 
 function delay(ms: number) {
   return new Promise<void>((resolve) => window.setTimeout(resolve, ms));
@@ -133,7 +195,18 @@ function networkType(): string {
 export function useHelmetAgent() {
   const [connected, setConnected] = useState(false);
   const [listening, setListening] = useState(false);
-  const [status, setStatus] = useState("离线");
+  const [notice, setNotice] = useState<VoiceNotice | null>(null);
+  // Counts the relay's "this session is no longer valid" closes, so the app
+  // checks the sign-in at once instead of at its next periodic check.
+  const [authRejections, setAuthRejections] = useState(0);
+  useEffect(() => {
+    if (!notice?.passing) return;
+    const timer = window.setTimeout(
+      () => setNotice((current) => (current === notice ? null : current)),
+      PASSING_NOTICE_MS
+    );
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   const [provider, setProvider] = useState("mock");
   const [connectionState, setConnectionState] = useState<ConnectionState>("offline");
   const [health, setHealth] = useState<AgentHealth | null>(null);
@@ -164,8 +237,6 @@ export function useHelmetAgent() {
   const [testingTestCaseId, setTestingTestCaseIdState] = useState(
     findTestingTestCase(storedSettings.testingTestCaseId).id
   );
-  const [testingRunId, setTestingRunIdState] = useState(storedSettings.testingRunId ?? "");
-  const [testingAssignmentId, setTestingAssignmentIdState] = useState(storedSettings.testingAssignmentId ?? "");
   const [turnState, setTurnState] = useState<TurnState>("idle");
   const [weather, setWeather] = useState<Weather | null>(null);
   const [rideContext, setRideContext] = useState<RideHudContext>(DEFAULT_RIDE_CONTEXT);
@@ -199,7 +270,7 @@ export function useHelmetAgent() {
   const intentionalCloseRef = useRef(false);
   const reconnectAttemptsRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
-  const connectRef = useRef<() => void>(() => {});
+  const connectRef = useRef<(resume?: boolean) => void>(() => {});
   const isLiveRef = useRef(false);
   const voiceGenderRef = useRef<VoiceGender>(storedSettings.voiceGender ?? "female");
   const voicePersonalityRef = useRef<VoicePersonality>(storedSettings.voicePersonality ?? "concise");
@@ -220,6 +291,9 @@ export function useHelmetAgent() {
   const testingRunIdRef = useRef(storedSettings.testingRunId ?? "");
   const testingAssignmentIdRef = useRef(storedSettings.testingAssignmentId ?? "");
   const locationRef = useRef<RiderLocation | null>(null);
+  // Timestamp of the newest fix accepted into locationRef. Survives hands-free
+  // restarts, so an older cached fix can never roll the position back.
+  const lastLocationAtRef = useRef<number | null>(null);
   // Mirrors `locationPermission` state for `navController`'s
   // `hasLocationPermission` closure, captured once at controller creation
   // (see the `useState(() => createNavigationController(...))` below) — a
@@ -240,12 +314,18 @@ export function useHelmetAgent() {
   const spokenDeliveryIdsRef = useRef(new Set<string>());
   const lastQualityReportAtRef = useRef(0);
   const transcriptOwnerRef = useRef<string | null>(null);
+  // Why the relay said it was ending the conversation (`session.ended`), for the
+  // notice shown when the close that follows arrives.
+  const endedReasonRef = useRef<string | null>(null);
+  // The relay's handle on the conversation in progress (`session.started.resume`).
+  // Only an automatic reconnect sends it back; a start the rider asked for begins
+  // a new conversation, and anything that ends the conversation drops it.
+  const resumeIdRef = useRef<string | null>(null);
   // The 演示导航/演示偏航 ride simulator, if one is currently running.
   const navSimulatorRef = useRef<{ start(detour: boolean): void; stop(): void } | null>(null);
 
   const onInterrupted = useCallback(() => {
     setTurnState("listening");
-    setStatus("已打断 Max，继续听你说");
   }, []);
 
   const { playPcm16, stopAgentSpeech, speak, speakWarning, ensurePlaybackContext, closePlayback, getPlaybackAnalyser } =
@@ -263,7 +343,8 @@ export function useHelmetAgent() {
     createMusicController({
       createAudio: () => new Audio(),
       onState: setMusicState,
-      revokeUrl: (url) => URL.revokeObjectURL(url)
+      revokeUrl: (url) => URL.revokeObjectURL(url),
+      language: () => sessionLanguageRef.current
     })
   );
   useEffect(() => () => musicController.clear(), [musicController]);
@@ -303,11 +384,21 @@ export function useHelmetAgent() {
     packetStats,
     setPacketStats,
     audioProcessing,
+    readAudioProcessing,
     ensureMic,
     releaseMic,
     setTrackEnabled,
     resetFrameWindow
   } = useMicCapture({ socketRef, transmittingRef, providerReadyRef, onFrameRms: observeMicFrame });
+  // The first session.start of a page goes out before the microphone is open, so it cannot say what the
+  // browser does to the audio. audio.start is sent with the track open: it carries the declaration, and
+  // the relay then leaves audio the browser has already cleaned alone.
+  const sendAudioStart = useCallback(
+    (socket: WebSocket) => {
+      socket.send(JSON.stringify({ type: "audio.start", ...deviceAudioDeclaration(readAudioProcessing()) }));
+    },
+    [readAudioProcessing]
+  );
   const audioProcessingRef = useRef(audioProcessing);
   useEffect(() => {
     audioProcessingRef.current = audioProcessing;
@@ -341,6 +432,11 @@ export function useHelmetAgent() {
     transcriptOwnerRef.current = userId;
     const restored = userId ? loadStoredTranscript(userId) : [];
     transcriptTurnRef.current = restored.at(-1)?.id ?? 0;
+    // The carried-over destination and intent belong to the account that made
+    // them; the next account's first session must not start with them.
+    sessionMemoryRef.current = DEFAULT_MEMORY;
+    resumeIdRef.current = null;
+    setSessionMemory(DEFAULT_MEMORY);
     setFeedbackFloorId(Number.MAX_SAFE_INTEGER);
     setTranscript(restored);
   }, []);
@@ -534,362 +630,390 @@ export function useHelmetAgent() {
       reconnectTimerRef.current = null;
     }
     reconnectAttemptsRef.current = 0;
+    // A stopped session is over: there is nothing to carry on.
+    resumeIdRef.current = null;
     const socket = socketRef.current;
     if (socket?.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ type: "audio.stop" }));
     }
   }, [resetFrameWindow, setTrackEnabled]);
 
-  const connect = useCallback(() => {
-    const existing = socketRef.current;
-    if (existing && (existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING)) {
-      return;
-    }
-    intentionalCloseRef.current = false;
-    setConnectionState("connecting");
-    setStatus(reconnectAttemptsRef.current > 0 ? `重新连接中…（第 ${reconnectAttemptsRef.current} 次）` : "连接中");
-
-    const socket = createAgentSocket();
-    socket.binaryType = "arraybuffer";
-    socketRef.current = socket;
-    providerReadyRef.current = false;
-    // Each session announces its own plan.
-    bargeInModeRef.current = "relay";
-
-    /** Barge-in: the relay heard the wearer over the agent's speech. Under
-     *  `bargeIn: "confirm"` the cut waits for our microphone to agree. */
-    const requestBargeIn = () => {
-      if (bargeInModeRef.current !== "confirm") {
-        stopAgentSpeech();
+  const connect = useCallback(
+    (resume = false) => {
+      const existing = socketRef.current;
+      if (existing && (existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING)) {
         return;
       }
-      // The guard confirms at once when the microphone has already heard the
-      // wearer, and from a later frame when it has not. By then the relay has
-      // often moved on to "thinking": cut the leftover reply, and leave the
-      // turn's state and status to the relay's events.
-      let confirmedAtOnce = true;
-      bargeInGuard.request(() => stopAgentSpeech(confirmedAtOnce));
-      confirmedAtOnce = false;
-    };
+      intentionalCloseRef.current = false;
+      // Only a reconnect after a drop carries the conversation on; a start the
+      // rider asked for (or a settings restart) begins a new one.
+      if (!resume) resumeIdRef.current = null;
+      const resumeId = resume ? resumeIdRef.current : null;
+      setConnectionState("connecting");
 
-    socket.addEventListener("open", () => {
-      reconnectAttemptsRef.current = 0;
-      // A pending backoff retry is moot once a connection is open.
-      if (reconnectTimerRef.current) {
-        window.clearTimeout(reconnectTimerRef.current);
-        reconnectTimerRef.current = null;
-      }
-      setConnected(true);
-      setConnectionState("relay");
-      setStatus("就绪");
-      // Only turns from THIS relay session are flaggable: the relay matches
-      // turn.feedback against its current session transcript, so flagging a
-      // restored/previous-session turn could tag the wrong turn.
-      setFeedbackFloorId(transcriptTurnRef.current);
-      const location = locationRef.current;
-      const sessionEqualizer = equalizerForSession(
-        equalizerRef.current,
-        equalizerOptionsRef.current,
-        equalizerEnabledRef.current
-      );
-      socket.send(
-        JSON.stringify({
-          type: "session.start",
-          sampleRate: SAMPLE_RATE,
-          channels: 1,
-          // What the browser is already doing to the microphone, when it has
-          // told us (see docs/audio/contract.md). Left out until it has.
-          ...deviceAudioDeclaration(audioProcessingRef.current),
-          // Mid-edit (field cleared) the last real id keeps stats continuity.
-          testerId: testerIdRef.current || lastNonEmptyTesterIdRef.current,
-          testerRegion: testerRegionLabel(),
-          testingCampaignId: testingCampaignIdRef.current,
-          testingTestCaseId: testingTestCaseIdRef.current,
-          ...(testingRunIdRef.current ? { testingRunId: testingRunIdRef.current } : {}),
-          ...(testingAssignmentIdRef.current ? { testingAssignmentId: testingAssignmentIdRef.current } : {}),
-          appVersion: clientEnv.VITE_APP_VERSION ?? "0.1.0",
-          gitCommit: clientEnv.VITE_GIT_COMMIT ?? "local",
-          deviceLabel: deviceLabel(),
-          browserLanguage: navigator.language || "unknown",
-          networkType: networkType(),
-          platform: "web",
-          voiceGender: voiceGenderRef.current,
-          voicePersonality: voicePersonalityRef.current,
-          ...(voiceProviderRef.current ? { voiceProvider: voiceProviderRef.current } : {}),
-          ...(sessionEqualizer ? { equalizer: sessionEqualizer } : {}),
-          language: sessionLanguageRef.current,
-          rideMode: rideModeRef.current,
-          scenario: scenarioRef.current,
-          ...(location ? { lat: location.lat, lon: location.lon } : {}),
-          memory: sessionMemoryRef.current
-        })
-      );
-      // The guided tour and audio stream live in the provider instance, so a
-      // fresh session must be told about both again.
-      if (guidedDemoRef.current) socket.send(JSON.stringify({ type: "demo.guided", enabled: true }));
-      if (transmittingRef.current) socket.send(JSON.stringify({ type: "audio.start" }));
-    });
-
-    socket.addEventListener("message", (message) => {
-      // Ignore a socket already superseded by a newer one (same guard as the
-      // close/error handlers): after a settings-change restart, messages
-      // queued on the old socket still dispatch and would play stale PCM and
-      // mutate the fresh session's transcript/turn state.
-      if (socketRef.current !== socket) return;
-      if (message.data instanceof ArrayBuffer) {
-        // playPcm16 can throw (e.g. AudioContext creation limits); keep it from
-        // escaping the WebSocket message handler as an unhandled error.
-        try {
-          playPcm16(message.data);
-        } catch (error) {
-          console.error("PCM playback failed", error);
-        }
-        return;
-      }
-
-      try {
-        // Validate instead of blind-casting: a malformed event from a skewed
-        // relay is dropped here rather than rendering NaN/undefined in the HUD.
-        // Unknown event types (newer relay) are ignored silently.
-        const event = validateAgentEvent(JSON.parse(String(message.data)));
-        if (!event) return;
-        if (event.type === "session.started") {
-          providerReadyRef.current = true;
-          setProvider(event.provider);
-          setSessionProvider(event.provider);
-          setCapabilities(event.capabilities);
-          bargeInModeRef.current = event.audio?.bargeIn ?? "relay";
-          isLiveRef.current = event.mode !== "mock";
-          setConnectionState("ready");
-          setStatus(event.mode === "mock" ? "模拟路线已启用" : "豆包实时语音在线");
-        }
-        if (event.type === "connection") {
-          setConnectionState(event.state);
-          setStatus(event.detail);
-        }
-        if (event.type === "status") {
-          setStatus(event.detail);
-          if (event.state === "hearing") {
-            // A reply the relay cut itself has no wearer's voice behind it to
-            // confirm: stop now, whatever the plan says.
-            if (event.cause === "relay" || event.detail === NAV_FABRICATION_CLEAR_DETAIL) stopAgentSpeech();
-            else requestBargeIn();
-          }
-          if (event.state === "connecting") setConnectionState("provider");
-          if (event.state === "ready") setConnectionState("ready");
-          if (event.state === "closed") setConnectionState("offline");
-          if (transmittingRef.current) setTurnState((prev) => mapTurnState(event.state, prev));
-        }
-        if (event.type === "transcript") {
-          if (event.speaker === "rider") {
-            requestBargeIn();
-          }
-          pushTranscript(event.speaker, event.text, event.final !== false, event.turnId, event.deliveryId);
-          if (event.speaker === "agent" && (event.useBrowserSpeech ?? event.final !== false)) {
-            const spoken = spokenDeliveryIdsRef.current;
-            if (!spoken.has(event.deliveryId)) {
-              spoken.add(event.deliveryId);
-              if (spoken.size > 512) {
-                const oldest = spoken.values().next().value;
-                if (oldest) spoken.delete(oldest);
-              }
-              speak(event.text);
-            }
-          }
-        }
-        if (event.type === "hazard.alert") {
-          // Proactive ADAS warning: cut any in-progress agent speech so the
-          // alert is heard immediately, speak it, then surface it and auto-dismiss.
-          if (event.interrupt) stopAgentSpeech();
-          void speakWarning(`${event.message} ${event.advice}`, { language: sessionLanguageRef.current }).then(
-            (result) => {
-              if (socketRef.current === socket && result === "unavailable") {
-                setStatus("本地安全提示音不可用，已尝试系统语音；请留意屏幕警报");
-              }
-            }
-          );
-          // Only status events (gated on transmittingRef) ever map turnState
-          // back, so don't set "speaking" when hands-free is off — it would
-          // stick until the next mic toggle.
-          if (transmittingRef.current) setTurnState("speaking");
-          // A non-numeric TTC would make the auto-dismiss timeout NaN, which
-          // fires immediately — flashing the safety banner for one frame.
-          const ttcSeconds = Number.isFinite(event.ttcSeconds) ? event.ttcSeconds : 6;
-          setHazardAlert({
-            threat: event.threat,
-            direction: event.direction,
-            severity: event.severity,
-            label: event.label,
-            message: event.message,
-            advice: event.advice,
-            ttcSeconds
-          });
-          if (hazardClearTimerRef.current) window.clearTimeout(hazardClearTimerRef.current);
-          hazardClearTimerRef.current = window.setTimeout(() => setHazardAlert(null), (ttcSeconds + 2) * 1000);
-        }
-        if (event.type === "metric") {
-          const measuredLatency = displayedMetricLatency(event);
-          if (measuredLatency !== undefined) setLatencyMs(measuredLatency);
-          setPacketStats((stats) => ({
-            ...stats,
-            outgoingFps: event.outgoingFps ?? stats.outgoingFps,
-            droppedFrames: event.droppedFrames ?? stats.droppedFrames
-          }));
-        }
-        if (event.type === "weather") {
-          setWeather({
-            description: event.description,
-            temperatureC: event.temperatureC,
-            windSpeedKmh: event.windSpeedKmh,
-            isDay: event.isDay,
-            riskLevel: event.riskLevel ?? "normal",
-            riderAdvice: event.riderAdvice ?? "天气风险较低，保持正常安全骑行。"
-          });
-          // The ride context's hazardLevel is owned by the server's ride.context
-          // events (already fused with weather there). Don't fold weather in again
-          // here: combineHazardLevels only raises, so a weather event that *lowers*
-          // the risk would leave rideContext.hazardLevel stuck high — and the live
-          // path can go a whole session between ride.context events. The helmet and
-          // ride-pulse tints fuse the current weather at render time (App.tsx), so
-          // weather risk is reflected without ratcheting this state.
-        }
-        if (event.type === "ride.context") {
-          setRideContext({
-            mode: event.mode,
-            modeLabel: event.modeLabel,
-            scenario: event.scenario,
-            scenarioLabel: event.scenarioLabel,
-            speedKmh: event.speedKmh ?? 0,
-            // Treat an empty string as missing too, matching the iOS/Android
-            // parsers (routePhase.isEmpty / ifEmpty) — all three clients then
-            // show the fallback instead of a blank field for a server that
-            // ever sends "".
-            routePhase: event.routePhase || "等待路线信息",
-            network: event.network || "online",
-            batteryPct: event.batteryPct ?? 0,
-            hazardLevel: event.hazardLevel,
-            glanceableFocus: event.glanceableFocus
-          });
-          // The guided tour drives scenario/mode server-side; mirror them so the
-          // toggles and a later restartSession stay in sync with the tour.
-          scenarioRef.current = event.scenario;
-          rideModeRef.current = event.mode;
-        }
-        if (event.type === "session.memory") {
-          const memory = {
-            language: event.language,
-            destination: event.destination,
-            lastIntent: event.lastIntent,
-            responseMode: event.responseMode
-          };
-          sessionMemoryRef.current = memory;
-          setSessionMemory(memory);
-        }
-        if (event.type === "telemetry") {
-          setTelemetry({
-            asrMs: Math.max(0, event.asrMs),
-            thinkMs: Math.max(0, event.thinkMs),
-            firstAudioMs: Math.max(0, event.firstAudioMs),
-            totalMs: Math.max(0, event.totalMs)
-          });
-        }
-        if (event.type === "device.command") {
-          if (event.action === "music.control") {
-            const control = event.args.control;
-            if (["play", "pause", "next", "previous"].includes(String(control))) {
-              void musicController
-                .perform(control as MusicControl, typeof event.args.app === "string" ? event.args.app : undefined)
-                .then((result) => {
-                  if (socketRef.current === socket && socket.readyState === WebSocket.OPEN) {
-                    socket.send(JSON.stringify({ type: "device.result", commandId: event.commandId, ...result }));
-                  }
-                });
-            } else {
-              socket.send(
-                JSON.stringify({
-                  type: "device.result",
-                  commandId: event.commandId,
-                  status: "unsupported",
-                  reason: "action.mismatch"
-                })
-              );
-            }
-          } else {
-            navController.handleDeviceCommand(event);
-          }
-        }
-        if (event.type === "nav.route" || event.type === "nav.error") {
-          navController.handleAgentEvent(event);
-        }
-        if (event.type === "error") setStatus(event.message);
-      } catch {
-        setStatus("收到异常代理消息");
-      }
-    });
-
-    socket.addEventListener("close", (event) => {
-      // Ignore a socket already superseded by a newer one (e.g. a restart).
-      if (socketRef.current !== socket) return;
-      setConnected(false);
-      setConnectionState("offline");
-      setFeedbackFloorId(Number.MAX_SAFE_INTEGER);
-      socketRef.current = null;
-      isLiveRef.current = false;
+      const socket = createAgentSocket();
+      socket.binaryType = "arraybuffer";
+      socketRef.current = socket;
       providerReadyRef.current = false;
-      // reset() clears the controller's own navigation state but never calls
-      // onState (see its doc comment) — without this explicit setNavState,
-      // the last "guiding"/"requesting" card would survive the disconnect as
-      // a phantom HUD element.
-      navController.reset();
-      setNavState({ phase: "idle" });
-      if (intentionalCloseRef.current) {
-        setStatus("离线");
-        return;
-      }
-      // The relay closed us for inactivity to free the upstream slot; an
-      // auto-reconnect would immediately re-open it, so stay offline until the
-      // rider starts hands-free again. stopMic also halts transmission — leaving
-      // transmittingRef set would keep the mic hot and burn a dropped-frame
-      // state update per 20 ms captured frame.
-      if (event.code === IDLE_CLOSE_CODE) {
-        stopMic();
-        setStatus("会话闲置已断开，开启免提后重新连接");
-        return;
-      }
+      // Each session announces its own plan.
+      bargeInModeRef.current = "relay";
 
-      // Unexpected drop: reconnect with exponential backoff.
-      reconnectAttemptsRef.current += 1;
-      if (reconnectAttemptsRef.current > MAX_RECONNECT_ATTEMPTS) {
+      /** Barge-in: the relay heard the wearer over the agent's speech. Under
+       *  `bargeIn: "confirm"` the cut waits for our microphone to agree. */
+      const requestBargeIn = () => {
+        if (bargeInModeRef.current !== "confirm") {
+          stopAgentSpeech();
+          return;
+        }
+        // The guard confirms at once when the microphone has already heard the
+        // wearer, and from a later frame when it has not. By then the relay has
+        // often moved on to "thinking": cut the leftover reply, and leave the
+        // turn's state and status to the relay's events.
+        let confirmedAtOnce = true;
+        bargeInGuard.request(() => stopAgentSpeech(confirmedAtOnce));
+        confirmedAtOnce = false;
+      };
+
+      socket.addEventListener("open", () => {
         reconnectAttemptsRef.current = 0;
-        stopMic();
-        setConnectionState("degraded");
-        setStatus("语音中继连接失败，请重新开启免提");
-        return;
-      }
-      const delay = Math.min(8000, 1000 * 2 ** (reconnectAttemptsRef.current - 1));
-      setStatus(`连接已断开，${Math.round(delay / 1000)} 秒后自动重连…`);
-      reconnectTimerRef.current = window.setTimeout(() => connectRef.current(), delay);
-    });
+        // A pending backoff retry is moot once a connection is open.
+        if (reconnectTimerRef.current) {
+          window.clearTimeout(reconnectTimerRef.current);
+          reconnectTimerRef.current = null;
+        }
+        setConnected(true);
+        setConnectionState("relay");
+        // Only turns from THIS relay session are flaggable: the relay matches
+        // turn.feedback against its current session transcript, so flagging a
+        // restored/previous-session turn could tag the wrong turn.
+        setFeedbackFloorId(transcriptTurnRef.current);
+        const location = locationRef.current;
+        const sessionEqualizer = equalizerForSession(
+          equalizerRef.current,
+          equalizerOptionsRef.current,
+          equalizerEnabledRef.current
+        );
+        socket.send(
+          JSON.stringify({
+            type: "session.start",
+            sampleRate: SAMPLE_RATE,
+            channels: 1,
+            // What the browser is already doing to the microphone, when it has
+            // told us (see docs/audio/contract.md). Left out until it has.
+            ...deviceAudioDeclaration(audioProcessingRef.current),
+            // Mid-edit (field cleared) the last real id keeps stats continuity.
+            testerId: testerIdRef.current || lastNonEmptyTesterIdRef.current,
+            testerRegion: testerRegionLabel(),
+            testingCampaignId: testingCampaignIdRef.current,
+            testingTestCaseId: testingTestCaseIdRef.current,
+            ...(testingRunIdRef.current ? { testingRunId: testingRunIdRef.current } : {}),
+            ...(testingAssignmentIdRef.current ? { testingAssignmentId: testingAssignmentIdRef.current } : {}),
+            appVersion: clientEnv.VITE_APP_VERSION ?? "0.1.0",
+            gitCommit: clientEnv.VITE_GIT_COMMIT ?? "local",
+            deviceLabel: deviceLabel(),
+            browserLanguage: navigator.language || "unknown",
+            networkType: networkType(),
+            platform: "web",
+            voiceGender: voiceGenderRef.current,
+            voicePersonality: voicePersonalityRef.current,
+            ...(voiceProviderRef.current ? { voiceProvider: voiceProviderRef.current } : {}),
+            ...(sessionEqualizer ? { equalizer: sessionEqualizer } : {}),
+            language: sessionLanguageRef.current,
+            rideMode: rideModeRef.current,
+            scenario: scenarioRef.current,
+            ...(location ? { lat: location.lat, lon: location.lon } : {}),
+            ...(resumeId ? { resume: resumeId } : {}),
+            memory: sessionMemoryRef.current
+          })
+        );
+        // The guided tour and audio stream live in the provider instance, so a
+        // fresh session must be told about both again.
+        if (guidedDemoRef.current) socket.send(JSON.stringify({ type: "demo.guided", enabled: true }));
+        if (transmittingRef.current) sendAudioStart(socket);
+      });
 
-    socket.addEventListener("error", () => {
-      // Ignore a socket already superseded by a newer one (e.g. a restart);
-      // its abort error would otherwise flip the fresh session to "degraded".
-      if (socketRef.current !== socket) return;
-      setConnectionState("degraded");
-      setStatus("连接错误");
-    });
-  }, [
-    bargeInGuard,
-    navController,
-    musicController,
-    playPcm16,
-    pushTranscript,
-    setPacketStats,
-    speak,
-    speakWarning,
-    stopAgentSpeech,
-    stopMic
-  ]);
+      socket.addEventListener("message", (message) => {
+        // Ignore a socket already superseded by a newer one (same guard as the
+        // close/error handlers): after a settings-change restart, messages
+        // queued on the old socket still dispatch and would play stale PCM and
+        // mutate the fresh session's transcript/turn state.
+        if (socketRef.current !== socket) return;
+        if (message.data instanceof ArrayBuffer) {
+          // playPcm16 can throw (e.g. AudioContext creation limits); keep it from
+          // escaping the WebSocket message handler as an unhandled error.
+          try {
+            playPcm16(message.data);
+          } catch (error) {
+            console.error("PCM playback failed", error);
+          }
+          return;
+        }
+
+        try {
+          // Validate instead of blind-casting: a malformed event from a skewed
+          // relay is dropped here rather than rendering NaN/undefined in the HUD.
+          // Unknown event types (newer relay) are ignored silently.
+          const event = validateAgentEvent(JSON.parse(String(message.data)));
+          if (!event) return;
+          // Only tells why the close that follows is not a drop.
+          if (event.type === "session.ended") {
+            endedReasonRef.current = event.reason;
+            resumeIdRef.current = null;
+            return;
+          }
+          if (event.type === "session.started") {
+            providerReadyRef.current = true;
+            setProvider(event.provider);
+            setSessionProvider(event.provider);
+            setCapabilities(event.capabilities);
+            bargeInModeRef.current = event.audio?.bargeIn ?? "relay";
+            isLiveRef.current = event.mode !== "mock";
+            setConnectionState("ready");
+            endedReasonRef.current = null;
+            resumeIdRef.current = event.resume ?? null;
+            setNotice(null);
+          }
+          if (event.type === "connection") {
+            setConnectionState(event.state);
+          }
+          if (event.type === "status") {
+            if (event.state === "hearing") {
+              // A reply the relay cut itself has no wearer's voice behind it to
+              // confirm: stop now, whatever the plan says.
+              if (event.cause === "relay" || event.detail === NAV_FABRICATION_CLEAR_DETAIL) stopAgentSpeech();
+              else requestBargeIn();
+            }
+            if (event.state === "connecting") setConnectionState("provider");
+            if (event.state === "ready") setConnectionState("ready");
+            if (event.state === "closed") setConnectionState("offline");
+            if (transmittingRef.current) setTurnState((prev) => mapTurnState(event.state, prev));
+          }
+          if (event.type === "transcript") {
+            if (event.speaker === "rider") {
+              requestBargeIn();
+            }
+            pushTranscript(event.speaker, event.text, event.final !== false, event.turnId, event.deliveryId);
+            if (event.speaker === "agent" && (event.useBrowserSpeech ?? event.final !== false)) {
+              const spoken = spokenDeliveryIdsRef.current;
+              if (!spoken.has(event.deliveryId)) {
+                spoken.add(event.deliveryId);
+                if (spoken.size > 512) {
+                  const oldest = spoken.values().next().value;
+                  if (oldest) spoken.delete(oldest);
+                }
+                speak(event.text);
+              }
+            }
+          }
+          if (event.type === "hazard.alert") {
+            // Proactive ADAS warning: cut any in-progress agent speech so the
+            // alert is heard immediately, speak it, then surface it and auto-dismiss.
+            if (event.interrupt) stopAgentSpeech();
+            void speakWarning(`${event.message} ${event.advice}`, { language: sessionLanguageRef.current }).then(
+              (result) => {
+                if (socketRef.current === socket && result === "unavailable") {
+                  setNotice({ kind: "error", key: "voice.notice.safetyTone", passing: true });
+                }
+              }
+            );
+            // Only status events (gated on transmittingRef) ever map turnState
+            // back, so don't set "speaking" when hands-free is off — it would
+            // stick until the next mic toggle.
+            if (transmittingRef.current) setTurnState("speaking");
+            // A non-numeric TTC would make the auto-dismiss timeout NaN, which
+            // fires immediately — flashing the safety banner for one frame.
+            const ttcSeconds = Number.isFinite(event.ttcSeconds) ? event.ttcSeconds : 6;
+            setHazardAlert({
+              threat: event.threat,
+              direction: event.direction,
+              severity: event.severity,
+              label: event.label,
+              message: event.message,
+              advice: event.advice,
+              ttcSeconds
+            });
+            if (hazardClearTimerRef.current) window.clearTimeout(hazardClearTimerRef.current);
+            hazardClearTimerRef.current = window.setTimeout(() => setHazardAlert(null), (ttcSeconds + 2) * 1000);
+          }
+          if (event.type === "metric") {
+            const measuredLatency = displayedMetricLatency(event);
+            if (measuredLatency !== undefined) setLatencyMs(measuredLatency);
+            setPacketStats((stats) => ({
+              ...stats,
+              outgoingFps: event.outgoingFps ?? stats.outgoingFps,
+              droppedFrames: event.droppedFrames ?? stats.droppedFrames
+            }));
+          }
+          if (event.type === "weather") {
+            setWeather({
+              description: event.description,
+              temperatureC: event.temperatureC,
+              windSpeedKmh: event.windSpeedKmh,
+              isDay: event.isDay,
+              riskLevel: event.riskLevel ?? "normal",
+              riderAdvice: event.riderAdvice ?? "天气风险较低，保持正常安全骑行。"
+            });
+            // The ride context's hazardLevel is owned by the server's ride.context
+            // events (already fused with weather there). Don't fold weather in again
+            // here: combineHazardLevels only raises, so a weather event that *lowers*
+            // the risk would leave rideContext.hazardLevel stuck high — and the live
+            // path can go a whole session between ride.context events. The helmet and
+            // ride-pulse tints fuse the current weather at render time (App.tsx), so
+            // weather risk is reflected without ratcheting this state.
+          }
+          if (event.type === "ride.context") {
+            setRideContext({
+              mode: event.mode,
+              modeLabel: event.modeLabel,
+              scenario: event.scenario,
+              scenarioLabel: event.scenarioLabel,
+              speedKmh: event.speedKmh ?? 0,
+              // Treat an empty string as missing too, matching the iOS/Android
+              // parsers (routePhase.isEmpty / ifEmpty) — all three clients then
+              // show the fallback instead of a blank field for a server that
+              // ever sends "".
+              routePhase: event.routePhase || "等待路线信息",
+              network: event.network || "online",
+              batteryPct: event.batteryPct ?? 0,
+              hazardLevel: event.hazardLevel,
+              glanceableFocus: event.glanceableFocus
+            });
+            // The guided tour drives scenario/mode server-side; mirror them so the
+            // toggles and a later restartSession stay in sync with the tour.
+            scenarioRef.current = event.scenario;
+            rideModeRef.current = event.mode;
+          }
+          if (event.type === "session.memory") {
+            const memory = {
+              language: event.language,
+              destination: event.destination,
+              lastIntent: event.lastIntent,
+              responseMode: event.responseMode
+            };
+            sessionMemoryRef.current = memory;
+            setSessionMemory(memory);
+          }
+          if (event.type === "telemetry") {
+            setTelemetry({
+              asrMs: Math.max(0, event.asrMs),
+              thinkMs: Math.max(0, event.thinkMs),
+              firstAudioMs: Math.max(0, event.firstAudioMs),
+              totalMs: Math.max(0, event.totalMs)
+            });
+          }
+          if (event.type === "device.command") {
+            if (event.action === "music.control") {
+              const control = event.args.control;
+              if (["play", "pause", "next", "previous"].includes(String(control))) {
+                void musicController
+                  .perform(control as MusicControl, typeof event.args.app === "string" ? event.args.app : undefined)
+                  .then((result) => {
+                    if (socketRef.current === socket && socket.readyState === WebSocket.OPEN) {
+                      socket.send(JSON.stringify({ type: "device.result", commandId: event.commandId, ...result }));
+                    }
+                  });
+              } else {
+                socket.send(
+                  JSON.stringify({
+                    type: "device.result",
+                    commandId: event.commandId,
+                    status: "unsupported",
+                    reason: "action.mismatch"
+                  })
+                );
+              }
+            } else {
+              navController.handleDeviceCommand(event);
+            }
+          }
+          if (event.type === "nav.route" || event.type === "nav.error") {
+            navController.handleAgentEvent(event);
+          }
+          // Most of the relay's errors are about one request, and the conversation goes on. One that
+          // ends it is followed by a close, which decides what stays on screen.
+          if (event.type === "error") setNotice({ kind: "error", text: event.message, passing: true });
+        } catch {
+          // A message this client cannot handle is dropped; the next one still counts.
+        }
+      });
+
+      socket.addEventListener("close", (event) => {
+        // Ignore a socket already superseded by a newer one (e.g. a restart).
+        if (socketRef.current !== socket) return;
+        setConnected(false);
+        setConnectionState("offline");
+        setFeedbackFloorId(Number.MAX_SAFE_INTEGER);
+        socketRef.current = null;
+        isLiveRef.current = false;
+        providerReadyRef.current = false;
+        // reset() clears the controller's own navigation state but never calls
+        // onState (see its doc comment) — without this explicit setNavState,
+        // the last "guiding"/"requesting" card would survive the disconnect as
+        // a phantom HUD element.
+        navController.reset();
+        setNavState({ phase: "idle" });
+        if (intentionalCloseRef.current) return;
+        // The relay closed us for inactivity to free the upstream slot; an
+        // auto-reconnect would immediately re-open it, so stay offline until the
+        // rider starts hands-free again. stopMic also halts transmission — leaving
+        // transmittingRef set would keep the mic hot and burn a dropped-frame
+        // state update per 20 ms captured frame.
+        if (event.code === IDLE_CLOSE_CODE) {
+          stopMic();
+          setNotice(endedNotice(endedReasonRef.current));
+          return;
+        }
+        // Voice minutes used up, or the sign-in is gone: the relay would refuse
+        // every retry with the same credentials, so stop for good and let the
+        // microphone go instead of holding it open against a dead session.
+        if (event.code === USAGE_LIMIT_CLOSE_CODE || event.code === UNAUTHORIZED_CLOSE_CODE) {
+          stopMic();
+          releaseMic();
+          if (event.code === UNAUTHORIZED_CLOSE_CODE) setAuthRejections((count) => count + 1);
+          const key = event.code === USAGE_LIMIT_CLOSE_CODE ? "voice.notice.usageLimit" : "voice.notice.sessionExpired";
+          // The relay says why before it refuses (an expired test link, a token already used):
+          // its own words stay. Ours are for a close that came with none.
+          setNotice((current) =>
+            current && "text" in current ? { kind: "error", text: current.text } : { kind: "error", key }
+          );
+          return;
+        }
+
+        // Unexpected drop: reconnect with exponential backoff.
+        reconnectAttemptsRef.current += 1;
+        if (reconnectAttemptsRef.current > MAX_RECONNECT_ATTEMPTS) {
+          reconnectAttemptsRef.current = 0;
+          stopMic();
+          setConnectionState("degraded");
+          setNotice({ kind: "error", key: "voice.notice.connectFailed" });
+          return;
+        }
+        const delay = Math.min(8000, 1000 * 2 ** (reconnectAttemptsRef.current - 1));
+        reconnectTimerRef.current = window.setTimeout(() => connectRef.current(true), delay);
+      });
+
+      socket.addEventListener("error", () => {
+        // Ignore a socket already superseded by a newer one (e.g. a restart);
+        // its abort error would otherwise flip the fresh session to "degraded".
+        if (socketRef.current !== socket) return;
+        setConnectionState("degraded");
+      });
+    },
+    [
+      sendAudioStart,
+      bargeInGuard,
+      navController,
+      musicController,
+      playPcm16,
+      pushTranscript,
+      releaseMic,
+      setPacketStats,
+      speak,
+      speakWarning,
+      stopAgentSpeech,
+      stopMic
+    ]
+  );
 
   useEffect(() => {
     connectRef.current = connect;
@@ -907,7 +1031,12 @@ export function useHelmetAgent() {
   const restartSession = useCallback(() => {
     // Any restart carries the latest equaliser too; a pending one is moot.
     cancelEqualizerRestart();
-    if (!socketRef.current) return;
+    if (!socketRef.current) {
+      // A reconnect may be waiting out its backoff with no socket open. A live session would start a new
+      // conversation on this change, so the reconnect must not carry the old one on under new settings.
+      if (reconnectTimerRef.current) resumeIdRef.current = null;
+      return;
+    }
     // The old socket's close event is ignored once connect() replaces it.
     // Cancel its timers and route ids here, just as the normal close path does.
     navController.reset();
@@ -921,7 +1050,7 @@ export function useHelmetAgent() {
   useEffect(() => {
     if (sessionLanguageRef.current === sessionLanguage) return;
     sessionLanguageRef.current = sessionLanguage;
-    if (socketRef.current) restartSession();
+    restartSession();
   }, [sessionLanguage, restartSession]);
 
   // Switch the assistant voice. The live Doubao speaker is fixed at session
@@ -931,15 +1060,8 @@ export function useHelmetAgent() {
       voiceGenderRef.current = gender;
       setVoiceGenderState(gender);
       persistSettings();
-      // Only show the progressive "switching…" status when a session restart is
-      // actually happening; without a socket nothing ever resolves it, so the
-      // switch simply takes effect at the next session start.
-      if (socketRef.current) {
-        setStatus(gender === "male" ? "正在切换到男声…" : "正在切换到女声…");
-        restartSession();
-      } else {
-        setStatus(gender === "male" ? "已切换到男声" : "已切换到女声");
-      }
+      // Without a socket the switch simply takes effect at the next session start.
+      restartSession();
     },
     [persistSettings, restartSession]
   );
@@ -949,8 +1071,7 @@ export function useHelmetAgent() {
       voicePersonalityRef.current = personality;
       setVoicePersonalityState(personality);
       persistSettings();
-      setStatus(`已切换语气：${PERSONALITY_LABELS[personality]}`);
-      if (socketRef.current) restartSession();
+      restartSession();
     },
     [persistSettings, restartSession]
   );
@@ -962,7 +1083,7 @@ export function useHelmetAgent() {
       voiceProviderRef.current = providerId;
       setVoiceProviderState(providerId);
       persistSettings();
-      if (socketRef.current) restartSession();
+      restartSession();
     },
     [persistSettings, restartSession]
   );
@@ -972,7 +1093,11 @@ export function useHelmetAgent() {
   // dragging a slider restarts once, after the last change.
   const scheduleEqualizerRestart = useCallback(() => {
     cancelEqualizerRestart();
-    if (!socketRef.current || !equalizerOptionsRef.current?.adjustable) return;
+    if (!equalizerOptionsRef.current?.adjustable) return;
+    if (!socketRef.current) {
+      if (reconnectTimerRef.current) resumeIdRef.current = null;
+      return;
+    }
     equalizerRestartTimerRef.current = window.setTimeout(() => {
       equalizerRestartTimerRef.current = null;
       restartSession();
@@ -1039,8 +1164,7 @@ export function useHelmetAgent() {
       setTestingTestCaseIdState(nextCase.id);
       persistSettings();
       applyTestingRideContext(nextCase);
-      setStatus(`测试活动：${campaign.name}`);
-      if (socketRef.current) restartSession();
+      restartSession();
     },
     [applyTestingRideContext, persistSettings, restartSession]
   );
@@ -1055,32 +1179,9 @@ export function useHelmetAgent() {
       setTestingTestCaseIdState(testCase.id);
       persistSettings();
       applyTestingRideContext(testCase);
-      setStatus(`测试用例：${testCase.name}`);
-      if (socketRef.current) restartSession();
+      restartSession();
     },
     [applyTestingRideContext, persistSettings, restartSession]
-  );
-
-  const setTestingRunId = useCallback(
-    (runId: string) => {
-      const normalized = runId.normalize("NFKC").trim().slice(0, 80);
-      testingRunIdRef.current = normalized;
-      setTestingRunIdState(normalized);
-      persistSettings();
-      if (socketRef.current) restartSession();
-    },
-    [persistSettings, restartSession]
-  );
-
-  const setTestingAssignmentId = useCallback(
-    (assignmentId: string) => {
-      const normalized = assignmentId.normalize("NFKC").trim().slice(0, 80);
-      testingAssignmentIdRef.current = normalized;
-      setTestingAssignmentIdState(normalized);
-      persistSettings();
-      if (socketRef.current) restartSession();
-    },
-    [persistSettings, restartSession]
   );
 
   const setTestingAssignmentContext = useCallback(
@@ -1091,14 +1192,11 @@ export function useHelmetAgent() {
       testingAssignmentIdRef.current = assignmentId.normalize("NFKC").trim().slice(0, 80);
       testingCampaignIdRef.current = campaign.id;
       testingTestCaseIdRef.current = testCase.id;
-      setTestingRunIdState(testingRunIdRef.current);
-      setTestingAssignmentIdState(testingAssignmentIdRef.current);
       setTestingCampaignIdState(campaign.id);
       setTestingTestCaseIdState(testCase.id);
       persistSettings();
       applyTestingRideContext(testCase);
-      setStatus(`测试任务：${testCase.name}`);
-      if (socketRef.current) restartSession();
+      restartSession();
     },
     [applyTestingRideContext, persistSettings, restartSession]
   );
@@ -1116,7 +1214,7 @@ export function useHelmetAgent() {
         modeLabel: RIDE_MODE_LABELS[mode],
         hazardLevel
       }));
-      if (socketRef.current) restartSession();
+      restartSession();
     },
     [restartSession]
   );
@@ -1138,7 +1236,7 @@ export function useHelmetAgent() {
         modeLabel: RIDE_MODE_LABELS[mode],
         hazardLevel
       }));
-      if (socketRef.current) restartSession();
+      restartSession();
     },
     [restartSession]
   );
@@ -1148,11 +1246,7 @@ export function useHelmetAgent() {
     guidedDemoRef.current = enabled;
     setGuidedDemoState(enabled);
     const socket = socketRef.current;
-    if (socket?.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: "demo.guided", enabled }));
-    } else if (enabled) {
-      setStatus("巡游演示已开启，开启免提后自动巡游场景");
-    }
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "demo.guided", enabled }));
   }, []);
 
   // 演示导航/演示偏航: walks a route without a real GPS fix, for QA and demos.
@@ -1242,15 +1336,16 @@ export function useHelmetAgent() {
     if (startingRef.current) return; // a start is already in flight
     startingRef.current = true;
     setStarting(true);
+    setNotice(null);
     const attempt = ++startAttemptRef.current;
     try {
       // The playback context must be created inside THIS user gesture — after
       // the location grace, socket open, and a possible mic-permission prompt
       // below, transient activation has expired and Safari would keep the
       // context suspended, muting the first agent reply.
-      const warningsReady = await ensurePlaybackContext();
+      const warningsReady = await ensurePlaybackContext().catch(() => false);
       if (attempt !== startAttemptRef.current) return;
-      if (!warningsReady) throw new Error("安全提示音加载失败，无法开启免提；请检查连接后重试");
+      if (!warningsReady) throw new StartFailure("voice.notice.safetyClips");
       // Geolocation is best-effort for live weather; fire it in parallel so a slow
       // or pending GPS prompt never blocks opening the relay or the mic. A short
       // grace window lets cached/fast coordinates make the first session.start.
@@ -1267,8 +1362,12 @@ export function useHelmetAgent() {
         });
         await Promise.race([locationLookup, delay(LOCATION_START_GRACE_MS)]);
       }
-      const socket = await waitForSocket();
-      await ensureMic();
+      const socket = await waitForSocket().catch(() => {
+        throw new StartFailure("voice.notice.connectFailed");
+      });
+      await ensureMic().catch(() => {
+        throw new StartFailure("voice.notice.micUnavailable");
+      });
       // stopMic ran while we were awaiting: honor the rider's stop.
       if (attempt !== startAttemptRef.current) return;
       // A settings-change restart or a backoff reconnect during the (multi-second)
@@ -1285,8 +1384,7 @@ export function useHelmetAgent() {
       setPacketStats(DEFAULT_PACKET_STATS);
       setListening(true);
       setTurnState("listening");
-      setStatus("免提已开启，请讲话");
-      socket.send(JSON.stringify({ type: "audio.start" }));
+      sendAudioStart(socket);
     } catch (error) {
       if (attempt !== startAttemptRef.current) return; // superseded, not a failure
       // waitForSocket starts the upstream session before getUserMedia asks for
@@ -1310,7 +1408,15 @@ export function useHelmetAgent() {
       setConnectionState("offline");
       setListening(false);
       setTurnState("idle");
-      setStatus(error instanceof Error ? error.message : "无法访问麦克风");
+      setNotice((current) => {
+        // A final close that came in during the attempt has said why.
+        if (current && !current.passing) return current;
+        // What the rider can put right themselves (the microphone) comes before anything the relay said.
+        if (error instanceof StartFailure) return { kind: "error", key: error.key };
+        // The relay's own words for what went wrong stay, now that nothing follows them.
+        if (current && "text" in current) return { kind: "error", text: current.text };
+        return { kind: "error", key: "voice.notice.connectFailed" };
+      });
     } finally {
       // Only the latest attempt owns the guard. A superseded start (bumped by a
       // newer start/stop) must not clear startingRef / flip `starting` off while
@@ -1321,6 +1427,7 @@ export function useHelmetAgent() {
       }
     }
   }, [
+    sendAudioStart,
     ensureMic,
     ensurePlaybackContext,
     resetFrameWindow,
@@ -1353,7 +1460,7 @@ export function useHelmetAgent() {
     // function nulls socketRef.current synchronously below, BEFORE that
     // async close event fires — so the guard trips and the handler's reset
     // never runs. Every other piece of state this function tears down
-    // (setConnected/setConnectionState/setTurnState/setStatus) is
+    // (setConnected/setConnectionState/setTurnState) is
     // re-implemented here for the identical reason; the nav reset must be
     // too, or a logout mid-guidance leaves a phantom "guiding" card until
     // the next full page reload.
@@ -1361,11 +1468,12 @@ export function useHelmetAgent() {
     setNavState({ phase: "idle" });
     socketRef.current?.close();
     socketRef.current = null;
+    resumeIdRef.current = null;
     providerReadyRef.current = false;
     setConnected(false);
     setConnectionState("offline");
     setTurnState("idle");
-    setStatus("离线");
+    setNotice(null);
   }, [cancelEqualizerRestart, closePlayback, navController, releaseMic, stopAgentSpeech, stopMic, stopNavDemo]);
 
   useEffect(() => () => disconnect(), [disconnect]);
@@ -1384,13 +1492,22 @@ export function useHelmetAgent() {
     const watchId = navigator.geolocation.watchPosition(
       (position) => {
         const next = { lat: position.coords.latitude, lon: position.coords.longitude };
-        // Future session.starts (settings-change restarts) carry fresh coords too.
+        const timestamp = position.timestamp ?? Date.now();
         // Every real fix feeds guidance, independent of the throttled
         // location.update send below (which exists only to refetch weather).
-        if (
-          !navController.updatePosition({ ...next, timestamp: position.timestamp, accuracy: position.coords.accuracy })
-        )
-          return;
+        const accepted = navController.updatePosition({
+          ...next,
+          timestamp,
+          accuracy: position.coords.accuracy
+        });
+        // Guidance refuses a fix coarser than a turn instruction needs, but a
+        // Wi-Fi or desktop position still tells weather (and the next
+        // session.start) where the rider is: the relay refetches only past ~20 km.
+        // A fix the controller threw out for its timestamp (stale, future, or
+        // older than one it already took) must not roll locationRef back either.
+        if (!accepted && !isCoarseFix(next, position.coords.accuracy, timestamp, lastLocationAtRef.current)) return;
+        // Future session.starts (settings-change restarts) carry fresh coords too.
+        lastLocationAtRef.current = timestamp;
         locationRef.current = next;
         const now = Date.now();
         if (now - lastSentAt < LOCATION_UPDATE_MIN_INTERVAL_MS) return;
@@ -1461,13 +1578,14 @@ export function useHelmetAgent() {
     connected,
     listening,
     starting,
-    status,
+    notice,
+    authRejections,
+    packetStats,
     provider,
     connectionState,
     health,
     capabilities,
     latencyMs,
-    packetStats,
     voiceLevel,
     getVoiceAnalyser,
     transcript,
@@ -1480,8 +1598,6 @@ export function useHelmetAgent() {
     testerId,
     testingCampaignId,
     testingTestCaseId,
-    testingRunId,
-    testingAssignmentId,
     testerRegion: testerRegionLabel(),
     turnState,
     weather,
@@ -1506,8 +1622,6 @@ export function useHelmetAgent() {
     setTesterId,
     setTestingCampaignId,
     setTestingTestCaseId,
-    setTestingRunId,
-    setTestingAssignmentId,
     setTestingAssignmentContext,
     setRideMode,
     setScenario,

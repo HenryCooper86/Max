@@ -231,6 +231,25 @@ describe("assistant voice picker", () => {
     expect(text()).not.toContain("目前只支持自定义声音");
   });
 
+  it("drops a preview that arrives after another voice was picked", async () => {
+    let finish: (result: VoiceResult<Blob>) => void = () => {};
+    const api = fakeApi({ previewVoice: vi.fn(() => new Promise<VoiceResult<Blob>>((resolve) => (finish = resolve))) });
+    await mount(api, { voiceId: PRESET.id });
+    await click(button(/^试听$/, control(/助手的声音/).parent!.parent!));
+    const panel = (voiceId: string) => (
+      <VoicesPanel
+        voiceId={voiceId}
+        onVoiceChange={() => {}}
+        assistantName="Max"
+        onAuthenticationExpired={() => {}}
+        api={api}
+      />
+    );
+    await act(async () => renderer!.update(panel(CUSTOM.id)));
+    await act(async () => finish(good(wav())));
+    expect(root().findAll((node) => node.type === "audio")).toHaveLength(0);
+  });
+
   it("plays a preview for a custom voice and keeps an unknown stored id visible", async () => {
     const api = fakeApi();
     await mount(api, { voiceId: CUSTOM.id });

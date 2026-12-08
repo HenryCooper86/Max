@@ -61,7 +61,9 @@ async function fetchSessions(
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined && value !== "") params.set(key, String(value));
   }
-  const suffix = params.size ? `?${params.toString()}` : "";
+  // URLSearchParams.size is missing from older browsers; the string is not.
+  const queryString = params.toString();
+  const suffix = queryString ? `?${queryString}` : "";
   const result = await requestJson<{ ok: true } & TestingSessionPage<TesterSessionSummary>>(
     `/testing/sessions${suffix}`,
     {

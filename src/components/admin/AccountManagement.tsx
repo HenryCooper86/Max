@@ -1,42 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { adminAccountApi, inviteUrl, type AdminOverview, type AuthUser } from "../../lib/auth";
 import { useLanguage } from "../LanguageToggle";
-import { localized, type Language } from "../../lib/i18n";
-import { adminRoleLabel, confirmationCopy, formatAdminRelativeTime } from "./admin-model";
+import { localized } from "../../lib/i18n";
+import {
+  INVITE_EXPIRING_SOON_MS,
+  adminRoleLabel,
+  confirmationCopy,
+  formatAdminRelativeTime,
+  formatInviteExpiry
+} from "./admin-model";
 import { readWorkspaceLocation, setWorkspaceLocation, useWorkspaceLocation } from "./workspace-location";
-
-const INVITE_EXPIRING_SOON_MS = 2 * 24 * 60 * 60 * 1000;
 
 type LoadStatus = "loading" | "ready" | "stale";
 type Notice = { tone: "success" | "error"; message: string };
 type AccountMutation = { ownerId: string; sequence: number; owns: () => boolean };
-
-/** Absolute expiry plus a readable countdown, so an admin never has to do
- * date math before deciding whether an invite needs a nudge. */
-function formatInviteExpiry(timestamp: number, language: Language) {
-  if (!Number.isFinite(timestamp) || timestamp <= 0) return "—";
-  const absolute = new Intl.DateTimeFormat(language === "en-US" ? "en-US" : "zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false
-  }).format(timestamp);
-  const remainingMs = timestamp - Date.now();
-  if (remainingMs <= 0) {
-    return language === "en-US" ? `expired ${absolute}` : `已于 ${absolute} 过期`;
-  }
-  const unit =
-    remainingMs < 3_600_000
-      ? { count: Math.ceil(remainingMs / 60_000), zh: "分钟", en: "min" }
-      : remainingMs < 86_400_000
-        ? { count: Math.ceil(remainingMs / 3_600_000), zh: "小时", en: "hr" }
-        : { count: Math.ceil(remainingMs / 86_400_000), zh: "天", en: "day" };
-  return language === "en-US"
-    ? `${absolute} (in ${unit.count} ${unit.en})`
-    : `${absolute}（${unit.count} ${unit.zh}后过期）`;
-}
 
 async function writeClipboard(value: string): Promise<boolean> {
   if (!navigator.clipboard?.writeText) return false;

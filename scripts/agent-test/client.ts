@@ -339,6 +339,14 @@ export class AgentTestClient {
   }
 
   /**
+   * Why the relay ended the conversation, once it has said so. It may say so after the last turn was
+   * recorded: a conversation ends only once its goodbye has played out.
+   */
+  get sessionEnded(): string | undefined {
+    return this.tracker.ended;
+  }
+
+  /**
    * Sends one typed turn and resolves with what happened. Never rejects: failures are on the record.
    * With `awaitEnd`, a finished reply is not the end of the turn: the relay ends a conversation only
    * once its goodbye has played out, so the turn waits for that (up to {@link END_WAIT_MS}).

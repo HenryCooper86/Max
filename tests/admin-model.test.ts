@@ -1,10 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TesterSessionSummary, TesterStats } from "../shared/agent";
 import {
   allowedAdminSections,
   allowedTestingSections,
   adminStatusAfterFailure,
   corpusIssueCount,
+  formatAdminRelativeTime,
+  formatInviteExpiry,
+  INVITE_EXPIRING_SOON_MS,
   mergeAdminSessions,
   normalizeAdminSection,
   surfaceAfterAuthentication
@@ -130,5 +133,36 @@ describe("Admin derived data", () => {
       ["new", 40],
       ["external", 30]
     ]);
+  });
+});
+
+describe("formatAdminRelativeTime", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("never shows 60 minutes where an hour is due", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.UTC(2026, 6, 1, 12, 0, 0));
+    const ago = (ms: number) => Date.now() - ms;
+    expect(formatAdminRelativeTime(ago(59.5 * 60_000), "en-US")).toBe("59 min ago");
+    expect(formatAdminRelativeTime(ago(60 * 60_000), "en-US")).toBe("1 hr ago");
+    expect(formatAdminRelativeTime(ago(23.5 * 3_600_000), "en-US")).toBe("23 hr ago");
+    expect(formatAdminRelativeTime(ago(2 * 86_400_000), "zh-CN")).toBe("2 天前");
+    expect(formatAdminRelativeTime(ago(5_000), "zh-CN")).toBe("刚刚");
+    expect(formatAdminRelativeTime(0)).toBe("—");
+  });
+});
+
+describe("formatInviteExpiry", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("includes the year and a countdown in both languages", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.UTC(2026, 6, 1, 12, 0, 0));
+    const in2Days = Date.now() + 2 * 86_400_000;
+    expect(formatInviteExpiry(in2Days, "en-US")).toMatch(/2026.*\(in 2 day\)$/);
+    expect(formatInviteExpiry(in2Days, "zh-CN")).toMatch(/2026.*（2 天后过期）$/);
+    expect(formatInviteExpiry(Date.now() - 1000, "en-US")).toMatch(/^expired .*2026/);
+    expect(formatInviteExpiry(0, "en-US")).toBe("—");
+    expect(INVITE_EXPIRING_SOON_MS).toBe(2 * 86_400_000);
   });
 });

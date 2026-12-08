@@ -467,7 +467,12 @@ class VoiceStore:
         created_by: object = None,
         transcript_source: str = "given",
         provenance: Mapping | None = None,
+        upload_sha256: str | None = None,
     ) -> CustomVoice:
+        """`upload_sha256`: the digest of the bytes as uploaded, from a caller that decoded them itself.
+
+        Raw `audio` bytes are hashed here instead.
+        """
         statement, speaker = check_consent(consent, consent_statement, consent_speaker)
         clean_name = _name(name)
         clean_gender = _gender(gender if gender not in (None, "") else "neutral")
@@ -479,6 +484,8 @@ class VoiceStore:
         if not langs:
             langs = (_guess_language(text),)
         ref = audio if isinstance(audio, ProcessedReference) else process_reference(audio)
+        if upload_sha256 is None and isinstance(audio, bytes):
+            upload_sha256 = _sha256(audio)
         return self._persist(
             ref,
             name=clean_name,
@@ -494,7 +501,7 @@ class VoiceStore:
                 "recorded_at": now,
                 # Ties the statement to one recording: the file in the voice's folder, and the bytes as uploaded.
                 "audio_sha256": stored_sha,
-                **({"upload_sha256": _sha256(audio)} if isinstance(audio, bytes) else {}),
+                **({"upload_sha256": upload_sha256} if upload_sha256 else {}),
                 **_provenance(provenance),
             },
             provenance=provenance,

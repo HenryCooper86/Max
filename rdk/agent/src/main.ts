@@ -25,7 +25,7 @@ import {
   type PhoneLocationState
 } from "./navigation/phone-location";
 import { createRelayClient, nextBackoffMs, type RelayClose, type RelayCloseKind } from "./relay";
-import { createVisionClient, type VisionClient, type VisionEvent } from "./vision-client";
+import { createUtf8ChunkReader, createVisionClient, type VisionClient, type VisionEvent } from "./vision-client";
 import { startHeartbeat } from "./watchdog";
 import type { AgentEvent, DeviceResultEvent } from "../../../shared/agent";
 import { createBargeInGuard } from "../../../shared/barge-in";
@@ -145,6 +145,7 @@ export function routeAgentNavigationEvent(
 
 type PoweroffChild = {
   on(event: "error", listener: (error: Error) => void): void;
+  on(event: "exit", listener: (code: number | null) => void): void;
   unref(): void;
 };
 
@@ -162,7 +163,9 @@ export type PoweroffSpawn = (command: string, args: string[]) => PoweroffChild;
  * journal naming the cause. Log it instead: the board being up is then a
  * visible fact rather than a mystery.
  */
-export function runPoweroffCommand(options: { spawn?: PoweroffSpawn; log?: (line: string) => void } = {}): void {
+export function runPoweroffCommand(
+  options: { spawn?: PoweroffSpawn; log?: (line: string) => void; failed?: () => void } = {}
+): void {
   const log = options.log ?? ((line: string) => console.log(line));
   const spawnChild =
     options.spawn ??
@@ -174,6 +177,14 @@ export function runPoweroffCommand(options: { spawn?: PoweroffSpawn; log?: (line
   const child = spawnChild("/usr/sbin/shutdown", ["-h", "now"]);
   child.on("error", (error) => {
     log(`[device] shutdown failed to start: ${error.message}; the board is still up`);
+    options.failed?.();
+  });
+  // Started, and refused (the agent is not allowed to, say): just as much still up.
+  child.on("exit", (code) => {
+    // Killed by a signal says nothing: the shutdown it started stops this service's processes too.
+    if (code === 0 || code === null) return;
+    log(`[device] shutdown exited with code ${code}; the board is still up`);
+    options.failed?.();
   });
   child.unref();
 }
@@ -242,9 +253,11 @@ function connectVision(socketPath: string, onEvent: (event: VisionEvent) => void
     send: (line) => socket.write(line),
     onEvent
   });
-  socket.on("data", (chunk: Buffer) => client.handleChunk(chunk.toString("utf8")));
+  const reader = createUtf8ChunkReader((text) => client.handleChunk(text));
+  socket.on("data", (chunk: Buffer) => reader.push(chunk));
   socket.on("error", () => client.failAllPending("capture.failed"));
   socket.on("close", () => {
+    reader.end();
     client.failAllPending("capture.failed");
     setTimeout(() => socket.connect(socketPath), VISION_RECONNECT_MS);
   });
@@ -269,7 +282,7 @@ function start(): void {
   // With real cancellation the hardware duck comes off, which is what lets the
   // rider be heard while Max is talking. With AEC off it goes back on, because
   // an echo loop is worse than no barge-in.
-  void applyCrosstalk(aecActive).then((ok) => {
+  void applyCrosstalk(aecActive, undefined, config.alsaPlayback).then((ok) => {
     if (!ok) console.log("[audio] could not set CROSSTALK; check amixer");
   });
 
@@ -406,7 +419,7 @@ function start(): void {
   );
 
   const poweroff = createPoweroffController({
-    exec: () => runPoweroffCommand(),
+    exec: (failed) => runPoweroffCommand({ failed }),
     cue: (kind) => writeCue(playback, kind)
   });
 
@@ -473,6 +486,7 @@ function start(): void {
       }
     },
     onClosed: (close) => {
+      publishHud({ type: "rdk.relay.closed" });
       closeNavigationSession();
       advertiser.setToken(null);
       playback.flush();
@@ -561,7 +575,7 @@ function start(): void {
     capture.stop();
     playback.stop();
     relay.disconnect();
-    hud.close();
+    void hud.close();
     process.exit(0);
   };
   process.on("SIGTERM", shutdown);

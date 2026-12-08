@@ -43,8 +43,10 @@ class ReplayResult:
     latency_ms: list[float] = field(default_factory=list)
 
 
-def cache_key(clip: str, model_hash: str, conf_threshold: float) -> str:
-    raw = f"{Path(clip).name}|{model_hash}|{conf_threshold:.4f}"
+def cache_key(clip: str, model_hash: str, conf_threshold: float, fps: float = 10.0) -> str:
+    # The full path, not the base name: two clips called ride.mp4 in different
+    # folders are different footage. The fps decides which frames are detected.
+    raw = f"{Path(clip).resolve()}|{model_hash}|{conf_threshold:.4f}|{fps:g}"
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
@@ -95,7 +97,7 @@ def run_clip(source, detect, camera: str, ego_moving: bool | None = None) -> Rep
     return result
 
 
-def write_outputs(result: ReplayResult, out_dir: Path, clip: str) -> None:
+def write_outputs(result: ReplayResult, out_dir: Path, clip: str, fps: float = 10.0) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     with (out_dir / "alerts.jsonl").open("w", encoding="utf-8") as fh:
@@ -103,7 +105,7 @@ def write_outputs(result: ReplayResult, out_dir: Path, clip: str) -> None:
             fh.write(json.dumps(asdict(alert), ensure_ascii=False) + "\n")
 
     latencies = sorted(result.latency_ms)
-    duration_h = (result.frames / 10.0) / 3600.0 if result.frames else 0.0
+    duration_h = (result.frames / fps) / 3600.0 if result.frames else 0.0
     summary = {
         "clip": clip,
         "frames": result.frames,
@@ -137,7 +139,7 @@ def main() -> None:
     args = parser.parse_args()
 
     model_hash = hashlib.sha256(Path(args.model).read_bytes()).hexdigest()[:16]
-    cache_path = Path(args.cache) / f"{cache_key(args.clip, model_hash, args.conf)}.jsonl"
+    cache_path = Path(args.cache) / f"{cache_key(args.clip, model_hash, args.conf, args.fps)}.jsonl"
 
     if cache_path.exists():
         cached = [
@@ -166,7 +168,7 @@ def main() -> None:
             for index in sorted(result.detections):
                 fh.write(json.dumps([asdict(d) for d in result.detections[index]]) + "\n")
 
-    write_outputs(result, Path(args.out), clip=args.clip)
+    write_outputs(result, Path(args.out), clip=args.clip, fps=args.fps)
     print(f"{result.frames} frames, {len(result.alerts)} alerts -> {args.out}/summary.json")
 
 

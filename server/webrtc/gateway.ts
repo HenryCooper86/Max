@@ -555,12 +555,14 @@ export function createWebRtcGateway(
     if (!/^a=group:BUNDLE \S+ \S+\s*$/m.test(offerSdp)) {
       return { ok: false, status: 400, error: "The offer must bundle the audio track and the data channel." };
     }
-    if (peers.size >= settings.maxSessions) {
-      return { ok: false, status: 503, error: "The relay has no room for another WebRTC session." };
-    }
-    if ((pending.get(address) ?? 0) >= MAX_PENDING_PER_ADDRESS) {
-      return { ok: false, status: 503, error: "Too many WebRTC connections are being set up from this address." };
-    }
+    const noRoom = (): { ok: false; status: number; error: string } | undefined =>
+      peers.size >= settings.maxSessions
+        ? { ok: false, status: 503, error: "The relay has no room for another WebRTC session." }
+        : (pending.get(address) ?? 0) >= MAX_PENDING_PER_ADDRESS
+          ? { ok: false, status: 503, error: "Too many WebRTC connections are being set up from this address." }
+          : undefined;
+    const full = noRoom();
+    if (full) return full;
     let loaded: Modules;
     try {
       loaded = await (modules ??= loadModules());
@@ -571,6 +573,10 @@ export function createWebRtcGateway(
       });
       return { ok: false, status: 503, error: "WebRTC is not available on this relay." };
     }
+    // Asked again: the first load of the libraries takes a while, and every offer that came in
+    // during it passed the check above before any of them had been counted.
+    const fullNow = noRoom();
+    if (fullNow) return fullNow;
     const { werift } = loaded;
     const peer = new werift.RTCPeerConnection({
       codecs: {

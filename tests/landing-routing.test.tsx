@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { LanguageProvider } from "../src/components/LanguageToggle";
 import { LandingPage } from "../src/landing/LandingPage";
 import { PricingPage } from "../src/landing/PricingPage";
-import { CLOUD_PRICE_PER_MINUTE_USD, CONTACT_EMAIL, PLANS } from "../src/lib/pricing";
+import { CLOUD_PRICE_PER_MINUTE_USD, CONTACT_EMAIL, PLANS, PRICING_FAQ } from "../src/lib/pricing";
 import { findTemplate } from "../src/lib/agent-templates";
 import { DEVICES } from "../src/lib/device-catalog";
 import { REPOSITORY_URL, resolveRoute } from "../src/lib/routes";
@@ -166,6 +166,13 @@ describe("pricing page", () => {
       expect(html).toContain(plan.cta.href.replace(/&/g, "&amp;"));
     }
     expect(html).toContain(`$${CLOUD_PRICE_PER_MINUTE_USD}`);
+  });
+
+  it("names no address in the answers but the contact address", () => {
+    const text = PRICING_FAQ.flatMap(({ answer }) => [answer.zh, answer.en]).join("\n");
+    const addresses = text.match(/[\w.+-]+@[\w-]+\.[\w.-]+/g) ?? [];
+    expect(addresses.length).toBeGreaterThan(0);
+    expect(new Set(addresses)).toEqual(new Set([CONTACT_EMAIL]));
   });
 
   it("sends business conversations to the maker's email", () => {

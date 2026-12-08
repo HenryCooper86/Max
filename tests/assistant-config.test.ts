@@ -184,4 +184,22 @@ describe("configurator draft in this browser", () => {
     values.set("max.build.draft.v1", "{not json");
     expect(loadBuildDraft("en-US")).toBeNull();
   });
+
+  it("keeps the logo path across a saved draft", () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) => values.get(key) ?? null,
+        setItem: (key: string, value: string) => values.set(key, value),
+        removeItem: (key: string) => values.delete(key)
+      }
+    });
+    const draft = draftFromConfig(
+      { name: "Ir", device: "vr-headset", languages: ["en"], logo: "./brand.svg" },
+      "en-US"
+    );
+    expect(draft.extra.logo).toBe("./brand.svg");
+    saveBuildDraft({ draft, step: 2 });
+    expect(loadBuildDraft("en-US")!.draft.extra.logo).toBe("./brand.svg");
+  });
 });

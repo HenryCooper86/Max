@@ -24,6 +24,10 @@ import type { NavErrorEvent, NavRouteEvent } from "../../shared/agent";
  *  exists so a rider drifting off-route for many fixes in a row doesn't spam
  *  `nav.request` before the first reroute answer (or its failure) lands. */
 const REROUTE_COOLDOWN_MS = 20_000;
+/** A fix less precise than this (metres) is not used to guide a turn. */
+export const MAX_FIX_ACCURACY_M = 50;
+/** A GPS fix older than this (ms) is too stale to guide with or to set weather from. */
+export const FIX_MAX_AGE_MS = 10_000;
 
 export type NavPhase =
   | { phase: "idle" }
@@ -111,7 +115,6 @@ export function createNavigationController(deps: {
   let lastFix: GeoPoint | null = null;
   let lastFixAt = 0;
   let cancelFixExpiry: (() => void) | undefined;
-  const FIX_MAX_AGE_MS = 10_000;
   function freshFix() {
     return lastFix !== null && now() - lastFixAt < FIX_MAX_AGE_MS;
   }
@@ -404,7 +407,8 @@ export function createNavigationController(deps: {
       now() - timestamp >= FIX_MAX_AGE_MS ||
       timestamp > now() + 1000 ||
       (lastFix !== null && timestamp < lastFixAt) ||
-      (wgs.accuracy !== undefined && (!Number.isFinite(wgs.accuracy) || wgs.accuracy < 0 || wgs.accuracy > 50))
+      (wgs.accuracy !== undefined &&
+        (!Number.isFinite(wgs.accuracy) || wgs.accuracy < 0 || wgs.accuracy > MAX_FIX_ACCURACY_M))
     )
       return false;
     lastFix = wgs;

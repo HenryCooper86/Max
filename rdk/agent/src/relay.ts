@@ -122,7 +122,7 @@ export function defaultRouteNetworkType(routeTable: string): "wifi" | "ethernet"
 }
 
 /** The build a release root holds: the reviewed SHA deploy.sh stamped into it, and the kit's version. */
-export function releaseIdentity(releaseRoot: string): { appVersion?: string; gitCommit?: string } {
+function releaseIdentity(releaseRoot: string): { appVersion?: string; gitCommit?: string } {
   const identity: { appVersion?: string; gitCommit?: string } = {};
   try {
     const sha = fs.readFileSync(path.join(releaseRoot, ".rdk-release-sha"), "utf8").trim();

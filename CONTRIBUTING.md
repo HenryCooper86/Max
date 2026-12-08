@@ -101,6 +101,10 @@ The steps are in [docs/backends.md](docs/backends.md#add-a-backend).
 `server/device-presets.ts`, a mark at `brand/devices/<id>.svg` (and `src/assets/device-marks/<id>.svg`), and a test.
 Look at the `app` preset, the general-purpose one, as the smallest example.
 
+**The sharing card.** `public/social-preview.png` (the large card a link to the site shows, and the README's banner) is
+drawn in `brand/social-preview.svg` and rendered from it at 1280×640. Change the drawing, then render the picture
+again; nothing builds it for you.
+
 **A tool.** A tool is not part of the relay's code. Declare it in `assistant.config.json` (a webhook) or in a module named
 by `toolsModule` (`defineTool`), as in [examples/web-embed](examples/web-embed/). Changes to how tools run belong in
 `server/tools/`; see [docs/tools.md](docs/tools.md).

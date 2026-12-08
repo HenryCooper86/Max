@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { devicePreset } from "../server/device-presets";
+import { runAsScript } from "./run-as-script";
 
 /**
  * `npm run brand` — one logo in, every product's icons out.
@@ -191,7 +192,7 @@ function main(): void {
   console.log("\nRebuild the web app and reinstall the mobile apps to see the new icons.");
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+if (runAsScript(import.meta.url)) {
   try {
     main();
   } catch (error) {

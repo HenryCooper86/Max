@@ -69,6 +69,57 @@ describe("chat loop", () => {
     ]);
   });
 
+  it("tells the model what the relay noted with the next turn, never as a later system message", async () => {
+    const { loop, chats } = setup(Array.from({ length: 3 }, () => () => sseOf([text("ok.")])));
+    await loop.reply("turn the torch on");
+    loop.addContext("[device] torch.set: failed");
+    loop.addContext("[device] battery: 20%");
+    await loop.reply("did that work?");
+    await loop.reply("thanks");
+
+    const second = chats[1].messages;
+    // Local chat templates take a system message first and nowhere else, and want user and assistant in turn.
+    expect(second.map((message: any) => message.role)).toEqual(["system", "user", "assistant", "user"]);
+    expect(second[3].content).toBe(
+      "(Automatic note, not from the user.) [device] torch.set: failed\n\n" +
+        "(Automatic note, not from the user.) [device] battery: 20%\n\n" +
+        "did that work?"
+    );
+    // Told once: it stays where it was said, and the next turn is the user's words alone.
+    const third = chats[2].messages;
+    expect(third[3].content).toBe(second[3].content);
+    expect(third[5]).toEqual({ role: "user", content: "thanks" });
+    expect(third.filter((message: any) => message.role === "system")).toHaveLength(1);
+  });
+
+  it("gives a reply nobody asked for the relay's notes as its turn", async () => {
+    const { loop, chats } = setup([() => sseOf([text("Your timer is done.")]), () => sseOf([text("ok.")])]);
+    loop.addContext("The background task finished.");
+    await loop.reply(undefined);
+    expect(chats[0].messages).toEqual([
+      { role: "system", content: "Be brief." },
+      { role: "user", content: "(Automatic note, not from the user.) The background task finished." }
+    ]);
+    // With nothing noted, such a reply adds no turn of its own.
+    await loop.reply(undefined);
+    expect(chats[1].messages.map((message: any) => message.role)).toEqual(["system", "user", "assistant"]);
+  });
+
+  it("keeps a note for the next turn when the turn that carried it failed", async () => {
+    const { loop, chats, seen } = setup([
+      () => new Response("upstream down", { status: 500 }),
+      () => sseOf([text("ok.")])
+    ]);
+    loop.addContext("[device] camera: denied");
+    await loop.reply("take a photo");
+    expect(seen.some((entry) => entry.startsWith("error"))).toBe(true);
+    await loop.reply("try again");
+    expect(chats[1].messages).toEqual([
+      { role: "system", content: "Be brief." },
+      { role: "user", content: "(Automatic note, not from the user.) [device] camera: denied\n\ntry again" }
+    ]);
+  });
+
   it("sends reasoning_effort only for a stage that sets it", async () => {
     const plain = setup([() => sseOf([text("Hi.")])]);
     await plain.loop.reply("x");
@@ -338,11 +389,13 @@ describe("chat loop", () => {
     loop.addContext("note");
     for (let turn = 0; turn < 9; turn += 1) await loop.reply(`q${turn}`);
     await loop.reply("last");
+    // The note went with the first turn, and left the history with it.
+    expect(chats[0].messages[1].content).toContain("note");
     const messages = chats[9].messages;
     // System prompt, then the 16 retained messages, then the new user turn.
     expect(messages).toHaveLength(1 + 16 + 1);
     expect(messages[1]).toEqual({ role: "user", content: "q1" });
-    expect(messages.some((message: any) => message.content === "note")).toBe(false);
+    expect(messages.some((message: any) => String(message.content).includes("note"))).toBe(false);
   });
 
   it("says an exact line without calling the model, and reports a speaker failure with the text kept", async () => {
@@ -481,14 +534,32 @@ describe("chat loop with speech held for the session", () => {
     expect(h.seen).toEqual(["start", "text:Sure."]);
     void h.loop.reply("ok");
     await vi.waitFor(() => expect(h.chats).toHaveLength(2));
-    // The question and what was said of the answer, then the session's note: not what was held back.
+    // The question and what was said of the answer, then the session's note with the next turn: not what was held back.
     expect(h.chats[1].messages.slice(1)).toEqual([
       { role: "user", content: "my head hurts" },
       { role: "assistant", content: "Sure." },
-      { role: "system", content: "Your last answer broke a rule." },
-      { role: "user", content: "ok" }
+      { role: "user", content: "(Automatic note, not from the user.) Your last answer broke a rule.\n\nok" }
     ]);
     expect(JSON.stringify(h.chats[1])).not.toContain("neighbour");
+  });
+
+  it("tells a note the refused turn carried once, not again with the next turn", async () => {
+    const h = setupHeld([
+      () => sseOf([text("Sure. "), text("Take two of your neighbour's pills. ")]),
+      () => sseOf([text("Ok.")])
+    ]);
+    h.loop.addContext("[device] torch.set: failed");
+    const done = h.loop.reply("my head hurts");
+    await h.answer(true);
+    await h.answer(false);
+    await done;
+    void h.loop.reply("ok");
+    await vi.waitFor(() => expect(h.chats).toHaveLength(2));
+    expect(JSON.stringify(h.chats[1].messages).split("torch.set: failed")).toHaveLength(2);
+    expect(h.chats[1].messages[1]).toEqual({
+      role: "user",
+      content: "(Automatic note, not from the user.) [device] torch.set: failed\n\nmy head hurts"
+    });
   });
 
   it("gives a speaker that takes deltas the text it may say", async () => {

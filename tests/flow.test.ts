@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { agentStagesFrom } from "../server/conversation-config";
 import { checkFlow, flowFrom } from "../server/flow";
+import { connect, removeStep, renameStep } from "../src/lib/flow";
 
 const billing = { id: "billing", description: "Invoices.", instructions: "Find the invoice first." };
 const refunds = { id: "refunds", description: "Money back.", instructions: "Refund politely." };
@@ -119,5 +120,35 @@ describe("checkFlow", () => {
     expect(problems([{ ...billing, handoffs: Array.from({ length: 13 }, () => "main") }])[0]).toBe(
       "billing: at most 12 handoffs"
     );
+  });
+});
+
+describe("editing a flow whose arrows spell a step id in another case", () => {
+  // The server and the canvas both read "Billing" as the step "billing".
+  const steps = [
+    { id: "main", handoffs: [{ to: "Billing" }], onEnter: { next: [{ to: "BILLING" }] } },
+    { id: "billing" },
+    { id: "refunds", handoffs: [{ to: "billing" }] }
+  ];
+
+  it("renames the step and every arrow that leads to it", () => {
+    const renamed = renameStep(steps, "billing", "invoices");
+    expect(renamed.map((step) => step.id)).toEqual(["main", "invoices", "refunds"]);
+    expect(renamed[0]!.handoffs).toEqual([{ to: "invoices" }]);
+    expect(renamed[0]!.onEnter?.next).toEqual([{ to: "invoices" }]);
+    expect(renamed[2]!.handoffs).toEqual([{ to: "invoices" }]);
+  });
+
+  it("removes the step and every arrow that led to it", () => {
+    const removed = removeStep(steps, "billing");
+    expect(removed.map((step) => step.id)).toEqual(["main", "refunds"]);
+    expect(removed[0]!.handoffs).toEqual([]);
+    expect(removed[0]!.onEnter?.next).toEqual([]);
+    expect(removed[1]!.handoffs).toEqual([]);
+  });
+
+  it("does not draw an arrow that is already there under another spelling", () => {
+    expect(connect(steps, "main", "billing")[0]!.handoffs).toEqual([{ to: "Billing" }]);
+    expect(connect(steps, "refunds", "REFUNDS")[2]!.handoffs).toEqual([{ to: "billing" }]);
   });
 });

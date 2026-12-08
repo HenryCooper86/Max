@@ -217,11 +217,17 @@ export function AssistantStudio({
       return;
     setBusy(true);
     let state = handle(await api.saveStudio({}));
-    if (state?.customLogo) state = handle(await api.removeStudioLogo());
+    // The settings are already reset once the first call succeeds, so the form shows them even when the logo stays.
+    let logoRemoved = true;
+    if (state?.customLogo) {
+      const cleared = handle(await api.removeStudioLogo());
+      if (cleared) state = cleared;
+      else logoRemoved = false;
+    }
     setBusy(false);
     if (state) {
       adopt(state);
-      setStatus({ kind: "saved", message: say("已恢复默认。", "Back to the defaults.") });
+      if (logoRemoved) setStatus({ kind: "saved", message: say("已恢复默认。", "Back to the defaults.") });
       onSaved();
     }
   };
@@ -231,12 +237,17 @@ export function AssistantStudio({
     busy,
     error: logoError,
     note: say(
-      "正方形的 SVG 或 PNG，最大 512 KB。上传后立即生效，不需要保存。",
-      "A square SVG or PNG, up to 512 KB. It takes effect as soon as it uploads; no need to save."
+      `正方形的 SVG 或 PNG，最大 ${STUDIO_LOGO_MAX_BYTES / 1024} KB。上传后立即生效，不需要保存。`,
+      `A square SVG or PNG, up to ${STUDIO_LOGO_MAX_BYTES / 1024} KB. It takes effect as soon as it uploads; no need to save.`
     ),
     onPick: async (file) => {
       if (file.size > STUDIO_LOGO_MAX_BYTES) {
-        setLogoError(say("标志最大 512 KB。", "The logo must be 512 KB or smaller."));
+        setLogoError(
+          say(
+            `标志最大 ${STUDIO_LOGO_MAX_BYTES / 1024} KB。`,
+            `The logo must be ${STUDIO_LOGO_MAX_BYTES / 1024} KB or smaller.`
+          )
+        );
         return;
       }
       if (!/^image\/(svg\+xml|png)$/.test(file.type)) {

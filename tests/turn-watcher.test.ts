@@ -580,8 +580,10 @@ function engineEvents() {
   const seen: Array<[string, ...unknown[]]> = [];
   const handlers: EngineEvents = {
     onSpeechStarted: () => seen.push(["speech"]),
-    onRiderTranscript: (text, final) => seen.push(["rider", text, final]),
-    onResponseStarted: () => seen.push(["response"]),
+    // A turn known to hold no words says so as a fourth item.
+    onRiderTranscript: (text, final, noWords) => seen.push(["rider", text, final, ...(noWords ? [noWords] : [])]),
+    // A reply the engine knows the turn of says which.
+    onResponseStarted: (info) => seen.push(info?.answers ? ["response", info.answers] : ["response"]),
     onAgentText: (delta) => seen.push(["text", delta]),
     onAgentAudio: (pcm) => seen.push(["audio", pcm.length]),
     onResponseDone: (info) => seen.push(["done", info.cancelled]),
@@ -706,6 +708,35 @@ describe("Gemini Live with the relay's turn detector", () => {
     expect(seen.slice(-2)).toEqual([["response"], ["audio", 3]]);
   });
 
+  it("does not take a turn the model answers before its words are written down for one of no words", async () => {
+    const hand = handWatcher();
+    const { socket, seen } = await gemini(hand);
+    hand.start();
+    hand.end();
+    socket.receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: "AAAA" } }] } } });
+    expect(seen).toEqual([["speech"], ["rider", "", true], ["response"], ["audio", 3]]);
+  });
+
+  it("settles the late words of a turn before the user's next turn begins", async () => {
+    const hand = handWatcher();
+    const { socket, seen } = await gemini(hand);
+    hand.start();
+    hand.end();
+    socket.receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: "AAAA" } }] } } });
+    socket.receive({ serverContent: { inputTranscription: { text: "turn on the torch" } } });
+    hand.start();
+    expect(seen).toEqual([
+      ["speech"],
+      ["rider", "", true],
+      ["response"],
+      ["audio", 3],
+      ["rider", "turn on the torch", false],
+      ["rider", "turn on the torch", true],
+      ["speech"],
+      ["done", true]
+    ]);
+  });
+
   it("ends a turn that was only a noise, and tells the session nothing was said", async () => {
     const hand = handWatcher();
     const { socket, seen } = await gemini(hand);
@@ -716,7 +747,7 @@ describe("Gemini Live with the relay's turn detector", () => {
       expect(socket.sent.at(-1)).not.toEqual({ realtimeInput: { activityEnd: {} } });
       vi.advanceTimersByTime(1_200);
       expect(socket.sent.at(-1)).toEqual({ realtimeInput: { activityEnd: {} } });
-      expect(seen).toEqual([["speech"], ["rider", "", true]]);
+      expect(seen).toEqual([["speech"], ["rider", "", true, true]]);
     } finally {
       vi.useRealTimers();
     }
@@ -741,6 +772,17 @@ describe("Gemini Live with the relay's turn detector", () => {
     // The socket's own close is not a second loss.
     socket.emit("close", 1000, Buffer.alloc(0));
     expect(seen.filter(([kind]) => kind === "closed")).toHaveLength(1);
+    engine.close();
+  });
+
+  it("takes nothing more from the connection it has given up", async () => {
+    const hand = handWatcher();
+    const { socket, engine, seen } = await gemini(hand);
+    hand.lose("closed (1011)");
+    const told = seen.length;
+    // What was already on its way still arrives on the closing socket: it is not the start of a reply.
+    socket.receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: "AAAA" } }] } } });
+    expect(seen).toHaveLength(told);
     engine.close();
   });
 
@@ -799,6 +841,49 @@ describe("Gemini Live with the relay's turn detector", () => {
     expect(since(from)).toEqual([{ realtimeInput: { text: "and gift wrap it" } }]);
     hand.end();
     expect(socket.sent.at(-1)).toEqual({ realtimeInput: { activityEnd: {} } });
+  });
+
+  it("does not report words transcribed of a spoken turn a typed one replaced, until the user is heard again", async () => {
+    const hand = handWatcher();
+    const { socket, engine, seen } = await gemini(hand);
+    hand.start();
+    socket.receive({ serverContent: { inputTranscription: { text: "turn off " } } });
+    engine.sendText!("Hello");
+    // The audio sent before the typed turn, transcribed now: before its reply, and during it.
+    socket.receive({ serverContent: { inputTranscription: { text: "the torch" } } });
+    hand.end();
+    socket.receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: "AAAA" } }] } } });
+    socket.receive({ serverContent: { inputTranscription: { text: " please" } } });
+    socket.receive({ serverContent: { turnComplete: true } });
+    socket.receive({ serverContent: { inputTranscription: { text: " now" } } });
+    // The detector hears the user again: their words are a turn of their own.
+    hand.start();
+    socket.receive({ serverContent: { inputTranscription: { text: "Max, lights on" } } });
+
+    expect(seen.filter(([kind]) => kind === "rider")).toEqual([
+      ["rider", "turn off ", false],
+      ["rider", "Max, lights on", false]
+    ]);
+  });
+
+  it("says a reply after a typed turn's answers the spoken turn before it, whose words were in", async () => {
+    const hand = handWatcher();
+    const { socket, engine, seen } = await gemini(hand);
+    hand.start();
+    socket.receive({ serverContent: { inputTranscription: { text: "turn on the torch" } } });
+    hand.end();
+    engine.sendText!("Hello");
+    const say = () => socket.receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: "AAAA" } }] } } });
+    say();
+    socket.receive({ serverContent: { turnComplete: true } });
+    say();
+    socket.receive({ serverContent: { turnComplete: true } });
+    expect(seen.filter(([kind]) => kind === "response" || kind === "rider")).toEqual([
+      ["rider", "turn on the torch", false],
+      ["rider", "turn on the torch", true],
+      ["response", "typed"],
+      ["response", "spoken"]
+    ]);
   });
 
   it("sends typed text bare when Gemini detects turns itself", async () => {
@@ -979,6 +1064,55 @@ describe("OpenAI Realtime and Grok with the relay's turn detector", () => {
     expect(socket.ofType("response.cancel")).toHaveLength(2);
   });
 
+  it("says a turn whose finished transcription is empty held no words, and not one whose words are on their way", async () => {
+    process.env.OPENAI_API_KEY = "k";
+    const hand = handWatcher();
+    const { socket, seen } = await realtime(openAiDialect(), hand);
+    hand.start();
+    hand.end();
+    socket.receive({ type: "conversation.item.input_audio_transcription.delta", item_id: "a", delta: "" });
+    socket.receive({ type: "conversation.item.input_audio_transcription.completed", item_id: "a", transcript: "" });
+    expect(seen.filter(([kind]) => kind === "rider")).toEqual([
+      ["rider", "", false],
+      ["rider", "", true, true]
+    ]);
+  });
+
+  it("keeps a turn the detector heard end when a message is typed before its transcript comes", async () => {
+    process.env.OPENAI_API_KEY = "k";
+    const hand = handWatcher();
+    const { socket, engine, seen } = await realtime(openAiDialect(), hand);
+    hand.start();
+    hand.end();
+    socket.receive({ type: "input_audio_buffer.committed", item_id: "a" });
+    engine.sendText!("顺便问一下天气");
+    socket.receive({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: "a",
+      transcript: "Max 打开手电筒"
+    });
+    expect(seen.filter(([kind, , final]) => kind === "rider" && final)).toEqual([["rider", "Max 打开手电筒", true]]);
+  });
+
+  it("does not report the rest of a replaced turn's transcript from an upstream that gives no item ids", async () => {
+    process.env.OPENAI_API_KEY = "k";
+    const hand = handWatcher();
+    const { socket, engine, seen } = await realtime(openAiDialect(), hand);
+    hand.start();
+    socket.receive({ type: "conversation.item.input_audio_transcription.delta", delta: "关闭" });
+    engine.sendText!("你好");
+    socket.receive({ type: "conversation.item.input_audio_transcription.delta", delta: "手电筒" });
+    socket.receive({ type: "conversation.item.input_audio_transcription.completed", transcript: "关闭手电筒" });
+    // The user's next turn is reported again.
+    hand.end();
+    hand.start();
+    socket.receive({ type: "conversation.item.input_audio_transcription.completed", transcript: "Max 你好" });
+    expect(seen.filter(([kind]) => kind === "rider")).toEqual([
+      ["rider", "关闭", false],
+      ["rider", "Max 你好", true]
+    ]);
+  });
+
   it("forgets a turn that was only a noise: nothing is committed and nothing answered", async () => {
     process.env.OPENAI_API_KEY = "k";
     const hand = handWatcher();
@@ -991,7 +1125,7 @@ describe("OpenAI Realtime and Grok with the relay's turn detector", () => {
       expect(socket.json().at(-1)).toEqual({ type: "input_audio_buffer.clear" });
       expect(socket.ofType("input_audio_buffer.commit")).toEqual([]);
       expect(socket.ofType("response.create")).toEqual([]);
-      expect(seen).toEqual([["speech"], ["rider", "", true]]);
+      expect(seen).toEqual([["speech"], ["rider", "", true, true]]);
     } finally {
       vi.useRealTimers();
     }
@@ -1028,6 +1162,11 @@ describe("OpenAI Realtime and Grok with the relay's turn detector", () => {
     expect(socket.ofType("input_audio_buffer.commit")).toHaveLength(1);
     expect(seen.at(-1)).toEqual(["closed", "the turn detector went away (closed (1006))"]);
     expect(socket.readyState).toBe(3);
+    // What was already on its way still arrives on the closing socket: it is not the start of a reply.
+    const told = seen.length;
+    socket.receive({ type: "response.created" });
+    socket.receive({ type: "response.output_audio.delta", delta: "AAAA" });
+    expect(seen).toHaveLength(told);
   });
 
   it("stops a reply that was asked for a moment before the user spoke again", async () => {

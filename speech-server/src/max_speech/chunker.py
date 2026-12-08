@@ -14,7 +14,11 @@ _ABBREVIATIONS = frozenset(
     ("mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc")
     + ("e.g", "i.e", "a.m", "p.m", "fig", "approx", "inc", "ltd", "co")
 )
-_OPENERS = "\"'([{“‘"
+# Abbreviations that only continue the sentence when a number follows ("No. 5", "p. 5"); otherwise
+# the word may end it ("I said no.").
+_NUMBERED = frozenset(("no", "p", "pp"))
+_OPENERS = "\"'“‘([{（【《「『"
+_CLOSERS = "\"'”’)]}）】》」』"  # stay with the sentence they close: ...?" or ...?）
 
 
 def _is_cjk(ch: str) -> bool:
@@ -46,6 +50,11 @@ def _next_break(buf: str, final: bool) -> int | None:
             if c in "?;" and not buf[j].isspace() and any(m in _token_before(buf, i) for m in "/@"):
                 i = j
                 continue
+            # A quote or bracket that directly follows is the end of this sentence, not the start of the next.
+            while j < n and buf[j] in _CLOSERS:
+                j += 1
+            if j == n:
+                return n if final else None  # more closers may still arrive
             return j
         if c in ".…":
             j = i
@@ -54,6 +63,23 @@ def _next_break(buf: str, final: bool) -> int | None:
             ellipsis = c == "…" or j - i > 1
             if j == n:
                 return n if final else None
+            # A quote or bracket that directly follows closes this sentence too: `He said "Stop." Then left.`
+            k = j
+            while k < n and buf[k] in _CLOSERS:
+                k += 1
+            if k > j:
+                if k == n:
+                    return n if final else None  # more closers may still arrive
+                if buf[k].isspace():
+                    m = k
+                    while m < n and buf[m].isspace():
+                        m += 1
+                    if m == n:
+                        return n if final else None
+                    if buf[m].islower():
+                        i = k  # `"Stop." he said`: the sentence goes on after the closer
+                        continue
+                    j = k
             if not buf[j].isspace():
                 i = j  # "3.5", "example.com", "a.b@c.d"
                 continue
@@ -67,8 +93,12 @@ def _next_break(buf: str, final: bool) -> int | None:
                     return j
                 i = j
                 continue
-            token = _token_before(buf, i)
-            if token.lower() == "no":
+            # The word the dot ends, without the quote or bracket it may have been opened with.
+            token = _token_before(buf, i).lstrip(_OPENERS)
+            if len(token) == 1 and token.isupper():
+                i = j  # an initial: "J. P. Morgan"
+                continue
+            if token.lower() in _NUMBERED:
                 # "No. 5" is an abbreviation but "I said no." is a sentence end; only the next word tells.
                 k = j
                 while k < n and buf[k].isspace():
@@ -79,7 +109,7 @@ def _next_break(buf: str, final: bool) -> int | None:
                     i = j
                     continue
                 return j
-            if token.lower() in _ABBREVIATIONS or (len(token) == 1 and token.isupper()):
+            if token.lower() in _ABBREVIATIONS:
                 i = j
                 continue
             return j

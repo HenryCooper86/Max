@@ -77,6 +77,16 @@ function cleanString(value: unknown, fallback = "", maxLength = 240): string {
   return clean.slice(0, maxLength) || fallback;
 }
 
+/** The search text both session lists match on: cleaned, capped and lower-cased. */
+export function testingSearchText(value: unknown): string {
+  return cleanString(value, "", 160).toLowerCase();
+}
+
+/** The tester a session list is limited to: the requester's own id wins over the query's. */
+export function testingSessionTesterFilter(query: { testerId?: string }, requesterTesterId?: string): string {
+  return cleanString(requesterTesterId ?? query.testerId, "", 80);
+}
+
 function resolveDatabasePath(): string {
   const configured = process.env.TESTING_DATABASE?.trim();
   if (configured?.toLowerCase() === "off" || process.env.NODE_ENV === "test") return ":memory:";
@@ -98,6 +108,11 @@ function database(): DatabaseSync {
     secureTestingFileSync(`${filePath}-shm`);
   }
   const db = new DatabaseSync(filePath);
+  // SQLite's own LOWER() folds ASCII letters only, so "É" never matched a search for "é", while the list
+  // kept in memory (no database) folds every letter. This one folds as JavaScript does.
+  db.function("unicode_lower", { deterministic: true }, (value) =>
+    typeof value === "string" ? value.toLowerCase() : value
+  );
   const policyTableExisted = Boolean(
     db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'testing_policies'").get()
   );
@@ -368,7 +383,7 @@ function buildIdentityPredicate(build: string, exclude = false): { sql: string; 
   const isGitCommit = /^[0-9a-f]{7,12}$/.test(normalizedBuild);
   if (!isGitCommit) {
     return {
-      sql: exclude ? "LOWER(build) != ?" : "LOWER(build) = ?",
+      sql: exclude ? "unicode_lower(build) != ?" : "unicode_lower(build) = ?",
       parameters: [normalizedBuild]
     };
   }
@@ -377,15 +392,15 @@ function buildIdentityPredicate(build: string, exclude = false): { sql: string; 
   );
   if (!legacyPrefixes.length) {
     return {
-      sql: exclude ? "LOWER(build) NOT LIKE ?" : "LOWER(build) LIKE ?",
+      sql: exclude ? "unicode_lower(build) NOT LIKE ?" : "unicode_lower(build) LIKE ?",
       parameters: [`${normalizedBuild}%`]
     };
   }
   const placeholders = legacyPrefixes.map(() => "?").join(", ");
   return {
     sql: exclude
-      ? `LOWER(build) NOT IN (${placeholders}) AND LOWER(build) NOT LIKE ?`
-      : `(LOWER(build) IN (${placeholders}) OR LOWER(build) LIKE ?)`,
+      ? `unicode_lower(build) NOT IN (${placeholders}) AND unicode_lower(build) NOT LIKE ?`
+      : `(unicode_lower(build) IN (${placeholders}) OR unicode_lower(build) LIKE ?)`,
     parameters: [...legacyPrefixes, `${normalizedBuild}%`]
   };
 }
@@ -440,7 +455,7 @@ export function storedTestingSessionPage(
 ): TestingSessionPage<TesterSessionSummary> {
   const where: string[] = [];
   const parameters: Array<string | number> = [];
-  const testerId = cleanString(requesterTesterId ?? query.testerId, "", 80);
+  const testerId = testingSessionTesterFilter(query, requesterTesterId);
   if (testerId) {
     where.push("tester_id = ?");
     parameters.push(testerId);
@@ -481,10 +496,10 @@ export function storedTestingSessionPage(
   // classification actually shown — it hid a now-failing row from ?quality=fail
   // and surfaced rows under ?quality=watch that render as "fail". Applied in
   // memory instead (see the branch below).
-  const search = cleanString(query.search, "", 160).toLowerCase();
+  const search = testingSearchText(query.search);
   if (search) {
     const escaped = search.replace(/[\\%_]/g, (character) => `\\${character}`);
-    where.push("LOWER(payload_json) LIKE ? ESCAPE '\\'");
+    where.push("unicode_lower(payload_json) LIKE ? ESCAPE '\\'");
     parameters.push(`%${escaped}%`);
   }
   const baseWhere = where.length ? `WHERE ${where.join(" AND ")}` : "";
@@ -695,19 +710,6 @@ export function deleteAllStoredTestingSessions(): number {
     revokeTestingSessionCredits(sessionIds);
     db.exec("COMMIT");
     return changes;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-}
-
-export function replaceStoredTestingSessions(sessions: TesterSessionSummary[]): void {
-  const db = database();
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    db.exec("DELETE FROM testing_sessions");
-    for (const session of sessions) saveTestingSession(session);
-    db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;

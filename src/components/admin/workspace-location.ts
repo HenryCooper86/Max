@@ -17,7 +17,10 @@ function locationHash(): string {
 }
 
 function parseLocation(hash: string) {
-  const [path = "", query = ""] = hash.replace(/^#/, "").split("?", 2);
+  const location = hash.replace(/^#/, "");
+  const queryStart = location.indexOf("?");
+  const path = queryStart < 0 ? location : location.slice(0, queryStart);
+  const query = queryStart < 0 ? "" : location.slice(queryStart + 1);
   const root = path.split("/")[1];
   const workspace: Workspace | null = root === "testing" || root === "admin" ? root : null;
   const candidate = path.split("/")[2] as WorkspaceSection;

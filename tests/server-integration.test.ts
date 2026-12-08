@@ -194,6 +194,45 @@ describe("relay process integration", () => {
     expect(missingApi.status).toBe(404);
     await expect(missingApi.json()).resolves.toMatchObject({ ok: false });
 
+    // Nobody but an admin can make the relay read a picture: an oversized one from a stranger
+    // is refused for who sent it, not for its size.
+    const strangerLogo = await fetch(`${baseUrl}/auth/admin/studio/logo`, {
+      method: "PUT",
+      headers: { "Content-Type": "image/png", Connection: "close" },
+      body: Buffer.alloc(700 * 1024, 1)
+    });
+    expect(strangerLogo.status).toBe(401);
+
+    // A crash alert gets through with no voice session, from the credential the voice line takes.
+    const crashPost = (kind: "alert" | "cancel", event: unknown, token?: string) =>
+      fetch(`${baseUrl}/crash/${kind}`, {
+        method: "POST",
+        headers: {
+          // As the Android app sends it.
+          "Content-Type": "application/json; charset=utf-8",
+          Connection: "close",
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify(event)
+      });
+    const crashAlert = { type: "crash.alert", incidentId: "integration-incident", contactOptIn: false };
+    expect((await crashPost("alert", crashAlert)).status).toBe(401);
+    expect((await crashPost("alert", crashAlert, "wrong-token")).status).toBe(401);
+    const taken = await crashPost("alert", crashAlert, "integration-operator-token");
+    expect(taken.status).toBe(200);
+    await expect(taken.json()).resolves.toMatchObject({
+      type: "crash.ack",
+      incidentId: "integration-incident",
+      status: "unconfigured"
+    });
+    expect((await crashPost("alert", { type: "crash.alert" }, "integration-operator-token")).status).toBe(400);
+    const cancelled = await crashPost(
+      "cancel",
+      { type: "crash.cancel", incidentId: "integration-incident" },
+      "integration-operator-token"
+    );
+    expect(cancelled.status).toBe(204);
+
     const registration = await fetch(`${baseUrl}/auth/register`, {
       method: "POST",
       headers: {
@@ -299,6 +338,39 @@ describe("relay process integration", () => {
     });
     expect(revokeInviteAgain.status).toBe(200);
     await expect(revokeInviteAgain.json()).resolves.toEqual({ ok: true, removed: false });
+    // Without Max Cloud configured, the Studio's invitation routes say so rather than answering that
+    // an invitation was already gone.
+    for (const route of ["cloud-invites", "cloud-invites/revoke"]) {
+      const refused = await fetch(`${baseUrl}/auth/admin/${route}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${registered.token}`,
+          Connection: "close"
+        },
+        body: JSON.stringify({ code: "any-code", note: "" })
+      });
+      expect(refused.status, route).toBe(503);
+      await expect(refused.json()).resolves.toEqual({ ok: false, error: "Max Cloud is not configured" });
+    }
+    // A Studio change whose config file cannot be written is a 500 that says so, not a complaint about
+    // the config. A directory where the relay writes its temporary file makes the write fail.
+    const unwritable = path.join(tempDir, `assistant.config.json.${relay?.pid}.tmp`);
+    fs.mkdirSync(unwritable);
+    const unwritten = await fetch(`${baseUrl}/auth/admin/studio`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${registered.token}`,
+        Connection: "close"
+      },
+      body: JSON.stringify({ config: { name: "Nova" } })
+    });
+    fs.rmdirSync(unwritable);
+    expect(unwritten.status).toBe(500);
+    const unwrittenBody = (await unwritten.json()) as { ok: boolean; error: string };
+    expect(unwrittenBody.ok).toBe(false);
+    expect(unwrittenBody.error).toContain("could not be written");
 
     const invalidClearScope = await fetch(`${baseUrl}/testing/clear`, {
       method: "POST",
@@ -631,7 +703,7 @@ describe("relay process integration", () => {
     expect((await unprotected.json()) as { issues: string[] }).toMatchObject({
       issues: expect.arrayContaining([
         "access-control-not-configured",
-        expect.stringContaining("Companion binding store unreadable")
+        expect.stringMatching(/^companion-storage-unavailable: the binding store is unreadable/)
       ])
     });
 

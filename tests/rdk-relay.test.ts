@@ -10,11 +10,10 @@ describe("loadConfig", () => {
     expect(() => loadConfig({} as NodeJS.ProcessEnv)).toThrow(/MAX_RELAY_URL/);
   });
 
-  it("defaults the audio and gallery settings", () => {
+  it("defaults the audio and HUD settings", () => {
     const config = loadConfig(BASE_ENV);
     expect(config.alsaCapture).toBe("plughw:0,0");
     expect(config.alsaPlayback).toBe("plughw:0,0");
-    expect(config.galleryMinFreeMb).toBe(1024);
     expect(config.hudPort).toBe(8080);
     expect(config.insecureTls).toBe(false);
   });

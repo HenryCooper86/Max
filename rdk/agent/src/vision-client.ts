@@ -11,7 +11,9 @@
  * local HTTP, straight to the dev HUD, so this socket stays small and readable.
  */
 
-export type VisionStatus = "ok" | "failed" | "denied" | "unsupported";
+import { StringDecoder } from "node:string_decoder";
+
+type VisionStatus = "ok" | "failed" | "denied" | "unsupported";
 
 export type VisionRequest = {
   id: string;
@@ -53,6 +55,25 @@ export function encodeRequest(request: VisionRequest): string {
 
 export function isVisionResponse(message: VisionResponse | VisionEvent): message is VisionResponse {
   return typeof (message as VisionResponse).id === "string";
+}
+
+/**
+ * Feeds socket bytes to `handle` as text. The decoder is stateful, so a
+ * multi-byte character split across two chunks is decoded whole instead of as
+ * two replacement characters. `end` drops half a character left over from a
+ * connection that closed mid-write.
+ */
+export function createUtf8ChunkReader(handle: (text: string) => void): {
+  push(chunk: Buffer): void;
+  end(): void;
+} {
+  const decoder = new StringDecoder("utf8");
+  return {
+    push: (chunk) => handle(decoder.write(chunk)),
+    end: () => {
+      decoder.end();
+    }
+  };
 }
 
 /**

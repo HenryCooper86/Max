@@ -24,6 +24,7 @@ import {
   authorizeUpgrade,
   reauthorizeUpgrade,
   upgradeIdentity,
+  authorizeCrashPost,
   checkAuthRateLimit,
   clientAddress,
   clientRegionHint,
@@ -41,7 +42,9 @@ import { metricsResponse, registerMetricsSource } from "./prometheus";
 import { cloudCounters } from "./cloud/counters";
 import { cloudSessionTokens, sessionTokens, STUDIO_TEST_TOKEN_PREFIX } from "./session-tokens";
 import { closeServerTools, installServerTools, serverTools as installedServerTools } from "./tools/registry";
-import { createConversationLifecycle } from "./conversation-lifecycle";
+import { connectionEndReason, createConversationLifecycle } from "./conversation-lifecycle";
+import { crashIncidents, selectCrashNotifier } from "./crash-escalation";
+import { answerCrashPost } from "./crash-http";
 import { createRecordings, recordingSettingsFromEnv } from "./recording";
 import { guardrailModelFromEnv, guardrailProblems } from "./guardrails";
 import { compareVariants, createVariantResults, pickVariant } from "./variants";
@@ -63,6 +66,7 @@ import { turnSettingProblems } from "./providers/live/turn-settings";
 import { loadNoiseSuppression, noiseSuppressionFromEnv } from "./noise-suppression";
 import { isWebsiteSession, observeInstall } from "./cloud/install-diagnostics";
 import { createUsageMeter, monthOf, usageSettingsFromEnv } from "./usage";
+import { PHONE_USAGE_USER, PROJECT_USAGE_PREFIX } from "./usage-users";
 import {
   cloudEnabled,
   createCloudInvite,
@@ -508,8 +512,9 @@ app.all("/telephony/telnyx/voice", express.urlencoded({ extended: false, limit: 
   res.status(answer.status).set("Cache-Control", "no-store").type("text/xml").send(answer.body);
 });
 
-// Where the carriers report what became of a call placed for a campaign. Twilio
-// signs the request as it does the voice webhook.
+// Where the carriers report what became of a call the relay placed, for a campaign
+// or not: it is how a line held by a call that was never answered is given back.
+// Twilio signs the request as it does the voice webhook.
 app.post("/telephony/twilio/status", express.urlencoded({ extended: false, limit: "16kb" }), (req, res) => {
   if (!telephony) {
     res.status(404).end();
@@ -634,6 +639,33 @@ app.post("/agent/webrtc", webRtcCors, express.json({ limit: "64kb" }), async (re
   if (answer.ok) res.status(201).json({ ok: true, sdp: answer.sdp });
   else res.status(answer.status).json({ ok: false, error: answer.error });
 });
+
+// A crash alert has to get through when the phone has no voice session to send it on: the rider stopped
+// hands-free, or the relay ended the session (idle, or out of minutes). These take the same events the
+// socket carries, from the credentials a session that may send them connects with, and count against
+// nobody's minutes. Nothing here looks at whether the relay is shutting down: a request that reaches it
+// then is still answered.
+const crashNotifier = selectCrashNotifier(config.crashNotifier);
+for (const kind of ["alert", "cancel"] as const) {
+  app.post(
+    `/crash/${kind}`,
+    (req, res, next) => {
+      const decision = authorizeCrashPost(req);
+      if (decision.ok) return next();
+      log.warn(`rejected /crash/${kind}`, {
+        address: clientAddress(req),
+        code: decision.code,
+        reason: decision.reason
+      });
+      res.status(decision.code).json({ ok: false, error: decision.reason });
+    },
+    async (req, res) => {
+      const answer = await answerCrashPost(kind, req.body, crashNotifier, crashIncidents);
+      if (answer.status === 204) res.status(204).end();
+      else res.status(answer.status).json(answer.body);
+    }
+  );
+}
 
 // With both carriers set up, Twilio places the call unless the request names Telnyx.
 function telephonyFor(wanted: "twilio" | "telnyx" | undefined): Telephony | undefined {
@@ -1062,8 +1094,12 @@ app.post("/auth/admin/cloud-invites", (req, res) => {
 
 app.post("/auth/admin/cloud-invites/revoke", (req, res) => {
   if (!requireAdmin(req, res)) return;
+  if (!cloudEnabled()) {
+    res.status(503).json({ ok: false, error: "Max Cloud is not configured" });
+    return;
+  }
   const body = (req.body ?? {}) as Record<string, unknown>;
-  res.json({ ok: true, removed: cloudEnabled() ? revokeCloudInvite(body.code) : false });
+  res.json({ ok: true, removed: revokeCloudInvite(body.code) });
 });
 
 // Studio: an admin edits the live assistant (name, device, look, voice shaping)
@@ -1072,6 +1108,14 @@ app.get("/auth/admin/studio", (req, res) => {
   if (!requireAdmin(req, res)) return;
   res.json(studioState());
 });
+
+/** Answers a Studio change whose config file could not be written. False when `error` is something else. */
+function answeredConfigFileError(res: express.Response, error: unknown): boolean {
+  if (!(error instanceof ConfigFileError)) return false;
+  log.warn("the assistant config file could not be written", { message: error.message });
+  res.status(500).json({ ok: false, error: `The config file on the server could not be written: ${error.message}` });
+  return true;
+}
 
 app.put("/auth/admin/studio", (req, res) => {
   const admin = requireAdmin(req, res);
@@ -1082,6 +1126,7 @@ app.put("/auth/admin/studio", (req, res) => {
     log.info("assistant config saved from studio", { by: admin.username, name: state.assistant.name });
     res.json(state);
   } catch (error) {
+    if (answeredConfigFileError(res, error)) return;
     res.status(400).json({ ok: false, error: error instanceof Error ? error.message : "Invalid assistant config." });
   }
 });
@@ -1105,12 +1150,10 @@ app.put("/auth/admin/studio/flow", (req, res) => {
     log.info("flow saved from studio", { by: admin.username, steps: flow.steps.map((step) => step.id) });
     res.json({ ...flow, tools: flowTools() });
   } catch (error) {
+    if (answeredConfigFileError(res, error)) return;
     const message = error instanceof Error ? error.message : "";
     if (error instanceof FlowError) {
       res.status(400).json({ ok: false, error: message, problems: error.problems });
-    } else if (error instanceof ConfigFileError) {
-      log.warn("the assistant config file could not be written", { message });
-      res.status(500).json({ ok: false, error: `The config file on the server could not be written: ${message}` });
     } else res.status(400).json({ ok: false, error: message || "The flow could not be saved." });
   }
 });
@@ -1147,12 +1190,8 @@ app.post("/auth/admin/studio/history/:id/restore", (req, res) => {
     });
     res.json(state);
   } catch (error) {
+    if (answeredConfigFileError(res, error)) return;
     const message = error instanceof Error ? error.message : "";
-    if (error instanceof ConfigFileError) {
-      log.warn("the assistant config file could not be written", { message });
-      res.status(500).json({ ok: false, error: `The config file on the server could not be written: ${message}` });
-      return;
-    }
     res.status(400).json({
       ok: false,
       error: `That version can no longer be used: ${message || "it is not a valid config"}`
@@ -1176,6 +1215,10 @@ app.delete("/auth/admin/studio/history/:id", (req, res) => {
 
 app.put(
   "/auth/admin/studio/logo",
+  // The picture is read only for an admin, so nobody else can make the relay buffer one.
+  (req, res, next) => {
+    if (requireAdmin(req, res)) next();
+  },
   express.raw({ type: ["image/svg+xml", "image/png", "application/octet-stream"], limit: "600kb" }),
   (req, res) => {
     const admin = requireAdmin(req, res);
@@ -1185,6 +1228,7 @@ app.put(
       log.info("assistant logo uploaded from studio", { by: admin.username });
       res.json(state);
     } catch (error) {
+      if (answeredConfigFileError(res, error)) return;
       res.status(400).json({ ok: false, error: error instanceof Error ? error.message : "Invalid logo." });
     }
   }
@@ -1206,6 +1250,7 @@ app.put("/auth/admin/studio/backends", (req, res) => {
     log.info("voice backends changed from studio", { by: admin.username, changed });
     res.json(state);
   } catch (error) {
+    if (answeredConfigFileError(res, error)) return;
     res.status(400).json({ ok: false, error: error instanceof Error ? error.message : "Invalid settings." });
   }
 });
@@ -1216,8 +1261,14 @@ app.use("/auth/admin/studio", createStudioVoicesRouter({ requireAdmin, log, clea
 app.delete("/auth/admin/studio/logo", (req, res) => {
   const admin = requireAdmin(req, res);
   if (!admin) return;
-  log.info("assistant logo removed from studio", { by: admin.username });
-  res.json(removeStudioLogo());
+  try {
+    const state = removeStudioLogo();
+    log.info("assistant logo removed from studio", { by: admin.username });
+    res.json(state);
+  } catch (error) {
+    if (answeredConfigFileError(res, error)) return;
+    throw error;
+  }
 });
 
 app.post("/auth/admin/users/delete", (req, res) => {
@@ -1877,7 +1928,7 @@ if (webRtcConfig.settings) {
 const callDeps = (logName: string): TelephonyDeps => ({
   log: createLogger(logName),
   openSession(client, call, extras) {
-    const usageUserId = call.userId ?? "phone";
+    const usageUserId = call.userId ?? PHONE_USAGE_USER;
     if (shuttingDown) return { refused: "shutting down" };
     if (usageMeter.refusesNewSessions()) return { refused: "usage storage unavailable" };
     if (usageMeter.overLimit(usageUserId)) return { refused: "usage limit reached" };
@@ -1983,6 +2034,7 @@ const campaigns = createCampaigns({
   ...(process.env.CAMPAIGNS_FILE?.trim() ? { file: process.env.CAMPAIGNS_FILE.trim() } : {}),
   notReady: (wanted) =>
     telephonyFor(wanted)?.placeProblem() ?? (telephonyFor(wanted) ? undefined : telephonyMissing(wanted)),
+  voicemailProblem: (wanted) => telephonyFor(wanted)?.voicemailProblem(),
   lineFree: (wanted) => telephonyFor(wanted)?.hasFreeLine() ?? true,
   place: async (wanted, input, watch, origin) => {
     const calls = telephonyFor(wanted);
@@ -2057,7 +2109,7 @@ wss.on("connection", (client, request) => {
   // project pays from its customer's balance, within its own limits
   // (server/cloud/live.ts); the relay-wide allowance is for the relay's own users.
   const usageUserId = cloudProject
-    ? `project:${cloudProject.projectId}`
+    ? `${PROJECT_USAGE_PREFIX}${cloudProject.projectId}`
     : (authenticatedUser?.id ?? tokenGrant?.userId);
   const limitReached = () =>
     refuse(
@@ -2109,11 +2161,13 @@ wss.on("connection", (client, request) => {
         }, 15_000)
       : undefined;
   usageCheck?.unref();
+  // Why the relay itself closed the connection, when it did: its close code alone reads as the visitor leaving.
+  let relayEndReason: string | undefined;
   const embedLimit = embedSession
-    ? setTimeout(
-        () => refuse(1000, "This conversation reached its 15-minute limit.", "embed session time limit"),
-        CLOUD_EMBED_SESSION_MS
-      )
+    ? setTimeout(() => {
+        relayEndReason = "max_duration";
+        refuse(1000, "This conversation reached its 15-minute limit.", "embed session time limit");
+      }, CLOUD_EMBED_SESSION_MS)
     : undefined;
   embedLimit?.unref();
   metrics.sessionOpened();
@@ -2218,11 +2272,9 @@ wss.on("connection", (client, request) => {
     if (embedLimit) clearTimeout(embedLimit);
     const usage = meteredSession.close();
     const recorded = recording?.close();
-    observer?.end(
-      code === 1000 || code === 1005 ? "client" : "disconnected",
-      recorded ? { recording: recorded } : undefined
-    );
-    tracer?.end(code === 1000 || code === 1005 ? "client" : "disconnected");
+    const endReason = connectionEndReason(code, relayEndReason);
+    observer?.end(endReason, recorded ? { recording: recorded } : undefined);
+    tracer?.end(endReason);
     const endedAt = usage?.endedAt ?? Date.now();
     const billedSeconds = cloudSession?.close(endedAt);
     if (cloudProject && recorder) {
@@ -2447,6 +2499,8 @@ function shutdown(signal: NodeJS.Signals): Promise<void> {
 
     const forceTimer = setTimeout(() => {
       for (const client of wss.clients) client.terminate();
+      // A carrier that never answers the close would otherwise hold the process open.
+      for (const client of telephonySockets.clients) client.terminate();
       for (const client of webRtc?.sockets() ?? []) client.terminate();
       for (const client of companionSockets.clients()) client.terminate();
       server.closeAllConnections?.();

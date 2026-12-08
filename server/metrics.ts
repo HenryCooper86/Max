@@ -68,6 +68,8 @@ import {
   resetTestingStore,
   saveTestingSession,
   storedTestingSessionPage,
+  testingSearchText,
+  testingSessionTesterFilter,
   testingOperationsSnapshot,
   testingStorePersistent,
   testingStoreRevision,
@@ -1997,20 +1999,22 @@ export function testingSessionPage(
   const requestedLimit = typeof query.limit === "number" && Number.isFinite(query.limit) ? query.limit : 25;
   const limit = Math.max(1, Math.min(100, Math.round(requestedLimit)));
   const cursor = decodeCursor(query.cursor);
-  const search = cleanText(query.search ?? "")
-    .slice(0, 160)
-    .toLowerCase();
+  // The same rules as storedTestingSessionPage: one shared helper each for the
+  // search text and the tester filter, and the build matching the SQL prefix rule.
+  const search = testingSearchText(query.search);
+  const testerFilter = testingSessionTesterFilter(query, allowedTesterId);
   const matching = completedSessions.filter((session) => {
-    if (allowedTesterId && session.testerId !== allowedTesterId) return false;
-    if (query.testerId && session.testerId !== normalizeTesterId(query.testerId)) return false;
+    if (testerFilter && session.testerId !== testerFilter) return false;
     if (query.testCaseId && session.testCaseId !== query.testCaseId) return false;
-    if (query.build && session.gitCommit !== query.build) return false;
+    if (query.build && !testingBuildsMatch(session.gitCommit, normalizeTestingBuildIdentity(query.build, ""))) {
+      return false;
+    }
     if (query.quality && session.quality !== query.quality) return false;
     if (query.validity && session.validity.status !== query.validity) return false;
     if (query.platform && session.platform !== query.platform) return false;
     if (query.runId && session.runId !== query.runId) return false;
     if (search) {
-      // Mirror the durable LOWER(payload_json) LIKE scan: the WHOLE serialized
+      // Mirror the durable unicode_lower(payload_json) LIKE scan: the WHOLE serialized
       // session is the haystack, so transcript text/feedback, metadata, and
       // notes match identically in both storage modes.
       if (!JSON.stringify(session).toLowerCase().includes(search)) return false;

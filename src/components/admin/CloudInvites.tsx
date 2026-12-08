@@ -25,7 +25,7 @@ export function CloudInvites({ onAuthenticationExpired }: { onAuthenticationExpi
     if (result.ok) {
       setEnabled(result.data.enabled);
       setInvites(result.data.invites);
-    } else if (result.error.status === 401) onAuthenticationExpired?.();
+    } else if (result.error.kind === "unauthorized") onAuthenticationExpired?.();
     else setMessage(result.error.message);
   }, [onAuthenticationExpired]);
 
@@ -48,8 +48,8 @@ export function CloudInvites({ onAuthenticationExpired }: { onAuthenticationExpi
     const result = await cloudInviteApi.create(note);
     setBusy(false);
     if (!result.ok) {
-      if (result.error.status === 401) onAuthenticationExpired?.();
-      setMessage(result.error.message);
+      if (result.error.kind === "unauthorized") onAuthenticationExpired?.();
+      else setMessage(result.error.message);
       return;
     }
     setNote("");
@@ -69,9 +69,29 @@ export function CloudInvites({ onAuthenticationExpired }: { onAuthenticationExpi
     }
     setArmed(null);
     setBusy(true);
-    await cloudInviteApi.revoke(code);
+    setMessage("");
+    const result = await cloudInviteApi.revoke(code);
     setBusy(false);
+    if (!result.ok) {
+      if (result.error.kind === "unauthorized") onAuthenticationExpired?.();
+      else setMessage(result.error.message);
+      return;
+    }
+    setMessage(
+      result.data.removed
+        ? say("邀请已撤销。", "Invite revoked.")
+        : say("邀请已不存在，无需再次撤销。", "Invite already gone; nothing to revoke.")
+    );
     await load();
+  }
+
+  async function copyInvite(code: string) {
+    const copied = await copy(code);
+    setMessage(
+      copied
+        ? say("已复制。", "Copied.")
+        : `${say("无法写入剪贴板，请手动复制邀请链接：", "Could not write to clipboard; copy the invite link manually: ")}${cloudInviteUrl(code)}`
+    );
   }
 
   if (enabled === false) {
@@ -123,11 +143,7 @@ export function CloudInvites({ onAuthenticationExpired }: { onAuthenticationExpi
             </span>
           </div>
           <div className="adminAccountRoleActions">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void copy(invite.code).then(() => setMessage(say("已复制。", "Copied.")))}
-            >
+            <button type="button" disabled={busy} onClick={() => void copyInvite(invite.code)}>
               {say("复制链接", "Copy link")}
             </button>
             <button

@@ -1,40 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { adminAccountApi, type AdminOverview as AccountOverviewData, type AuthUser } from "../../lib/auth";
 import { useLanguage } from "../LanguageToggle";
-import { localized, type Language } from "../../lib/i18n";
+import { localized } from "../../lib/i18n";
 import { StudioActivationPanel } from "./StudioActivationPanel";
-import { adminRoleLabel, formatAdminRelativeTime } from "./admin-model";
+import { INVITE_EXPIRING_SOON_MS, adminRoleLabel, formatAdminRelativeTime, formatInviteExpiry } from "./admin-model";
 
-const INVITE_EXPIRING_SOON_MS = 2 * 24 * 60 * 60 * 1000;
 const RECENT_ACCOUNT_LIMIT = 5;
 const RECENT_INVITE_LIMIT = 4;
 
 type LoadStatus = "loading" | "ready" | "stale";
-
-/** Mirrors AccountManagement's expiry copy: absolute date plus countdown so an
- * admin never has to do date math before nudging an invite. */
-function formatInviteExpiry(timestamp: number, language: Language) {
-  if (!Number.isFinite(timestamp) || timestamp <= 0) return "—";
-  const absolute = new Intl.DateTimeFormat(language === "en-US" ? "en-US" : "zh-CN", {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit"
-  }).format(timestamp);
-  const remainingMs = timestamp - Date.now();
-  if (remainingMs <= 0) {
-    return language === "en-US" ? `expired ${absolute}` : `已于 ${absolute} 过期`;
-  }
-  const unit =
-    remainingMs < 3_600_000
-      ? { count: Math.ceil(remainingMs / 60_000), zh: "分钟", en: "min" }
-      : remainingMs < 86_400_000
-        ? { count: Math.ceil(remainingMs / 3_600_000), zh: "小时", en: "hr" }
-        : { count: Math.ceil(remainingMs / 86_400_000), zh: "天", en: "day" };
-  return language === "en-US"
-    ? `${absolute} (in ${unit.count} ${unit.en})`
-    : `${absolute}（${unit.count} ${unit.zh}后过期）`;
-}
 
 /**
  * Administration home. Accounts, system audit, and Studio activation

@@ -32,6 +32,10 @@ export const MIN_IMAGE_INTERVAL_MS = 1_000;
 export const MIN_VIDEO_FRAME_INTERVAL_MS = 500;
 /** Most client tools a session may declare. */
 export const MAX_TOOLS = 32;
+/** The longest description the relay takes for a tool. */
+export const MAX_TOOL_DESCRIPTION_CHARS = 1024;
+/** The largest serialized `parameters` schema the relay takes for a tool, in UTF-8 bytes. */
+export const MAX_TOOL_PARAMETERS_BYTES = 8 * 1024;
 /** Reconnect attempts before the client gives up. */
 const MAX_RECONNECT_ATTEMPTS = 6;
 
@@ -103,10 +107,33 @@ export type SessionStartMessage = {
   resume?: string;
 };
 
+/**
+ * What the microphone already does to its signal, declared with `audio.start`
+ * so the relay does not do the same job again (it cleans noise only from a
+ * microphone that does not). The relay's own type has more fields; a browser
+ * knows these.
+ */
+export type MicrophoneAudio = {
+  echoCancellation?: boolean;
+  noiseSuppression?: boolean;
+  autoGainControl?: boolean;
+};
+
+/** The declaration for `audio.start` from what a microphone track reports
+ *  (`MediaStreamTrack.getSettings()`): only what it says for certain. */
+export function microphoneAudio(settings: Record<string, unknown> | undefined): MicrophoneAudio | undefined {
+  if (!settings) return undefined;
+  const audio: MicrophoneAudio = {};
+  for (const key of ["echoCancellation", "noiseSuppression", "autoGainControl"] as const) {
+    if (typeof settings[key] === "boolean") audio[key] = settings[key];
+  }
+  return Object.keys(audio).length > 0 ? audio : undefined;
+}
+
 /** Client to relay messages. */
 export type ClientMessage =
   | SessionStartMessage
-  | { type: "audio.start" }
+  | { type: "audio.start"; audio?: MicrophoneAudio }
   | { type: "audio.stop" }
   | { type: "text.input"; text: string }
   | { type: "image.input"; image: string; mimeType: "image/jpeg"; text?: string }

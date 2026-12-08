@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { cardOf } from "./volume";
 
 /**
  * The ES8326's CROSSTALK controls are a hardware duck, not an echo canceller:
@@ -20,8 +21,9 @@ export function crosstalkFor(aecActive: boolean): number {
   return aecActive ? CROSSTALK_AEC_ON : CROSSTALK_AEC_OFF;
 }
 
-export function mixerArgs(control: string, value: number): string[] {
-  return ["-c", "0", "sset", control, String(value)];
+/** `device` is the playback device, so the switches land on the card the volume does. */
+export function mixerArgs(control: string, value: number, device = "plughw:0,0"): string[] {
+  return ["-c", cardOf(device), "sset", control, String(value)];
 }
 
 const defaultRun: RunFn = (cmd, args) =>
@@ -35,11 +37,15 @@ const defaultRun: RunFn = (cmd, args) =>
  * Returns false rather than throwing: a mixer we cannot set is a reason to log
  * and fall back, never a reason to take the agent down.
  */
-export async function applyCrosstalk(aecActive: boolean, run: RunFn = defaultRun): Promise<boolean> {
+export async function applyCrosstalk(
+  aecActive: boolean,
+  run: RunFn = defaultRun,
+  device = "plughw:0,0"
+): Promise<boolean> {
   const value = crosstalkFor(aecActive);
   for (const control of CONTROLS) {
     try {
-      if ((await run("amixer", mixerArgs(control, value))) !== 0) return false;
+      if ((await run("amixer", mixerArgs(control, value, device))) !== 0) return false;
     } catch {
       return false;
     }

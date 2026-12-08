@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { runAsScript } from "../run-as-script";
 import { USAGE, parseArgs } from "./args";
 import { resolveModelSettings } from "./model";
 import { buildReport, formatFailure, formatRunLine, formatSummary, summarize } from "./report";
@@ -105,7 +106,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
   return summary.allPassed ? 0 : 1;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+if (runAsScript(import.meta.url)) {
   main(process.argv.slice(2), process.env).then(
     (code) => {
       process.exitCode = code;

@@ -92,12 +92,16 @@ class PureParts(unittest.TestCase):
 class ScriptedRelay:
     """A stand-in relay: says what a real one says, records what it is sent."""
 
-    def __init__(self, plan=None, on_started=None, drop_first=False, refuse=None, reason="refused"):
+    def __init__(
+        self, plan=None, on_started=None, drop_first=False, refuse=None, reason="refused", end=None, end_at_once=False
+    ):
         self.plan = plan or {"wakeGate": "relay", "silenceFill": False, "bargeIn": "relay"}
         self.on_started = on_started
         self.drop_first = drop_first
         self.refuse = refuse  # a close code: turn every session away with it
         self.reason = reason  # the close reason that goes with it, as a real relay sends
+        self.end = end  # (reason or None, ...): after session.started, end the conversation and close 4001
+        self.end_at_once = end_at_once  # end it right behind session.started, before audio.start can arrive
         self.starts = []
         self.audio_started = 0
         self.frames = 0
@@ -138,8 +142,18 @@ class ScriptedRelay:
                 if first:
                     await socket.close(code=1011)  # the link drops mid-session
                     return
+                if self.end is not None and self.end_at_once:
+                    await socket.send(json.dumps({"type": "session.ended", "reason": self.end}))
+                    await socket.close(code=4001, reason=self.end)
+                    return
             if event["type"] == "audio.start":
                 self.audio_started += 1
+                if self.end is not None:
+                    # As a real relay does: session.ended with the reason, then close 4001.
+                    if self.end != "idle-close":
+                        await socket.send(json.dumps({"type": "session.ended", "reason": self.end}))
+                    await socket.close(code=4001, reason=self.end)
+                    return
                 if self.on_started:
                     asyncio.ensure_future(self.on_started(socket))
 
@@ -281,6 +295,44 @@ class Sessions(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(relay.connections, 1)
         self.assertIn("the relay refused this device's credentials: session expired", said.getvalue())
         self.assertIn("so this client is not retrying", said.getvalue())
+
+    async def test_stops_when_the_relay_ended_the_conversation(self):
+        # session.ended, then 4001: the conversation is over. The wearer's goodbye
+        # must not open a new one.
+        for reason in ("agent", "guardrail", "max_duration"):
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                async with ScriptedRelay(end=reason) as relay:
+                    device, _ = self.device(relay, verbose=True)
+                    await asyncio.wait_for(device.run(), 2.0)  # it returns instead of waiting
+            self.assertEqual(relay.connections, 1, reason)
+            self.assertIn(f"the relay ended the conversation ({reason}); not reconnecting", said.getvalue())
+
+    async def test_reads_why_the_conversation_ended_when_the_relay_hangs_up_at_once(self):
+        # session.started, session.ended and the close arrive together: the client's own
+        # audio.start meets a closed socket, and the reason must still be read.
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            async with ScriptedRelay(end="agent", end_at_once=True) as relay:
+                device, _ = self.device(relay, verbose=True)
+                await asyncio.wait_for(device.run(), 2.0)
+        self.assertEqual(relay.connections, 1)
+        self.assertIn("the relay ended the conversation (agent); not reconnecting", said.getvalue())
+
+    async def test_after_a_plain_idle_close_a_new_conversation_starts_only_when_the_wearer_speaks(self):
+        # 4001 without session.ended: no resume, no reconnect on its own; speech starts a new conversation.
+        async with ScriptedRelay(end="idle-close") as relay:
+            device, _ = self.device(relay, tail=0.0)
+            await self.run_for(device, 1.5)
+            self.assertGreaterEqual(relay.connections, 2)  # it came back, but only after the speech
+            self.assertTrue(all("resume" not in start for start in relay.starts))
+
+    async def test_after_a_plain_idle_close_it_stays_off_while_nobody_speaks(self):
+        write_wav(self.wav, bytes(32000))  # a second of silence: nobody is talking to it
+        async with ScriptedRelay(end="idle-close") as relay:
+            device, _ = self.device(relay, tail=3.0)
+            await self.run_for(device, 1.5)
+            self.assertEqual(relay.connections, 1)
 
     async def test_keeps_retrying_a_refusal_that_may_clear(self):
         # 1013 asks to be tried again later. Only 4003 and 1008 are final.

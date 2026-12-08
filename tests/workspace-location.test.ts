@@ -31,6 +31,16 @@ function installLocation(hash: string) {
 
 afterEach(() => vi.unstubAllGlobals());
 
+describe("workspace location query", () => {
+  it("keeps everything after the first question mark as the query", () => {
+    installLocation("#/testing/evidence?session=what?now&build=b1");
+    const location = readWorkspaceLocation();
+    expect(location.section).toBe("evidence");
+    expect(location.params.get("session")).toBe("what?now");
+    expect(location.params.get("build")).toBe("b1");
+  });
+});
+
 describe("separate testing and administration routes", () => {
   it("does not carry advanced diagnostic filters into ordinary testing sessions", () => {
     installLocation("#/testing/diagnostics?session=private-old&build=deadbeef&tab=diagnostics");

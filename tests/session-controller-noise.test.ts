@@ -6,7 +6,11 @@ import { AgentSessionController, type AgentSessionHooks } from "../server/sessio
 // Where the relay's noise suppression sits in a session: between the client's
 // microphone audio and whatever backend the session runs on.
 
-async function session(hooks: AgentSessionHooks) {
+async function session(
+  hooks: AgentSessionHooks,
+  start: Record<string, unknown> = {},
+  audioStart: Record<string, unknown> = {}
+) {
   const heard: Buffer[] = [];
   const client = { readyState: 1, OPEN: 1, send: vi.fn(), close: vi.fn() } as never;
   const controller = new AgentSessionController(
@@ -32,9 +36,9 @@ async function session(hooks: AgentSessionHooks) {
     hooks
   );
   const send = (event: unknown) => controller.handleMessage(Buffer.from(JSON.stringify(event)), false);
-  await send({ type: "session.start", sampleRate: 16000, channels: 1 });
-  await send({ type: "audio.start" });
-  return { controller, heard };
+  await send({ type: "session.start", sampleRate: 16000, channels: 1, ...start });
+  await send({ type: "audio.start", ...audioStart });
+  return { controller, heard, send };
 }
 
 /** 20 ms of loud, steady noise at 16 kHz. */
@@ -82,6 +86,86 @@ describe("noise suppression in a session", () => {
     expect(heard.every((frame) => frame.length === 640)).toBe(true);
     // After the first second, the steady noise is all but gone.
     expect(level(heard.slice(50))).toBeLessThan(level(sent.slice(50)) / 10);
+    await controller.close();
+  });
+
+  it("leaves alone the audio of a device that declares it suppresses noise itself", async () => {
+    const { controller, heard } = await session(
+      { deviceRegistrationAuthorized: false, noiseSuppression: true },
+      { audio: { noiseSuppression: true } }
+    );
+    const sent: Buffer[] = [];
+    for (let i = 0; i < 60; i += 1) {
+      const frame = noiseFrame(i + 1);
+      sent.push(frame);
+      await controller.handleMessage(frame, true);
+    }
+    expect(heard).toHaveLength(60);
+    expect(heard.every((frame, index) => frame.equals(sent[index]!))).toBe(true);
+    await controller.close();
+  });
+
+  it("still cleans a device that says it does not suppress noise, or does not say", async () => {
+    for (const audio of [{ noiseSuppression: false }, { echoCancellation: true }]) {
+      const { controller, heard } = await session(
+        { deviceRegistrationAuthorized: false, noiseSuppression: true },
+        { audio }
+      );
+      const frame = noiseFrame(7);
+      await controller.handleMessage(frame, true);
+      expect(heard).toHaveLength(1);
+      expect(heard[0]!.equals(frame)).toBe(false);
+      await controller.close();
+    }
+  });
+
+  it("takes what audio.start says the microphone does, as a browser only knows it then", async () => {
+    const { controller, heard } = await session(
+      { deviceRegistrationAuthorized: false, noiseSuppression: true },
+      {},
+      { audio: { noiseSuppression: true } }
+    );
+    const sent = [noiseFrame(1), noiseFrame(2), noiseFrame(3)];
+    for (const frame of sent) await controller.handleMessage(frame, true);
+    expect(heard.every((frame, index) => frame.equals(sent[index]!))).toBe(true);
+    await controller.close();
+  });
+
+  it("goes back to cleaning when audio.start says the microphone no longer does it", async () => {
+    const { controller, heard } = await session(
+      { deviceRegistrationAuthorized: false, noiseSuppression: true },
+      { audio: { noiseSuppression: true, echoCancellation: true } },
+      { audio: { noiseSuppression: false } }
+    );
+    const frame = noiseFrame(7);
+    await controller.handleMessage(frame, true);
+    expect(heard).toHaveLength(1);
+    expect(heard[0]!.equals(frame)).toBe(false);
+    await controller.close();
+  });
+
+  it("stops cleaning mid-session when a later audio.start says the microphone cleans itself", async () => {
+    const { controller, heard, send } = await session({ deviceRegistrationAuthorized: false, noiseSuppression: true });
+    await controller.handleMessage(noiseFrame(1), true);
+    expect(heard[0]!.equals(noiseFrame(1))).toBe(false);
+    await send({ type: "audio.stop" });
+    await send({ type: "audio.start", audio: { noiseSuppression: true } });
+    const frame = noiseFrame(2);
+    await controller.handleMessage(frame, true);
+    expect(heard.at(-1)!.equals(frame)).toBe(true);
+    await controller.close();
+  });
+
+  it("does not let a malformed declaration in audio.start refuse the audio", async () => {
+    const { controller, heard } = await session(
+      { deviceRegistrationAuthorized: false, noiseSuppression: true },
+      {},
+      { audio: { noiseSuppression: "yes", microphones: 99 } }
+    );
+    const frame = noiseFrame(4);
+    await controller.handleMessage(frame, true);
+    expect(heard).toHaveLength(1);
+    expect(heard[0]!.equals(frame)).toBe(false);
     await controller.close();
   });
 

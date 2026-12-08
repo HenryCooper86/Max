@@ -320,7 +320,7 @@ restart_and_prove() {
 check_release() {
   test "$(stat -c '%U:%G:%a' "$ROOT")" = root:root:755
   test -x "$ROOT/rdk/aec/max-aec"
-  find "$ROOT/rdk/audio/alerts" -maxdepth 1 -type f -name '*.wav' -readable -print -quit | grep -q .
+  test -n "$(find "$ROOT/rdk/audio/alerts" -maxdepth 1 -type f -name '*.wav' -readable -print -quit)"
 }
 
 check_identity() {

@@ -47,8 +47,13 @@ export type SynthesizerOptions = {
  * have today, never to an exception in the reconciliation. `onFailure` is the
  * only way a caller can tell "not configured" apart from "rejected" — both
  * return null identically here.
+ *
+ * `signal`: the caller no longer wants the line (it went out of date): the
+ * request is stopped, and null returned. That is not a failure.
  */
-export function createSynthesizer(options: SynthesizerOptions): (text: string) => Promise<Buffer | null> {
+export function createSynthesizer(
+  options: SynthesizerOptions
+): (text: string, signal?: AbortSignal) => Promise<Buffer | null> {
   const {
     appid,
     token,
@@ -65,7 +70,7 @@ export function createSynthesizer(options: SynthesizerOptions): (text: string) =
   // at most once rather than once per confirmation.
   let loggedMissingCredentials = false;
 
-  return async function synthesize(text: string): Promise<Buffer | null> {
+  return async function synthesize(text: string, signal?: AbortSignal): Promise<Buffer | null> {
     if (!appid || !token) {
       if (!loggedMissingCredentials) {
         loggedMissingCredentials = true;
@@ -84,8 +89,11 @@ export function createSynthesizer(options: SynthesizerOptions): (text: string) =
       request: { reqid: text.slice(0, 16) || "speech", text, operation: "query" }
     };
 
+    if (signal?.aborted) return null;
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), timeoutMs);
+    const stop = () => abort.abort();
+    signal?.addEventListener("abort", stop, { once: true });
     try {
       const response = await fetchImpl(TTS_ENDPOINT, {
         method: "POST",
@@ -113,29 +121,53 @@ export function createSynthesizer(options: SynthesizerOptions): (text: string) =
       cache.set(text, pcm);
       return pcm;
     } catch (error) {
+      // Stopped by the caller: nothing went wrong.
+      if (signal?.aborted) return null;
       onFailure?.(
         abort.signal.aborted ? "timed out" : `request threw — ${error instanceof Error ? error.message : String(error)}`
       );
       return null;
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
     }
   };
 }
 
+/** What came of a line the speaker was asked to say on the board (the relay's metrics count it, as they do
+ *  the phones' lines). */
+type LineOutcome = "Delivered" | "Failed" | "Cancelled" | "Expired";
+
 export type SpeakerOptions = {
-  synthesize: (text: string) => Promise<Buffer | null>;
+  /** `signal` aborts when the line is given up while it is being made: the request is stopped. */
+  synthesize: (text: string, signal?: AbortSignal) => Promise<Buffer | null>;
   sendAudio: (pcm: Buffer) => void;
   /** The session's client platform. See server/hazard-injector.ts for the same gate. */
   platform: () => string | undefined;
   onError?: (error: unknown) => void;
+  /** A line is to be said on the board (it is counted once it reaches its turn there). */
+  onRequested?: () => void;
+  /** What came of it: its audio sent, not made, dropped (by beforeStart, beforeSend, the platform going
+   *  or the speaker stopping), or out of date before it could be said. `latencyMs`: from its request. */
+  onOutcome?: (outcome: LineOutcome, latencyMs: number) => void;
 };
 
 export type SpeakOptions = {
   expiresAt?: number;
   now?: () => number;
   beforeStart?: () => boolean | Promise<boolean>;
+  /** Called when the line is about to be heard: its audio is made and nothing has dropped it, and it
+   *  is sent next. Also when it cannot be made, unless it has expired by then: its words are then all
+   *  there is of it. Never for a line that is dropped (expired, or refused by beforeStart or
+   *  beforeSend). */
   onStart?: () => void;
+  /** Runs once the line is synthesized, before any of its audio is sent: it may wait for the channel
+   *  to be free. `false` drops the line. The line's expiry is checked again after it. */
+  beforeSend?: () => boolean | Promise<boolean>;
+  /** The line cuts what is under way rather than wait for it to end: it does not wait behind lines
+   *  that are waiting either. Lines that interrupt are said in the order they were asked for, and so
+   *  are lines that do not. */
+  interrupts?: boolean;
 };
 
 /**
@@ -182,32 +214,99 @@ function chunkPcm(pcm: Buffer): Buffer[] {
  */
 export function createSpeaker(options: SpeakerOptions): {
   speak(text: string, options?: SpeakOptions): Promise<void>;
+  /** The session is over: a line still being made is not waited for. */
+  stop(): void;
 } {
-  const { synthesize, sendAudio, platform, onError } = options;
+  const { synthesize, sendAudio, platform, onError, onRequested, onOutcome } = options;
+  // A line's audio goes out in one go once it may: two lines' chunks never interleave, whichever
+  // queue each was in.
   let tail = Promise.resolve();
+  let interruptingTail = Promise.resolve();
+  /** Gives up the lines being made that are waited for only until they expire. */
+  const givingUp = new Set<() => void>();
+
+  /** A line's audio, or "expired" if the line expires before it is made, "stopped" if the speaker stops
+   *  first: its making is stopped then, and the lines queued behind it do not wait for audio that could
+   *  no longer be said. */
+  function madeInTime(
+    text: string,
+    expiresAt: number | undefined,
+    now: () => number
+  ): Promise<Buffer | null | "expired" | "stopped"> {
+    if (expiresAt === undefined) return synthesize(text);
+    const making = new AbortController();
+    const made = synthesize(text, making.signal);
+    // Left to finish on its own, its failure is nobody's.
+    made.catch(() => undefined);
+    let settle: (why?: "expired" | "stopped") => void = () => {};
+    const given = new Promise<"expired" | "stopped">((resolve) => {
+      const timer = setTimeout(() => settle("expired"), Math.max(0, expiresAt - now()));
+      const stopped = () => settle("stopped");
+      settle = (why) => {
+        clearTimeout(timer);
+        givingUp.delete(stopped);
+        if (!why) return;
+        // Given up while it is being made: its request is stopped.
+        making.abort();
+        resolve(why);
+      };
+      givingUp.add(stopped);
+    });
+    return Promise.race([made, given]).finally(() => settle());
+  }
 
   return {
+    stop() {
+      for (const giveUp of [...givingUp]) giveUp();
+    },
     speak(text: string, speakOptions: SpeakOptions = {}): Promise<void> {
-      const run = tail.then(async () => {
+      const queue = speakOptions.interrupts ? interruptingTail : tail;
+      const requestedAt = Date.now();
+      const run = queue.then(async () => {
         if (!text.trim()) return;
         if (platform() !== "embedded") return;
-        if (speakOptions.beforeStart && !(await speakOptions.beforeStart())) return;
-        if (platform() !== "embedded") return;
+        onRequested?.();
         const currentTime = speakOptions.now ?? Date.now;
-        if (speakOptions.expiresAt !== undefined && currentTime() >= speakOptions.expiresAt) return;
+        const outOfDate = () => speakOptions.expiresAt !== undefined && currentTime() >= speakOptions.expiresAt;
+        const end = (outcome: LineOutcome) => onOutcome?.(outcome, Date.now() - requestedAt);
+        // Dropped on the way: out of date by then, or let go by the caller (or the platform).
+        const dropped = () => end(outOfDate() ? "Expired" : "Cancelled");
+        if (speakOptions.beforeStart && !(await speakOptions.beforeStart())) return dropped();
+        if (platform() !== "embedded") return dropped();
+        if (outOfDate()) return end("Expired");
 
-        try {
+        let started = false;
+        const start = () => {
+          if (started) return;
+          started = true;
+          // A line that cannot be heard and is out of date by now is not shown either.
+          if (outOfDate()) return;
           speakOptions.onStart?.();
-          const pcm = await synthesize(text);
-          if (!pcm) return;
+        };
+        try {
+          const pcm = await madeInTime(text, speakOptions.expiresAt, currentTime);
+          if (pcm === "expired") return end("Expired");
+          if (pcm === "stopped") return end("Cancelled");
+          if (!pcm) {
+            start();
+            return end(outOfDate() ? "Expired" : "Failed");
+          }
+          if (speakOptions.beforeSend && !(await speakOptions.beforeSend())) return dropped();
+          if (platform() !== "embedded") return dropped();
+          if (outOfDate()) return end("Expired");
+          start();
           for (const chunk of chunkPcm(pcm)) sendAudio(chunk);
+          end("Delivered");
         } catch (error) {
           // Silence is the documented degradation. Throwing here would take out
           // the reconciliation that tells the rider the truth.
           onError?.(error);
+          start();
+          end("Failed");
         }
       });
-      tail = run.catch(() => undefined);
+      if (speakOptions.interrupts) interruptingTail = run.catch(() => undefined);
+      else tail = run.catch(() => undefined);
       return run;
     }
   };

@@ -353,4 +353,13 @@ describe("validateAgentEvent", () => {
     expect(validateAgentEvent({ type: "nav.error", commandId: "c1", code: "totally.unknown" })).toBeNull();
     expect(validateAgentEvent({ type: "nav.error", code: "route.unavailable" })).toBeNull();
   });
+
+  it("keeps the relay's word that it is ending the conversation, and why", () => {
+    expect(validateAgentEvent({ type: "session.ended", reason: "idle" })).toEqual({
+      type: "session.ended",
+      reason: "idle"
+    });
+    expect(validateAgentEvent({ type: "session.ended", reason: 5 })).toBeNull();
+    expect(validateAgentEvent({ type: "session.ended" })).toBeNull();
+  });
 });

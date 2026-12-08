@@ -1075,6 +1075,9 @@ describe("placeCall", () => {
       { context: "x".repeat(2_001) },
       { context: 12 },
       { userId: "u".repeat(129) },
+      // Names the usage totals keep for minutes that are no one user's.
+      { userId: "anonymous" },
+      { userId: "phone" },
       { voicemailMessage: "v".repeat(501) },
       { voicemailMessage: { text: "hi" } }
     ];
@@ -1226,6 +1229,102 @@ describe("placeCall", () => {
     const result = await harness.telephony.placeCall({ to: "+14155550123" }, ORIGIN);
     expect(result).toMatchObject({ ok: false, status: 429 });
     expect(harness.request).not.toHaveBeenCalled();
+  });
+
+  function callStatus(harness: Harness, url: string, params: Record<string, string>) {
+    return harness.telephony.statusWebhook({ url, params, signature: twilioSignature(TOKEN, url, params) });
+  }
+
+  it("holds a line for a call that is ringing, with nobody watching it, until the carrier says it ended", async () => {
+    const harness = setup({ ...outboundSettings, maxCalls: 1 });
+    expect(harness.telephony.hasFreeLine()).toBe(true);
+    const first = await place(harness);
+    expect(first.result).toEqual({ ok: true, callSid: "CAout1" });
+    expect(harness.telephony.hasFreeLine()).toBe(false);
+    const second = await harness.telephony.placeCall({ to: "+14155550124" }, ORIGIN);
+    expect(second).toMatchObject({ ok: false, status: 429 });
+    expect(harness.request).toHaveBeenCalledTimes(1);
+
+    const statusUrl = first.form!.get("StatusCallback")!;
+    expect(callStatus(harness, statusUrl, { CallSid: "CAout1", CallStatus: "no-answer" })).toEqual({ status: 200 });
+    expect(harness.telephony.hasFreeLine()).toBe(true);
+    expect((await place(harness, { to: "+14155550124" })).result).toMatchObject({ ok: true });
+    expect(harness.telephony.hasFreeLine()).toBe(false);
+    // The call nobody answered has given its line back, and is not answered later on it.
+    const late = webhook(harness.telephony, { CallSid: "CAout1", AnsweredBy: "human" }, first.planUrl);
+    expect(late.body).not.toContain("<Stream");
+  });
+
+  it("keeps a call nobody watches, and its line, for as long as its plan: five minutes", async () => {
+    const harness = setup({ ...outboundSettings, maxCalls: 1 });
+    const first = await place(harness);
+    await vi.advanceTimersByTimeAsync(5 * 60_000 - 1);
+    expect(harness.telephony.hasFreeLine()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(harness.telephony.hasFreeLine()).toBe(true);
+    expect(webhook(harness.telephony, { CallSid: "CAout1", AnsweredBy: "human" }, first.planUrl).body).not.toContain(
+      "<Stream"
+    );
+    const second = await place(harness, { to: "+14155550124" });
+    await vi.advanceTimersByTimeAsync(5 * 60_000 - 1);
+    expect(webhook(harness.telephony, { CallSid: "CAout2", AnsweredBy: "human" }, second.planUrl).body).toContain(
+      "<Stream"
+    );
+  });
+
+  it("counts a call that is answered once, from the moment it is placed to the end of its stream", async () => {
+    const harness = setup({ ...outboundSettings, maxCalls: 2 });
+    const a = await place(harness);
+    const answer = webhook(harness.telephony, { CallSid: "CAout1", AnsweredBy: "human" }, a.planUrl);
+    expect(answer.body).toContain("<Stream");
+    expect(harness.telephony.activeCalls()).toBe(0);
+    // Answered, with its stream still to come: the call still holds its line.
+    const b = await place(harness, { to: "+14155550124" });
+    expect(harness.telephony.hasFreeLine()).toBe(false);
+
+    const socket = new FakeSocket();
+    harness.telephony.handleStream(socket);
+    socket.twilio(startMessage(ticketOf(answer.body), "CAout1"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(harness.telephony.activeCalls()).toBe(1);
+    expect(harness.telephony.hasFreeLine()).toBe(false);
+    // The other call is not answered: one line is taken, by the call on it, and one is free.
+    callStatus(harness, b.form!.get("StatusCallback")!, { CallSid: "CAout2", CallStatus: "busy" });
+    expect(harness.telephony.hasFreeLine()).toBe(true);
+    socket.twilio({ event: "stop" });
+    expect(harness.telephony.activeCalls()).toBe(0);
+    expect(harness.telephony.hasFreeLine()).toBe(true);
+    expect((await place(harness, { to: "+14155550125" })).result).toMatchObject({ ok: true });
+    expect((await place(harness, { to: "+14155550126" })).result).toMatchObject({ ok: true });
+    expect(harness.telephony.hasFreeLine()).toBe(false);
+  });
+
+  it("gives a carrier that asks again for a call it was told to connect the same ticket", async () => {
+    const harness = setup(outboundSettings);
+    const events: Array<Record<string, unknown>> = [];
+    await harness.telephony.placeCall({ to: "+14155550123" }, ORIGIN, (progress) => events.push(progress));
+    const [, init] = harness.request.mock.calls.at(-1) as unknown as [string, RequestInit];
+    const planUrl = new URLSearchParams(String(init.body)).get("Url")!;
+    const params = { CallSid: "CAout1", AnsweredBy: "human", From: "+14155550199", To: "+14155550123" };
+    const first = webhook(harness.telephony, params, planUrl);
+    const again = webhook(harness.telephony, params, planUrl);
+    expect(again.status).toBe(200);
+    expect(again.body).toContain('<Stream url="wss://relay.example.com/telephony/twilio/stream">');
+    expect(ticketOf(again.body)).toBe(ticketOf(first.body));
+    expect(events).toEqual([{ type: "answered", callSid: "CAout1" }]);
+    // Another call that presents the used plan is still refused.
+    const other = webhook(harness.telephony, { ...params, CallSid: "CAout2" }, planUrl);
+    expect(other.body).toContain("<Hangup/>");
+    expect(other.body).not.toContain("<Stream");
+
+    const socket = new FakeSocket();
+    harness.telephony.handleStream(socket);
+    socket.twilio(startMessage(ticketOf(again.body), "CAout1"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(harness.opened).toHaveLength(1);
+    expect(harness.opened[0]!.call).toMatchObject({ callSid: "CAout1", direction: "outbound" });
+    // Once the call is connected, a copy of the request gets nothing.
+    expect(webhook(harness.telephony, params, planUrl).body).toContain("<Hangup/>");
   });
 });
 
@@ -1526,6 +1625,92 @@ describe("warm transfers", () => {
       await vi.advanceTimersByTimeAsync(3_000 + 89_000);
       expect(events).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(2_000);
+      expect(events.at(-1)).toMatchObject({ type: "ended", callSid: "CAout1", reason: "transfer" });
+      expect(events).toHaveLength(2);
+    });
+
+    /** A harness whose carrier holds its answer to a transfer until `answer` is called. */
+    function slowCarrier(settings: Partial<TelephonySettings>) {
+      let answer: (response: Response) => void = () => undefined;
+      const harness = setup(settings, {
+        request: (async (_url: unknown, init?: RequestInit) =>
+          new URLSearchParams(String(init?.body)).has("Twiml")
+            ? new Promise<Response>((resolve) => {
+                answer = resolve;
+              })
+            : jsonResponse({ sid: "CAout1" }, 201)) as unknown as typeof fetch
+      });
+      return { harness, answer: (response: Response) => answer(response) };
+    }
+
+    it("waits for the dial when the carrier stops the stream before it has answered the transfer", async () => {
+      const { harness, answer } = slowCarrier(warmSettings);
+      const { events, live } = await watchedCall(harness);
+      const { token } = await transfer(harness, undefined, live);
+      live.socket.twilio({ event: "stop" });
+      // Whether this was a transfer or a caller hanging up is the carrier's to say.
+      expect(live.session.close).not.toHaveBeenCalled();
+      answer(jsonResponse({ sid: "CAout1" }));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(live.session.close).toHaveBeenCalledExactlyOnceWith("transfer");
+      expect(events).toEqual([{ type: "answered", callSid: "CAout1" }]);
+
+      // Nobody took the call: the caller is back, and the call goes on.
+      const result = hook(harness, "result", token, { ...out, DialCallStatus: "no-answer", DialBridged: "false" });
+      expect(result.body).toContain("<Stream");
+      const back = await comeBack(harness, result.body, "CAout1");
+      expect(back.opened.extras.trustedContext).toContain("nobody answered");
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(events).toHaveLength(1);
+      back.socket.twilio({ event: "stop" });
+      expect(events.at(-1)).toMatchObject({ type: "ended", callSid: "CAout1", reason: "caller" });
+    });
+
+    it("is a hang-up when the stream stopped before the carrier refused the transfer", async () => {
+      const { harness, answer } = slowCarrier(warmSettings);
+      const { events, live } = await watchedCall(harness);
+      await transfer(harness, undefined, live);
+      live.socket.twilio({ event: "stop" });
+      expect(events).toHaveLength(1);
+      answer(jsonResponse({ message: "the call is not in progress" }, 400));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(events.at(-1)).toMatchObject({ type: "ended", callSid: "CAout1", reason: "caller" });
+      // The conversation's own record says the same, not that the call was transferred.
+      expect(live.session.close).toHaveBeenCalledExactlyOnceWith("caller");
+      // Nobody is on the line to be told.
+      expect(eventsTo(live.session).some((event) => String(event.text).includes("did not go through"))).toBe(false);
+    });
+
+    it("does not wait long for a carrier that never says whether it transferred the call", async () => {
+      const { harness } = slowCarrier(warmSettings);
+      const { live } = await watchedCall(harness);
+      await transfer(harness, undefined, live);
+      live.socket.twilio({ event: "stop" });
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(live.session.close).toHaveBeenCalledExactlyOnceWith("transfer");
+    });
+
+    it("records a hang-up when the carrier's refusal takes seconds to arrive", async () => {
+      const { harness, answer } = slowCarrier(warmSettings);
+      const { live } = await watchedCall(harness);
+      await transfer(harness, undefined, live);
+      live.socket.twilio({ event: "stop" });
+      // A slow answer is still an answer: the refusal says the caller hung up, not that the call transferred.
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(live.session.close).not.toHaveBeenCalled();
+      answer(jsonResponse({ message: "the call is not in progress" }, 400));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(live.session.close).toHaveBeenCalledExactlyOnceWith("caller");
+    });
+
+    it("is over once the carrier has answered a transfer that cannot come back, if the stream stopped first", async () => {
+      const { harness, answer } = slowCarrier({ ...warmSettings, warmTransfer: undefined });
+      const { events, live } = await watchedCall(harness);
+      await transfer(harness, { destination: "support" }, live);
+      live.socket.twilio({ event: "stop" });
+      expect(events).toHaveLength(1);
+      answer(jsonResponse({ sid: "CAout1" }));
+      await vi.advanceTimersByTimeAsync(0);
       expect(events.at(-1)).toMatchObject({ type: "ended", callSid: "CAout1", reason: "transfer" });
       expect(events).toHaveLength(2);
     });

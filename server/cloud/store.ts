@@ -1169,10 +1169,19 @@ export function orderById(orderId: string): OrderRow | undefined {
   return database().prepare("SELECT * FROM orders WHERE id = ?").get(orderId) as OrderRow | undefined;
 }
 
-/** Closes a pending order; false when it was no longer pending. */
-export function closePendingOrder(orderId: string): boolean {
+/**
+ * Closes a pending order; false when it was no longer pending. `neverShown` is
+ * for an order the provider could not create: nobody was shown a code to pay
+ * it, and its expiry becomes 0, which no look back from now reaches
+ * (recentlyClosedOrders).
+ */
+export function closePendingOrder(orderId: string, neverShown = false): boolean {
   const result = database()
-    .prepare("UPDATE orders SET status = 'closed' WHERE id = ? AND status = 'pending'")
+    .prepare(
+      neverShown
+        ? "UPDATE orders SET status = 'closed', expires_at = 0 WHERE id = ? AND status = 'pending'"
+        : "UPDATE orders SET status = 'closed' WHERE id = ? AND status = 'pending'"
+    )
     .run(orderId);
   return result.changes === 1;
 }
@@ -1188,10 +1197,10 @@ type ClosedOrderRef = Pick<OrderRow, "id" | "provider" | "expires_at">;
 
 /**
  * Orders closed as unpaid that expired within the last `closedWithin` ms, the
- * most recently expired first and at most `limit`. An order that is closed and
- * has not expired was one the provider could not create: nobody was shown a
- * code to pay, so it is left out. Which of these a sweep asks about is decided
- * from when each was last asked (topups.ts).
+ * most recently expired first and at most `limit`. An order the provider could
+ * not create was closed with an expiry of 0 (closePendingOrder): nobody was
+ * shown a code to pay, so it is left out. Which of these a sweep asks about is
+ * decided from when each was last asked (topups.ts).
  */
 export function recentlyClosedOrders(at: number, closedWithin: number, limit: number): ClosedOrderRef[] {
   return database()

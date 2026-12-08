@@ -1028,6 +1028,13 @@ describe("GovernanceWorkspace", () => {
     expect(button(mounted(), "检查并发布").props.disabled).toBe(true);
   });
 
+  it("limits the change reason to what the relay keeps", async () => {
+    await act(async () => {
+      renderer = create(governanceRender("policy", "admin", governanceData()));
+    });
+    expect(mounted().root.findByType("textarea").props.maxLength).toBe(500);
+  });
+
   it("requires an explicit review step with old→new values before publishing", async () => {
     const pending = Promise.withResolvers<ApiResult<TestingPolicy>>();
     const sharedData = governanceData();

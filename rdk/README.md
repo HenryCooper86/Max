@@ -93,7 +93,7 @@ Verified over SSH against the real board on 2026-07-25.
 | Echo loop                                 | **fixed** — confirmed live, headset on, Max replies once and stops                                                                                                                                                                                                                                       | 2026-07-26 |
 | Barge-in                                  | **works** — confirmed live, talking over Max cuts his reply                                                                                                                                                                                                                                              | 2026-07-26 |
 | Live Doubao session                       | **works** — Max speaks, 1.69 MB voice audio down                                                                                                                                                                                                                                                         | 2026-07-25 |
-| Helmet speaks confirmations               | **built, NOT yet heard** — relay has no `DOUBAO_TTS_*` credentials                                                                                                                                                                                                                                       | 2026-07-28 |
+| Helmet speaks confirmations               | **built, not recorded as heard** — needs `DOUBAO_TTS_*` on the relay; it had none                                                                                                                                                                                                                        | 2026-07-28 |
 | Full duplex                               | **works** — simultaneous `arecord` + `aplay`, no device contention                                                                                                                                                                                                                                       | 2026-07-25 |
 | Camera front port index                   | **MIPI channel 0** (`vcon@0`/`@1`, i2c bus 6) — the CAM1 connector                                                                                                                                                                                                                                       | 2026-07-27 |
 | Camera rear port index                    | **MIPI channel 2** (`vcon@2`/`@3`, i2c bus 4) — the other connector                                                                                                                                                                                                                                      | 2026-07-27 |
@@ -161,7 +161,7 @@ entire story. **Only a live conversation tests this.** A sweep is not a proxy.
 | `CROSSTALK=0`, no AEC           | **yes**   | yes        |
 | `CROSSTALK=0` + real AEC        | no        | yes ← goal |
 
-That third row is the goal, and as of 2026-07-26 it is what the agent runs:
+That third row is the goal, and it is what the agent runs by default (`MAX_AEC_MODE` defaults to `apm`):
 `MAX_AEC_MODE=apm` drops `CROSSTALK` to 0 and puts max-aec in the capture path.
 Setting `MAX_AEC_MODE=off` returns the board to row one — half duplex, no loop,
 no barge-in — which is spec ladder step 3, the "emergency only" fallback.
@@ -217,8 +217,8 @@ pieces and sends one `client.send` per chunk, which is what actually makes the
 board's pacing guarantee hold here, the same as it already holds for Doubao's
 own voice.
 
-**Not yet verified live.** The Lightsail relay has no `DOUBAO_TTS_*` variables
-(`grep -c` over its `.env` returns 0), and without them `createSynthesizer`
+**Not recorded as verified live.** The Lightsail relay had no `DOUBAO_TTS_*` variables
+on 2026-07-28 (`grep -c` over its `.env` returned 0), and without them `createSynthesizer`
 returns null on every call by design — so the helmet stays as silent as before
 and the feature is inert. Add both to `/home/ubuntu/app/.env` on the relay (the
 server `.env` is protected and never overwritten by a deploy), redeploy, then
@@ -390,6 +390,12 @@ identical at all three suppression levels, so the residual suppressor bought no
 echo rejection and only cost double-talk. Hence `MAX_AEC_SUPPRESSION=0`. That
 fixture's echo is linear, though, and suppression is what catches nonlinear
 speaker residue — raise it if a real ride leaks echo.
+
+**What `--offline` reads.** Mono 16-bit PCM WAV at 16 kHz or 48 kHz, both files at
+the same rate, in the plain 44-byte form and in the forms ffmpeg and sox write (a
+`LIST` chunk, a 40-byte `fmt` chunk), from a file or a pipe. Any other rate is
+refused: before, a 44.1 kHz file was processed as if it were 16 kHz. CI builds
+`max-aec` and runs `python3 tools/wav_input_test.py --bin ./max-aec` on it.
 
 **What the desk bench cannot tell you — and this has now cost three separate
 attempts.** With the board on a table the speaker reaches the mic at RMS ~90
@@ -730,6 +736,10 @@ MAX_CORPUS_DIR=/var/lib/max/corpus         # where ride segments are written
 MAX_VOICE_GATE_RMS=900
 MAX_VOICE_GATE_MS=400
 # MAX_VOLUME_FLOOR=14                      # quietest "小声一点" level, percent (1–90); tune by ear, see Voice volume
+# MAX_AEC_BIN=/opt/max/rdk/aec/max-aec    # the echo-cancellation executable the agent starts while MAX_AEC_MODE is apm
+# MAX_ADAS_AUDIO_DIR=/opt/max/rdk/audio/alerts  # where the agent reads the rendered alert clips (<threat>.wav)
+# AMAP_API_KEY=                          # optional Amap web-service key; without it the phone-cast HUD shows no weather or basemap
+# MAX_ADAS_MODEL=/app/multimedia_samples/sunrise_camera/Platform/x5/model_zoom/yolov5s_672x672_nv12.bin  # detector model, read by the vision sidecar
 ```
 
 Each `session.start` also carries the release's build (`gitCommit`, the first 12
@@ -848,12 +858,23 @@ rdk/deploy.sh --dry-run                    # prints every command that would run
 rdk/deploy.sh
 ```
 
+`deploy.sh` also reads these environment variables, all optional:
+
+| Variable              | Default                        | Meaning                                                                                                                          |
+| --------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `RDK_DEPLOY_REPO`     | the checkout `deploy.sh` is in | The repository whose `HEAD` and `origin/main` are checked and whose commit is archived to the board.                             |
+| `RDK_VISION_SETTLE_S` | `45`                           | The same as `--vision-settle`, which wins when both are given. One to three digits.                                              |
+| `RDK_RECONNECT_SLEEP` | `10`                           | Seconds between the polls that ask the board for the outcome after the swap, when the SSH connection dropped.                    |
+| `RDK_RECONNECT_TRIES` | enough to cover the worst case | How many polls to make. Unset, it is `2 * (80 + settle) + 120` seconds divided by the sleep, rounded up (37 with the defaults).  |
+| `RDK_DEVICE_ID_FILE`  | `/var/lib/max/device-id`       | The same as `--device-id-file`, the path of the board's device identity; the flag wins when both are given.                      |
+| `RDK_SSH`             | `ssh`                          | The command `deploy.sh` and `provision.sh` run to reach the board. Set it only to put a wrapper or a recorder in place of `ssh`. |
+
 `provision.sh` is repeatable: an existing `agent.env` is kept (only its owner
 and mode are corrected) unless you pass `--force`. It refuses a `ws://` relay to
 a remote host unless `--allow-cleartext` is given, a relay URL carrying a query
 string, and any token containing characters that could break out of its line in
-the env file. It enables the units but does not start them: there is no code
-yet.
+the env file. It enables the units but does not start them: there is no agent code on
+the board until the first `deploy.sh`.
 
 `deploy.sh` does what the reviewed runbook did, as versioned code in
 `rdk/deploy.sh` and `rdk/remote/`:
@@ -1498,8 +1519,9 @@ DOUBAO_TTS_APPID=... DOUBAO_TTS_TOKEN=... \
   python3 tools/render_alerts.py --out /opt/max/rdk/audio/alerts
 ```
 
-These credentials are **separate from the relay's** — the relay only uses TTS
-inside a realtime session and has no standalone synthesis path. The network call
+`DOUBAO_TTS_VOICE` picks the voice (default `zh_female_qingxin`). The renderer uses the same `DOUBAO_TTS_*`
+settings as the relay's standalone confirmation synthesis: the relay talks through realtime TTS, and it uses this
+separate HTTP synthesizer for its own spoken confirmations to the board. The network call
 is the one piece of M2 no test covers.
 
 ### Bench result, 2026-07-26

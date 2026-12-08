@@ -8,7 +8,6 @@ import type {
 } from "../../../shared/testing";
 import { testingBuildsMatch } from "../../../shared/testing";
 import type { AuthUser } from "../../lib/auth";
-import { formatRelativeTime } from "../../lib/utils";
 import { localized, type Language } from "../../lib/i18n";
 
 export type AppSurface = "voice" | "settings" | "testing" | "admin";
@@ -157,17 +156,47 @@ export function testingReviewSeverityLabel(severity: TestingReviewSeverity, lang
 }
 
 export function formatAdminRelativeTime(timestamp: number, language: Language = "zh-CN"): string {
-  const relative = formatRelativeTime(timestamp);
-  if (relative === "—") return relative;
-  if (relative === "just now") return language === "en-US" ? "just now" : "刚刚";
-  const match = relative.match(/^(\d+)([mhd]) ago$/);
-  if (!match) return relative;
-  if (language === "en-US") {
-    const unit = match[2] === "m" ? "min" : match[2] === "h" ? "hr" : "day";
-    return `${match[1]} ${unit} ago`;
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return "—";
+  const elapsedMs = Date.now() - timestamp;
+  if (elapsedMs < 60_000) return language === "en-US" ? "just now" : "刚刚";
+  // Counts round down so that 59.5 minutes reads as 59 minutes, never as 60 minutes beside an hour threshold.
+  const [count, unit] =
+    elapsedMs < 3_600_000
+      ? [Math.floor(elapsedMs / 60_000), "m"]
+      : elapsedMs < 86_400_000
+        ? [Math.floor(elapsedMs / 3_600_000), "h"]
+        : [Math.floor(elapsedMs / 86_400_000), "d"];
+  if (language === "en-US") return `${count} ${unit === "m" ? "min" : unit === "h" ? "hr" : "day"} ago`;
+  return `${count} ${unit === "m" ? "分钟" : unit === "h" ? "小时" : "天"}前`;
+}
+
+export const INVITE_EXPIRING_SOON_MS = 2 * 24 * 60 * 60 * 1000;
+
+/** Absolute expiry plus a readable countdown, so an admin never has to do
+ * date math before deciding whether an invite needs a nudge. */
+export function formatInviteExpiry(timestamp: number, language: Language) {
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return "—";
+  const absolute = new Intl.DateTimeFormat(language === "en-US" ? "en-US" : "zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false
+  }).format(timestamp);
+  const remainingMs = timestamp - Date.now();
+  if (remainingMs <= 0) {
+    return language === "en-US" ? `expired ${absolute}` : `已于 ${absolute} 过期`;
   }
-  const unit = match[2] === "m" ? "分钟" : match[2] === "h" ? "小时" : "天";
-  return `${match[1]} ${unit}前`;
+  const unit =
+    remainingMs < 3_600_000
+      ? { count: Math.ceil(remainingMs / 60_000), zh: "分钟", en: "min" }
+      : remainingMs < 86_400_000
+        ? { count: Math.ceil(remainingMs / 3_600_000), zh: "小时", en: "hr" }
+        : { count: Math.ceil(remainingMs / 86_400_000), zh: "天", en: "day" };
+  return language === "en-US"
+    ? `${absolute} (in ${unit.count} ${unit.en})`
+    : `${absolute}（${unit.count} ${unit.zh}后过期）`;
 }
 
 export function confirmationCopy(

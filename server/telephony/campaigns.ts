@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { open, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import type { Logger } from "../logger";
+import { reservedUserIdProblem } from "../usage-users";
 import { E164, MAX_CONTEXT_CHARS, MAX_VOICEMAIL_CHARS, type CallProgress } from "./twilio-calls";
 
 /**
@@ -116,6 +117,11 @@ export type CampaignOptions = {
   lineFree?(carrier: CampaignCarrier | undefined): boolean;
   /** Why calls cannot be placed through this carrier at all (not set up), checked when a campaign is created. */
   notReady?(carrier: CampaignCarrier | undefined): string | undefined;
+  /**
+   * Why calls through this carrier cannot carry a voicemail message, when they cannot. A campaign
+   * that has one is refused when it is created, rather than failing each call it places.
+   */
+  voicemailProblem?(carrier: CampaignCarrier | undefined): string | undefined;
   log: Logger;
   now?: () => number;
   /** Where the campaigns are kept between restarts. Without it they live in memory. */
@@ -287,6 +293,8 @@ function parseCampaign(body: unknown, at: number): { campaign: Campaign } | { pr
     ];
     for (const value of own) if (value instanceof Error) return failure(value);
     const [callContext, userId, callVoicemail] = own as [string?, string?, string?];
+    const reserved = userId ? reservedUserIdProblem(userId, `${where}.userId`) : undefined;
+    if (reserved) return { problem: reserved };
     calls.push({
       to,
       ...(callContext ? { context: callContext } : {}),
@@ -979,6 +987,10 @@ export function createCampaigns(options: CampaignOptions): Campaigns {
     }
     const notReady = options.notReady?.(parsed.campaign.carrier);
     if (notReady) return { ok: false, status: 503, problem: notReady };
+    if (parsed.campaign.voicemailMessage || parsed.campaign.calls.some((call) => call.voicemailMessage)) {
+      const noVoicemail = options.voicemailProblem?.(parsed.campaign.carrier);
+      if (noVoicemail) return { ok: false, status: 400, problem: noVoicemail };
+    }
 
     if (origin) parsed.campaign.origin = origin;
     campaigns.push(parsed.campaign);

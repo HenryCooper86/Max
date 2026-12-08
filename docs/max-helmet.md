@@ -53,7 +53,7 @@ Running fully local is covered in [docs/local-models.md](local-models.md), with 
 
 Putting the assistant on your own hardware is covered in the [audio integration guide](audio/README.md): the audio contract, a reference device client, a test bench for microphones and speakers, and a hardware guide.
 
-Every backend shares one session core (`server/providers/live/session.ts`): wake word, device actions and their honest outcomes, navigation speech, camera questions, weather and memory behave the same whichever voice is plugged in. Adding a backend means implementing the small `VoiceEngine` interface in `server/providers/live/engine.ts` and registering it in `server/providers/catalog.ts` and `server/providers/factory.ts`. All model names, voices and endpoints are overridable in `.env` (see `.env.example`).
+Every backend shares one session core (`server/providers/live/session.ts`): wake word, device actions and their honest outcomes, navigation speech, camera questions, weather and memory behave the same whichever voice is plugged in. Adding a backend means implementing the small `VoiceEngine` interface in `server/providers/live/engine.ts` and registering it in `server/providers/catalog.ts` and `server/providers/factory.ts`. On a live backend, when the connection drops after the rider heard a command answered but before the relay had its words as final, the command is not carried out, and the rider is told so: "连接断了，刚才的事没有做，请再说一遍。" (in English, "The connection dropped, so that wasn't done. Please say it again."), shown at once and, on the helmet's board, said once the connection is back. If the relay cannot reconnect (three tries), it closes the board's session; the board reconnects as a new session, and the caption on its HUD is all the rider got of the line (see [backends.md](backends.md)). A line that expires before Gemini can say it likewise leaves its final caption on the HUD: the protocol has no caption-withdrawal event. All model names, voices and endpoints are overridable in `.env` (see `.env.example`).
 
 ## Android App
 
@@ -78,11 +78,11 @@ The embedded RDK X5 client runs the helmet audio, camera, local HUD, and ADAS de
 - iOS helmet control — the helmet is the sole session toggle: tap once to start and again to stop; Mute remains a separate control while a session is active.
 - Wake word — on the live agent, Max only replies when addressed by name ("Max"), so chit-chat and passenger talk don't trigger it; a 12 s follow-up window keeps a conversation going (capped at 60 s after the last explicit "Max", so continuous chatter can't hold the agent open forever).
 - ADAS proactive safety alerts — simulated directional hazards (rear approach, forward collision, blind spot, cross-traffic, pedestrian, lane departure, tailgating) **interrupt** the agent and announce the danger; fires on mock and, for the `ADAS` scenario, on the live Doubao path.
-- Crash detection & emergency escalation (iOS) — during a hands-free session the phone's IMU watches for a crash signature (broad high-G pulse or tumble, then stillness); Max asks "你还好吗？", and no answer escalates: full-screen alarm with siren, GPS coordinates, and a pre-filled call button, plus an opt-in relay notification to the emergency contact. Max only claims "已通知紧急联系人" after the server's truthful ack; cancelling afterwards sends a 误报 follow-up. All countdowns run on the phone (the network is delivery-only, with resend on reconnect). Detection thresholds live in one tunable struct; a 仅记录 mode harvests real-ride traces before escalation is armed; the 事故 demo scenario rehearses the whole flow without hardware. The contact number leaves the device only inside an actual opted-in `crash.alert`.
+- Crash detection & emergency escalation (iOS and Android) — during a hands-free session the phone's IMU watches for a crash signature (broad high-G pulse or tumble, then stillness); Max asks "你还好吗？", and no answer escalates: full-screen alarm with siren, GPS coordinates, and a pre-filled call button, plus an opt-in relay notification to the emergency contact. Max only claims "已通知紧急联系人" after the server's truthful ack; cancelling afterwards has the relay tell the contact it was a false alarm (误报), and if that cancel cannot get through, the rider is told to call them. All countdowns run on the phone (the network is delivery-only: the alert is sent again until the relay answers, on the voice socket while a session reaches the relay and over HTTP, `POST /crash/alert`, when none does or the socket has not answered twice; a cancel is always posted too, `POST /crash/cancel`, until the relay takes it). Detection thresholds live in one tunable struct; a 仅记录 mode harvests real-ride traces before escalation is armed; the 事故 demo scenario rehearses the whole flow without hardware. The contact number leaves the device only inside an actual opted-in `crash.alert`.
 - Voice-triggered camera & Max gallery (iOS) — "拍照" and "开始录像 / 停止录像" capture photos and **silent** video (silent by design so the capture session never seizes the mic — Max keeps listening and stop-by-voice works mid-clip). Captures land in an in-app gallery with a grid, full-screen viewer, video player, per-item **export to Photos** (add-only permission, copy + 已导出 badge) and delete. Keep-until-deleted storage refuses new captures when space is low; recording auto-stops at 10 minutes. Reachable by the 相册 button or "打开相册". Voice-triggered gallery understanding — "看看我刚拍的照片" or "刚才录的视频里有什么" dispatch the latest gallery photo or video for description. Photos send one 640 px JPEG frame; videos send 8 on-device key frames extracted at equal intervals (never uploaded as video files — only frame data travels over chunked `vision.frames` events). The relay assembles frames with a 10 s timeout and both voice providers speak describe results or "我看不清。" on failure. Unset `ARK_API_KEY` and `ARK_MODEL` use the deterministic mock provider (which answers with canned demo descriptions — the keyless demo path). Gallery errors are honest: 相册里还没有照片或视频。 when empty, or 这段内容我处理不了。 on decode/processing failures. **Privacy:** captures never leave the device except the frames of the one capture the rider just asked about by voice — sent for description, never stored server-side, never cached, never in QA transcripts. Contact numbers and captures never leave the device except on explicit export to Photos.
 - Voice-triggered live look (embedded board) — "前面那个路牌写的什么" and "看看前面" invoke `camera.look` to dispatch a live forward-camera frame from the helmet to a vision model, which answers the rider's actual question. Unset `ARK_API_KEY` and `ARK_MODEL` use the deterministic mock provider (warn-once at startup), which answers with canned demo descriptions — the keyless demo path. When configured, `ARK_API_KEY` and `ARK_MODEL` (Volcano Ark chat-completions endpoint, separate from Doubao's speech credentials) dispatch real descriptions: the relay sends one frame + the rider's question and receives a single-sentence description back relay-side, out-of-band from the speech socket, which becomes the agent's next turn. Returns `null` on the configured path's failures (network, timeout, auth, empty answer) and the agent speaks "我看不清" honestly rather than guessing; nothing is cached since a scene is never the same twice. Embedded board only—not reachable on iOS or Android.
 - Proactive scene watching (环境观察) — embedded board only, off by default. When enabled via voice ("开启环境观察"), the helmet's camera samples the forward scene at 1 frame/30 s behind a grayscale-histogram change gate; unchanged scenes cost nothing. Changed frames are submitted for brief unsolicited observation via the relay's proactive vision governor, which enforces, in order: disabled / 40 model calls per rolling hour / 30 s ADAS-deduplication window / speech gate (honoring thinking window) / 2 min cooldown between observations. Every dropped frame is metered in `/health`'s `watchDrops` counters. Surviving frames receive the watching prompt and the agent speaks at most one short non-hazard observation, or stays silent (无-sentinel; processing failures always silent). Off by default and dies with the session: the board disables watching on relay disconnect or control-socket disconnect, and the governor refuses frames from sessions that never enabled it. Unset `ARK_API_KEY` and `ARK_MODEL` use the deterministic keyless mock provider (replies "前方有施工路段，注意慢行。" deterministically). The live Ark path remains unverified — no quality claims about model accuracy; the relay makes no promise the model notices everything. Privacy: only the sampled frame and metadata travel; nothing is cached server-side.
-- Voice-triggered device actions (iOS) — spoken commands drive real device capabilities over a `device.command` / `device.result` protocol: torch, Max's own playback volume, Apple Music / local-library playback, SMS composition, and dialing (incl. 110/120/122). The relay parses the rider's utterance with a pure zh+en command grammar, dispatches the action, and reconciles the result so Max's spoken confirmation always matches the real outcome — on failure it truncates the reply and speaks the truth. Limits are honest: dialing and SMS require the native iOS confirmation tap, music can't reach third-party players, SMS is refused above 5 km/h. Contact numbers never leave the device; spoken names are redacted from stored QA transcripts. Works on the mock provider without Doubao credentials.
+- Voice-triggered device actions (iOS) — spoken commands drive real device capabilities over a `device.command` / `device.result` protocol: torch, Max's own playback volume, Apple Music / local-library playback, SMS composition, and dialing (incl. 110/120/122; a phone known to be outside mainland China dials the local emergency number in their place). The relay parses the rider's utterance with a pure zh+en command grammar, dispatches the action, and reconciles the result so Max's spoken confirmation always matches the real outcome — on failure it truncates the reply and speaks the truth. Limits are honest: dialing and SMS require the native iOS confirmation tap, music can't reach third-party players, SMS is refused above 5 km/h. Contact numbers never leave the device; spoken names are redacted from stored QA transcripts. Works on the mock provider without Doubao credentials.
 - Voice-triggered live navigation (iOS) — "导航去X" starts in-app turn-by-turn guidance built on a pure `GuidanceEngine` (route matching, off-route detection, prompt timing — all unit-tested from lat/lon literals). Routing is relay-side: `nav.request`/`nav.route`/`nav.error` over the agent socket reach the same Amap driving service the web HUD uses (GCJ-02 on the wire, WGS-84 inside the app, converted at the protocol boundary), so destinations resolve identically across platforms and the keyless mock route works end-to-end with no Amap key configured. Guidance semantics are shared verbatim with web — one six-rule `GuidanceEngine` contract, ported to Swift and tested against the same table — and speak maneuver prompts at ~400 m / ~150 m / the turn, with one debounced reroute per wrong turn and an arrival announcement. The route card uses the native AMap iOS 3D Map SDK only after just-in-time consent, converts WGS-84 display inputs to GCJ-02, and shows an honest unavailable state when maps cannot be used; there is no MapKit fallback. "停止导航" ends it. Stays in-app (never hands off) so the device-action layer keeps working; runs during the foreground hands-free session, so no background-location permission. Honest limits kept: car routing only, so it does not respect 摩托车禁行 roads, and a relay that's down or unreachable is a spoken failure, not a silent retry elsewhere.
 - Voice-triggered live navigation (web) — the same "导航去X" / "停止导航" flow now guides from the browser HUD too. Routing runs relay-side (`nav.request`/`nav.route`/`nav.error` over `/agent`) against the Amap Web 服务 REST API (place search + v5 driving, GCJ-02 throughout); with no `AMAP_API_KEY` configured the relay falls back to a deterministic mock route so the demo still works keylessly. The web HUD guides with the same maneuver-timing rules as iOS, ported to a shared TypeScript `GuidanceEngine` (`shared/guidance.ts`) so both platforms are tested against one table, plus an on-map ride simulator (演示导航 walks the route; 演示偏航 forces an off-route reroute) for demoing without a real ride; if that reroute request fails, guidance stops cleanly with a spoken "无法重新规划路线，已停止导航" instead of continuing on the stale route, matching iOS and Android. The Amap JS API tile layer renders the route on a live map, using the browser key in `AMAP_JS_KEY` (the map panel is hidden without it); its 安全密钥 (`AMAP_JS_SECRET`) never reaches the browser — it stays server-side inside the `/_AMapService` proxy, which signs requests on the map's behalf. Same honesty limit as iOS: car routing only, no motorcycle profile, so 摩托车禁行 roads aren't respected.
 - Voice-triggered live navigation (Android) — the same "导航去X" / "停止导航" flow guides from the native app on the shared relay route protocol. GCJ-02 stays on the wire and inside the app; GPS fixes are converted once at the controller boundary. The Kotlin guidance engine follows the same six-rule contract as web and iOS. The Android AMap SDK displays the route, destination, and rider position after map consent when a separately registered Android key is configured; without a usable key, text and voice guidance continue with an unavailable-map state. The first-fix deadline is 8 s. Guidance runs inside the foreground session and uses car routing, which does not account for motorcycle-restricted roads.
@@ -177,7 +177,7 @@ mapping, audio frame sizes, reconnect behavior, barge-in, and TTS fallback.
 | Client  | Location   | UI/audio stack                                                                | Local relay URL                                                                 | Notes                                                                                                                                                              |
 | ------- | ---------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Web     | `src/`     | React + Web Audio + `AudioWorklet`                                            | same-origin `/agent` through Vite proxy                                         | Best for fast iteration, screenshots, and browser mic/TTS behavior.                                                                                                |
-| Android | `android/` | Jetpack Compose + `AudioRecord` + `AudioTrack`                                | emulator: `ws://10.0.2.2:8787/agent`                                            | Foreground service keeps the mic session alive with screen off.                                                                                                    |
+| Android | `android/` | Jetpack Compose + `AudioRecord` + `AudioTrack`                                | emulator: `ws://10.0.2.2:8787/agent`                                            | Foreground service keeps the mic session, and its location, alive with screen off.                                                                                 |
 | iOS     | `ios/`     | SwiftUI + shared `AVAudioEngine` (voice-processing AEC) + `AVAudioPlayerNode` | simulator: `ws://localhost:8787/agent`; device: `wss://<your-relay-host>/agent` | Simulator defaults to localhost; device builds use your `MAX_RELAY_HOST`; background audio keeps the hands-free session alive; built-in-speaker echo cancellation. |
 | Helmet  | `rdk/`     | RDK X5 board: Node agent + ALSA + WebRTC-APM AEC; Python camera/ADAS sidecar  | `MAX_RELAY_URL` in `/etc/max/agent.env`                                         | The real hardware: screenless voice client with cameras, gallery, and ADAS shadow mode. See [rdk/README.md](../rdk/README.md).                                     |
 | Staging | any client | Browser/mobile client pointed at your own deployed relay                      | `wss://<your-relay-host>/agent`                                                 | Uses the `VOICE_PROVIDER` and credentials in that relay's own `.env`.                                                                                              |
@@ -186,7 +186,7 @@ mapping, audio frame sizes, reconnect behavior, barge-in, and TTS fallback.
 
 ```text
 Browser
-  React HUD (src/App.tsx) ......... 开启免提 button + Space toggle, 女声/男声 toggle, HelmetVisual
+  React HUD (src/App.tsx) ......... 开启免提 button + Space toggle, 女声/男声 toggle, VisorVisual
                                   .... 骑行模式 + 演示场景 controls, ride pulse, transcript
   AudioWorklet (pcm-worklet.js) .... mic capture -> 16 kHz PCM16, 320-sample (20 ms) frames
   Web Audio playback .............. 24 kHz PCM16 voice, gapless scheduling, barge-in stop
@@ -444,6 +444,8 @@ DOUBAO_SPEECH_RATE=8
 DOUBAO_LOUDNESS_RATE=10
 DOUBAO_CONNECTION_TIMEOUT_MS=8000
 DOUBAO_SESSION_TIMEOUT_MS=10000
+DOUBAO_ASR_TURN_TIMEOUT_MS=30000
+DOUBAO_REPLY_TIMEOUT_MS=10000
 DOUBAO_PLAYBACK_SAFETY_MS=350
 DOUBAO_VOICE=zh_female_vv_jupiter_bigtts
 DOUBAO_VOICE_MALE=zh_male_yunzhou_jupiter_bigtts
@@ -471,7 +473,7 @@ Live sessions also re-fetch weather mid-ride every `WEATHER_REFRESH_MS` (default
 The `/agent` WebSocket holds the path to your Doubao quota, so the relay supports three optional, independently configurable guards (all off by default for local development):
 
 ```bash
-RELAY_AUTH_TOKEN=          # shared secret; clients connect with ?token=…
+RELAY_AUTH_TOKEN=          # shared secret; browsers send ?token=…, the phone apps an Authorization header
 RELAY_ALLOWED_ORIGINS=     # comma-separated browser Origin allowlist
 RELAY_CONN_PER_MINUTE=30   # WebSocket upgrade attempts per client IP per minute (sliding 60s window)
 RELAY_MAX_PAYLOAD_BYTES=393216 # hard ceiling for one reassembled WS message (default 384 KiB; must clear the 256 KiB camera.frame JSON gate)
@@ -493,6 +495,21 @@ AGENT_WAKE_WORD=off
 
 The wake phrase and the 12 s follow-up window live in `shared/wake.ts`. The mock provider always responds regardless of this flag.
 
+On an embedded board whose live backend labels no reply, a reply is not taken for a relay line while a tool call is
+outstanding or a continuation of its result (including a refused call's) may still be due. That reply is judged by the
+ordinary tool rules instead; the line stays pending for a later reply, bounded by its expiry. Any unlabelled reply that
+is taken for the line is held until done and, with the wake word on, is heard only if every spoken turn it might answer
+instead was meant for the assistant.
+
+The same doubt applies wherever Gemini detects speech itself (no start-of-speech signal of its own): any continuation
+of a tool's result is held until it is done and judged on every spoken turn it might answer instead, since it may be
+the answer to speech whose words have not arrived yet. A fresh address to the assistant while an earlier turn's late
+words are still open begins a new turn rather than more of that one, so the earlier turn's command is not run twice.
+And after a typed message has replaced a spoken turn, words that arrive while a reply which may answer new speech is
+playing are not reported as the replaced turn's: the relay opens a turn of its own, undecided until its words decide
+it, instead of letting that reply through on the typed message's verdict alone. The full rules are in
+`docs/backends.md`.
+
 ## API Routes
 
 ### MAX navigation reliability
@@ -502,8 +519,44 @@ Doubao selected, the relay speaks navigation and generated confirmations using
 MAX's selected live-session voice; native navigation does not invoke phone TTS.
 Arrival suppresses any turn prompt fired by the same fix, and stop confirmation
 comes from the relay. Before a route exists, native locating feedback is shown
-as status text. A MAX synthesis failure keeps the text visible without switching
-voices. New native builds must be installed on phones to receive these changes;
+as status text. A turn prompt is shown as it is said; one that is out of date
+by the time it could be said, or cancelled before then, is neither said nor
+shown. Synthesis is given 8 seconds by MAX Speech on the phones and 2 seconds
+on the RDK board; a prompt whose synthesis fails is shown without being said,
+without switching voices, unless it is out of date by then. A prompt that
+interrupts, the honest outcome of a device action, and the board's answers to
+what the rider asked of it (where they are, what the camera sees, the gallery)
+cut short the reply MAX was giving, on the phones and the RDK board alike, as
+does leaving the route and a turn prompt for a turn that is now. Any other line
+the relay says waits for MAX's reply to end and then cuts what is left of it:
+no line is said in the middle of a reply. How long it waits depends on the
+line: a turn prompt for a turn ahead, until it is out of date (3 seconds); a
+failed reroute, a lost location and a new route, 3 seconds; a pairing line, 5
+seconds; an arrival, 8 seconds; the question that asks the rider to confirm a
+destination, 10 seconds; any other line (a watch line, for one), 20 seconds.
+Lines queue: a line waits behind the lines asked for before it, but not behind
+one that goes out of date while it is being made: that one is given up then.
+Lines that cut the reply short have a queue of their own, so they never wait
+behind a line that waits for the reply to end. On the phones and the RDK board
+alike a line given up so is counted as `Expired` and its synthesis is aborted. A reply that
+was cut is captioned with the sentences the rider had begun to hear; one none
+of whose audio had been sent gets no caption of its own, and a caption already
+shown of it is finished as it stands. Doubao is told the same, and is not told
+again at the rider's next turn. The rest of that reply is neither shown nor
+spoken. While the rider is still speaking there is no reply to cut: the
+interrupting prompt (or the device line) is said first, and the answer to what
+they are asking follows it, with its captions, sent as fast as the phone or
+board takes it. A second prompt or device line that cuts in before the first
+has been said cuts an answer the rider never heard: none of it is played,
+shown or kept in the conversation. The answer waits at most 10 seconds of its
+audio for the line; past that it plays, and the line cuts it once it is ready.
+A waiting answer is dropped if the rider talks over it, or if the session or
+its connection to Doubao ends. When that connection drops, the captions shown
+of the rider's words and of an answer cut short stay, finished as they stand. Audio still arriving from a reply they talked over is
+not played; that window closes at the first half-second pause. In an English session a turn
+prompt is spoken and shown in English on the phones and the board, with road and
+place names as written; an instruction the relay's routing grammar does not
+cover stays in Chinese. New native builds must be installed on phones to receive these changes;
 a server deployment alone does not update installed apps.
 
 Web guidance accepts browser fixes under 10 seconds old and with reported accuracy
@@ -523,7 +576,10 @@ Amap Web Service key's IP whitelist; use the outbound IP of the server your rela
 completed deliveries (when nonzero) for mean queue-to-audio-delivery latency in
 milliseconds. Delivery measures PCM handed to the socket, not audible playback.
 Compare interval deltas for failure/congestion rates; cancellations and expired
-maneuvers are intentional suppression, not successful speech. Generated PCM also
+maneuvers are intentional suppression, not successful speech. On the phones these
+count the turn prompts Max Speech says; on the RDK board, every line the relay
+says there (device confirmations and the board's answers included), as the relay
+makes its audio itself; the board never counts a line as congested. Generated PCM also
 contributes to the existing downstream audio byte counter.
 
 ### `GET /health`

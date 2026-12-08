@@ -14,12 +14,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** playback.write consumes 24 kHz PCM16, so clips must be rendered at that rate. */
-export const ALERT_RATE = 24_000;
+const ALERT_RATE = 24_000;
 
 /** 20 ms at 24 kHz — the cadence the relay delivers speech in. */
 const CHUNK_SAMPLES = 480;
 
-export type AlertPlayback = {
+type AlertPlayback = {
   write(pcm: Int16Array, rank?: number): boolean;
   flush(rank?: number): void;
   holdPriority(rank?: number): void;

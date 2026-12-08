@@ -684,7 +684,15 @@ describe("a Telnyx call", () => {
       ApplicationSid: "1234567890",
       UrlMethod: "POST"
     });
-    expect(Object.keys(body).sort()).toEqual(["ApplicationSid", "From", "To", "Url", "UrlMethod"]);
+    expect(Object.keys(body).sort()).toEqual([
+      "ApplicationSid",
+      "From",
+      "StatusCallback",
+      "StatusCallbackMethod",
+      "To",
+      "Url",
+      "UrlMethod"
+    ]);
     const fetched = new URL(body.Url!);
     expect(`${fetched.origin}${fetched.pathname}`).toBe("https://voice.example.com/telephony/telnyx/voice");
     expect(fetched.searchParams.get("key")).toBe(SECRET);

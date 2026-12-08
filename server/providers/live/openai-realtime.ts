@@ -266,6 +266,13 @@ export function createRealtimeEngine(
   let answerTurns = true;
   /** The user began to speak while a reply had been asked for and had not begun: it is cancelled as it begins. */
   let cancelWhenCreated = false;
+  /** Where the relay asks for every reply: what the reply asked for and not begun yet answers, a typed
+   *  turn or a spoken one (respond()); and what a reply asked for while another was under way, and
+   *  not asked yet (respondWhenIdle), will. */
+  let askedForTyped = false;
+  let askedForSpoken = false;
+  let waitingForTyped = false;
+  let waitingForSpoken = false;
   /** A turn the relay ended is waiting behind the reply under way for its own. Cancelling that reply
    *  does not take the turn's answer with it: the upstream would have answered it by itself. */
   let turnWaiting = false;
@@ -280,6 +287,15 @@ export function createRealtimeEngine(
   let riderItem: string | undefined;
   let riderText = "";
   let riderPending = false;
+  /** The user is speaking a turn: from its speech start until its speech stops (or its transcript
+   *  is complete). A turn whose speech has stopped is finished, whatever its transcript is doing. */
+  let riderTurnOpen = false;
+  /** A typed turn replaced the spoken one in progress: that item's transcript, which the upstream still
+   *  sends, is not reported. Known by its item id, or, when none of it had come yet, as the next item
+   *  transcribed before the user speaks again (for an upstream that gives no item ids, the transcript
+   *  that comes until then, up to its completed one). */
+  let supersededItem: string | undefined;
+  let supersedeNext = false;
   // Tool calls of the current reply. The model continues only once every one
   // has its output and the reply that asked for them has finished.
   const announcedCalls = new Set<string>();
@@ -302,6 +318,9 @@ export function createRealtimeEngine(
     turnWaiting = false;
     // A reply that is asked for answers whatever was waiting for one.
     respondWhenIdle = false;
+    askedForTyped ||= waitingForTyped;
+    askedForSpoken ||= waitingForSpoken;
+    waitingForTyped = waitingForSpoken = false;
     sendEvent({ type: "response.create" });
   }
 
@@ -329,9 +348,17 @@ export function createRealtimeEngine(
     while (frameItems.length > 2) sendEvent({ type: "conversation.item.delete", item_id: frameItems.shift() });
   }
 
-  function requestResponse(): void {
-    if (responseActive || createPending) respondWhenIdle = true;
-    else createResponse();
+  /** `kind`: what the reply is asked for, where the relay asks for every reply. */
+  function requestResponse(kind?: "typed" | "spoken"): void {
+    if (responseActive || createPending) {
+      respondWhenIdle = true;
+      if (kind === "typed") waitingForTyped = true;
+      if (kind === "spoken") waitingForSpoken = true;
+      return;
+    }
+    if (kind === "typed") askedForTyped = true;
+    if (kind === "spoken") askedForSpoken = true;
+    createResponse();
   }
 
   function cancelResponse(): void {
@@ -347,9 +374,20 @@ export function createRealtimeEngine(
 
   /** The user began to speak: the upstream said so, or the relay's detector did. */
   function speechStarted(): void {
+    // An answer asked for an earlier spoken turn, not yet begun, would now be made with this speech in
+    // the conversation after it, whoever it is for: it is not asked for. (One for a message still is.)
+    if (respondWhenIdle && waitingForSpoken && !waitingForTyped && !answerTurns) {
+      respondWhenIdle = false;
+      waitingForSpoken = false;
+    }
+    // The upstream cuts the reply under way short (interrupt_response), whether or not anything of it was
+    // heard: the results of its calls go back as context, and resume nothing.
+    if (responseActive) continueAfterTools = false;
     riderPending = false;
     riderText = "";
     riderItem = undefined;
+    riderTurnOpen = true;
+    supersedeNext = false;
     // With live video on, the turn that begins is about what the camera or the screen shows now.
     showFrame();
     events?.onSpeechStarted();
@@ -384,6 +422,7 @@ export function createRealtimeEngine(
     },
     onEnd() {
       if (!ready) return;
+      riderTurnOpen = false;
       events?.onSpeechEnded?.();
       sendEvent({ type: "input_audio_buffer.commit" });
       if (!answerTurns) return;
@@ -396,7 +435,8 @@ export function createRealtimeEngine(
       sendEvent({ type: "input_audio_buffer.clear" });
       riderPending = false;
       riderText = "";
-      events?.onRiderTranscript("", true);
+      riderTurnOpen = false;
+      events?.onRiderTranscript("", true, true);
     },
     onLost(reason) {
       // Not ready yet: the upstream is connecting, told to detect nothing. It is let go the
@@ -434,13 +474,39 @@ export function createRealtimeEngine(
       createResponse();
       return;
     }
-    if (respondWhenIdle && !continueAfterTools) {
+    if (respondWhenIdle && !continueAfterTools && awaitingCalls.size === 0) {
+      // A cut reply never resumes, but its calls still hold the next turn's answer until the session
+      // gives them up or their results are back; only then is the waiting turn answered.
       respondWhenIdle = false;
       createResponse();
     }
   }
 
+  /** A typed turn takes the place of the spoken one whose words are still being transcribed. */
+  function supersedeSpokenTurn(): void {
+    if (!riderTurnOpen) return;
+    riderTurnOpen = false;
+    if (riderItem) supersededItem = riderItem;
+    // With no item id to know it by, what comes of its transcript is the next that comes.
+    else supersedeNext = true;
+    riderItem = undefined;
+    riderText = "";
+    riderPending = false;
+  }
+
   function riderTranscript(event: UpstreamEvent, kind: string): void {
+    if (supersedeNext && !event.item_id) {
+      if (kind === "completed") supersedeNext = false;
+      return;
+    }
+    if (supersedeNext && event.item_id) {
+      supersededItem = event.item_id;
+      supersedeNext = false;
+    }
+    if (event.item_id !== undefined && event.item_id === supersededItem) {
+      if (kind === "completed") supersededItem = undefined;
+      return;
+    }
     if (event.item_id && event.item_id !== riderItem) {
       riderItem = event.item_id;
       riderText = "";
@@ -450,7 +516,9 @@ export function createRealtimeEngine(
     else riderText = event.transcript ?? riderText;
     const final = kind === "completed";
     riderPending = !final;
-    events?.onRiderTranscript(riderText, final);
+    if (final) riderTurnOpen = false;
+    // A completed transcription that is empty: the transcriber heard no words.
+    events?.onRiderTranscript(riderText, final, final && !riderText.trim());
     if (final) riderText = "";
   }
 
@@ -487,6 +555,7 @@ export function createRealtimeEngine(
       return;
     }
     if (type === "input_audio_buffer.speech_stopped") {
+      riderTurnOpen = false;
       if (!turns.on) events?.onSpeechEnded?.();
       return;
     }
@@ -510,7 +579,11 @@ export function createRealtimeEngine(
         events?.onRiderTranscript(riderText, true);
         riderText = "";
       }
-      events?.onResponseStarted();
+      // Where the relay asks for every reply, each answers what it was asked for, whoever has begun to
+      // speak meanwhile: a typed turn, or what the relay itself found meant for the assistant.
+      const asked = askedForTyped && !askedForSpoken ? "typed" : "asked";
+      askedForTyped = askedForSpoken = false;
+      events?.onResponseStarted(answerTurns ? undefined : { answers: asked });
       return;
     }
     if (AUDIO_DELTA.has(type)) {
@@ -532,9 +605,13 @@ export function createRealtimeEngine(
     if (type === "response.done") {
       // Some servers only list function calls in the finished response.
       for (const item of event.response?.output ?? []) if (item.type === "function_call") functionCall(item);
+      const cancelled = event.response?.status === "cancelled";
+      // Cut short (the user spoke over it, though nothing of it was heard to stop): its calls' results go
+      // back as context, and resume nothing. The user's turn has its own reply.
+      if (cancelled) continueAfterTools = false;
       responseActive = false;
       cancelSent = false;
-      events?.onResponseDone({ cancelled: event.response?.status === "cancelled" });
+      events?.onResponseDone({ cancelled });
       afterReply();
     }
   }
@@ -566,7 +643,9 @@ export function createRealtimeEngine(
         });
       });
       upstream.on("message", (raw, isBinary) => {
-        if (isBinary) return;
+        // A socket the relay has closed still delivers what was on its way, and the session
+        // that was told the connection is gone would take it for the start of a new reply.
+        if (isBinary || upstream !== socket) return;
         let event: UpstreamEvent;
         try {
           event = JSON.parse(rawToString(raw)) as UpstreamEvent;
@@ -600,6 +679,7 @@ export function createRealtimeEngine(
   return {
     responseMode: dialect.responseMode,
     answersToolsInNewReply: true,
+    dropsReplacedWords: true,
     connect(config, engineEvents) {
       events = engineEvents;
       if (!dialect.apiKey) return Promise.reject(new Error(`${dialect.name}: API key is not configured on the relay`));
@@ -618,7 +698,8 @@ export function createRealtimeEngine(
       if (ready) turns.endInput();
     },
     respond() {
-      if (ready) requestResponse();
+      if (!ready) return;
+      requestResponse("spoken");
     },
     cancel() {
       // Tool calls in flight belong to the reply being cancelled: their
@@ -630,11 +711,13 @@ export function createRealtimeEngine(
       // nothing would ever come to answer it, and it would be answered after some later reply.)
       if (turnWaiting && !responseActive && !createPending) createResponse();
       else respondWhenIdle = turnWaiting;
+      if (!respondWhenIdle) waitingForTyped = waitingForSpoken = false;
       cancelResponse();
     },
     forgetTurn() {
       turnWaiting = false;
       respondWhenIdle = false;
+      waitingForTyped = waitingForSpoken = false;
     },
     sendToolResult(callId, output) {
       if (!ready || !announcedCalls.has(callId)) return;
@@ -644,6 +727,7 @@ export function createRealtimeEngine(
     },
     sendText(text) {
       if (!ready) return;
+      supersedeSpokenTurn();
       continueAfterTools = false;
       awaitingCalls.clear();
       showFrame();
@@ -651,7 +735,7 @@ export function createRealtimeEngine(
         type: "conversation.item.create",
         item: { type: "message", role: "user", content: [{ type: "input_text", text }] }
       });
-      requestResponse();
+      requestResponse("typed");
     },
     // Pictures only where the dialect says its model takes them.
     ...(dialect.images
@@ -661,6 +745,7 @@ export function createRealtimeEngine(
             // With words it is a typed turn and supersedes pending tool calls,
             // as in sendText. A silent picture must not disturb them.
             if (text) {
+              supersedeSpokenTurn();
               continueAfterTools = false;
               awaitingCalls.clear();
             }
@@ -675,7 +760,8 @@ export function createRealtimeEngine(
                 ]
               }
             });
-            if (text) requestResponse();
+            if (!text) return;
+            requestResponse("typed");
           },
           sendVideoFrame(image: EngineImage | undefined) {
             frame = image;

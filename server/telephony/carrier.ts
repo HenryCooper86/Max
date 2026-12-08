@@ -105,7 +105,7 @@ export type Carrier = {
     to: string;
     from: string;
     url: string;
-    /** Where the carrier reports the call's final status, when someone is watching. */
+    /** Where the carrier reports the call's final status. */
     statusUrl?: string;
   }): Promise<{ ok: boolean; status: number; callId?: string }>;
   /** What to set to be able to place calls, for the error a caller of the API sees. */

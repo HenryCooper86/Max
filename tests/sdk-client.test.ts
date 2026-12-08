@@ -185,6 +185,68 @@ describe("VoiceAgent session", () => {
     expect(socket.ofType("audio.start")).toHaveLength(2);
   });
 
+  it("says with audio.start what the microphone already does to its signal", async () => {
+    const settings = { deviceId: "mic", echoCancellation: true, noiseSuppression: true, autoGainControl: false };
+    const track = { kind: "audio", getSettings: () => settings } as unknown as MediaStreamTrack;
+    const { agent, socket } = await started({
+      internals: {
+        WebSocket: FakeSocket,
+        audio: (onPlaying: (p: boolean) => void, onBlocked: (b: boolean) => void) => {
+          const io = fakeAudio().audio(onPlaying, onBlocked);
+          io.micTrack = () => track;
+          return io;
+        }
+      }
+    });
+    const declared = { echoCancellation: true, noiseSuppression: true, autoGainControl: false };
+    expect(socket.ofType("audio.start")).toEqual([{ type: "audio.start", audio: declared }]);
+    agent.mute();
+    agent.unmute();
+    expect(socket.ofType("audio.start")).toEqual([
+      { type: "audio.start", audio: declared },
+      { type: "audio.start", audio: declared }
+    ]);
+  });
+
+  it("says it again once a microphone that opens after the session is open", async () => {
+    let open!: () => void;
+    let track: MediaStreamTrack | undefined;
+    const a = fakeAudio();
+    const agent = new VoiceAgent({
+      url: "https://relay.example.com",
+      internals: {
+        WebSocket: FakeSocket,
+        audio: (onPlaying: (p: boolean) => void, onBlocked: (b: boolean) => void) => {
+          const io = a.audio(onPlaying, onBlocked);
+          io.startMic = () =>
+            new Promise<void>((resolve) => {
+              open = () => {
+                track = {
+                  kind: "audio",
+                  getSettings: () => ({ noiseSuppression: false })
+                } as unknown as MediaStreamTrack;
+                resolve();
+              };
+            });
+          io.micTrack = () => track;
+          return io;
+        }
+      }
+    });
+    const start = agent.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const socket = FakeSocket.instances.at(-1)!;
+    socket.open();
+    socket.serverSends(STARTED);
+    expect(socket.ofType("audio.start")).toEqual([{ type: "audio.start" }]);
+    open();
+    await start;
+    expect(socket.ofType("audio.start")).toEqual([
+      { type: "audio.start" },
+      { type: "audio.start", audio: { noiseSuppression: false } }
+    ]);
+  });
+
   it("does not open the mic for a text-only session and sends typed text", async () => {
     const { agent, socket, calls } = await started({}, { microphone: false });
     expect(calls).not.toContain("startMic");
@@ -222,10 +284,25 @@ describe("VoiceAgent session", () => {
 
   it("rejects invalid tool names at construction", () => {
     expect(
-      () => new VoiceAgent({ url: "x", tools: [{ name: "bad name", description: "", handler: () => 0 }] })
+      () => new VoiceAgent({ url: "x", tools: [{ name: "bad name", description: "A.", handler: () => 0 }] })
     ).toThrow(TypeError);
-    const dup = { name: "a", description: "", handler: () => 0 };
+    const dup = { name: "a", description: "A.", handler: () => 0 };
     expect(() => new VoiceAgent({ url: "x", tools: [dup, dup] })).toThrow(/Duplicate/);
+  });
+
+  it("rejects at construction a tool the relay would refuse the session for", () => {
+    const withTool = (tool: object) => () =>
+      new VoiceAgent({ url: "x", tools: [{ name: "a", description: "A.", handler: () => 0, ...tool } as never] });
+    expect(withTool({ description: "  " })).toThrow(/needs a description/);
+    expect(withTool({ description: "x".repeat(1025) })).toThrow(/longer than 1024/);
+    expect(withTool({ parameters: { type: "string" } })).toThrow(/must describe an object/);
+    expect(withTool({ parameters: [] })).toThrow(/must describe an object/);
+    expect(withTool({ parameters: { type: "object", blob: "x".repeat(9000) } })).toThrow(/larger than 8/);
+    const cyclic: Record<string, unknown> = { type: "object" };
+    cyclic.properties = cyclic;
+    expect(withTool({ parameters: cyclic })).toThrow(/not JSON/);
+    expect(withTool({ description: "x".repeat(1024), parameters: { properties: {} } })).not.toThrow();
+    expect(withTool({ parameters: { type: "object", properties: {} } })).not.toThrow();
   });
 });
 
@@ -458,6 +535,22 @@ describe("reconnect", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(agent.status).toBe("error");
     expect(errors).toContain("connection");
+  });
+
+  it("closes a reconnect attempt that never opened before it tries again", async () => {
+    const { agent, socket } = await started();
+    socket.serverCloses(1006);
+    await vi.advanceTimersByTimeAsync(1000);
+    const attempt = FakeSocket.instances[1]!;
+    expect(attempt.closed).toBeUndefined();
+    // Nothing answers: the attempt is given up after the connect timeout.
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(attempt.closed).toBeDefined();
+    expect(agent.status).toBe("connecting");
+    // Opening late changes nothing: the next attempt is the conversation now.
+    attempt.open();
+    expect(attempt.ofType("session.start")).toEqual([]);
+    agent.stop();
   });
 
   it("stays down when autoReconnect is false", async () => {
@@ -1069,6 +1162,35 @@ describe("webrtc transport", () => {
     expect(plain.socket.json().some((m) => String(m.type).startsWith("transport."))).toBe(false);
   });
 
+  it("interrupt() over a WebSocket drops the rest of the reply, and nothing of the next one", async () => {
+    const { agent, socket, calls } = await started();
+    const played = () => calls.filter((call) => call === "play").length;
+    const chunk = () => socket.serverSends(new Uint8Array(480).buffer);
+    socket.serverSends({ type: "status", state: "speaking", detail: "" });
+    chunk();
+    expect(played()).toBe(1);
+    agent.interrupt();
+    // The relay goes on sending the reply it was in the middle of.
+    chunk();
+    socket.serverSends({ type: "status", state: "thinking", detail: "" });
+    socket.serverSends({ type: "status", state: "speaking", detail: "" });
+    chunk();
+    expect(played()).toBe(1);
+    // That reply is over; the next one is heard.
+    socket.serverSends({ type: "status", state: "listening", detail: "" });
+    socket.serverSends({ type: "status", state: "speaking", detail: "" });
+    chunk();
+    expect(played()).toBe(2);
+
+    // A typed turn is a new turn too.
+    agent.interrupt();
+    chunk();
+    expect(played()).toBe(2);
+    agent.sendText("and tomorrow?");
+    chunk();
+    expect(played()).toBe(3);
+  });
+
   it("hands the open microphone's track to the socket", async () => {
     const { socket } = await startedRtc();
     await vi.advanceTimersByTimeAsync(0);
@@ -1475,6 +1597,33 @@ describe("startVideo", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(next.ofType("video.frame").length).toBeGreaterThanOrEqual(1);
     agent.stop();
+  });
+
+  it("lets the camera go when the conversation ends in an error, not only when it is stopped", async () => {
+    // The relay ends it for good: no reconnect follows, so nothing else would turn the camera off.
+    const refused = await watching();
+    await refused.agent.startVideo();
+    refused.socket.serverCloses(4003);
+    expect(refused.agent.status).toBe("error");
+    expect(refused.video.closed).toBe(1);
+    expect(refused.agent.videoSource).toBeUndefined();
+    expect(refused.events.at(-1)).toEqual({ active: false });
+
+    // And when every reconnect has failed.
+    const dropped = await watching({ imageInput: true, videoInput: true });
+    await dropped.agent.startVideo();
+    const gaveUp = () => dropped.agent.status === "error";
+    let socket = dropped.socket;
+    for (let attempt = 0; attempt <= 6 && !gaveUp(); attempt += 1) {
+      socket.serverCloses(1006);
+      // Between tries the camera stays open, as across any reconnect.
+      if (!gaveUp()) expect(dropped.video.closed).toBe(0);
+      await vi.advanceTimersByTimeAsync(8000);
+      socket = FakeSocket.instances.at(-1)!;
+    }
+    expect(dropped.agent.status).toBe("error");
+    expect(dropped.video.closed).toBe(1);
+    expect(dropped.agent.videoSource).toBeUndefined();
   });
 
   it("turns the camera off when a reconnect lands on a session that takes no video", async () => {

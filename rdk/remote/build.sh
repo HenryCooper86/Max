@@ -28,7 +28,7 @@ STAGED_AEC=$STAGE/rdk/aec/max-aec
 STAGED_ALERTS=$STAGE/rdk/audio/alerts
 
 test -x "$CURRENT_AEC"
-find "$CURRENT_ALERTS" -maxdepth 1 -type f -name '*.wav' -print -quit | grep -q .
+test -n "$(find "$CURRENT_ALERTS" -maxdepth 1 -type f -name '*.wav' -print -quit)"
 install -d -o root -g root -m 0755 "$(dirname "$STAGED_AEC")" "$STAGED_ALERTS"
 if cmp -s "$ROOT/rdk/aec/Makefile" "$STAGE/rdk/aec/Makefile" &&
   diff -qr "$ROOT/rdk/aec/src" "$STAGE/rdk/aec/src" >/dev/null 2>&1; then
@@ -44,7 +44,7 @@ fi
 cp -a "$CURRENT_ALERTS"/. "$STAGED_ALERTS"/
 test -x "$STAGED_AEC"
 diff -qr "$CURRENT_ALERTS" "$STAGED_ALERTS"
-find "$STAGED_ALERTS" -maxdepth 1 -type f -name '*.wav' -readable -print -quit | grep -q .
+test -n "$(find "$STAGED_ALERTS" -maxdepth 1 -type f -name '*.wav' -readable -print -quit)"
 
 cd "$STAGE"
 npm ci --no-audit --no-fund
@@ -54,5 +54,5 @@ chown -R root:root "$STAGE"
 chmod 0755 "$STAGE"
 test "$(stat -c '%U:%G:%a' "$STAGE")" = root:root:755
 test -x "$STAGED_AEC"
-find "$STAGED_ALERTS" -maxdepth 1 -type f -name '*.wav' -readable -print -quit | grep -q .
+test -n "$(find "$STAGED_ALERTS" -maxdepth 1 -type f -name '*.wav' -readable -print -quit)"
 echo "staged and built $SHA"

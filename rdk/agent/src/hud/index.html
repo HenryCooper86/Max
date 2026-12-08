@@ -315,6 +315,9 @@
   // working (they go through sidecar()) while connection/turn/latency/error sat
   // at "—", because this one socket was being refused 401 on its own.
   const socket = new WebSocket(`ws://${location.host}/${VISION_TOKEN ? `?t=${encodeURIComponent(VISION_TOKEN)}` : ""}`);
+  // Transcript text and gallery names come from speech recognition, the model
+  // and the sidecar's disk, so they are escaped before reaching any innerHTML.
+  const esc = (value) => String(value).replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
   const navigationCardEl = document.getElementById("navigation-card");
   const discoveryStatusEl = document.getElementById("discovery-status");
   const phoneStatusEl = document.getElementById("phone-status");
@@ -529,7 +532,10 @@
     renderNavigation(state);
     renderRoute(state);
     document.getElementById("transcript").innerHTML = state.transcript
-      .map((turn) => `<div class="${turn.speaker} ${turn.final ? "" : "partial"}">${turn.speaker}: ${turn.text}</div>`)
+      .map(
+        (turn) =>
+          `<div class="${esc(turn.speaker)} ${turn.final ? "" : "partial"}">${esc(turn.speaker)}: ${esc(turn.text)}</div>`
+      )
       .join("");
   };
 
@@ -557,7 +563,7 @@
     const whole = Math.round(seconds);
     return whole >= 60 ? `${Math.floor(whole / 60)} m ${String(whole % 60).padStart(2, "0")} s` : `${whole} s`;
   };
-  const fmtWhen = (pair) => (pair.created ? pair.created.slice(5, 16).replace("T", " ") : pair.id);
+  const fmtWhen = (pair) => esc(pair.created ? pair.created.slice(5, 16).replace("T", " ") : pair.id);
   const gb = (mb) => `${(mb / 1024).toFixed(1)} GB`;
 
   function tile(pair, index) {
@@ -579,8 +585,8 @@
     const src = isVideo ? sidecar(`/gallery/${pair.id}/${pair[side]}/thumb`) : href;
     const size = fmtSize(pair.sizes[side]);
     return `<div class="tile ${pair.recording ? "live" : ""}">
-      <img src="${src}" alt="${pair.id}" data-view="${index}" loading="lazy" />
-      <div class="meta"><span>${fmtWhen(pair)} · ${label}${dur} · ${size}${pair.degraded ? " · degraded" : ""}</span>${del}</div></div>`;
+      <img src="${esc(src)}" alt="${esc(pair.id)}" data-view="${index}" loading="lazy" />
+      <div class="meta"><span>${fmtWhen(pair)} · ${label}${dur} · ${esc(size)}${pair.degraded ? " · degraded" : ""}</span>${del}</div></div>`;
   }
 
   function renderViewer() {
@@ -601,8 +607,8 @@
         const src = isVideo
           ? sidecar(`/gallery/${pair.id}/${pair[side]}/play`, { speed: viewerSpeed, n: ++streamNonce })
           : href;
-        return `<figure><img src="${src}" alt="${pair.id} ${side}" />
-          <figcaption>${side} · ${fmtSize(pair.sizes[side])} · <a href="${href}" download>download</a></figcaption></figure>`;
+        return `<figure><img src="${esc(src)}" alt="${esc(pair.id)} ${esc(side)}" />
+          <figcaption>${esc(side)} · ${esc(fmtSize(pair.sizes[side]))} · <a href="${esc(href)}" download>download</a></figcaption></figure>`;
       })
       .join("");
 

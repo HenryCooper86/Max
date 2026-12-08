@@ -19,8 +19,9 @@ npm run dev:server                 # 在 :8787 启动中继
 ```
 
 然后让客户端连接到 `ws://localhost:8787/agent`（网页端 `npm run dev:client`，或
-iOS / Android App）。授予麦克风权限。打开隐藏的开发者面板（长按 Max logo），这样
-说话时就能实时看到原始事件流和 session.memory。
+iOS / Android App）。授予麦克风权限。使用网页端时，打开浏览器的开发者工具
+（Network → WS → `/agent` → Messages），这样说话时就能实时看到原始事件流和
+session.memory；手机 App 没有原始事件视图。
 
 开始前确认：`session.started` 显示 `provider: "doubao"`、`mode: "live"`、
 `capabilities.synthesizedAudio: true`。如果显示 `mock`，说明 `.env` 没加载——
@@ -113,7 +114,7 @@ iOS / Android App）。授予麦克风权限。打开隐藏的开发者面板（
 不定式**不得**被当作目的地）。
 
 > **E1. 说：** `Max，导航去加油站`
-> **预期：** Max 确认导航去加油站；开发者面板的 `session.memory` 事件显示
+> **预期：** Max 确认导航去加油站；`session.memory` 事件（浏览器开发者工具中 `/agent` 连接的消息）显示
 > `destination: "加油站"`。
 > **通过条件：** `session.memory.destination` 被填充。
 
@@ -194,14 +195,14 @@ iOS / Android App）。授予麦克风权限。打开隐藏的开发者面板（
 
 ## 无法用语音测试 —— 靠观察确认
 
-这些功能没有对应的话术；在上述会话过程中在开发者面板 / 中继日志里各查一次即可。
+这些功能没有对应的话术；在上述会话过程中在连接消息（网页端的浏览器开发者工具）/ 中继日志里各查一次即可。
 
 | 功能                                           | 在哪里看                           | 确认什么                                                                          |
 | ---------------------------------------------- | ---------------------------------- | --------------------------------------------------------------------------------- |
-| 服务能力 `shared/agent.ts`                     | 开发者面板 → `session.started`     | 豆包下 `capabilities.synthesizedAudio`/`serverVad` 为 true                        |
+| 服务能力 `shared/agent.ts`                     | 连接消息 → `session.started`       | 豆包下 `capabilities.synthesizedAudio`/`serverVad` 为 true                        |
 | 豆包帧协议 `doubao.ts`                         | 你说话时的中继日志                 | 出现 JSON ASR 帧 + 原始 PCM 音频帧，无解析错误                                    |
 | 中继鉴权与限流 `server/auth.ts`                | 用原始 `ws` 客户端重连             | 按配置拒绝 token/来源/频率                                                        |
-| WebSocket 中继生命周期 `session-controller.ts` | 开发者面板原始流                   | `connection`→`session.started`→`ride.context`→`session.memory`→`weather`→轮次循环 |
+| WebSocket 中继生命周期 `session-controller.ts` | 连接消息                           | `connection`→`session.started`→`ride.context`→`session.memory`→`weather`→轮次循环 |
 | 客户端事件校验 `session-controller.ts`         | 用原始客户端发非法 `session.start` | 中继拒绝 "Invalid sampleRate" 等                                                  |
 | 音频包指标 `shared/audio.ts`                   | 说话时网页端的音频 HUD             | 发送 FPS 跟随发送速率；负载下丢帧递增                                             |
 | Mock 场景巡游 `mock.ts`                        | 实时路径上不适用                   | 用 `VOICE_PROVIDER=mock` 重跑可见引导巡游                                         |

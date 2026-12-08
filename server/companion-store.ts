@@ -104,12 +104,13 @@ function defaultFilePath(): string {
   return process.env.COMPANION_BINDINGS_FILE?.trim() || DEFAULT_COMPANION_BINDINGS_FILE;
 }
 
+// What /ready reports, in the form its other storage issues take: a code, then what happened.
 function unreadableIssue(error: unknown): string {
-  return `Companion binding store unreadable: ${error instanceof Error ? error.message : String(error)}`;
+  return `companion-storage-unavailable: the binding store is unreadable: ${error instanceof Error ? error.message : String(error)}`;
 }
 
 function persistIssue(error: unknown): string {
-  return `Companion binding store persist failed: ${error instanceof Error ? error.message : String(error)}`;
+  return `companion-storage-unavailable: the binding store persist failed: ${error instanceof Error ? error.message : String(error)}`;
 }
 
 export function createCompanionBindingStore(
@@ -118,7 +119,11 @@ export function createCompanionBindingStore(
   const filePath = options.filePath === undefined ? defaultFilePath() : options.filePath;
   const clock = options.now ?? Date.now;
   let maps: BindingMaps = { byAccount: new Map(), byDevice: new Map() };
+  // A file that could not be read at start stays a problem until someone looks at it: writing over
+  // it would lose what it held.
   let issue: string | undefined;
+  // A write that failed is a problem only until one succeeds: the disk may have filled and been freed.
+  let writeIssue: string | undefined;
   let mutationQueue: Promise<void> = Promise.resolve();
 
   if (filePath) {
@@ -146,6 +151,7 @@ export function createCompanionBindingStore(
     await fs.promises.writeFile(tempPath, serializeSnapshot(candidate), { mode: 0o600 });
     await fs.promises.chmod(tempPath, 0o600);
     await fs.promises.rename(tempPath, filePath);
+    writeIssue = undefined;
   }
 
   function commit(candidate: BindingMaps): void {
@@ -163,7 +169,7 @@ export function createCompanionBindingStore(
 
   return {
     ready(): boolean {
-      return issue === undefined;
+      return issue === undefined && writeIssue === undefined;
     },
 
     bindingForAccount(accountId: string): CompanionBinding | undefined {
@@ -211,7 +217,7 @@ export function createCompanionBindingStore(
         commit(candidate);
         return { binding: cloneBinding(binding), displaced: displaced.map(cloneBinding) };
       }).catch((error) => {
-        issue ??= persistIssue(error);
+        if (!issue) writeIssue = persistIssue(error);
         throw error;
       });
     },
@@ -229,13 +235,13 @@ export function createCompanionBindingStore(
         commit(candidate);
         return cloneBinding(binding);
       }).catch((error) => {
-        issue ??= persistIssue(error);
+        if (!issue) writeIssue = persistIssue(error);
         throw error;
       });
     },
 
     readinessIssue(): string | undefined {
-      return issue;
+      return issue ?? writeIssue;
     },
 
     flush(): Promise<void> {

@@ -107,12 +107,18 @@ WHISPER_LANGUAGES = (
 )
 
 
+# Codes phones send that Whisper spells differently: Norwegian Bokmål (the default Norwegian locale,
+# nb-NO) is Whisper's "no", and Android still reports the pre-1989 ISO 639 codes for Hebrew,
+# Indonesian and Yiddish.
+_ALIASES = {"nb": "no", "iw": "he", "in": "id", "ji": "yi"}
+
+
 def primary_language(value: str | None) -> str | None:
-    """`zh-CN` -> `zh`, `en_US` -> `en`; None for an empty value."""
+    """`zh-CN` -> `zh`, `en_US` -> `en`, `nb-NO` -> `no`; None for an empty value."""
     if not value:
         return None
     primary = value.strip().replace("_", "-").split("-", 1)[0].lower()
-    return primary or None
+    return _ALIASES.get(primary, primary) or None
 
 
 def whisper_language(value: str | None) -> str | None:

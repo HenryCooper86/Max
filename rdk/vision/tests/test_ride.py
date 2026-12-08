@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from adas.shadow import read_shadow
 from perception.frame_source import Frame
 from perception.types import Detection
+from recorder.session import RideRecorder
 from ride import RideSession
 
 
@@ -170,6 +171,36 @@ def test_stop_ends_the_adas_threads(tmp_path):
     time.sleep(0.3)
     session.stop()
     assert threads, "no ADAS thread was started"
+    assert all(not thread.is_alive() for thread in threads)
+
+
+def test_a_recorder_error_stops_the_whole_ride(tmp_path, monkeypatch):
+    class Endless(FakeCamera):
+        def frames(self, fps=10.0):
+            i = 0
+            while True:
+                yield Frame(
+                    nv12=bytes(64 * 64 * 3 // 2),
+                    t_ms=2_992_848 + i * 100,
+                    camera="front",
+                    width=64,
+                    height=64,
+                )
+                i += 1
+                time.sleep(0.01)
+
+    def broken_tick(self, *args, **kwargs):
+        raise OSError("disk went away")
+
+    monkeypatch.setattr(RideRecorder, "tick", broken_tick)
+    session = make_session(tmp_path, cameras={"front": Endless()})
+    session.start()
+    threads = list(session.adas_threads)
+    assert threads, "no ADAS thread was started"
+    # Nothing but the recorder's failure can set this: the camera never ends.
+    assert session._stop.wait(timeout=10)
+    for thread in threads:
+        thread.join(timeout=10)
     assert all(not thread.is_alive() for thread in threads)
 
 

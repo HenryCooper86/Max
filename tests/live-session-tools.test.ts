@@ -17,8 +17,11 @@ class FakeClient {
   readyState = 1;
   bufferedAmount = 0;
   json: Array<Record<string, any>> = [];
+  /** Bytes of the assistant's speech that reached the client. */
+  audioBytes = 0;
   send(data: string | Buffer) {
     if (typeof data === "string") this.json.push(JSON.parse(data) as Record<string, any>);
+    else this.audioBytes += data.length;
   }
   close() {
     this.readyState = 3;
@@ -36,7 +39,13 @@ const SERVER_TOOL: ToolDefinition = {
 };
 
 async function setup(
-  options: { engine?: Partial<VoiceEngine>; serverTools?: ToolDefinition[]; toolTimeoutMs?: number } = {}
+  options: {
+    engine?: Partial<VoiceEngine>;
+    serverTools?: ToolDefinition[];
+    toolTimeoutMs?: number;
+    wakeWord?: boolean;
+    now?: () => number;
+  } = {}
 ) {
   const client = new FakeClient();
   let config: EngineConfig | undefined;
@@ -63,7 +72,8 @@ async function setup(
     createLogger("test"),
     { serverEvent: vi.fn(), serverAudio: vi.fn(), ttsFallback: vi.fn() },
     {
-      wakeWord: false,
+      wakeWord: options.wakeWord ?? false,
+      ...(options.now ? { now: options.now } : {}),
       fetchWeather: async () => Promise.reject(new Error("offline")),
       serverTools: () => options.serverTools ?? [SERVER_TOOL],
       toolTimeoutMs: options.toolTimeoutMs
@@ -191,6 +201,68 @@ describe("live session tools", () => {
     finish("late");
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(toolResults).toEqual([]);
+  });
+});
+
+describe("a tool's answer and the wake word", () => {
+  /** An addressed turn whose reply calls the tool, up to the tool's result going back to the engine. */
+  async function askedAndLookedUp(session: Awaited<ReturnType<typeof setup>>) {
+    session.events.onSpeechStarted();
+    session.events.onRiderTranscript("Max, look it up", true);
+    session.events.onResponseStarted();
+    session.events.onToolCall!({ callId: "c1", name: "server_lookup", arguments: '{"q":"x"}' });
+    await vi.waitFor(() => expect(session.toolResults).toHaveLength(1));
+  }
+  /** Someone else is spoken to, and the upstream answers it anyway. */
+  function bystanderAnswered(session: Awaited<ReturnType<typeof setup>>) {
+    session.events.onSpeechStarted();
+    session.events.onRiderTranscript("are we turning left here", true);
+    session.events.onResponseStarted();
+    session.events.onAgentAudio(Buffer.alloc(960));
+  }
+
+  it("does not let a later, unaddressed reply through when the tool was answered inside the same reply", async () => {
+    let clock = 1_000_000;
+    // Like Gemini: the reply goes on after the tool's result, and no new reply starts.
+    const session = await setup({ wakeWord: true, now: () => clock, engine: { responseMode: "auto" } });
+    await askedAndLookedUp(session);
+    session.events.onAgentAudio(Buffer.alloc(960));
+    session.events.onResponseDone({ cancelled: false });
+    expect(session.client.audioBytes).toBe(960);
+
+    clock += 30_000;
+    bystanderAnswered(session);
+    expect(session.client.audioBytes).toBe(960);
+  });
+
+  it("lets the answer in a new reply through, whatever was said to someone else meanwhile", async () => {
+    let clock = 1_000_000;
+    const session = await setup({
+      wakeWord: true,
+      now: () => clock,
+      engine: { responseMode: "auto", answersToolsInNewReply: true }
+    });
+    await askedAndLookedUp(session);
+    session.events.onResponseDone({ cancelled: false });
+    clock += 2_000;
+    bystanderAnswered(session);
+    // The reply that started is the tool's answer: it belongs to the turn that asked.
+    expect(session.client.audioBytes).toBe(960);
+  });
+
+  it("does not wait for ever for an answer in a new reply that never comes", async () => {
+    let clock = 1_000_000;
+    const session = await setup({
+      wakeWord: true,
+      now: () => clock,
+      engine: { responseMode: "auto", answersToolsInNewReply: true }
+    });
+    await askedAndLookedUp(session);
+    session.events.onResponseDone({ cancelled: false });
+    // The upstream never started the reply to the tool's result.
+    clock += 60_000;
+    bystanderAnswered(session);
+    expect(session.client.audioBytes).toBe(0);
   });
 });
 

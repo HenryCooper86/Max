@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { REROUTE_OK_SPEECH, navRouteOkSpeech } from "../server/device-actions";
 import { createMockRouteProvider, createNavHandler } from "../server/routing";
 import type { NavErrorEvent, NavRequestEvent, NavRouteEvent } from "../shared/agent";
@@ -66,6 +66,44 @@ describe("createNavHandler", () => {
     expect(planCalls).toBe(2); // start + second reroute
     expect(sent[1]).toMatchObject({ type: "nav.route", commandId: "r1" });
     expect(sent[2]).toMatchObject({ type: "nav.route", commandId: "r2" });
+  });
+
+  it("keeps the newer of two reroutes when the older one's plan comes back last", async () => {
+    const mock = createMockRouteProvider();
+    const held: Array<() => void> = [];
+    let slow = false;
+    const provider = {
+      ...mock,
+      planRoute: async (...args: Parameters<typeof mock.planRoute>) => {
+        const planned = await mock.planRoute(...args);
+        if (slow) await new Promise<void>((resolve) => held.push(resolve));
+        return planned;
+      }
+    };
+    const { sent, send } = collector();
+    // No minimum interval, so both reroutes go to the provider.
+    const handle = createNavHandler({ provider, send, minRerouteIntervalMs: 0 });
+    await handle(start);
+    const route = sent[0] as NavRouteEvent;
+    const reroute: NavRequestEvent = {
+      type: "nav.request",
+      commandId: "older",
+      reason: "reroute",
+      origin,
+      destination: route.destination,
+      destinationName: route.destinationName
+    };
+    slow = true;
+    const older = handle(reroute);
+    const newer = handle({ ...reroute, commandId: "newer" });
+    await vi.waitFor(() => expect(held).toHaveLength(2));
+    // The newer plan arrives first, the older one after it.
+    held[1]!();
+    await newer;
+    held[0]!();
+    await older;
+    expect(sent.slice(1).map((event) => event.commandId)).toEqual(["newer"]);
+    expect(handle.activeRoute()?.commandId).toBe("newer");
   });
 
   it("exposes the exact owned active route, including the copied command ID sent by a cached reroute", async () => {

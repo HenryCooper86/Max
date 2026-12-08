@@ -233,14 +233,22 @@ const EMERGENCY_NUMBERS: Array<[RegExp, string]> = [
   [/(交警|事故报警|traffic police)/i, "122"]
 ];
 
+/**
+ * Help asked for in the words of a dictated message: an order ("帮我报警", "call an ambulance"),
+ * not a report of one ("我报警了", "救护车到了", "I called the police").
+ */
+const EMERGENCY_ASKED: Array<[RegExp, string]> = [
+  [/叫.{0,2}交警|打\s*122|call (the )?traffic police/i, "122"],
+  [/(?<!已经|已|刚|刚刚)(报警|叫警察)(?!了|过)|打\s*110|call (the )?(police|cops)/i, "110"],
+  [/叫.{0,3}(救护车|急救)|打\s*120|call (an |the )?ambulance/i, "120"]
+];
+
 function clean(value: string): string {
   return value.trim().replace(/^[，,。.、!！?？\s]+|[，,。.、!！?？\s]+$/g, "");
 }
 
-export const extractDeviceCommand: IntentExtractor = (text) => {
-  const raw = text.trim();
-  if (!raw) return null;
-
+/** Every command but a dictated message, in words that hold no dictated message. */
+const commandIn = (raw: string): DeviceCommand | null => {
   // Checked before the negation discard, as a documented exception: a negated
   // 关机 ("别关机", "不要关机") is the rider cancelling a countdown — a
   // command, not noise. Everything else negated stays discarded below.
@@ -324,9 +332,6 @@ export const extractDeviceCommand: IntentExtractor = (text) => {
   const music = matchMusic(raw);
   if (music) return music;
 
-  const sms = matchSms(raw);
-  if (sms) return sms;
-
   const navigation = matchNavigation(raw);
   if (navigation) return navigation;
 
@@ -334,6 +339,30 @@ export const extractDeviceCommand: IntentExtractor = (text) => {
   if (call) return call;
 
   return null;
+};
+
+export const extractDeviceCommand: IntentExtractor = (text) => {
+  const raw = text.trim();
+  if (!raw) return null;
+  const sms = matchSms(raw);
+  if (!sms) return commandIn(raw);
+
+  // A message the rider dictates is the contact's to read. Its words are neither a command
+  // ("...说我开始录像了") nor a refusal of one ("...说别迟到"), so the grammar never sees them.
+  // What was said before the message is judged as usual, and a command there comes first:
+  // "停止录像，给老婆发消息说视频录好了" stops the recording.
+  const first = commandIn(raw.slice(0, sms.at));
+  const said = raw.slice(0, sms.bodyAt);
+  if (NEGATION.test(said)) return first;
+  for (const [pattern, number] of EMERGENCY_NUMBERS) {
+    if (pattern.test(said)) return { action: "call.dial", args: { number } };
+  }
+  // The one thing a dictated message does not hide is a call for help made in it
+  // ("...说我出车祸了，快叫救护车"). The call nobody places is the worse mistake.
+  for (const [pattern, number] of EMERGENCY_ASKED) {
+    if (pattern.test(sms.body)) return { action: "call.dial", args: { number } };
+  }
+  return first ?? { action: "sms.compose", args: { name: sms.name, body: sms.body } };
 };
 
 const GALLERY_REF = /(我|刚|刚才).{0,4}(拍|录)的/;
@@ -460,17 +489,22 @@ function matchMusic(raw: string): DeviceCommand | null {
   return { action: "music.control", args: { control } };
 }
 
-function matchSms(raw: string): DeviceCommand | null {
-  const zh =
-    /给\s*(?<name>[^\s，,。]{1,12})\s*发(?:条|个)?\s*(?:短信|信息|消息)\s*(?:说|内容是|:|：)?\s*(?<body>.+)/.exec(raw);
-  if (zh?.groups?.name && zh.groups.body) {
-    return { action: "sms.compose", args: { name: clean(zh.groups.name), body: clean(zh.groups.body) } };
-  }
-  const en = /(?:text|message|send a (?:text|message) to)\s+(?<name>[^\s]+)\s+(?:saying|that)\s+(?<body>.+)/i.exec(raw);
-  if (en?.groups?.name && en.groups.body) {
-    return { action: "sms.compose", args: { name: clean(en.groups.name), body: clean(en.groups.body) } };
-  }
-  return null;
+/** A dictated message: who it is for, what it says, and where in the utterance its words begin. */
+function matchSms(raw: string): { name: string; body: string; at: number; bodyAt: number } | null {
+  const match =
+    /给\s*(?<name>[^\s，,。]{1,12})\s*发(?:条|个)?\s*(?:短信|信息|消息)\s*(?:说|内容是|:|：)?\s*(?<body>.+)/.exec(
+      raw
+    ) ?? /(?:text|message|send a (?:text|message) to)\s+(?<name>[^\s]+)\s+(?:saying|that)\s+(?<body>.+)/i.exec(raw);
+  const name = match?.groups?.name;
+  const body = match?.groups?.body;
+  if (!match || !name || !body) return null;
+  // The frame starts at `at`; the body runs from `bodyAt` to the end of what matched.
+  return {
+    name: clean(name),
+    body: clean(body),
+    at: match.index,
+    bodyAt: match.index + match[0].length - body.length
+  };
 }
 
 function matchNavigation(raw: string): DeviceCommand | null {
@@ -530,6 +564,10 @@ const FAILURE_SPEECH: Record<string, string> = {
   // power-saving mode; the voice session and crash detection keep running.
   "device.hot": "手机过热，这个操作先暂停，语音和摔车检测照常。",
   "device.powerSave": "手机在省电模式，暂时不录像。",
+  // A phone app refuses what would cover its crash screen, or play over its
+  // alarm, from the check-in until the incident is over. A call or a message
+  // the rider asks for is still carried out, which is why the line offers them.
+  "crash.incident": "正在处理疑似摔车，先不做这个。需要的话，我可以帮你打电话或发短信。",
   "camera.recording": "已经在录了。",
   "camera.notRecording": "现在没有在录像。",
   "shutdown.notPending": "现在没有要关机。",
@@ -591,15 +629,15 @@ const CONTACT_PLACEHOLDER = "[联系人]";
  *  numbers never reach the relay at all; names would otherwise land in stored
  *  transcripts via metrics.recordTranscriptTurn. */
 export function redactContactNames(text: string): string {
-  const command = extractDeviceCommand(text);
-  if (!command) return text;
-  if (command.action === "call.dial" && command.args.name) {
-    return text.replace(command.args.name, CONTACT_PLACEHOLDER);
-  }
-  if (command.action === "sms.compose") {
-    return text.replace(command.args.name, CONTACT_PLACEHOLDER);
-  }
-  return text;
+  // By the frame the name is said in, not by whether a command came of it: "别给老王打电话"
+  // is no command, and it names the contact all the same.
+  const raw = text.trim();
+  const sms = matchSms(raw);
+  if (sms) return sms.name ? text.replace(sms.name, CONTACT_PLACEHOLDER) : text;
+  // "call the police" names nobody.
+  if (EMERGENCY_NUMBERS.some(([pattern]) => pattern.test(raw))) return text;
+  const call = matchCall(raw);
+  return call?.action === "call.dial" && call.args.name ? text.replace(call.args.name, CONTACT_PLACEHOLDER) : text;
 }
 
 export type DeviceReconciliation = { truncate: boolean; speech: string | undefined };

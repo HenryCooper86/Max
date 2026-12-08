@@ -12,6 +12,10 @@ import type { ToolDefinition } from "../tools";
 
 export type { ClientEvent, SessionStartEvent, VoiceGender } from "../../shared/agent";
 
+/** How a line of speakNavLine's waits: the longest it waits for an answer under way to end before it
+ *  cuts what is left of it. Left out: the provider's own longest wait. */
+export type NavLineOptions = { waitMs?: number };
+
 // shared/agent.ts's hazard.report variant has no standalone exported name (it
 // is inline in the ClientEvent union) — same situation crash-escalation.ts
 // solved for crash.alert/crash.cancel, and the same fix: derive it here with
@@ -112,14 +116,14 @@ export type AgentProvider = {
    *  confirmation path omit this. */
   attachNavOkSpeech?(speech: string): void;
   /** Speaks a relay-composed navigation line that has no associated
-   *  device.command to reconcile against — currently only the
-   *  reroute-success confirmation (server/routing.ts's onRerouteAnnounced
-   *  option, wired in session-controller.ts). One transcript send, mirroring
+   *  device.command to reconcile against — the reroute-success
+   *  confirmation (server/routing.ts's onRerouteAnnounced option, wired in
+   *  session-controller.ts) and the helmet's pairing prompts. One transcript send, mirroring
    *  applyDeviceReconciliation's own delivery shape
    *  (transcriptEvent(..., "agent", text, { final: true, useBrowserSpeech:
    *  true }) → send). Providers without a navigation confirmation path omit
    *  this. */
-  speakNavLine?(text: string): void;
+  speakNavLine?(text: string, options?: NavLineOptions): void;
   /** Speaks relay-validated, relay-composed RDK guidance. */
   speakNavPrompt?(speech: NavPromptSpeech): void;
   /** A turn the user typed. Resolves `false` when the backend cannot take

@@ -63,8 +63,9 @@ Keep the key you generated: the relay needs it as `MAX_SPEECH_API_KEY` (live ses
   `SPEECH_API_KEY` is empty and the command is `max-speech serve`. Other commands (`download`, `engines`) need no key.
 - **Port.** The server listens on `SPEECH_PORT` (default 8790), which the entrypoint and the image's healthcheck both
   read. To change it, set `-e SPEECH_PORT=9000` and publish that port; do not pass `--port` alone, or the healthcheck
-  keeps probing 8790. An argument starting with `-` replaces the default options: `docker run IMAGE --log-level debug`
-  runs `max-speech serve --host 0.0.0.0 --log-level debug`.
+  keeps probing 8790. Options placed after the image name are added to the default command when the first one starts with `-`:
+  `docker run IMAGE --profile cuda` runs `max-speech serve --host 0.0.0.0 --profile cuda`. `serve` takes only `--host`,
+  `--port` and `--profile`.
 - **Anonymous volume.** The image declares `/data` as a volume. `docker run` without `-v max-speech-data:/data` creates
   an anonymous volume that holds the downloaded models and voices but is easy to lose track of (`docker volume ls`
   shows it with a hash for a name). Always name the volume.

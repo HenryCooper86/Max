@@ -692,3 +692,34 @@ describe("playback priority ownership", () => {
     expect(timers).toEqual([]);
   });
 });
+
+describe("playback pump timer", () => {
+  it("keeps at most one timer pending however many writes arrive, and writes everything in order", () => {
+    const fake = fakeChild();
+    const written: number[] = [];
+    const timers: Array<() => void> = [];
+    let clock = 0;
+    const playback = createPlayback({
+      device: "plughw:0,0",
+      spawn: () => fake.child,
+      now: () => clock,
+      schedule: (fn) => {
+        timers.push(fn);
+        return 0 as unknown as NodeJS.Timeout;
+      },
+      reference: { write: (pcm) => written.push(pcm.length), flush: () => undefined, close: () => undefined }
+    });
+
+    // Distinct lengths identify each chunk. 200 samples at 24 kHz is about 17 ms of output.
+    for (let index = 0; index < 100; index += 1) playback.write(new Int16Array(200 + index));
+    expect(timers.length).toBeLessThanOrEqual(1);
+
+    let guard = 0;
+    while (timers.length > 0 && guard++ < 10_000) {
+      expect(timers.length).toBe(1);
+      clock += 10;
+      timers.shift()!();
+    }
+    expect(written).toEqual(Array.from({ length: 100 }, (_, index) => (200 + index) * 2));
+  });
+});

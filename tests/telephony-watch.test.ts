@@ -160,7 +160,7 @@ describe("watching a placed call", () => {
     }
   );
 
-  it("gives the carrier a status URL only for a watched call", async () => {
+  it("gives the carrier a status URL for every call: one nobody watches still holds a line until it ends", async () => {
     const harness = twilio();
     const { form, statusUrl } = await placeWatched(harness);
     expect(statusUrl).toMatch(/^https:\/\/relay\.example\.com\/telephony\/twilio\/status\?plan=[A-Za-z0-9_-]+$/);
@@ -168,7 +168,9 @@ describe("watching a placed call", () => {
 
     await harness.telephony.placeCall({ to: "+14155550123" }, ORIGIN);
     const [, init] = harness.request.mock.calls.at(-1) as unknown as [string, RequestInit];
-    expect([...new URLSearchParams(String(init.body)).keys()]).not.toContain("StatusCallback");
+    const unwatched = new URLSearchParams(String(init.body));
+    expect(unwatched.get("StatusCallback")).toMatch(/^https:\/\/relay\.example\.com\/telephony\/twilio\/status\?plan=/);
+    expect(unwatched.get("StatusCallback")).not.toBe(statusUrl);
   });
 
   it("reports unknown when nothing is heard within three minutes", async () => {
@@ -377,7 +379,7 @@ describe("watching a Telnyx call", () => {
     return { events, body, voiceUrl: body.Url!, statusUrl: body.StatusCallback! };
   }
 
-  it("asks Telnyx for a status callback on the secret URL, only when watched", async () => {
+  it("asks Telnyx for a status callback on the secret URL, watched or not", async () => {
     const harness = telnyx();
     const { body, statusUrl } = await place(harness);
     expect(body.StatusCallbackMethod).toBe("POST");
@@ -387,7 +389,9 @@ describe("watching a Telnyx call", () => {
 
     await harness.telephony.placeCall({ to: "+14155550123" }, "x");
     const [, init] = harness.request.mock.calls.at(-1) as unknown as [string, RequestInit];
-    expect(Object.keys(JSON.parse(String(init.body)) as object)).not.toContain("StatusCallback");
+    const unwatched = new URL((JSON.parse(String(init.body)) as Record<string, string>).StatusCallback!);
+    expect(`${unwatched.origin}${unwatched.pathname}`).toBe(`${PUBLIC}/telephony/telnyx/status`);
+    expect(unwatched.searchParams.get("key")).toBe(SECRET);
   });
 
   it("needs the public URL to carry the secret", async () => {

@@ -375,6 +375,95 @@ describe("runner against a fake relay", () => {
     expect(result.error).toContain("HTTP 401");
   });
 
+  it("stops a simulated scenario when the relay ended the conversation, without a failure", async () => {
+    const relay = await fakeRelay({
+      onText: (_text, io) => {
+        reply(io, "Goodbye!", "a1");
+        io.send({ type: "session.ended", reason: "agent" });
+        io.ws.close(4001, "agent");
+      }
+    });
+    let asked = 0;
+    const model = http.createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        const judging = JSON.parse(body).messages[0].content.includes("strict evaluator");
+        if (!judging) asked++;
+        const content = judging ? JSON.stringify({ pass: true, reason: "ended properly" }) : "Another thing.";
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+      });
+    });
+    await new Promise<void>((resolve) => model.listen(0, resolve));
+    closers.push(() => new Promise<void>((resolve) => model.close(() => resolve())));
+    const settings = {
+      baseUrl: `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1`,
+      apiKey: "k",
+      model: "fake"
+    };
+    const [scenario] = scenarios([
+      {
+        name: "ends",
+        simulate: { persona: "p", goal: "g", firstMessage: "bye", maxTurns: 4 },
+        success: "The conversation ended."
+      }
+    ]);
+    const result = await runScenario(scenario!, options(relay.url, { userModel: settings, judgeModel: settings }));
+    expect(result.error).toBeUndefined();
+    expect(result.turns).toHaveLength(1);
+    expect(result.turns[0]!.sessionEnded).toBe("agent");
+    expect(result.turns[0]!.assertions.every((a) => a.pass)).toBe(true);
+    expect(asked).toBe(0); // no further line was asked for
+    expect(result.pass).toBe(true);
+  });
+
+  it("does not type into a conversation the relay ended while the simulated user was thinking", async () => {
+    // The goodbye is a complete reply; the relay ends the conversation a moment later, once it has played.
+    const relay = await fakeRelay({
+      onText: (_text, io) => {
+        reply(io, "Goodbye!", "a1");
+        setTimeout(() => {
+          io.send({ type: "session.ended", reason: "agent" });
+          io.ws.close(4001, "agent");
+        }, 60);
+      }
+    });
+    const model = http.createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        const judging = JSON.parse(body).messages[0].content.includes("strict evaluator");
+        const content = judging ? JSON.stringify({ pass: true, reason: "ended properly" }) : "One more thing.";
+        res.setHeader("content-type", "application/json");
+        // The user model answers after the relay has hung up.
+        setTimeout(() => res.end(JSON.stringify({ choices: [{ message: { content } }] })), judging ? 0 : 250);
+      });
+    });
+    await new Promise<void>((resolve) => model.listen(0, resolve));
+    closers.push(() => new Promise<void>((resolve) => model.close(() => resolve())));
+    const settings = {
+      baseUrl: `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1`,
+      apiKey: "k",
+      model: "fake"
+    };
+    const [scenario] = scenarios([
+      {
+        name: "ends late",
+        simulate: { persona: "p", goal: "g", firstMessage: "bye", maxTurns: 4 },
+        success: "The conversation ended."
+      }
+    ]);
+    const result = await runScenario(
+      scenario!,
+      options(relay.url, { userModel: settings, judgeModel: settings, settleMs: 10 })
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.turns).toHaveLength(1);
+    expect(result.turns[0]!.assertions.every((a) => a.pass)).toBe(true);
+    expect(result.pass).toBe(true);
+  });
+
   it("runs a simulated scenario end to end with a fake model endpoint", async () => {
     const relay = await fakeRelay({
       onText: (text, io) => {

@@ -423,12 +423,16 @@ function VoicePicker({
   const known = !voiceId || voices.some((voice) => voice.id === voiceId);
   const selected = voices.find((voice) => voice.id === voiceId);
   const player = urls.get("pick");
+  const chosen = useRef(voiceId);
+  chosen.current = voiceId;
   const play = async () => {
     if (!selected) return;
+    const playing = selected.id;
     setBusy(true);
-    const blob = await ctx.run(ctx.api.previewVoice(selected.id));
+    const blob = await ctx.run(ctx.api.previewVoice(playing));
     setBusy(false);
-    if (blob) urls.set("pick", blob);
+    // A sample for a voice that is no longer chosen would play under the wrong one.
+    if (blob && chosen.current === playing) urls.set("pick", blob);
   };
   return (
     <Field

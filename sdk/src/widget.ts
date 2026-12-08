@@ -7,8 +7,8 @@
  * ```
  */
 
-import { VoiceAgent } from "./client.js";
-import type { ClientTool, VoiceAgentError, VoiceAgentOptions } from "./client.js";
+import { VoiceAgent, VoiceAgentError } from "./client.js";
+import type { ClientTool, VoiceAgentOptions } from "./client.js";
 import type { ImageSource } from "./image.js";
 import type { TranscriptItem, VoiceGender } from "./protocol.js";
 import { resolveLocale, resolveStrings } from "./widget-strings.js";
@@ -227,6 +227,8 @@ export class VoiceAgentElement extends ElementBase {
   #lines = new Map<string, HTMLLIElement>();
   #strings: WidgetStringOverrides = {};
   #error: VoiceAgentError | undefined;
+  /** The last try to start had nothing to start with; the panel stays up to say so. */
+  #setupFailed = false;
   /** Why the last picture did not go out, until the next one does or a session starts. */
   #notice: "pictureNotSent" | "pictureUnusable" | "videoUnavailable" | undefined;
   /** The session the browser is being asked for a camera or a screen for. */
@@ -378,7 +380,22 @@ export class VoiceAgentElement extends ElementBase {
   /** Starts a conversation. Call from a user gesture. */
   async start(): Promise<void> {
     this.#dismissed = false;
-    const agent = this.#ensureAgent();
+    let agent: VoiceAgent;
+    try {
+      agent = this.#ensureAgent();
+      this.#setupFailed = false;
+    } catch (cause) {
+      // The page gave the widget something no conversation can start with (a tool the relay would
+      // refuse). The page hears what, and the visitor is told that something is wrong.
+      const error = new VoiceAgentError("relay", cause instanceof Error ? cause.message : String(cause), { cause });
+      this.#error = error;
+      this.#notice = undefined;
+      this.#setupFailed = true;
+      this.#renderNote();
+      this.#renderStatus();
+      this.dispatchEvent(new CustomEvent("voice-agent:error", { detail: { error }, bubbles: true, composed: true }));
+      return;
+    }
     // What went wrong last time is not this conversation's news.
     this.#error = undefined;
     this.#notice = undefined;
@@ -564,15 +581,6 @@ export class VoiceAgentElement extends ElementBase {
 
   #ensureAgent(): VoiceAgent {
     if (this.#agent && !(this.#dirty && !this.#active())) return this.#agent;
-    this.#off.forEach((unsubscribe) => unsubscribe());
-    this.#agent?.destroy();
-    this.#dirty = false;
-    this.#lines.clear();
-    this.#ui.list.replaceChildren();
-    this.#releaseThumbnails();
-    this.#error = undefined;
-    this.#notice = undefined;
-
     const relay = this.getAttribute("relay");
     const tokenUrl = this.getAttribute("token-url");
     const token = this.getAttribute("token");
@@ -588,7 +596,16 @@ export class VoiceAgentElement extends ElementBase {
       ...(this.getAttribute("context") ? { context: this.getAttribute("context")! } : {}),
       ...(this.#tools.length ? { tools: this.#tools } : {})
     };
+    // Built before the one it replaces is let go: if it cannot be built, that one is still whole.
     const agent = new VoiceAgent(options);
+    this.#off.forEach((unsubscribe) => unsubscribe());
+    this.#agent?.destroy();
+    this.#dirty = false;
+    this.#lines.clear();
+    this.#ui.list.replaceChildren();
+    this.#releaseThumbnails();
+    this.#error = undefined;
+    this.#notice = undefined;
     const emit = (type: string, detail: unknown) =>
       this.dispatchEvent(new CustomEvent(`voice-agent:${type}`, { detail, bubbles: true, composed: true }));
     this.#off = [
@@ -631,7 +648,8 @@ export class VoiceAgentElement extends ElementBase {
     ui.wrap.dataset.status = status;
     ui.fab.setAttribute("aria-pressed", String(active));
     const t = this.#t();
-    ui.panel.hidden = this.#dismissed || (!active && status !== "error" && this.#lines.size === 0);
+    ui.panel.hidden =
+      this.#dismissed || (!active && status !== "error" && this.#lines.size === 0 && !this.#setupFailed);
     ui.state.textContent = t.status[status];
     ui.live.textContent = t.status[status];
     const muted = this.#agent?.muted ?? false;
@@ -721,7 +739,7 @@ export function defineVoiceAgentElement(): void {
  * Appends a `<voice-agent>` configured from a script tag's `data-*` attributes
  * (`data-relay`, `data-project`, `data-token`, `data-token-url`, `data-language`, `data-voice`,
  * `data-backend`, `data-transport`, `data-context`, `data-label`, `data-accent`, `data-position`,
- * `data-text-input`, `data-image-input`). Does nothing without `data-relay`.
+ * `data-text-input`, `data-image-input`, `data-video-input`). Does nothing without `data-relay`.
  *
  * @returns the created element, if any.
  */

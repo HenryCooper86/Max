@@ -45,6 +45,13 @@ describe("mint", () => {
     expect(tokens.mint({ userId: "   " }).ok).toBe(false);
     expect(tokens.mint({ userId: 5 }).ok).toBe(false);
     expect(tokens.mint({ userId: "x".repeat(129) }).ok).toBe(false);
+    // Names the usage totals keep for minutes that are no one user's.
+    for (const reserved of ["anonymous", " anonymous ", "phone", "other", "project:abc"]) {
+      expect(tokens.mint({ userId: reserved })).toMatchObject({ ok: false, error: expect.stringContaining("usage") });
+    }
+    expect(tokens.mint({ userId: "phone-17" }).ok).toBe(true);
+    // A Max Cloud project's users are counted under the project, where none of those names is taken.
+    expect(tokens.mint({ userId: "other" }, { customerId: "c", projectId: "p", keyHash: "h" } as never).ok).toBe(true);
     expect(tokens.mint({ userId: "x".repeat(128) }).ok).toBe(true);
   });
 

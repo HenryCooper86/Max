@@ -3,9 +3,14 @@ import { spawn } from "node:child_process";
 /** The ES8326B's playback level, as the simple mixer names it. */
 const PLAYBACK_CONTROL = "Playback";
 
-/** The card in an ALSA device name (`plughw:1,0` is card 1); `0` when the name has none. */
-function cardOf(device: string): string {
-  return device.includes(":") ? (device.split(":")[1]?.split(",")[0] ?? "0") : "0";
+/**
+ * The card in an ALSA device name, as `amixer -c` takes it: `plughw:1,0` is card 1 and
+ * `plughw:CARD=es8326,DEV=0` is card es8326. `0` when the name has none.
+ */
+export function cardOf(device: string): string {
+  const first = device.includes(":") ? (device.split(":")[1]?.split(",")[0] ?? "") : "";
+  const card = first.startsWith("CARD=") ? first.slice("CARD=".length) : first;
+  return /^[\w-]+$/.test(card) ? card : "0";
 }
 
 /** One amixer run: its exit code (null when it could not start) and what it printed. */

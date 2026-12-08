@@ -167,6 +167,9 @@ const POLICY_PICKER_PLATFORMS: readonly TestingPlatform[] = TESTING_PLATFORMS.fi
   (platform) => platform !== "unknown"
 );
 
+// The relay keeps at most this many characters of a policy's description and cuts the rest silently.
+const POLICY_REASON_MAX_LENGTH = 500;
+
 const EMPTY_AUDIT_FILTERS: AuditFilters = { search: "", actor: "", action: "all", from: "", to: "" };
 
 function labelPair(pair: readonly [string, string] | undefined, language: Language, fallback: string): string {
@@ -808,6 +811,7 @@ function PolicyWorkbenchView({ user, data }: Omit<Props, "view">) {
               <span>{localized(language, "变更理由", "Change reason")}</span>
               <textarea
                 value={draft.description}
+                maxLength={POLICY_REASON_MAX_LENGTH}
                 onChange={(event) => updateDraftDescription(event.target.value)}
                 disabled={!isAdmin || publishing || reviewOpen}
                 placeholder={localized(

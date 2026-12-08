@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  createCrashIncidents,
   createLogNotifier,
   crashCancelSmsBody,
   crashSmsBody,
@@ -27,7 +28,13 @@ describe("crashSmsBody", () => {
     const body = crashSmsBody(alert());
     expect(body).toContain("Max");
     expect(body).toContain("31.23");
-    expect(body).toContain("https://uri.amap.com/marker?position=121.47,31.23");
+    // The pin is placed in the map's own coordinates (GCJ-02), a few hundred metres from the raw fix.
+    expect(body).toContain("https://uri.amap.com/marker?position=121.47453,31.22807");
+  });
+
+  it("links a fix outside mainland China as it is", () => {
+    const body = crashSmsBody(alert({ lat: 48.8566, lon: 2.3522 }));
+    expect(body).toContain("https://uri.amap.com/marker?position=2.3522,48.8566");
   });
 
   it("omits the location line when there is no fix", () => {
@@ -92,6 +99,21 @@ describe("handleCrashCancel", () => {
     );
     expect(followUp).toHaveBeenCalled();
     expect(audit).toHaveBeenCalledWith("relay", "crash.cancel", "session", "i1", expect.any(Object));
+  });
+
+  it("records a cancel once when the phone sends it again", async () => {
+    const followUp = vi.fn().mockResolvedValue(undefined);
+    const audit = vi.fn();
+    const incidents = createCrashIncidents();
+    const notifier = { name: "spy", notify: vi.fn(), followUp };
+    for (let copy = 0; copy < 3; copy += 1) {
+      await handleCrashCancel({ type: "crash.cancel", incidentId: "i1" }, notifier, audit as never, incidents);
+    }
+    expect(audit).toHaveBeenCalledTimes(1);
+    expect(followUp).toHaveBeenCalledTimes(1);
+    // Another incident's cancel is its own.
+    await handleCrashCancel({ type: "crash.cancel", incidentId: "i2" }, notifier, audit as never, incidents);
+    expect(audit).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -243,5 +265,64 @@ describe("mock provider crash injection", () => {
     expect(messages).not.toContainEqual({ type: "crash.simulate" });
 
     await provider.close();
+  });
+});
+
+describe("an incident the relay has already taken", () => {
+  const spy = (notify: CrashNotifier["notify"]): CrashNotifier => ({ name: "spy", notify, followUp: vi.fn() });
+
+  it("is recorded and notified once, and every copy gets the same answer", async () => {
+    const notify = vi.fn(async () => ({ status: "notified" as const, detail: "sent" }));
+    const audit = vi.fn();
+    const incidents = createCrashIncidents();
+    const first = vi.fn();
+    const second = vi.fn();
+    // The same alert on the voice socket and over HTTP, the second before the first is answered.
+    await Promise.all([
+      handleCrashAlert(alert(), spy(notify), first, audit as never, incidents),
+      handleCrashAlert(alert(), spy(notify), second, audit as never, incidents)
+    ]);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(audit).toHaveBeenCalledTimes(1);
+    expect(second.mock.calls).toEqual(first.mock.calls);
+    expect(first).toHaveBeenCalledWith({ type: "crash.ack", incidentId: "i1", status: "notified", detail: "sent" });
+  });
+
+  it("is tried again after a notification that failed", async () => {
+    const notify = vi
+      .fn<CrashNotifier["notify"]>()
+      .mockRejectedValueOnce(new Error("gateway down"))
+      .mockResolvedValueOnce({ status: "notified" });
+    const incidents = createCrashIncidents();
+    const send = vi.fn();
+    await handleCrashAlert(alert(), spy(notify), send, vi.fn() as never, incidents);
+    await handleCrashAlert(alert(), spy(notify), send, vi.fn() as never, incidents);
+    expect(send.mock.calls.map(([ack]) => (ack as { status: string }).status)).toEqual(["failed", "notified"]);
+  });
+
+  it("is forgotten after an hour, and the oldest go first when there are too many", async () => {
+    let clock = 0;
+    const notify = vi.fn(async () => ({ status: "notified" as const }));
+    const incidents = createCrashIncidents(() => clock);
+    const send = vi.fn();
+    await handleCrashAlert(alert(), spy(notify), send, vi.fn() as never, incidents);
+    clock = 60 * 60_000;
+    await handleCrashAlert(alert(), spy(notify), send, vi.fn() as never, incidents);
+    expect(notify).toHaveBeenCalledTimes(2);
+
+    for (let n = 0; n < 600; n += 1) {
+      await handleCrashAlert(alert({ incidentId: `many-${n}` }), spy(notify), send, vi.fn() as never, incidents);
+    }
+    notify.mockClear();
+    await handleCrashAlert(alert({ incidentId: "many-0" }), spy(notify), send, vi.fn() as never, incidents);
+    await handleCrashAlert(alert({ incidentId: "many-599" }), spy(notify), send, vi.fn() as never, incidents);
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it("is taken each time when no record is kept", async () => {
+    const notify = vi.fn(async () => ({ status: "notified" as const }));
+    await handleCrashAlert(alert(), spy(notify), vi.fn(), vi.fn() as never);
+    await handleCrashAlert(alert(), spy(notify), vi.fn(), vi.fn() as never);
+    expect(notify).toHaveBeenCalledTimes(2);
   });
 });

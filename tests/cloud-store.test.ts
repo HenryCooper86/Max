@@ -78,6 +78,35 @@ function runScript(script: string, args: string[], studioDir: string, env: NodeJ
   });
 }
 
+describe("an operator script run where the relay does not keep its data", () => {
+  // Opening the store makes the file. A script that went on would report on an empty database of its own:
+  // for the key rotation that reads "every stored secret uses the current key", and the old key is removed
+  // while the real secrets still need it.
+  const KEY = "ab".repeat(32);
+  const scripts: Array<[string, string[], NodeJS.ProcessEnv]> = [
+    ["cloud-reencrypt.ts", [], { CLOUD_SECRET_KEY: KEY, CLOUD_SECRET_KEY_PREVIOUS: "cd".repeat(32) }],
+    ["cloud-reencrypt.ts", ["--check"], { CLOUD_SECRET_KEY: KEY }],
+    ["cloud-credit.ts", ["dev@example.com", "200", "INV-1"], {}],
+    ["cloud-settle.ts", ["mcunknown0000000000000000000000"], {}]
+  ];
+
+  it.each(scripts)(
+    "%s %j is refused, without making a database",
+    (script, args, env) => {
+      const empty = fs.mkdtempSync(path.join(os.tmpdir(), "max-cloud-store-empty-"));
+      try {
+        const run = runScript(script, args, empty, env);
+        expect([run.status, run.stderr]).toEqual([1, expect.stringContaining("There is no Max Cloud database")]);
+        expect(run.stdout).not.toContain("can be removed");
+        expect(fs.readdirSync(empty)).toEqual([]);
+      } finally {
+        fs.rmSync(empty, { recursive: true, force: true });
+      }
+    },
+    20_000
+  );
+});
+
 describe("the database file", () => {
   it("has every acknowledged commit on disk before the relay goes on", () => {
     // synchronous 2 is FULL. With NORMAL (1), which the relay used to set, a commit it had already answered

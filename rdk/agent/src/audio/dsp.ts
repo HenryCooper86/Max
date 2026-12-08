@@ -9,7 +9,6 @@
 
 export const CAPTURE_RATE = 48_000;
 export const UPLINK_RATE = 16_000;
-export const DOWNLINK_RATE = 24_000;
 
 /** 20 ms at 16 kHz — byte-identical to `public/pcm-worklet.js`. */
 export const FRAME_SAMPLES = 320;

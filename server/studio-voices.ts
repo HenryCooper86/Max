@@ -337,8 +337,13 @@ export function createStudioVoicesRouter({
     ...route({ limit: SMALL_LIMIT, ids: ["id"] }, async ({ call, admin, req, res }) => {
       const body = record(req.body);
       const patch: Record<string, unknown> = {};
+      // An empty name is a name all the same: it is refused, not passed over for the other fields.
+      if (body.name === "") throw bad("name is required.");
       const name = text(body, "name", 64);
-      if (name !== undefined) patch.name = name;
+      if (name !== undefined) {
+        if (!name.trim()) throw bad("name is required.");
+        patch.name = name;
+      }
       const voiceLanguages = languages(body);
       if (voiceLanguages) patch.languages = voiceLanguages;
       const voiceGender = gender(body);

@@ -320,8 +320,14 @@ export function validateAgentEvent(value: unknown): AgentEvent | null {
       return { type: "error", message: value.message };
     }
 
+    case "session.ended": {
+      if (!isString(value.reason)) return null;
+      return { type: "session.ended", reason: value.reason };
+    }
+
     default:
-      // Unknown event type: a newer relay talking to an older client. Ignore.
+      // An event this client does nothing with (tool activity, pairing, the phone's
+      // location, a change of agent), or one from a newer relay. Ignore.
       return null;
   }
 }

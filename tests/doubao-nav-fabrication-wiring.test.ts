@@ -204,6 +204,31 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("doubao provider — a reply cut off by a dropped connection", () => {
+  it("is not handed to the client to speak when Doubao had already spoken it", async () => {
+    stubWeatherFetch();
+    const { client, send } = makeClient();
+    const { upstream } = await startLiveSession(client);
+    await riderTurn(upstream, "Max 现在几点");
+    await upstream.emit("message", jsonFrame(CHAT_RESPONSE, { content: "现在是下午三点。" }));
+    await upstream.emit("message", audioFrame(Buffer.from([1, 2, 3, 4])));
+    upstream.emit("close");
+    const line = clientEvents(send).find((event) => event.type === "transcript" && event.speaker === "agent");
+    expect(line).toMatchObject({ text: "现在是下午三点。", final: true, useBrowserSpeech: false });
+  });
+
+  it("is the client's to speak when no sound of it had arrived", async () => {
+    stubWeatherFetch();
+    const { client, send } = makeClient();
+    const { upstream } = await startLiveSession(client);
+    await riderTurn(upstream, "Max 现在几点");
+    await upstream.emit("message", jsonFrame(CHAT_RESPONSE, { content: "现在是下午三点。" }));
+    upstream.emit("close");
+    const line = clientEvents(send).find((event) => event.type === "transcript" && event.speaker === "agent");
+    expect(line).toMatchObject({ text: "现在是下午三点。", final: true, useBrowserSpeech: true });
+  });
+});
+
 describe("doubao provider — fabrication guard mutes audio, not just the caption", () => {
   it("stops forwarding further audio once a sentence is flagged, and clears queued client playback", async () => {
     stubWeatherFetch();

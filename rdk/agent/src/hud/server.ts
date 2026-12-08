@@ -38,7 +38,7 @@ function tokenMatches(supplied: string, expected: string): boolean {
  * bench_server.authorized — this page shows the rider's live transcript,
  * destination and location accuracy.
  */
-export function hudRequestAllowed(request: IncomingMessage, token: string): boolean {
+function hudRequestAllowed(request: IncomingMessage, token: string): boolean {
   if (isLocalHudPeerAddress(request.socket.remoteAddress)) return true;
   if (!token) return false;
   const supplied = new URL(request.url ?? "/", "http://hud.invalid").searchParams.get("t") ?? "";
@@ -57,7 +57,7 @@ export function hudRequestAllowed(request: IncomingMessage, token: string): bool
  * Both ports say this, in the same words, so it does not matter which one you
  * happen to hit first.
  */
-export const REFUSAL_TEXT = `bench token required.
+const REFUSAL_TEXT = `bench token required.
 
 Append the board's token to the URL:
   ?t=<MAX_VISION_TOKEN>
@@ -142,7 +142,13 @@ export function createHudServer(
   port: number,
   previewPort: number,
   visionToken = ""
-): { publish(state: HudState): void; close(): void } {
+): {
+  publish(state: HudState): void;
+  /** Resolves with the port actually bound (the one asked for, or the one the system chose for port 0). */
+  listening: Promise<number>;
+  /** Resolves once the listener and every open connection are gone. */
+  close(): Promise<void>;
+} {
   const here = dirname(fileURLToPath(import.meta.url));
   const page = renderHudPage(readFileSync(join(here, "index.html"), "utf8"), previewPort, visionToken);
 
@@ -161,6 +167,9 @@ export function createHudServer(
   // a sender connection never grants access to transcripts or bench state.
   const sockets = new WebSocketServer({
     noServer: true,
+    // The page only listens; nothing it sends is read. A small cap keeps a
+    // permitted peer from making the board buffer up to the library's 100 MiB.
+    maxPayload: 1024,
     verifyClient: ({ req }: { req: IncomingMessage }) => hudRequestAllowed(req, visionToken)
   });
   http.on("upgrade", (request, socket, head) => {
@@ -173,12 +182,26 @@ export function createHudServer(
   sockets.on("connection", (socket, request) => {
     const isLocal = isLocalHudPeerAddress(request.socket.remoteAddress);
     if (isLocal) localSockets.add(socket);
+    // A malformed or oversize frame makes ws emit an error; unhandled it would
+    // take the whole agent down. Drop just this peer.
+    socket.on("error", () => socket.terminate());
     if (latest) socket.send(JSON.stringify(isLocal ? latest : remoteHudSnapshot(latest)));
   });
 
-  http.listen(port);
+  // A failed bind (the port is taken) rejects `listening`. Nothing awaits it in the agent, so it surfaces as the
+  // unhandled rejection that already stops the agent with a log line, as the unhandled error event did.
+  const listening = new Promise<number>((resolve, reject) => {
+    http.once("error", reject);
+    http.listen(port, () => {
+      http.off("error", reject);
+      const address = http.address();
+      if (address === null || typeof address === "string") reject(new Error("HUD server has no TCP address"));
+      else resolve(address.port);
+    });
+  });
 
   return {
+    listening,
     publish(state: HudState): void {
       latest = state;
       let localPayload: string | undefined;
@@ -191,10 +214,15 @@ export function createHudServer(
         socket.send(payload);
       }
     },
-    close(): void {
+    close(): Promise<void> {
       cast.close();
+      for (const socket of sockets.clients) socket.terminate();
       sockets.close();
-      http.close();
+      return new Promise<void>((resolve) => {
+        // http.close() waits for open connections: drop the idle ones (and the upgraded ones are terminated above).
+        http.close(() => resolve());
+        http.closeAllConnections();
+      });
     }
   };
 }

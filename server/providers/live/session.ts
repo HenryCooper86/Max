@@ -105,6 +105,7 @@ import {
   type EngineEvents,
   type EngineImage,
   type EngineToolCall,
+  type ReplyAnswers,
   type VoiceEngine
 } from "./engine";
 
@@ -145,6 +146,13 @@ const CLIENT_AUDIO_CHUNK_BYTES = 960;
 const MAX_CLIENT_BUFFERED_BYTES = 512 * 1024;
 // A reply held while the wake decision is pending: ~20 s of audio at most.
 const MAX_HELD_AUDIO_BYTES = 960 * 1000;
+/** The longest a relay line the embedded board could not hear while its upstream was away waits for it
+ *  to come back (a line with an expiry, until then), and how many such lines wait. */
+const RECONNECT_LINE_MS = 20_000;
+const MAX_RECONNECT_LINES = 4;
+/** For a reply held until it is done (it is made faster than it plays): 80 s of audio. One longer is
+ *  given up whole, its calls refused. */
+const HELD_UNTIL_DONE_AUDIO_BYTES = 4 * MAX_HELD_AUDIO_BYTES;
 const MAX_UPSTREAM_RETRIES = 3;
 /** A connection to the upstream that lasted this long was a good one: the tries start again. */
 const UPSTREAM_STABLE_MS = 2_000;
@@ -194,6 +202,16 @@ const MAX_BACKGROUND_TOOLS = 4;
 const BACKGROUND_REPORT_RETRY_MS = 400;
 /** How long a background result waits for the reply a tool's result should bring. */
 const TOOL_REPLY_WAIT_MS = 8_000;
+/** The reply a tool's result brings starts within this, or never does. */
+const TOOL_FOLLOW_UP_WINDOW_MS = 15_000;
+/** How long after the relay refused the calls of a reply not meant for the assistant what the model
+ *  makes of the refusal may begin, on an upstream that answers by itself. */
+const REFUSED_FOLLOW_UP_MS = 5_000;
+/** How long after speech its words may come, where the engine knows of the speech only by them: the
+ *  window a turn opens counts from that long before its first words (when in doubt, the shorter). */
+const WORDS_LAG_MS = 4_000;
+/** How many spoken turns' decisions are kept for an engine's "earlier" reply. */
+const EARLIER_TURNS_KEPT = 8;
 /** What the model is told at once when it calls a background tool. */
 const BACKGROUND_STARTED = JSON.stringify({
   status: "started",
@@ -223,6 +241,8 @@ function readable(output: string): unknown {
   }
 }
 const CANNOT_SEE = "我看不清。";
+/** Said when the connection went with a command the user heard answered still to be done. */
+const CONNECTION_DROPPED = "连接断了，刚才的事没有做，请再说一遍。";
 
 // Any OpenAI-compatible vision endpoint. VISION_* wins; the Ark variables the
 // Doubao backend documents keep working so one deployment needs one set.
@@ -497,14 +517,86 @@ export function createLiveProvider(
   // ---- The wearer's current turn -------------------------------------------
   let riderText = "";
   let riderFinal = true;
+  /** The gate's timer decided the turn (see decideHeldTurn) while the upstream's transcript of it was not final:
+   *  what the upstream still sends of it is that turn's, not a new one. */
+  let riderAwaitingFinal = false;
+  /** A typed turn took the place of a spoken one that was still being spoken: what the upstream still
+   *  sends of that one's words, before its final transcript, the user speaking again or the typed
+   *  turn's reply beginning, is not acted on (see acceptTypedTurn). An engine that can tell that
+   *  turn's words from the next one's leaves them out itself (dropsReplacedWords), and this is not
+   *  set for it. */
+  let typedOver = false;
+  /** The engine says when the user begins to speak (not only by the words that come of it). */
+  let speechStartsSaid = false;
+  /** A spoken turn that was over (the engine said its speech had ended) but whose transcript was not
+   *  final when a typed turn came: finished, so not replaced. The upstream's next words complete it,
+   *  under its own caption: decided as it would have been when its speech ended (the typed turn's
+   *  follow-up window began after it), or, when the gate's timer had decided it already, acted on as
+   *  decided. A new turn, or the end of the connection, completes it with what came of it. */
+  let finishedTurn:
+    | {
+        delivery: TranscriptDelivery;
+        text: string;
+        addressed?: boolean;
+        endedAt: number;
+        window: number;
+        /** replyCount when it opened. */
+        repliesFrom: number;
+        /** It may begin with words of a turn before it (riderAfterAnswer): a name in it is not its own. */
+        afterAnswer: boolean;
+      }
+    | undefined;
   let riderDelivery: TranscriptDelivery = createTranscriptDelivery();
   let riderTurnAddressed = !wakeWordEnabled;
   let addressedUntil = 0;
+  /** Whether the latest spoken turn was taken to be meant for the assistant (undefined: none decided). */
+  let spokenTurnAddressed: boolean | undefined;
+  /** The decision on the spoken turn an engine's "spoken" reply answers (EngineEvents.onResponseStarted):
+   *  the turn decided when the last typed turn came, or when its reply began. Later turns do not change it. */
+  let spokenOwedAddressed: boolean | undefined;
+  /** The decisions on the spoken turns before the latest one, oldest first, for an engine's "earlier" reply. */
+  let earlierTurns: Array<boolean | undefined> = [];
+  /** A spoken turn was decided since the last typed turn came. */
+  let spokenDecidedSinceTyped = false;
+  /** Every spoken turn decided since the last typed turn was meant for the assistant. */
+  let spokenSinceTyped = true;
+  /** The reply is held until it is done (EngineEvents.onResponseStarted's `untilDone`), its turn found
+   *  meant for the assistant so far. */
+  let heldUntilDone = false;
+  /** Every turn such a reply may answer that has been decided was meant for the assistant. */
+  let heldVerdict = false;
+  /** Every spoken turn decided since the last line went to the upstream (EngineEvents.onLineSent, or the
+   *  session's `say`) was meant for the assistant: a reply taken for that line's may answer any of them. */
+  let spokenSinceLine = true;
+  /** That reply is over and waits for words of speech it may answer that come after it. */
+  let heldForWords = false;
+  /** The follow-up window as it stood before the last typed turn (see onTurnBeforeTyped). */
+  let windowBeforeTyped = 0;
+  /** When the last typed turn came. */
+  let typedTurnAt = 0;
+  /** A spoken turn known to have begun after the last typed turn was decided: a typed turn after
+   *  this one takes the window as it then stands for the one before it. */
+  let spokeAfterTyped = true;
+  /** The open spoken turn may be from before the last typed turn (EngineEvents.onTurnBeforeTyped). */
+  let riderBeforeTyped = false;
+  /** The open spoken turn may begin with words of a turn before it (EngineEvents.onTurnAfterAnswer). */
+  let riderAfterAnswer = false;
+  /** The held reply answers finishedTurn, and waits on its decision rather than the open turn's. */
+  let heldForFinished = false;
   let lastExplicitWakeAt = 0;
   let speechStartedAt = 0;
   let riderFinalAt = 0;
   /** When the engine said the turn was over, where it says so: often before the turn's words are final. */
   let speechEndedAt = 0;
+  /** When the last words of the wearer's turn came. */
+  let riderWordsAt = 0;
+  /** When the relay first knew of the wearer's turn: its speech starting, or its first words. */
+  let turnBeganAt = 0;
+  /** When the engine last said speech began (a typed turn does not change it). */
+  let speechBeganAt = 0;
+  /** The speech that ended last, no speech begun since (where the engine says when speech begins and
+   *  ends): when it ended, and when it began. */
+  let lastSpeech: { ended: number; began: number } | undefined;
   /** The wait for an answer to the user's turn has been told: a second reply to it (after a tool) tells none. */
   let turnTimed = false;
   /** When the upstream connection now in use came up. */
@@ -524,9 +616,13 @@ export function createLiveProvider(
   let agentDelivery: TranscriptDelivery = createTranscriptDelivery();
   let heldAudio: Buffer[] = [];
   let heldAudioBytes = 0;
+  /** Tool calls of a held reply: run once the turn is found to be meant for the assistant. */
+  let heldCalls: EngineToolCall[] = [];
   let heldText = "";
   let gateTimer: NodeJS.Timeout | undefined;
   let downstreamAbandoned = false;
+  /** Held audio let through at once, still in the client's buffer (see forwardAudio). */
+  let burstBytes = 0;
   let audioCarry: Buffer | undefined;
   let sentThinking = false;
 
@@ -542,8 +638,11 @@ export function createLiveProvider(
   /** The engine asks before it speaks (`guardrails.hold` on a backend that can). */
   let speechHeld = false;
   let guardJudgedChars = 0;
-  /** The line that takes the place of what was stopped, waiting for the reply that was cut to stop. */
-  let guardLine: { text: string; delivery: TranscriptDelivery; end: boolean } | undefined;
+  /** The line that takes the place of what was stopped, waiting for the reply that was cut to stop.
+   *  `held`: it stopped a reply held for the wake decision, and waits for that too (see guardStopped). */
+  let guardLine: { text: string; delivery: TranscriptDelivery; end: boolean; held?: "assistant" | "user" } | undefined;
+  /** The reply that was dropped because the turn it answered was not meant for the assistant. */
+  let unheardReply = 0;
   let guardLineTimer: NodeJS.Timeout | undefined;
   /** After a user broke a rule: until when a reply to what they said is not let through. */
   let guardSilenceUntil = 0;
@@ -566,6 +665,12 @@ export function createLiveProvider(
   let backgroundResults: { name: string; ok: boolean; output: string }[] = [];
   let backgroundTimer: NodeJS.Timeout | undefined;
   let toolFollowUpAt = 0;
+  /** When a result last went back to the engine, even as context for a turn already abandoned. */
+  let toolResultSentAt = -Infinity;
+  /** When the relay last refused the calls of a reply it kept from the user (REFUSED_FOLLOW_UP_MS). */
+  let refusedFollowUpAt = -Infinity;
+  /** The calls refused then that the upstream has not taken back. */
+  const refusedCalls = new Set<string>();
   let greeted = false;
 
   // ---- The conversation as a whole ---------------------------------------------
@@ -616,6 +721,18 @@ export function createLiveProvider(
   let pendingEnd: string | undefined;
   /** Replies begun so far, and how many had begun when the end was asked for. */
   let replyCount = 0;
+  /** replyCount when the user's turn opened: a reply after it may answer it. */
+  let turnRepliesFrom = 0;
+  /** The last reply (replyCount) the user heard any of that may answer the latest spoken turn, and the
+   *  last that may answer one before it. (Not a typed turn's or the relay's.) */
+  let heardReply = 0;
+  let heardEarlierReply = 0;
+  /** What the reply under way answers (EngineEvents.onResponseStarted). */
+  let replyAnswers: ReplyAnswers | undefined;
+  let replyEarlier = 1;
+  /** Lines the embedded board is to hear once the upstream is back (it voices the relay's lines), and
+   *  until when each may still be said. */
+  let sayOnReconnect: Array<{ text: string; until: number }> = [];
   let pendingEndReply = 0;
   /** A goodbye of the relay's own that waits for the reply it cut short to stop. */
   let pendingFarewell: string | undefined;
@@ -756,13 +873,20 @@ export function createLiveProvider(
       ...(values.size > 0 ? { values: Object.fromEntries(values) } : {}),
       ...(startDone
         ? { start: { note: startNote, ...(startLines.length > 0 ? { unsaid: [...startLines] } : {}) } }
-        : {})
+        : {}),
+      ...(greeted ? { greeted: true } : {})
     });
   }
 
   function remember(speaker: HistoryTurn["speaker"], text: string): void {
     const clean = text.trim();
-    if (!general || !clean) return;
+    if (!clean) return;
+    // A wearable's turns are not kept (see start()), but each one keeps its resume entry fresh: the agent, the
+    // values and the start are still there for a connection that drops ten minutes after the last turn.
+    if (!general) {
+      saveResume();
+      return;
+    }
     history.push({ speaker, text: clean.slice(0, MAX_HISTORY_TURN_CHARS) });
     flushPictureNotes(false);
     if (history.length > MAX_HISTORY_TURNS) history = history.slice(-MAX_HISTORY_TURNS);
@@ -1421,9 +1545,15 @@ export function createLiveProvider(
 
   // ---- Audio to the client --------------------------------------------------
 
-  function forwardAudio(pcm: Buffer): void {
+  /** `held`: audio the relay held, let through at once. Its burst is the relay's doing, and bounded by
+   *  the hold: it is not taken for a client that cannot keep up. */
+  function forwardAudio(pcm: Buffer, held = false): void {
     if (downstreamAbandoned || client.readyState !== client.OPEN) return;
-    if (client.bufferedAmount >= MAX_CLIENT_BUFFERED_BYTES) {
+    // The relay's own burst is not counted against the client until the client has once taken it down
+    // below the limit: what comes after it, the next reply's too, has the limit on top of it.
+    if (client.bufferedAmount < MAX_CLIENT_BUFFERED_BYTES) burstBytes = 0;
+    if (held) burstBytes += pcm.length;
+    else if (client.bufferedAmount - burstBytes >= MAX_CLIENT_BUFFERED_BYTES) {
       downstreamAbandoned = true;
       status(
         "degraded",
@@ -1455,6 +1585,10 @@ export function createLiveProvider(
       }
     }
     replyAudioBytes += pcm.length;
+    if (!replyForced && replyAnswers !== "typed" && replyAnswers !== "asked") {
+      heardEarlierReply = replyCount;
+      if (replyAnswers !== "spoken" && !(replyAnswers === "earlier" && replyEarlier > 0)) heardReply = replyCount;
+    }
     let data = audioCarry ? Buffer.concat([audioCarry, pcm]) : pcm;
     audioCarry = undefined;
     // PCM16 samples must never be split across messages.
@@ -1475,9 +1609,16 @@ export function createLiveProvider(
     gateTimer = undefined;
   }
 
+  /** Drops what a held reply had produced. Where the reply is being stopped, the engine is told
+   *  first (engine.cancel()): the calls' refusals then cannot make it ask for another reply. */
   function dropHeld(): void {
+    heldForWords = false;
     heldAudio = [];
     heldAudioBytes = 0;
+    // The upstream waits for an answer to every call it made.
+    const calls = heldCalls;
+    heldCalls = [];
+    for (const call of calls) engine?.sendToolResult?.(call.callId, JSON.stringify({ error: "cancelled" }));
     heldText = "";
   }
 
@@ -1491,13 +1632,45 @@ export function createLiveProvider(
     send(transcriptEvent(agentDelivery, "agent", replyText));
   }
 
+  /** A reply held until it was done, over, has had its time for words that came after it (see onResponseDone). */
+  function decideHeldForWords(): void {
+    if (!heldForWords) return;
+    heldForWords = false;
+    clearGateTimer();
+    if (replyGate !== "held" || !heldUntilDone) return;
+    heldUntilDone = false;
+    resolveGate(heldVerdict && (riderFinal || riderAwaitingFinal));
+  }
+
+  /** Notes the decision on a spoken turn. */
+  function spokenDecided(addressed: boolean | undefined): void {
+    spokenSinceTyped &&= addressed === true;
+    spokenSinceLine &&= addressed === true;
+    heldVerdict &&= addressed === true;
+  }
+
+  /** Notes calls refused to a reply kept from the user (REFUSED_FOLLOW_UP_MS). */
+  function refused(callIds: string[]): void {
+    if (now() - refusedFollowUpAt >= REFUSED_FOLLOW_UP_MS) refusedCalls.clear();
+    refusedFollowUpAt = now();
+    for (const id of callIds) refusedCalls.add(id);
+  }
+
   function resolveGate(addressed: boolean): void {
     clearGateTimer();
+    heldForFinished = false;
     if (replyGate !== "held") return;
+    // Held until it is done: only what closes it decides it before then.
+    if (heldUntilDone && addressed && responseActive) return;
+    heldUntilDone = false;
     if (!addressed) {
       replyGate = "closed";
-      dropHeld();
+      unheardReply = replyCount;
       engine?.cancel();
+      if (heldCalls.length) refused(heldCalls.map((call) => call.callId));
+      dropHeld();
+      // A guardrail that stopped this reply stopped speech nobody addressed to the assistant: nothing is said.
+      if (guardLine?.held) guardLine = undefined;
       log.debug("reply suppressed — wearer did not address the assistant", { characters: riderText.length });
       if (audioActive) status("listening", listeningDetail());
       return;
@@ -1505,29 +1678,71 @@ export function createLiveProvider(
     replyGate = "open";
     const text = heldText;
     const audio = heldAudio;
+    const calls = heldCalls;
+    heldCalls = [];
     dropHeld();
     if (text) emitAgentText(text);
-    for (const chunk of audio) forwardAudio(chunk);
+    for (const chunk of audio) forwardAudio(chunk, true);
+    for (const call of calls) events.onToolCall?.(call);
+    // The turn was meant for the assistant after all: what a guardrail stopped is acted on now.
+    const stopped = guardLine?.held;
+    if (guardLine && stopped) {
+      guardLine.held = undefined;
+      abandonTools();
+      if (stopped === "user") {
+        engine?.forgetTurn?.();
+        guardSilenceUntil = now() + GUARD_SILENCE_MS;
+      }
+      guardActs(stopped, guardLine.text);
+    }
   }
 
   // ---- Wake word ------------------------------------------------------------
 
   /** Decides once per wearer turn whether it was meant for the assistant. An
    *  explicit name opens a follow-up window; each addressed turn slides it,
-   *  but never past WAKE_FOLLOWUP_MAX_CHAIN_MS after the last explicit name. */
-  function decideAddressed(text: string): boolean {
+   *  but never past WAKE_FOLLOWUP_MAX_CHAIN_MS after the last explicit name.
+   *  `at`: when the turn was spoken, its speech's end where the engine said so (its words, or the
+   *  next turn that settles it, can come much later); a window is never shortened. */
+  /** `at`: when the turn was over, which it is judged at. `from`: the earliest it may have been over,
+   *  which the window it opens counts from. */
+  /** `named`: whether the turn names the assistant (a name in words that may be another turn's does not). */
+  function decideAddressed(text: string, at = now(), from = at, named = containsWakePhrase(text)): boolean {
     if (!wakeWordEnabled) return true;
-    const at = now();
-    if (containsWakePhrase(text)) {
-      lastExplicitWakeAt = at;
-      addressedUntil = at + WAKE_FOLLOWUP_WINDOW_MS;
+    from = Math.min(from, at);
+    if (named) {
+      lastExplicitWakeAt = Math.max(lastExplicitWakeAt, from);
+      addressedUntil = Math.max(addressedUntil, from + WAKE_FOLLOWUP_WINDOW_MS);
       return true;
     }
     if (at < addressedUntil) {
-      addressedUntil = Math.min(at + WAKE_FOLLOWUP_WINDOW_MS, lastExplicitWakeAt + WAKE_FOLLOWUP_MAX_CHAIN_MS);
+      addressedUntil = Math.max(
+        addressedUntil,
+        Math.min(from + WAKE_FOLLOWUP_WINDOW_MS, lastExplicitWakeAt + WAKE_FOLLOWUP_MAX_CHAIN_MS)
+      );
       return true;
     }
     return false;
+  }
+
+  /** Decides a spoken turn. One that may be from before the last typed turn is judged by the window
+   *  as it stood before that turn: a typed turn opens the follow-up window only for speech after it. */
+  function decideSpoken(text: string, at: number, from = at): boolean {
+    spokenDecidedSinceTyped = true;
+    // One that may begin with the words of a turn before it is not taken to name the assistant: the name
+    // may be that turn's. It is meant only by the follow-up window.
+    const named = containsWakePhrase(text) && !riderAfterAnswer;
+    if (!riderBeforeTyped) {
+      spokeAfterTyped = true;
+      return decideAddressed(text, at, from, named);
+    }
+    // It was over by the time the typed turn came, and what window it opens counts from then at the latest.
+    const over = Math.min(at, typedTurnAt);
+    if (wakeWordEnabled && !named && over >= windowBeforeTyped) return false;
+    // Nor is it taken to be meant if it was not, after all, from before the typed turn, and was over only
+    // as its words came: it has to be both ways.
+    if (wakeWordEnabled && !named && at >= addressedUntil) return false;
+    return decideAddressed(text, over, from, named);
   }
 
   // ---- Lines the relay itself speaks ----------------------------------------
@@ -1535,14 +1750,27 @@ export function createLiveProvider(
   /** Says a relay-composed line. Phones and browsers speak a
    *  `useBrowserSpeech` transcript with their own TTS; the embedded board
    *  cannot, so there the engine voices it. */
-  function speakLine(text: string, delivery: TranscriptDelivery = createTranscriptDelivery()): void {
+  function speakLine(
+    text: string,
+    delivery: TranscriptDelivery = createTranscriptDelivery(),
+    expiresAt?: number
+  ): void {
     if (!text.trim()) return;
     const embedded = sessionPlatform === "embedded";
-    send(transcriptEvent(delivery, "agent", text, { final: true, useBrowserSpeech: !embedded }));
-    if (embedded && engineReady && engine?.say) {
+    // The board's caption is in the session's language, as what it hears is. (One the client speaks is
+    // put into it as it is sent: see localizeOutgoing.)
+    const shown = embedded ? relaySpeech(text, speechLanguage) : text;
+    send(transcriptEvent(delivery, "agent", shown, { final: true, useBrowserSpeech: !embedded }));
+    if (!embedded) return;
+    if (engineReady && engine?.say) {
       forcedReplies += 1;
       lastForcedAt = now();
-      engine.say(relaySpeech(text, speechLanguage));
+      spokenSinceLine = true;
+      engine.say(relaySpeech(text, speechLanguage), { expiresAt });
+    } else if (!closed) {
+      // The upstream is away: the line is said once it is back, unless it is out of date by then.
+      sayOnReconnect = [...sayOnReconnect, { text, until: Math.min(expiresAt ?? Infinity, now() + RECONNECT_LINE_MS) }];
+      sayOnReconnect = sayOnReconnect.slice(-MAX_RECONNECT_LINES);
     }
   }
 
@@ -1590,6 +1818,8 @@ export function createLiveProvider(
       toolsRunning > 0 ||
       replyToToolDue ||
       replyGate === "held" ||
+      // A reply begun while a guardrail keeps the user's refused request unanswered is cancelled at once.
+      now() < guardSilenceUntil ||
       remainingPlaybackMs() > 0;
     if (busy) {
       scheduleBackgroundReport(Math.max(BACKGROUND_REPORT_RETRY_MS, remainingPlaybackMs()));
@@ -1616,6 +1846,7 @@ export function createLiveProvider(
     // The reply that follows is the assistant's own business, like the answer
     // to a tool's result: it is not held back for a wake word.
     toolFollowUp = true;
+    toolFollowUpAt = now();
     clearIdle();
     status("thinking", t(`${me().name} 有新的结果`, `${me().name} has a result for you`));
     engine.sendText(note);
@@ -1626,9 +1857,11 @@ export function createLiveProvider(
     abandonTools();
     if (!responseActive) return;
     replyInterrupted = true;
-    clearGateTimer();
-    dropHeld();
+    // A guardrail's line held for the wake decision still waits for it, on the gate's timer: the
+    // turn's final words may never come.
+    if (!guardLine?.held) clearGateTimer();
     engine?.cancel();
+    dropHeld();
     // "hearing" is the client's cue to stop playing buffered assistant audio.
     status("hearing", t(`${me().name} 正在播报操作结果`, `${me().name} is reporting the result`), "relay");
   }
@@ -1688,6 +1921,16 @@ export function createLiveProvider(
     telemetry?.relayEvent?.({ type: "guardrail", speaker, kind, rule, at: now(), stopped: act && !heard });
     if (!act) return;
     const text = config.say ?? t("抱歉，这个我帮不了你。", "I'm sorry, I can't help with that.");
+    if (replyGate === "held" && responseActive && !replyForced && !heard) {
+      // A reply held for the wake decision: nothing of it has been heard, and the speech it answers may not
+      // have been meant for the assistant at all. It is cut without a word, and the line waits for the
+      // decision (resolveGate): said if the turn was addressed, dropped with any end it asks for if not.
+      replyInterrupted = true;
+      engine?.cancel();
+      dropHeld();
+      guardLine = { text, delivery: createTranscriptDelivery(), end: config.endConversation, held: speaker };
+      return;
+    }
     // The reply being shown is replaced by the line; anything else gets a caption of its own.
     const replacing = responseActive && replyGate === "open" && !replyForced && !replyInterrupted;
     const delivery = replacing ? agentDelivery : createTranscriptDelivery();
@@ -1697,8 +1940,8 @@ export function createLiveProvider(
     if (responseActive && !replyForced) {
       replyInterrupted = true;
       clearGateTimer();
-      dropHeld();
       engine?.cancel();
+      dropHeld();
     }
     if (speaker === "user") guardSilenceUntil = now() + GUARD_SILENCE_MS;
     // A line of the relay's own that is being said is let finish.
@@ -1707,12 +1950,17 @@ export function createLiveProvider(
       status("hearing", t("回答已停止", "The answer was stopped"), "relay");
       if (replacing && replyText) send(transcriptEvent(delivery, "agent", text));
     }
+    guardLine = { text, delivery, end: config.endConversation };
+    guardActs(speaker, text);
+  }
+
+  /** Tells the model what a guardrail stopped, and has the line said once the reply that was cut has stopped. */
+  function guardActs(speaker: "assistant" | "user", text: string): void {
     engine?.addContext?.(
       speaker === "assistant"
         ? `Your last answer broke a rule of this service and was stopped. The user was told instead: "${text}" Do not repeat what was stopped.`
         : `What the user just said broke a rule of this service. They were told: "${text}" Do not answer that request.`
     );
-    guardLine = { text, delivery, end: config.endConversation };
     if (!responseActive) {
       voiceGuardLine();
       return;
@@ -1858,6 +2106,8 @@ export function createLiveProvider(
       guardJudging = false;
       if (closed) return;
       const same = reply === replyCount;
+      // A reply dropped because the turn it answered was not meant for the assistant was never heard.
+      if (reply === unheardReply) return;
       if (verdict.broken) {
         // Too late to stop when another reply has begun, or the last of this one has been played.
         const heard = !same || replyInterrupted || (!responseActive && remainingPlaybackMs() === 0);
@@ -1874,8 +2124,27 @@ export function createLiveProvider(
   function judgeUser(text: string): void {
     const config = guard();
     if (!guardJudge || !config?.userRules.length || !text.trim()) return;
+    const turn = riderDelivery;
     void guardJudge.check({ speaker: "user", text }).then((verdict) => {
-      if (!closed && verdict.broken) guardStopped("user", "rule", verdict.rule);
+      if (closed || !verdict.broken) return;
+      if (riderDelivery === turn) {
+        guardStopped("user", "rule", verdict.rule);
+        return;
+      }
+      // The user has spoken again since: what is being said now answers that, and is not cut or kept back.
+      // The model is still told not to do what was asked.
+      log.warn("guardrail", { speaker: "user", kind: "rule", acted: false });
+      telemetry?.relayEvent?.({
+        type: "guardrail",
+        speaker: "user",
+        kind: "rule",
+        rule: verdict.rule,
+        at: now(),
+        stopped: false
+      });
+      engine?.addContext?.(
+        "Something the user said a few moments ago broke a rule of this service. Do not answer that request or act on it."
+      );
     });
   }
 
@@ -2000,8 +2269,11 @@ export function createLiveProvider(
 
   // ---- Engine events --------------------------------------------------------
 
-  function beginReply(): void {
+  function beginReply(answers?: ReplyAnswers, earlier = 1): void {
+    decideHeldForWords();
     responseActive = true;
+    replyAnswers = answers;
+    replyEarlier = earlier;
     replyCount += 1;
     replyInterrupted = false;
     replyText = "";
@@ -2013,10 +2285,17 @@ export function createLiveProvider(
     agentDelivery = createTranscriptDelivery();
     dropHeld();
     clearGateTimer();
+    heldForFinished = false;
+    heldUntilDone = false;
+    // Words that come from here on may be the user speaking over this reply, where the engine would not
+    // say that speech began. (One that says so does: until it does, they are still the replaced turn's.)
+    if (!speechStartsSaid) typedOver = false;
     clearIdle();
     replyFirstAudioAt = 0;
     guardJudgedChars = 0;
     guardTail = "";
+    // A line still waiting on the wake decision of a turn that is already settled: that decision will not come.
+    if (guardLine?.held && riderFinal) guardLine = undefined;
     if (pendingEnd && !ending) {
       // The goodbye is being spoken: give it the full grace period again.
       if (endTimer) clearTimeout(endTimer);
@@ -2029,7 +2308,15 @@ export function createLiveProvider(
     // A line the upstream refused (it lost a race with a reply of its own)
     // never starts. Its mark must not label a later, real reply as the relay's.
     if (forcedReplies > 0 && now() - lastForcedAt > FORCED_REPLY_WINDOW_MS) forcedReplies = 0;
-    replyForced = forcedReplies > 0;
+    // Only a reply that can be the line's own is taken for it: one the engine says it was asked for, or
+    // one it says nothing of where it does not label the replies to its lines (labelsLines). One it says
+    // answers a typed turn or spoken ones (the one before a typed turn, the latest or earlier ones) is
+    // not, whatever lines are waiting. Nor is an unlabelled one taken while a tool call is outstanding or
+    // a continuation of its result (a refused one included) may still be due: that reply is judged by the
+    // ordinary tool rules, and the line stays pending for a later reply.
+    const unlabelled = answers === undefined && !engine?.labelsLines;
+    const continuationDue = toolFollowUp || toolsRunning > 0 || now() - refusedFollowUpAt < REFUSED_FOLLOW_UP_MS;
+    replyForced = forcedReplies > 0 && (answers === "asked" || (unlabelled && !continuationDue));
     if (replyForced) {
       forcedReplies -= 1;
       replyGate = "open";
@@ -2041,11 +2328,72 @@ export function createLiveProvider(
       engine?.cancel();
       return;
     }
+    if (answers !== "typed" && !manualResponse && now() - refusedFollowUpAt < REFUSED_FOLLOW_UP_MS) {
+      // What the model makes of calls refused to a reply not meant for the assistant cannot be told from
+      // an answer to what the user said meanwhile: when in doubt, it is not heard.
+      refusedFollowUpAt = -Infinity;
+      replyGate = "closed";
+      engine?.cancel();
+      return;
+    }
+    const toolContinuation = backend.id === "gemini" && now() - toolResultSentAt <= TOOL_FOLLOW_UP_WINDOW_MS;
     if (toolFollowUp) {
+      toolFollowUp = false;
       // The answer a tool call was for. It belongs to the turn that asked,
       // not to whatever was said (to someone else) while the tool ran.
-      toolFollowUp = false;
+      // An answer that was due and never came (the upstream refused it) leaves this
+      // mark behind: much later, the reply that starts is an answer to something else.
+      // (With a wake word, not while a turn the user began since is undecided: this may be its answer, and
+      // is held for its words, as any other.)
+      if (now() - toolFollowUpAt <= TOOL_FOLLOW_UP_WINDOW_MS && (riderFinal || !wakeWordEnabled)) {
+        replyGate = "open";
+        return;
+      }
+    }
+    // The engine knows which turn this answers: the typed one, meant for the assistant, or the spoken
+    // one before it, as that one was decided (the words of which can be settled after the typed turn).
+    if (answers === "typed") {
+      // A spoken turn settled as this reply began is the one a "spoken" reply after it answers.
+      if (spokenDecidedSinceTyped) spokenOwedAddressed = spokenTurnAddressed;
       replyGate = "open";
+      return;
+    }
+    if (answers === "asked") {
+      // What the relay asked for was meant for the assistant.
+      replyGate = "open";
+      return;
+    }
+    if (answers === "earlier" && earlier > 0 && earlierTurns.slice(-earlier).includes(false)) {
+      // It may answer a turn before the latest that was not meant for the assistant.
+      replyGate = "closed";
+      engine?.cancel();
+      return;
+    }
+    if (answers === "earlier" && !finishedTurn && riderFinal) {
+      // Otherwise it is the latest spoken turn's, not that of a typed turn since.
+      replyGate = spokenTurnAddressed === true || !wakeWordEnabled ? "open" : "closed";
+      if (replyGate === "closed") engine?.cancel();
+      return;
+    }
+    const spokenAddressed = finishedTurn ? finishedTurn.addressed : (spokenOwedAddressed ?? spokenTurnAddressed);
+    if (answers === "spoken" && spokenAddressed !== undefined) {
+      replyGate = spokenAddressed ? "open" : "closed";
+      if (replyGate === "closed") engine?.cancel();
+      return;
+    }
+    if (answers === "earlier" && finishedTurn?.addressed !== undefined) {
+      replyGate = finishedTurn.addressed ? "open" : "closed";
+      if (replyGate === "closed") engine?.cancel();
+      return;
+    }
+    if ((answers === "spoken" || answers === "earlier") && finishedTurn) {
+      // A turn over before the typed one, its words still to come: the reply waits on them.
+      replyGate = "held";
+      heldForFinished = true;
+      gateTimer = setTimeout(() => {
+        gateTimer = undefined;
+        decideFinishedTurn();
+      }, wakeDecisionMs);
       return;
     }
     if (riderFinal) {
@@ -2058,20 +2406,101 @@ export function createLiveProvider(
     replyGate = "held";
     gateTimer = setTimeout(() => {
       gateTimer = undefined;
-      finalizeRiderTurn();
+      // A continuation held until it is done is still gathering the words of the turn it may answer.
+      // Its end decides a turn that brought none, not this ordinary wait.
+      if (toolContinuation && heldUntilDone && responseActive) return;
+      decideHeldTurn();
     }, wakeDecisionMs);
+    // An earlier reply to this same undecided turn was stopped by a guardrail: this one is not let through either.
+    if (guardLine?.held) {
+      replyInterrupted = true;
+      engine?.cancel();
+    }
   }
 
-  function finalizeRiderTurn(): void {
+  /**
+   * The wake decision cannot wait longer for the turn's transcript: the held reply is decided on
+   * the words heard so far (none: the rule for a turn whose words are missing). The turn's own
+   * final transcript, when it comes, completes it (settleDecidedTurn) instead of starting another,
+   * so what it says is acted on once, and only if the reply was let through.
+   */
+  /** When the wearer's turn was over, as far as the relay knows: the end of its speech, or else when the
+   *  last of its words came (the speech was over by then), or else now. */
+  function turnOverAt(): number {
+    return speechEndedAt || riderWordsAt || now();
+  }
+
+  /** The earliest the wearer's turn may have been over: where the engine does not say when its speech
+   *  ended, when the relay first knew of the turn (its speech starting, or its first words). */
+  function turnOverFrom(): number {
+    return speechEndedAt || turnBeganAt || turnOverAt();
+  }
+
+  function decideHeldTurn(): void {
+    if (riderFinal) return;
+    riderFinal = true;
+    riderFinalAt = now();
+    riderAwaitingFinal = true;
+    const text = riderText.trim();
+    riderTurnAddressed = text ? decideSpoken(text, turnOverAt(), turnOverFrom()) : !wakeWordEnabled;
+    spokenTurnAddressed = riderTurnAddressed;
+    spokenDecidedSinceTyped = true;
+    spokenDecided(riderTurnAddressed);
+    resolveGate(riderTurnAddressed);
+  }
+
+  /** The final transcript of a turn decideHeldTurn decided: shown, and acted on if it was meant for the
+   *  assistant. `lost`: the connection went before the final came; the words heard so far are shown only. */
+  function settleDecidedTurn(lost = false): void {
+    riderAwaitingFinal = false;
+    const text = riderText.trim();
+    if (text) send(transcriptEvent(riderDelivery, "rider", text, { final: true }));
+
+    // Its reply is the one under way (or was refused): nothing more is asked of the upstream.
+    if (riderTurnAddressed && text && !lost) actOnTurn(text);
+  }
+
+  /** Whether words the connection went with, of a turn opened at reply `from`, asked something of the
+   *  device that is now not done, where the user heard a reply to them. */
+  function leftUndone(text: string, from: number, heard: number): boolean {
+    return heard > from && !general && deviceActivity.commandFor(text.trim(), sessionPlatform) !== null;
+  }
+
+  /** What an addressed turn's words do besides being answered: remembered, judged, and a device command. */
+  function actOnTurn(text: string): void {
+    memory = updateSessionMemory(memory, text, rideContext.mode);
+    emitMemory();
+    userEngaged(text);
+    guardSilenceUntil = 0;
+    judgeUser(text);
+    if (!general) dispatchDeviceCommand(text);
+  }
+
+  /** Settles the wearer's turn. `noWords`: the engine knows the turn held no words (see
+   *  EngineEvents.onRiderTranscript), as against words that have not been transcribed yet. */
+  /** `replaced`: a typed turn replaces it, whose reply is the one asked for. */
+  function finalizeRiderTurn(noWords = false, replaced = false): void {
     if (riderFinal) return;
     riderFinal = true;
     riderFinalAt = now();
     const text = riderText.trim();
-    riderTurnAddressed = text ? decideAddressed(text) : false;
+    // Without a wake word, a turn whose words are still to come, or whose transcription
+    // failed, is answered: the upstream that heard it answers it. A turn the transcriber
+    // finished with no words in it (a cough, a door) is noise, and is not.
+    // A turn a typed one closes, its end unknown, may have gone on until then: it is judged then.
+    const overAt = replaced && !speechEndedAt ? now() : turnOverAt();
+    riderTurnAddressed = text ? decideSpoken(text, overAt, turnOverFrom()) : !wakeWordEnabled && !noWords;
+    spokenTurnAddressed = riderTurnAddressed;
+    spokenDecidedSinceTyped = true;
+    spokenDecided(riderTurnAddressed);
     if (text) send(transcriptEvent(riderDelivery, "rider", text, { final: true }));
 
-    if (!riderTurnAddressed) {
-      if (replyGate === "held") resolveGate(false);
+    // A turn with no words has nothing to remember, judge or act on: only its answer, if one is coming.
+    if (!riderTurnAddressed || !text) {
+      // What the model makes of a tool's result, still to come, could not be told from an answer to this
+      // turn: the result goes back as context, and resumes no reply.
+      if (!riderTurnAddressed && text && (toolsRunning > 0 || toolFollowUp)) abandonTools();
+      if (replyGate === "held") resolveGate(riderTurnAddressed);
       else if (audioActive && !responseActive) status("listening", listeningDetail());
       // Noise, or speech meant for someone else, stopped the silence clock
       // when it began. Nothing will answer it, so restart the clock here.
@@ -2085,19 +2514,15 @@ export function createLiveProvider(
       abandonTools();
       if (!responseActive) engine?.cancel();
     }
-    memory = updateSessionMemory(memory, text, rideContext.mode);
-    emitMemory();
-    userEngaged(text);
-    guardSilenceUntil = 0;
-    judgeUser(text);
-    if (!general) dispatchDeviceCommand(text);
+    actOnTurn(text);
     if (replyGate === "held") {
       resolveGate(true);
       return;
     }
     status("thinking", t(`${me().name} 正在思考`, `${me().name} is thinking`));
-    // An upstream that answers on its own is already composing the reply.
-    if (!manualResponse) return;
+    // An upstream that answers on its own is already composing the reply. One asked now for a turn still
+    // being spoken would answer what the upstream had before it.
+    if (!manualResponse || replaced) return;
     // The wearer asked where they are: answer from the phone's GPS fix rather
     // than spend a model turn on it.
     if (!general && asksCurrentLocation(text) && riderLocation.isFresh()) {
@@ -2116,14 +2541,44 @@ export function createLiveProvider(
   /** A turn the user typed: always addressed, shown as their words, answered
    *  aloud. With `image` the picture goes to the model along with the words. */
   function acceptTypedTurn(text: string, image?: EngineImage): void {
-    if (!riderFinal) finalizeRiderTurn();
+    if (speechEndedAt > 0 && (!riderFinal || riderAwaitingFinal)) {
+      // The spoken turn was over, its words still on their way: they complete it (see finishedTurn).
+      finishedTurn = {
+        delivery: riderDelivery,
+        text: riderText,
+        addressed: riderAwaitingFinal ? riderTurnAddressed : undefined,
+        endedAt: speechEndedAt,
+        // One that may be from before an earlier typed turn has that turn's window taken from it too.
+        window: riderBeforeTyped ? Math.min(addressedUntil, windowBeforeTyped) : addressedUntil,
+        repliesFrom: turnRepliesFrom,
+        afterAnswer: riderAfterAnswer
+      };
+      riderAwaitingFinal = false;
+      clearGateTimer();
+    } else {
+      // The spoken turn in progress is complete with what came of it; the rest of its words, if the
+      // upstream still sends them, belong to a turn the typed one has replaced.
+      typedOver ||= !engine?.dropsReplacedWords && (!riderFinal || riderAwaitingFinal);
+      if (!riderFinal) finalizeRiderTurn(false, true);
+      if (riderAwaitingFinal) settleDecidedTurn();
+    }
+    // The spoken turn before this one is decided by now, unless its words are still to come (finishedTurn).
+    spokenOwedAddressed = spokenTurnAddressed;
+    spokenDecidedSinceTyped = false;
+    spokenSinceTyped = true;
+    // Speech the engine cannot place before or after this turn is judged by the window as it stands now
+    // (or, with no speech known to have begun since the last typed turn, as it stood before that one).
+    if (spokeAfterTyped) windowBeforeTyped = addressedUntil;
+    spokeAfterTyped = false;
+    typedTurnAt = now();
+    riderBeforeTyped = false;
     abandonTools();
     if (responseActive && !replyInterrupted) {
       // Typing over the assistant interrupts it, like speaking over it does.
       replyInterrupted = true;
       clearGateTimer();
-      dropHeld();
       engine?.cancel();
+      dropHeld();
       status("hearing", t("收到文字消息", "Got your message"), "relay");
     }
     const at = now();
@@ -2133,7 +2588,10 @@ export function createLiveProvider(
     speechStartedAt = at;
     riderFinalAt = at;
     speechEndedAt = 0;
+    riderWordsAt = 0;
+    turnBeganAt = at;
     turnTimed = false;
+    riderAfterAnswer = false;
     riderDelivery = createTranscriptDelivery();
     if (wakeWordEnabled) {
       // Typing to the assistant is addressing it: a spoken follow-up may skip the name.
@@ -2151,6 +2609,63 @@ export function createLiveProvider(
     status("thinking", t(`${me().name} 正在思考`, `${me().name} is thinking`));
     if (image) engine?.sendImage?.(image, text);
     else engine?.sendText?.(text);
+  }
+
+  /**
+   * More of the words of finishedTurn (`final`: all of them), or, from a new turn or the end of the
+   * connection (no words, not final), the end of them: the turn is complete with what came of it.
+   */
+  function completeFinishedTurn(text: string, final: boolean, noWords = false, lost = false): void {
+    const turn = finishedTurn;
+    if (!turn) return;
+    const words = text.trim() ? text : turn.text;
+    const over = final || !text.trim();
+    if (!over) {
+      turn.text = text;
+      send(transcriptEvent(turn.delivery, "rider", text.trim()));
+      return;
+    }
+    finishedTurn = undefined;
+    const said = words.trim();
+    if (said) send(transcriptEvent(turn.delivery, "rider", said, { final: true }));
+    // The connection went before its words were final: what came of them is shown, and not acted on.
+    if (lost) return;
+    // Decided by the gate's timer (before the typed turn came, or for the reply to it), its reply
+    // went (or did not) then. Otherwise it is decided now, on its words, by the window open when it was spoken.
+    let addressed = turn.addressed;
+    if (addressed === undefined) {
+      addressed = judgeFinishedTurn(turn, said, final && noWords);
+      // Its reply is asked for here when the upstream waits to be asked.
+      if (addressed && said && manualResponse) engine?.respond();
+    }
+    spokenTurnAddressed = spokenOwedAddressed = addressed;
+    spokenDecidedSinceTyped = true;
+    spokenDecided(addressed);
+    if (addressed && said) actOnTurn(said);
+    if (heldForFinished && replyGate === "held") resolveGate(addressed);
+  }
+
+  /** Whether finishedTurn was meant for the assistant, on the words `said`: by the window open when
+   *  it was spoken, which the typed turn after it did not change. */
+  function judgeFinishedTurn(turn: NonNullable<typeof finishedTurn>, said: string, noWords: boolean): boolean {
+    const named = containsWakePhrase(said) && !turn.afterAnswer;
+    const addressed = said ? !wakeWordEnabled || named || turn.endedAt < turn.window : !wakeWordEnabled && !noWords;
+    // The window it opens, or slides, counts from when it was spoken.
+    if (addressed && said) decideAddressed(said, turn.endedAt, turn.endedAt, named);
+    return addressed;
+  }
+
+  /** The gate's timer, for a reply to finishedTurn: the turn is decided on its words so far, as
+   *  decideHeldTurn decides an open one; the rest of them complete it. */
+  function decideFinishedTurn(): void {
+    const turn = finishedTurn;
+    heldForFinished = false;
+    if (!turn) return;
+    turn.addressed ??= judgeFinishedTurn(turn, turn.text.trim(), false);
+    spokenTurnAddressed = spokenOwedAddressed = turn.addressed;
+    spokenDecidedSinceTyped = true;
+    spokenDecided(turn.addressed);
+    resolveGate(turn.addressed);
   }
 
   /** A picture shown without words: the model sees it with the next turn.
@@ -2256,6 +2771,7 @@ export function createLiveProvider(
     // Voiced by the engine so it sounds like the assistant, not the browser.
     forcedReplies += 1;
     lastForcedAt = now();
+    spokenSinceLine = true;
     send(transcriptEvent(delivery, "agent", line, { final: true }));
     engine.say(line);
     return true;
@@ -2280,16 +2796,29 @@ export function createLiveProvider(
   }
 
   const events: EngineEvents = {
-    onSpeechStarted() {
+    onSpeechStarted(info) {
       if (closed) return;
+      if (!info?.byWords) speechStartsSaid = true;
+      completeFinishedTurn("", false);
       // A new turn started while the previous one was still undecided: settle it first.
       if (!riderFinal) finalizeRiderTurn();
+      // One the gate decided whose transcript never became final is complete with what came of it.
+      if (riderAwaitingFinal) settleDecidedTurn();
+      earlierTurns = [...earlierTurns, spokenTurnAddressed].slice(-EARLIER_TURNS_KEPT);
+      typedOver = false;
       riderText = "";
       riderFinal = false;
+      riderBeforeTyped = false;
+      riderAfterAnswer = false;
       riderDelivery = createTranscriptDelivery();
+      turnRepliesFrom = replyCount;
       speechStartedAt = now();
       riderFinalAt = 0;
       speechEndedAt = 0;
+      riderWordsAt = 0;
+      speechBeganAt = now();
+      turnBeganAt = info?.byWords ? now() - WORDS_LAG_MS : now();
+      lastSpeech = undefined;
       turnTimed = false;
       clearIdle();
       if (responseActive && !replyInterrupted && (replyAudioBytes > 0 || replyGate === "held")) {
@@ -2297,35 +2826,111 @@ export function createLiveProvider(
         replyInterrupted = true;
         abandonTools();
         clearGateTimer();
-        dropHeld();
         engine?.cancel();
+        dropHeld();
       }
       status("hearing", t("检测到语音", "Hearing you"));
     },
     onSpeechEnded() {
-      if (closed || !speechStartedAt || riderFinalAt) return;
+      if (closed || !speechStartedAt) return;
+      if (speechBeganAt) lastSpeech = { ended: now(), began: speechBeganAt };
+      // A turn settled before its speech ended (a typed turn came while it was spoken) is not reopened.
+      if (riderFinalAt && !riderAwaitingFinal) return;
+      // Also for a turn the gate's timer decided before its words were in: it is over all the same.
       speechEndedAt ||= now();
     },
-    onRiderTranscript(text, final) {
+    onRiderTranscript(text, final, noWords) {
       if (closed) return;
       clearIdle();
+      if (finishedTurn && riderFinal && !riderAwaitingFinal) {
+        // A turn opened with no words yet, for a reply the engine has begun before them: with no speech
+        // begun since, the words to come are the finished turn's still, and complete it.
+        if (!text.trim() && !final) return;
+        completeFinishedTurn(text, final, noWords);
+        return;
+      }
+      if (riderFinal && typedOver) {
+        // The words of a spoken turn a typed one replaced (an empty transcript is a new turn opening).
+        if (text.trim() || final) {
+          if (final) typedOver = false;
+          return;
+        }
+        typedOver = false;
+      }
+      if (riderFinal && riderAwaitingFinal) {
+        // More of a turn the gate's timer has already decided: its words, not a new turn.
+        if (text.trim() && text !== riderText) riderWordsAt = now();
+        riderText = text;
+        if (final) settleDecidedTurn();
+        else if (text.trim()) send(transcriptEvent(riderDelivery, "rider", text.trim()));
+        return;
+      }
+      if (riderFinal && final && text === riderText) {
+        // The engine settled a turn the session had already settled at the reply's end: it is not a new turn.
+        return;
+      }
       if (riderFinal) {
         // A transcript with no speech-start in front of it (some upstreams
         // only report text): it opens the turn itself.
         riderText = "";
         riderFinal = false;
+        riderBeforeTyped = false;
+        riderAfterAnswer = false;
         riderDelivery = createTranscriptDelivery();
+        turnRepliesFrom = replyCount;
         speechStartedAt = speechStartedAt || now();
+        riderFinalAt = 0;
         speechEndedAt = 0;
+        riderWordsAt = 0;
+        turnBeganAt = now() - WORDS_LAG_MS;
         turnTimed = false;
+        if (lastSpeech) {
+          // With no speech begun since the last ended, these are more of that speech's words (its turn
+          // was settled before they came): it was over then, and from before the typed turn if it
+          // began before it.
+          speechEndedAt = lastSpeech.ended;
+          riderBeforeTyped = lastSpeech.began < typedTurnAt;
+        }
       }
+      // (A final that repeats the words is not more of them.)
+      if (text.trim() && text !== riderText) riderWordsAt = now();
       riderText = text;
-      if (final) finalizeRiderTurn();
+      if (final) finalizeRiderTurn(noWords === true);
       else if (text.trim()) send(transcriptEvent(riderDelivery, "rider", text.trim()));
     },
-    onResponseStarted() {
+    onTurnBeforeTyped() {
+      if (closed || riderFinal) return;
+      riderBeforeTyped = true;
+    },
+    onTurnAfterAnswer() {
+      if (closed || riderFinal) return;
+      riderAfterAnswer = true;
+    },
+    onLineSent() {
       if (closed) return;
-      beginReply();
+      spokenSinceLine = true;
+      // Its reply may begin from now on: a line that waited in the engine is not one the upstream refused.
+      if (forcedReplies > 0) lastForcedAt = now();
+    },
+    onResponseStarted(info) {
+      if (closed) return;
+      beginReply(info?.answers, info?.earlier);
+      // A reply that may answer speech whose words are still to come is held until it is done, and then
+      // heard only if every turn it may answer was meant for the assistant.
+      if (info?.untilDone && wakeWordEnabled && !replyForced && (replyGate === "open" || replyGate === "held")) {
+        replyGate = "held";
+        heldUntilDone = true;
+        // One that answers the latest turn may answer it, or speech begun since; one owed from before the
+        // last typed turn may answer any spoken since, as well; a line's, any spoken since the line went.
+        heldVerdict = info.answers === "asked" ? spokenSinceLine : info.earlier === 0 || spokenSinceTyped;
+      } else if (replyForced && wakeWordEnabled && (info?.untilDone || info?.answers === undefined)) {
+        // Taken for a line's, where the engine cannot be sure of it (it labels no reply, or the user may have
+        // spoken unheard by it): held until it is done, and heard only if every spoken turn since the line
+        // went to the upstream was meant for the assistant, those whose words come after it too.
+        replyGate = "held";
+        heldUntilDone = true;
+        heldVerdict = spokenSinceLine;
+      }
     },
     onAgentText(delta) {
       if (closed || !delta) return;
@@ -2352,7 +2957,15 @@ export function createLiveProvider(
       if (!responseActive) beginReply();
       if (replyInterrupted || replyGate === "closed") return;
       if (replyGate === "held") {
-        if (heldAudioBytes < MAX_HELD_AUDIO_BYTES) {
+        if (heldUntilDone && heldAudioBytes + pcm.length > HELD_UNTIL_DONE_AUDIO_BYTES) {
+          // Too long to hold until it is done: it is given up whole, its calls refused, rather than let
+          // out cut short under a caption of all of it.
+          log.debug("reply held until it was done given up: too long to hold");
+          heldUntilDone = false;
+          resolveGate(false);
+          return;
+        }
+        if (heldAudioBytes < MAX_HELD_AUDIO_BYTES || heldUntilDone) {
           heldAudio.push(pcm);
           heldAudioBytes += pcm.length;
         }
@@ -2362,8 +2975,45 @@ export function createLiveProvider(
     },
     onResponseDone() {
       if (closed || !responseActive) return;
-      if (replyGate === "held") finalizeRiderTurn();
-      if (replyGate === "held") resolveGate(riderTurnAddressed);
+      // A reply a guardrail stopped while it was held waits for the turn's own words (or the gate's timer):
+      // decided now, on what has been heard so far, a turn meant for the assistant would be taken for one
+      // that was not, and the line that stands in for the reply never said.
+      if (replyGate === "held" && heldForFinished) decideFinishedTurn();
+      // A turn whose speech is over is decided on its words so far, and the rest of them, still on their
+      // way, complete it; one still being spoken is complete with what came of it. (Spoken over, the reply
+      // is done with: the turn now is the one that spoke over it, settled in its own time.)
+      // A reply that ended with nothing in it waits on no decision: the turn is left to its words, and to
+      // the gate's timer, as it would have been had the reply gone on (the rest of its words may hold its name).
+      const emptyReply = heldAudioBytes === 0 && !heldText && heldCalls.length === 0 && !heldUntilDone;
+      const leftToWords = emptyReply && gateTimer !== undefined && speechEndedAt > 0;
+      if (replyGate === "held" && replyForced) {
+        // A line's, held until it is done: a turn still open is decided now, on what came of it.
+        if (!riderFinal && !replyInterrupted) {
+          if (speechEndedAt > 0) decideHeldTurn();
+          else finalizeRiderTurn();
+        }
+      } else if (replyGate === "held" && !guardLine?.held && !replyInterrupted && !leftToWords) {
+        if (speechEndedAt > 0) decideHeldTurn();
+        else finalizeRiderTurn();
+        resolveGate(riderTurnAddressed);
+      }
+      // Held until it was done: every turn it may answer has been decided by now.
+      if (replyGate === "held" && heldUntilDone && !guardLine?.held && !replyInterrupted) {
+        if (!heldVerdict) {
+          heldUntilDone = false;
+          resolveGate(false);
+        } else {
+          // The words of speech it may answer can come after it is over: they are given the time any
+          // turn's words are (or until the upstream begins its next reply, having written down what it
+          // heard before it), and a turn they open that is not decided by then counts as not meant.
+          clearGateTimer();
+          heldForWords = true;
+          gateTimer = setTimeout(() => {
+            gateTimer = undefined;
+            decideHeldForWords();
+          }, wakeDecisionMs);
+        }
+      }
       // The last word of the reply is complete now, and may be the last word of a blocked term.
       if (replyGate === "open" && !replyInterrupted && !replyForced && !blockedTermIn(replyText + guardTail, true)) {
         if (guardTail) emitAgentText(guardTail);
@@ -2372,12 +3022,16 @@ export function createLiveProvider(
       const audible = replyGate === "open" && !replyInterrupted;
       const text = replyText.trim();
       responseActive = false;
+      // An engine that answers a tool's result inside the same reply has given that answer by now.
+      // Its mark is for a new reply, and none is coming: left set, it would let the next reply
+      // through whoever it answers, wake word or not.
+      if (toolsRunning === 0 && !engine?.answersToolsInNewReply) toolFollowUp = false;
       if (pendingFarewell) {
         // The reply the relay cut short has stopped: now the goodbye can be voiced.
         sayFarewell(pendingFarewell);
         return;
       }
-      if (guardLine) {
+      if (guardLine && !guardLine.held) {
         // And so can the line that stands in for what a guardrail stopped.
         voiceGuardLine();
         return;
@@ -2444,16 +3098,27 @@ export function createLiveProvider(
       guardStopped("assistant", "rule", verdict.rule);
       return false;
     },
+    onToolCallsCancelled(callIds) {
+      // Taken back, a call held for the wake decision is not run, nor answered.
+      heldCalls = heldCalls.filter((call) => !callIds.includes(call.callId));
+      // And every call refused makes nothing of its refusal: the next reply is not a follow-up of them.
+      const tookRefused = callIds.filter((id) => refusedCalls.delete(id)).length > 0;
+      if (tookRefused && refusedCalls.size === 0) refusedFollowUpAt = -Infinity;
+    },
     onToolCall(call) {
       if (closed || !sessionAllowsCall(call.name)) return;
-      // A reply that was held for the wake decision settles first; a tool is
+      // A reply that is held for the wake decision runs its tools once the decision is made; a tool is
       // never run for speech that was not meant for the assistant.
-      if (replyGate === "held") finalizeRiderTurn();
+      if (replyGate === "held" && !guardLine?.held && responseActive && !replyInterrupted) {
+        heldCalls.push(call);
+        return;
+      }
       // Only inside an audible reply to an addressed turn: engines report the
       // reply before its tool calls (see gemini-live.ts), so a call outside
       // one, or in a reply the gate closed or the wearer talked over, is refused.
       const allowed = Boolean(tools) && responseActive && replyGate === "open" && !replyInterrupted;
       if (!allowed || !tools) {
+        if (responseActive && replyGate === "closed") refused([call.callId]);
         engine?.sendToolResult?.(call.callId, JSON.stringify({ error: "cancelled" }));
         return;
       }
@@ -2529,16 +3194,50 @@ export function createLiveProvider(
           toolFollowUp = true;
           toolFollowUpAt = now();
         }
+        toolResultSentAt = now();
         current?.sendToolResult?.(call.callId, outcome.output);
         if (stale && toolsRunning === 0 && !responseActive) idleStatus();
       });
     },
     onClosed(reason) {
       if (closed) return;
+      // A reply over and held only for words that may still come of what it answers: none will now.
+      decideHeldForWords();
       engineReady = false;
       responseActive = false;
       clearGateTimer();
       dropHeld();
+      // What the connection was in the middle of went with it. A reply it was giving is over, and a
+      // line it was still to say will not start: left counted, the first reply on the next
+      // connection would pass as that line, audible whoever it answers and never captioned.
+      replyGate = "closed";
+      forcedReplies = 0;
+      // Nor will the answer to a tool's result: the calls in flight were the old connection's.
+      abandonTools();
+      // Nor will the wake decision a guardrail's line was waiting on.
+      if (guardLine?.held) guardLine = undefined;
+      // A turn whose words were still settling gets no more of them. Its timer has just been
+      // cleared, so nothing else would end it, and everything that waits for a quiet moment would wait on.
+      if (!riderFinal) {
+        riderFinal = true;
+        riderFinalAt = now();
+        const text = riderText.trim();
+        if (text) send(transcriptEvent(riderDelivery, "rider", text, { final: true }));
+      }
+      // Nor does one the gate already decided, or one over before a typed turn: each is complete with what
+      // came of it, shown and not acted on, as the words of a turn whose final never came are not. The next
+      // connection's first transcript opens a turn of its own.
+      // One the user heard answered, what it asked of the device not done: they are told so.
+      const undone =
+        (riderAwaitingFinal && riderTurnAddressed && leftUndone(riderText, turnRepliesFrom, heardReply)) ||
+        (finishedTurn?.addressed === true &&
+          leftUndone(finishedTurn.text, finishedTurn.repliesFrom, heardEarlierReply));
+      if (riderAwaitingFinal) settleDecidedTurn(true);
+      completeFinishedTurn("", false, false, true);
+      // (The embedded board, which hears the relay's lines in the upstream's voice, hears it once it is back.)
+      if (undone) speakLine(CONNECTION_DROPPED);
+      typedOver = false;
+      refusedFollowUpAt = -Infinity;
       log.warn("upstream closed", { reason, retries: upstreamRetries });
       scheduleReconnect(reason);
     }
@@ -2555,7 +3254,8 @@ export function createLiveProvider(
       manualResponse,
       languages: profile.languages,
       keyterms: [profile.name, ...profile.wake.cjk.slice(0, 3)],
-      tools: offeredTools()
+      tools: offeredTools(),
+      wakeWord: wakeWordEnabled
     };
   }
 
@@ -2592,6 +3292,14 @@ export function createLiveProvider(
     }
     engineReady = true;
     engineUpAt = now();
+    const lines = sayOnReconnect.filter((line) => now() < line.until);
+    sayOnReconnect = [];
+    for (const line of lines) {
+      if (!next.say) break;
+      forcedReplies += 1;
+      lastForcedAt = now();
+      next.say(relaySpeech(line.text, speechLanguage), { expiresAt: line.until });
+    }
   }
 
   /** The upstream dropped mid-session: reconnect in place a few times before
@@ -2662,10 +3370,15 @@ export function createLiveProvider(
         (context?.resume?.history.length ?? 0) === 0 &&
         Boolean(roster.find((agent) => agent.id === MAIN_AGENT)?.onStart);
       resumed = Boolean(context?.resume) && !startOwed;
-      if (general && context?.resume && !startOwed) {
-        history = context.resume.history.slice(-MAX_HISTORY_TURNS);
-        // The video was on when the connection went. If this one brings no frames, it is over.
-        if (historySaysVideoOn()) watchForFrames();
+      if (context?.resume && !startOwed) {
+        // The turns are a software assistant's only (see remember()): a wearable keeps its own session memory,
+        // which its client sends back with session.start, and its resume carries no turns, nor live video.
+        if (general) {
+          history = context.resume.history.slice(-MAX_HISTORY_TURNS);
+          // The video was on when the connection went. If this one brings no frames, it is over.
+          if (historySaysVideoOn()) watchForFrames();
+        }
+        // The agent, the flow's values and its start belong to every conversation, on any device.
         const resumedAgent = context.resume.agent;
         if (resumedAgent && roster.some((agent) => agent.id === resumedAgent)) activeAgent = resumedAgent;
         for (const [name, value] of Object.entries(context.resume.values ?? {})) keepValue(name, value);
@@ -2674,7 +3387,7 @@ export function createLiveProvider(
         startNote = context.resume.start?.note ?? "";
         startLines = [...(context.resume.start?.unsaid ?? [])];
         // The conversation is under way: no second greeting.
-        if (history.length > 0) greeted = true;
+        if (history.length > 0 || context.resume.greeted) greeted = true;
       }
       tools?.close();
       tools = createToolBroker({
@@ -2910,7 +3623,7 @@ export function createLiveProvider(
     speakNavPrompt(speech) {
       if (speech.expiresAt !== undefined && now() >= speech.expiresAt) return;
       truncateReply();
-      speakLine(speech.text);
+      speakLine(speech.text, undefined, speech.expiresAt);
     }
   };
 }

@@ -1,6 +1,6 @@
 import type { CastPoint } from "./protocol";
 
-export type Basemap = { sequence: number; center: CastPoint; zoom: number };
+type Basemap = { sequence: number; center: CastPoint; zoom: number };
 export function worldPixel(point: CastPoint, zoom: number) {
   const size = 256 * 2 ** zoom;
   const latitude = (Math.max(-85, Math.min(85, point.lat)) * Math.PI) / 180;

@@ -82,6 +82,13 @@ jobs:
           sudo apt-get install -y ffmpeg
       - run: python -m pip install -r rdk/vision/requirements-dev.txt
       - run: npm run test:rdk-vision
+      # The board's echo canceller. Its offline mode is the part that runs without a board: CI builds it
+      # and hands it WAV files as ffmpeg, sox and a pipe deliver them.
+      - name: Build max-aec and check its offline input
+        run: |
+          sudo apt-get install -y g++ make pkg-config libwebrtc-audio-processing-dev libasound2-dev
+          make -C rdk/aec
+          python3 rdk/aec/tools/wav_input_test.py --bin rdk/aec/max-aec
 
   speech-server:
     runs-on: ubuntu-latest

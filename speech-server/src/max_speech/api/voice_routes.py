@@ -166,6 +166,7 @@ async def create_voice(
     voice = await _blocking(
         store.create,
         audio=reference,
+        upload_sha256=hashlib.sha256(data).hexdigest(),
         name=name,
         transcript=text,
         languages=languages,

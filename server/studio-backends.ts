@@ -4,6 +4,7 @@ import path from "node:path";
 import type { VoiceProviderKind } from "../shared/agent";
 import { resolveVoiceProviderId, VOICE_PROVIDERS, voiceProvider, type VoiceProviderId } from "./providers/catalog";
 import { config } from "./runtime-config";
+import { ConfigFileError } from "./studio";
 
 /**
  * Voice backend setup from the Studio.
@@ -165,11 +166,16 @@ function readStored(): Stored {
 
 function writeStored(stored: Stored): void {
   const file = storePath();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temporary = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, `${JSON.stringify(stored, null, 2)}\n`, { mode: 0o600 });
-  fs.renameSync(temporary, file);
-  fs.chmodSync(file, 0o600);
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const temporary = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(temporary, `${JSON.stringify(stored, null, 2)}\n`, { mode: 0o600 });
+    fs.renameSync(temporary, file);
+    fs.chmodSync(file, 0o600);
+  } catch (error) {
+    // The server's fault, not the request's: told apart from settings that were refused.
+    throw new ConfigFileError(error instanceof Error ? error.message : String(error), { cause: error });
+  }
 }
 
 /** What `.env` and the shell provided, before the Studio laid anything over
@@ -319,7 +325,13 @@ export function saveStudioBackends(raw: unknown): { state: StudioBackendsState; 
     next.defaultProvider = id;
     apply(next);
   }
-  writeStored(next);
+  try {
+    writeStored(next);
+  } catch (error) {
+    // Not kept, so not live either: the relay would run on these until its next start and then drop them.
+    apply(previous);
+    throw error;
+  }
   return { state: studioBackendsState(), changed };
 }
 

@@ -2,7 +2,7 @@ import type { SessionStartEvent } from "../../../shared/agent";
 import { DEFAULT_VOLUME_FLOOR } from "./device/dispatch";
 
 /** QA attribution a board under test sends in `session.start`, as the phones and the web app do. */
-export type RdkTesting = Partial<
+type RdkTesting = Partial<
   Pick<
     SessionStartEvent,
     "testerId" | "testerRegion" | "testingCampaignId" | "testingTestCaseId" | "testingRunId" | "testingAssignmentId"
@@ -16,16 +16,9 @@ export type RdkConfig = {
    *  this. Sent as an `Authorization: Bearer` header, never in the URL. */
   relayToken: string;
   insecureTls: boolean;
-  /** MAX_REQUIRE_TLS=on: refuse to start when the relay URL would send the
-   *  token and microphone audio unencrypted to a non-loopback host. */
-  requireTls: boolean;
   alsaCapture: string;
   alsaPlayback: string;
-  cameraFront: string;
-  cameraRear: string;
   deviceIdFile: string;
-  galleryDir: string;
-  galleryMinFreeMb: number;
   hudPort: number;
   visionPreviewPort: number;
   /** MAX_VOLUME_FLOOR: the quietest playback level, as a fraction 0.01..0.9 (the variable is a percent). */
@@ -177,19 +170,11 @@ export function loadConfig(
   }
   return {
     relayUrl,
-    requireTls,
     relayToken: optionalString(env, "MAX_RELAY_TOKEN", ""),
     insecureTls,
     alsaCapture: optionalString(env, "RDK_ALSA_CAPTURE", "plughw:0,0"),
     alsaPlayback: optionalString(env, "RDK_ALSA_PLAYBACK", "plughw:0,0"),
-    // VCON index, not a guess: on this board vcon@0/@1 sit on i2c bus 6, which
-    // has no connector, while both camera connectors map to vcon@2/@3 on bus 4.
-    // Verified on hardware — see "Camera findings" in rdk/README.md.
-    cameraFront: optionalString(env, "RDK_CAMERA_FRONT", "2"),
-    cameraRear: optionalString(env, "RDK_CAMERA_REAR", "3"),
     deviceIdFile: optionalString(env, "MAX_DEVICE_ID_FILE", "/var/lib/max/device-id"),
-    galleryDir: optionalString(env, "MAX_GALLERY_DIR", "/var/lib/max/gallery"),
-    galleryMinFreeMb: optionalNumber(env, "MAX_GALLERY_MIN_FREE_MB", 1024),
     hudPort: optionalNumber(env, "MAX_HUD_PORT", 8080),
     visionPreviewPort: optionalNumber(env, "MAX_VISION_PREVIEW_PORT", 8081),
     volumeFloor: volumeFloor(env),

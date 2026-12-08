@@ -161,3 +161,16 @@ def test_recorder_publishes_each_roll_to_the_clock(tmp_path):
     # The clock names a file the recorder actually created:
     assert (ride_dir / name).exists()
     assert started_wall_ms > 0
+
+
+def test_two_rides_in_the_same_second_get_different_directories(tmp_path, monkeypatch):
+    monkeypatch.setattr("recorder.session.ride_id", lambda now: "ride-20240101-000000")
+    first = make_recorder(tmp_path)
+    second = make_recorder(tmp_path)
+    first_id = first.start(now_wall_ms=1)
+    second_id = second.start(now_wall_ms=2)
+    first.stop()
+    second.stop()
+    assert first_id == "ride-20240101-000000"
+    assert second_id == "ride-20240101-000000-2"
+    assert (tmp_path / first_id).is_dir() and (tmp_path / second_id).is_dir()

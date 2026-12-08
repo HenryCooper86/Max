@@ -338,6 +338,28 @@ describe("offers", () => {
     await until(() => gateway.active() === 0, "the place to be freed");
   });
 
+  it("holds the session limit when offers arrive together", async () => {
+    // Each offer waits for the libraries before its peer is counted: the limit is asked again after that wait.
+    const gateway = gatewayFor({ maxSessions: 1 }, 400);
+    const offers = await Promise.all(
+      [0, 1, 2].map(async () => {
+        const peer = new RTCPeerConnection({});
+        closers.push(() => peer.close());
+        peer.addTransceiver("audio", { direction: "sendrecv" });
+        peer.createDataChannel("events");
+        await peer.setLocalDescription(await peer.createOffer());
+        return peer.localDescription!.sdp;
+      })
+    );
+    const answers = await Promise.all(
+      offers.map((sdp, index) => gateway.accept(sdp, () => undefined, `198.51.100.${index + 1}`))
+    );
+    expect(answers.filter((answer) => answer.ok)).toHaveLength(1);
+    expect(answers.filter((answer) => !answer.ok).map((answer) => (answer as { status: number }).status)).toEqual([
+      503, 503
+    ]);
+  });
+
   it("drops a peer that never connects", async () => {
     const gateway = gatewayFor({}, 300);
     const peer = new RTCPeerConnection({});

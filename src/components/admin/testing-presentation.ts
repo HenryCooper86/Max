@@ -1,5 +1,5 @@
 import type { TesterSessionSummary } from "../../../shared/agent";
-import { TESTING_TEST_CASES, type TestingQuality } from "../../../shared/testing";
+import { TESTING_TEST_CASES, type TestingCheckStatus, type TestingQuality } from "../../../shared/testing";
 import { localized, type Language } from "../../lib/i18n";
 
 /**
@@ -16,6 +16,13 @@ export function testingQualityLabel(quality: TestingQuality | "all", language: L
   if (quality === "pass") return localized(language, "通过", "Passed");
   if (quality === "watch") return localized(language, "需关注", "Needs attention");
   return localized(language, "未通过", "Failed");
+}
+
+export function testingCheckStatusLabel(status: TestingCheckStatus, language: Language = "zh-CN"): string {
+  if (status === "pass") return localized(language, "通过", "Passed");
+  if (status === "warn") return localized(language, "需关注", "Needs attention");
+  if (status === "fail") return localized(language, "未通过", "Failed");
+  return localized(language, "已跳过", "Skipped");
 }
 
 const PLATFORM_LABELS: Record<string, [string, string]> = {

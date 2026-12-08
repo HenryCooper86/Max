@@ -17,6 +17,7 @@ import { AssistantProvider } from "./components/AssistantContext";
 import { BrandMark, VisorVisual, VoiceStateReadout } from "./components/VisorVisual";
 import { LoginGate } from "./components/LoginGate";
 import { NavigationPanel } from "./components/NavigationPanel";
+import { VoiceNotice } from "./components/VoiceNotice";
 import { VoiceTranscript } from "./components/VoiceTranscript";
 import { WebSettingsSheet } from "./components/WebSettingsSheet";
 import { LanguageProvider, useLanguage } from "./components/LanguageToggle";
@@ -144,26 +145,37 @@ function AppContent() {
 
   // Re-lock the app if a server-side session expires or is revoked. Temporary
   // relay failures leave the current screen intact and are retried next poll.
+  const revalidateSession = useCallback(() => {
+    void fetchCurrentUser().then((result) => {
+      if (result.status === "authenticated") {
+        setAuthUser(result.user);
+        selectTranscriptOwner(result.user.id);
+        return;
+      }
+      if (result.status === "unavailable") return;
+      setSurface((current) => surfaceAfterAuthentication(current, false));
+      setAuthUser(null);
+      selectTranscriptOwner(null);
+      disconnect();
+      musicController.clear();
+      void refreshHealth();
+    });
+  }, [disconnect, refreshHealth, selectTranscriptOwner, musicController]);
+
   useEffect(() => {
     if (!authUser) return;
-    const timer = window.setInterval(() => {
-      void fetchCurrentUser().then((result) => {
-        if (result.status === "authenticated") {
-          setAuthUser(result.user);
-          selectTranscriptOwner(result.user.id);
-          return;
-        }
-        if (result.status === "unavailable") return;
-        setSurface((current) => surfaceAfterAuthentication(current, false));
-        setAuthUser(null);
-        selectTranscriptOwner(null);
-        disconnect();
-        musicController.clear();
-        void refreshHealth();
-      });
-    }, 60_000);
+    const timer = window.setInterval(revalidateSession, 60_000);
     return () => window.clearInterval(timer);
-  }, [authUser, disconnect, refreshHealth, selectTranscriptOwner, musicController]);
+  }, [authUser, revalidateSession]);
+
+  // The relay closed the voice session because the sign-in is gone: check it
+  // now rather than at the next poll, so the rider lands on the sign-in page.
+  const { authRejections } = agent;
+  useEffect(() => {
+    if (authRejections > 0 && authUser) revalidateSession();
+    // Only a new rejection asks for a check, not a change of user.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authRejections]);
 
   const [healthTimedOut, setHealthTimedOut] = useState(false);
   useEffect(() => {
@@ -384,6 +396,7 @@ function AppContent() {
           turnState={agent.turnState}
           hazardLevel={fusedHazard}
           sessionState={sessionPhase}
+          notice={<VoiceNotice notice={agent.notice} />}
         />
 
         {showRidePanels ? (

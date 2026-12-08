@@ -1,6 +1,7 @@
 /**
  * Moves every Max Cloud project's stored secrets (model keys, webhook signing
- * secrets) onto the current CLOUD_SECRET_KEY, after a key rotation:
+ * secrets, the headers its traces are sent with, and the copies of them in the
+ * kept versions of a project) onto the current CLOUD_SECRET_KEY, after a key rotation:
  *
  *   npm run cloud:reencrypt -- --check   # only report which key each secret uses
  *   npm run cloud:reencrypt              # re-encrypt them under CLOUD_SECRET_KEY
@@ -17,6 +18,7 @@
 import "dotenv/config";
 import { cloudPreviousSecretKeyInvalid, cloudSecretKey } from "../server/cloud/context";
 import { checkStoredSecrets, reencryptStoredSecrets } from "../server/cloud/keyring";
+import { missingCloudDatabase } from "./cloud-database";
 
 const checkOnly = process.argv.slice(2).includes("--check");
 
@@ -26,6 +28,14 @@ if (!cloudSecretKey()) {
 }
 if (cloudPreviousSecretKeyInvalid()) {
   console.error("CLOUD_SECRET_KEY_PREVIOUS is set but is not a 32-byte key (hex or base64).");
+  process.exit(1);
+}
+
+// Before anything is counted: on a database this script made itself, "every secret uses the current key"
+// would be true of nothing, and would read as leave to remove the key the real ones still need.
+const missing = missingCloudDatabase();
+if (missing) {
+  console.error(missing);
   process.exit(1);
 }
 

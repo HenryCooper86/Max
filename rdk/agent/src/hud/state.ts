@@ -2,7 +2,7 @@ import type { AgentEvent } from "../../../../shared/agent";
 import type { RdkNavigationSnapshot } from "../navigation/controller";
 import type { PhoneLocationState } from "../navigation/phone-location";
 
-export type HudTurn = {
+type HudTurn = {
   speaker: "rider" | "agent";
   text: string;
   final: boolean;
@@ -44,7 +44,9 @@ export type HudEvent =
   | { type: "rdk.companion"; companion: HudCompanion }
   | { type: "rdk.navigation"; navigation: RdkNavigationSnapshot | null }
   | { type: "rdk.route"; route: RdkHudRoute | null }
-  | { type: "rdk.discovery"; discovery: string };
+  | { type: "rdk.discovery"; discovery: string }
+  /** The relay connection is gone. Nothing the relay sends says so: it is the one that went. */
+  | { type: "rdk.relay.closed" };
 
 /**
  * How many turns the bench HUD keeps.
@@ -133,7 +135,17 @@ function copyRoute(route: RdkHudRoute): RdkHudRoute {
 export function reduceHud(state: HudState, event: HudEvent): HudState {
   switch (event.type) {
     case "connection":
-      return { ...state, connection: event.state };
+      // A session that is up again has put whatever the last one ended on behind it.
+      return { ...state, connection: event.state, ...(event.state === "ready" ? { lastError: null } : {}) };
+    case "rdk.relay.closed":
+      // What the page showed of the session is no longer true: the connection, the turn it
+      // was in, and a pairing code that only that session could have completed.
+      return {
+        ...state,
+        connection: "offline",
+        turnState: "idle",
+        companion: copyCompanion({ ...state.companion, pairingCode: undefined, pairingExpiresAt: undefined })
+      };
     case "status":
       return { ...state, turnState: event.state };
     case "metric":

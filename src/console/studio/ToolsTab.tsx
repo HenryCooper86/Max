@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { STUDIO_LIMITS, toolUrlProblem, type StudioParameter, type StudioTool } from "../../../shared/cloud-studio";
 import { useLanguage } from "../../components/LanguageToggle";
 import { findTemplate } from "../../lib/agent-templates";
@@ -20,6 +20,40 @@ import {
 import "./tools-tab.css";
 
 const DOCS_URL = "https://github.com/HenryCooper86/Max/blob/main/docs/tools.md#client-tools";
+
+// Rows of a list the user can remove from need keys that follow the row, not its position: otherwise the row that
+// moves up inherits the removed row's local state (a pending confirmation, half-typed text). Keys live beside the
+// list instead of inside the draft, so nothing client-only is saved or compared.
+// A change made through the list's own operations (call `own()` before it, and `drop(index)` for a removal) keeps the
+// keys. Any other new list (another draft loaded, a reset to the saved version) is a different set of rows, so it gets
+// fresh keys even when it has the same length.
+function useRowKeys(items: readonly unknown[]) {
+  const store = useRef<{ next: number; keys: number[]; seen: readonly unknown[]; own: boolean }>({
+    next: 0,
+    keys: [],
+    seen: items,
+    own: false
+  });
+  const state = store.current;
+  if (state.seen !== items) {
+    if (!state.own) state.keys = [];
+    state.seen = items;
+    state.own = false;
+  }
+  const { keys } = state;
+  while (keys.length < items.length) keys.push(state.next++);
+  keys.length = items.length;
+  return {
+    keys,
+    own: () => {
+      state.own = true;
+    },
+    drop: (index: number) => {
+      state.own = true;
+      keys.splice(index, 1);
+    }
+  };
+}
 
 type TestState = { busy: boolean; ok?: boolean; text?: string; ms?: number };
 
@@ -260,8 +294,11 @@ function ToolCard({
   const problem = tool.url.trim() ? toolUrlProblem(tool.url.trim()) : undefined;
   const saved = savedUnchanged(tool, (props.savedProject ?? props.project).studio.tools);
   const id = `cxsTool${index}`;
-  const patchParameter = (at: number, patch: Partial<StudioParameter>) =>
+  const rows = useRowKeys(tool.parameters);
+  const patchParameter = (at: number, patch: Partial<StudioParameter>) => {
+    rows.own();
     onChange({ ...tool, parameters: tool.parameters.map((item, i) => (i === at ? { ...item, ...patch } : item)) });
+  };
   return (
     <li className="cxsToolsCard">
       <NameInput
@@ -303,12 +340,15 @@ function ToolCard({
         <strong>{say("参数（智能体要传给你的信息）", "Parameters (what the agent sends you)")}</strong>
         {tool.parameters.map((parameter, at) => (
           <ParameterRow
-            key={at}
+            key={rows.keys[at]}
             parameter={parameter}
             index={at}
             toolName={id}
             onChange={(patch) => patchParameter(at, patch)}
-            onRemove={() => onChange({ ...tool, parameters: tool.parameters.filter((_, i) => i !== at) })}
+            onRemove={() => {
+              rows.drop(at);
+              onChange({ ...tool, parameters: tool.parameters.filter((_, i) => i !== at) });
+            }}
           />
         ))}
         <div className="cxsToolsActions">
@@ -316,7 +356,10 @@ function ToolCard({
             type="button"
             className="siteButton secondary small"
             disabled={tool.parameters.length >= STUDIO_LIMITS.parameters}
-            onClick={() => onChange({ ...tool, parameters: [...tool.parameters, blankParameter(tool.parameters)] })}
+            onClick={() => {
+              rows.own();
+              onChange({ ...tool, parameters: [...tool.parameters, blankParameter(tool.parameters)] });
+            }}
           >
             {say("添加参数", "Add a parameter")}
           </button>
@@ -456,7 +499,11 @@ export function ToolsTab(props: StudioTabProps) {
   const suggestions = (findTemplate(draft.studio.template)?.tools ?? []).filter(
     (suggestion) => !tools.some((tool) => tool.name === suggestion.name)
   );
-  const setTools = (next: StudioTool[]) => updateStudio({ tools: next });
+  const rows = useRowKeys(tools);
+  const setTools = (next: StudioTool[]) => {
+    rows.own();
+    updateStudio({ tools: next });
+  };
 
   return (
     <div className="cxsTools">
@@ -501,12 +548,15 @@ export function ToolsTab(props: StudioTabProps) {
         <ul className="cxsToolsList">
           {tools.map((tool, index) => (
             <ToolCard
-              key={index}
+              key={rows.keys[index]}
               tool={tool}
               index={index}
               props={props}
               onChange={(next) => setTools(tools.map((item, i) => (i === index ? next : item)))}
-              onRemove={() => setTools(tools.filter((_, i) => i !== index))}
+              onRemove={() => {
+                rows.drop(index);
+                setTools(tools.filter((_, i) => i !== index));
+              }}
             />
           ))}
         </ul>

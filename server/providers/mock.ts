@@ -718,6 +718,8 @@ export function createMockProvider(
       send(transcriptEvent(createTranscriptDelivery(), "agent", text, { final: true, useBrowserSpeech: true }));
     },
     speakNavPrompt(speech) {
+      // A turn that is already behind the rider is not announced.
+      if (speech.expiresAt !== undefined && Date.now() >= speech.expiresAt) return;
       send(transcriptEvent(createTranscriptDelivery(), "agent", speech.text, { final: true, useBrowserSpeech: true }));
     }
   };

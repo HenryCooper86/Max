@@ -736,10 +736,10 @@
     const distance = (m) => (m < 1000 ? `${Math.round(m)} 米` : `${(m / 1000).toFixed(1)} 公里`);
     const arrow = (instruction) => {
       const text = instruction.toLowerCase();
+      if (/到达|destination|arrive/.test(text)) return "⚑";
       if (/掉头|u-turn/.test(text)) return "↶";
       if (/左|left/.test(text)) return "↰";
       if (/右|right/.test(text)) return "↱";
-      if (/到达|destination|arrive/.test(text)) return "⚑";
       return "↑";
     };
     let following = true;

@@ -45,6 +45,59 @@ helmet demo.
 The helmet demo is a scripted ride: it takes no typed turns or tools and reports `textInput: false` and
 `tools: false`. Use the app preset for anything that is not the helmet.
 
+A message typed while the user is still speaking replaces the spoken turn: what had been transcribed of it is shown,
+and nothing of it is acted on after that; the rest of its words, which the backend may still send, are not taken for a
+new turn. A spoken turn that was over when the message was typed (its speech had ended, its words were still on their
+way) is not replaced: its words, as they come, complete it.
+
+With a wake word, a typed message opens the follow-up window only for speech that starts after the message. Speech
+whose audio came before the message is judged by the window as it stood before the message, whenever its words arrive.
+The window is counted from the end of a turn's speech wherever the backend or the relay's detector says when that was,
+not from when its words were written down. Where the relay cannot tell when the speech started (Gemini's own detection
+gives no start of speech), it takes the cautious reading, set out under Gemini below. When in doubt, the name is
+required. This holds on every live backend. For the same reason, a turn not meant for the assistant that ends while
+the answer to a tool's result is still to come takes that answer's place: the result still reaches the model, but what
+follows cannot be told from an answer to that turn, and is judged as one.
+
+A backend that answers turns by itself (every live backend but an OpenAI-dialect one with a wake word, for which the
+relay asks for each reply) may still answer the audio of a turn a typed message replaced. The relay cannot tell that
+reply from another: it may be heard, and a tool it asks for is run, though the replaced turn's own words are not acted
+on. On an OpenAI-dialect backend with a wake word, a reply the relay asked for is let through: the relay asks only for
+the answer to a turn it has already judged, or to a typed message. A spoken turn's answer the relay was waiting to ask
+for, behind a reply under way, is not asked for once the user starts speaking again: the new turn is answered instead.
+
+A reply held for the wake decision that ends with nothing in it (no sound, text or tool call) once its turn's speech
+is over, and before the turn is decided, leaves the turn to its words, as it would have been had the reply gone on:
+it is not decided on none, nor on the first of them (the rest may hold the name). Any other is decided when it ends,
+on the words it has by then: one that carried sound, text or a tool call, and one that carried nothing while the
+speech was still going on.
+A tool call the backend takes back (Gemini does when the user talks over the reply that made it) is not run if the relay
+still holds it for the wake decision, and is not waited for. One the relay has already passed on runs to its end: the
+relay cannot recall a device action, and neither the device nor the user is told that the backend took it back.
+
+When the connection to a live backend drops, the relay acts only on words the backend gave as final: a turn whose
+words were still settling is shown with what came of it and not acted on. If the user had already heard a reply that
+may be its answer (not a typed message's, nor one that answers an earlier turn), and those words asked the device for
+something, the relay says so, aloud and in a caption, in the session's language:
+"连接断了，刚才的事没有做，请再说一遍。" ("The connection dropped, so that wasn't done. Please say it again."). Phones
+and browsers speak it at once. The helmet's board, which hears the relay's lines in the backend's voice, is shown the
+caption at once and hears the line once the connection is back, with any other line the relay said meanwhile (the last
+four, each for up to 20 seconds, a navigation prompt only until it is out of date). If the connection does not come
+back, the caption on its HUD is all the board gets of them (see the RDK board in
+[max-helmet.md](max-helmet.md#max-navigation-reliability)).
+
+A line the relay asks the backend to say (a greeting, a device result, a navigation prompt on the board) is heard as
+that line: a reply the backend says answers the user's speech, or a typed message, is not taken for it, whatever lines
+are waiting, and is judged as any other reply. Where the backend labels no reply, the one taken for the line's is held
+until it is done; under a wake word it is then heard only if every spoken turn it might answer instead was meant for
+the assistant. An unlabelled reply is not taken for the line at all while a tool call is outstanding or a continuation
+of its result (including a refused call's) may still be due: it is judged by the ordinary tool rules, and the line
+stays pending for a later reply, bounded by its expiry. If the line waits past its expiry and is never said, its
+caption remains final: the protocol has no caption-withdrawal event.
+
+On every live backend, `doubao` included, an app assistant is given none of what a wearable carries: no riding
+context, no device actions (torch, volume, camera, calls), no weather and no use of the user's position.
+
 ## Pictures
 
 A user can show the assistant a picture during a conversation (`image.input`, see the [protocol](protocol.md#imageinput)
@@ -174,14 +227,17 @@ DOUBAO_RESOURCE_ID=volc.speech.dialog
 DOUBAO_AGENT_WS_URL=wss://openspeech.bytedance.com/api/v3/realtime/dialogue
 ```
 
-| Setting                                                | Default                          | Purpose                                                       |
-| ------------------------------------------------------ | -------------------------------- | ------------------------------------------------------------- |
-| `DOUBAO_API_KEY`                                       | none                             | Speech console API key. The usual way to authenticate.        |
-| `DOUBAO_APP_ID`, `DOUBAO_APP_KEY`, `DOUBAO_ACCESS_KEY` | none                             | Legacy credentials, used only when `DOUBAO_API_KEY` is empty. |
-| `DOUBAO_VOICE`                                         | `zh_female_vv_jupiter_bigtts`    | Female voice.                                                 |
-| `DOUBAO_VOICE_MALE`                                    | `zh_male_yunzhou_jupiter_bigtts` | Male voice.                                                   |
-| `DOUBAO_REALTIME_MODEL`                                | `1.2.1.1`                        | Model version.                                                |
-| `DOUBAO_VAD_END_MS`                                    | `900`                            | Silence that ends a turn.                                     |
+| Setting                                                | Default                          | Purpose                                                                                                                                  |
+| ------------------------------------------------------ | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `DOUBAO_API_KEY`                                       | none                             | Speech console API key. The usual way to authenticate.                                                                                   |
+| `DOUBAO_APP_ID`, `DOUBAO_APP_KEY`, `DOUBAO_ACCESS_KEY` | none                             | Legacy credentials, used only when `DOUBAO_API_KEY` is empty.                                                                            |
+| `DOUBAO_VOICE`                                         | `zh_female_vv_jupiter_bigtts`    | Female voice.                                                                                                                            |
+| `DOUBAO_VOICE_MALE`                                    | `zh_male_yunzhou_jupiter_bigtts` | Male voice.                                                                                                                              |
+| `DOUBAO_REALTIME_MODEL`                                | `1.2.1.1`                        | Model version.                                                                                                                           |
+| `DOUBAO_VAD_END_MS`                                    | `900`                            | Silence that ends a turn.                                                                                                                |
+| `DOUBAO_ASR_TURN_TIMEOUT_MS`                           | `30000`                          | Longest a rider's turn may go unrecognised before the relay reconnects (5000 to 60000).                                                  |
+| `DOUBAO_TTS_APPID`, `DOUBAO_TTS_TOKEN`                 | none                             | Credentials of Doubao's separate speech synthesis, which speaks the relay's confirmations to an RDK board. Without both it says nothing. |
+| `DOUBAO_TTS_VOICE`                                     | `zh_female_qingxin`              | Voice of that synthesis. Not a realtime speaker ID: it does not follow `DOUBAO_VOICE` or the 女声/男声 toggle.                           |
 
 Doubao has more tuning variables (speech rate, loudness, timeouts). They are listed in `.env.example`. Doubao cannot
 call tools and does not accept typed input.
@@ -261,6 +317,81 @@ Gemini detects the user's speech itself. To tune it:
 | `GEMINI_VAD_PREFIX_MS`     | Gemini's | The speech needed before a turn starts, 0 to 2000 ms.                                   |
 
 As with OpenAI, these were checked against Google's documentation and the relay's tests, not against Google's servers.
+
+Gemini often starts to answer before its transcript of what the user said has arrived. With a wake word on, the relay
+holds such a reply, its sound, text and tool calls, until the turn's words are complete: when Gemini finishes the reply
+(`turnComplete`), when the user talks over it (`interrupted`), or when a new turn of speech starts. The reply is let
+through when the words name the assistant, or the turn falls in the follow-up window, and dropped otherwise. If none of that has happened after 1.5 seconds,
+the relay decides on the words it has by then, and a reply with no words to go on is dropped; words that come later
+complete the turn's transcript but do not change the decision. With the relay's turn detector, within 5 seconds of a
+tool's result, what Gemini says is not taken for an answer to a turn the user spoke, and is not held, unless the user
+spoke over the reply that asked for the tool (see below). With Gemini's own detection, any continuation of a tool's
+result is held until it is done and judged on every spoken turn it might answer instead: the reply could be that
+continuation, or the answer to speech whose words have not arrived yet. While such a continuation is still playing,
+the ordinary 1.5-second wait does not decide a turn with no words yet: it is judged on the words that arrive as the
+continuation plays, or on none when the continuation ends.
+
+Gemini says nothing of which turn a reply answers, so with a wake word the relay sends typed messages to it one at a
+time, and only when it owes no answer: a message waits while Gemini is replying, while an earlier message has not been
+answered, while a spoken turn that ended has not been answered, and while a tool call Gemini made is still waiting for
+its result (what Gemini makes of the result would follow the message). A reply under way is waited for to its end; past
+that, a message waits until the answer it is behind has had 3 seconds to begin (5 seconds after a tool's result, or
+after the answer to a typed message when a spoken turn's answer may follow it, or after a reply that may be either what
+Gemini makes of a tool's result or the answer to speech, the other then still to come) and has not, and never into speech the
+relay's turn detector has open. Speech that starts meanwhile does not send it sooner. With Gemini's own detection, a
+turn whose words are in but which Gemini has not answered holds the message for up to 8 seconds; talk over a reply
+that brings no words and no answer (wind, say) instead holds it for the remainder of 3 seconds from that talk's start,
+so a message waiting is sent for as long as the connection lasts. A typed message's answer is expected within 5 seconds of the message (or of the end
+of the speech the message waited through); a reply that begins later is not taken for it. The first reply Gemini gives
+after a typed message is its answer and is not held. When Gemini's reply after a message waited may answer a spoken turn
+instead, the relay holds it as it holds any reply, and lets it through only if every spoken turn it might answer was
+meant for the assistant; the same goes for a reply that may answer any of several spoken turns, and for a spoken turn's
+answer that Gemini gives after a typed message's.
+
+A line the relay asks Gemini to say (a greeting, a device result, a navigation prompt on the board) waits in the same
+queue and for the same things, and for speech the relay's turn detector has open rather than end it. With the relay's
+detector, what Gemini says next after it is the line and is not held. With Gemini's own detection, speech the relay
+does not know of yet may be what that reply answers instead, so it is held until done and judged on every such turn.
+Speech that starts meanwhile does not send the line sooner, and its answer is
+waited for too: sent while Gemini owes an answer to speech, the line could be answered in one reply with that speech,
+and an answer to speech not meant for the assistant taken for the line's. So a line can wait through the user's next
+turn and its answer; it is given up if it cannot be sent within 20 seconds, and a navigation prompt as soon as it is
+out of date.
+
+With the relay's turn detector, a typed message replaces the turn the detector has open; with Gemini's own detection,
+which says nothing of where a turn ends, it replaces the turn Gemini has heard words of (or heard talk over a reply)
+and not yet begun to answer. Words Gemini still transcribes of a replaced turn are not taken for a new turn: with the
+relay's turn detector, until it hears the user again; with Gemini's own detection, until the user talks over a reply or
+the next reply ends (the message's own, or one Gemini gives before it while the message waits).
+
+Gemini's own detection says when the user talked over a reply (`interrupted`), but not when other speech began: the
+relay knows that speech by its words alone. Words that arrive during a typed message's reply without an `interrupted`,
+in the 5 seconds after it, or while the reply Gemini gives next plays (a line's excepted), are taken to be from speech
+before it, and judged by the window as it stood before the message; a turn is let through then only if that window and
+the one open when its words came both allow it. When that reply is what Gemini makes of the message's tool results,
+words are taken the same way while it plays and for 5 seconds after it, unless the words that came as it played named
+the assistant: then what follows is judged by the window open at the time. A turn known only by its words is taken to
+have begun 4 seconds before they came, and the window it opens is counted from then; one a message is typed over is
+judged at the message, as its speech may have gone on until then.
+When Gemini finishes answering a turn before any of its words arrived, words within the next 5 seconds may still be
+that turn's late transcript. If they run into another turn, a name in them is not trusted to belong to the new turn:
+only the follow-up window can address it. Late words of a turn a typed message replaced are instead discarded, so they
+cannot make a later turn's name suspect. When a reply that may instead answer new speech is playing, words that come
+then are not reported as that turn's either: the relay opens a turn of its own, undecided until its words decide it,
+rather than let the reply through on the typed message's verdict alone. And a fresh address to the assistant while an
+earlier turn's late words are still open begins a new turn, not more of that turn, whose command would otherwise run
+a second time on the combined transcript.
+What Gemini makes of a tool's result, after the user spoke over the reply that asked for it, is not taken for that
+reply's: it may answer the speech, and is let through only if the speech was meant for the assistant too.
+For the same reason, a spoken turn's answer that Gemini begins after a typed message's answer has begun (one owed from
+before the message, or the answer to the latest turn when a message waited) may instead answer speech whose words have
+not come yet. The relay holds all of it, sound, text and tool calls, until Gemini has finished that reply, and then
+lets it through only if every turn it might answer was meant for the assistant: the turn it is owed to, any spoken
+since the message, and any whose words came while it was held. Gemini may write down such speech after it has finished
+the reply, so the relay gives those words 1.5 seconds more (less if Gemini begins its next reply, or the connection goes,
+first); a turn they open that is not decided by then counts as not meant for the assistant. A reply it drops has its tool calls refused, as for any reply not meant for the assistant. A
+reply longer than 80 seconds is not held to its end: it is given up whole, none of it heard or shown and its tool calls
+refused, rather than let out cut short.
 
 ### pipeline
 

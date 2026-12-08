@@ -107,7 +107,9 @@ async def test_transcription_formats(make_app):
         verbose = await c.post("/v1/audio/transcriptions", files=f, data={"response_format": "verbose_json"})
         body = verbose.json()
         assert body["task"] == "transcribe" and body["text"] == "heard 2.0s"
-        assert body["duration"] == 2.0 and body["segments"] == []
+        assert body["duration"] == 2.0
+        assert body["language"] == "en"
+        assert body["segments"] == [{"id": 0, "start": 0.0, "end": 2.0, "text": "heard 2.0s"}]
         srt = await c.post("/v1/audio/transcriptions", files=f, data={"response_format": "srt"})
         assert srt.status_code == 400 and error(srt)["param"] == "response_format"
 
@@ -134,6 +136,37 @@ async def test_verbose_json_segments(make_app):
         {"id": 1, "start": 0.5, "end": 1.0, "text": "b"},
     ]
     assert r.json()["language"] == "en"
+
+
+async def test_verbose_json_language_is_a_string_when_the_engine_reports_none(make_app):
+    class NoLanguage:
+        id = "nolang"
+        model_id = "fake-nolang"
+
+        def transcribe(self, audio, rate, *, language=None, prompt=None):
+            return Transcript("hi", None, 1.0)
+
+        def warm_up(self):
+            pass
+
+    async with client(make_app(stt=NoLanguage())) as c:
+        files = {"file": ("a.wav", wav_16k())}
+        bare = await c.post("/v1/audio/transcriptions", files=files, data={"response_format": "verbose_json"})
+        hinted = await c.post(
+            "/v1/audio/transcriptions",
+            files=files,
+            data={"response_format": "verbose_json", "language": "zh-CN"},
+        )
+    assert bare.json()["language"] == ""
+    assert hinted.json()["language"] == "zh"
+
+
+async def test_fake_engine_reports_the_hint_else_a_default_language(make_app):
+    async with client(make_app()) as c:
+        files = {"file": ("a.wav", wav_16k())}
+        data = {"response_format": "verbose_json", "language": "fr"}
+        hinted = await c.post("/v1/audio/transcriptions", files=files, data=data)
+    assert hinted.json()["language"] == "fr"
 
 
 async def test_invalid_audio_and_missing_file(make_app):
@@ -587,3 +620,21 @@ async def test_discovery_publishes_the_live_languages_and_limits(make_app):
         assert (await c.get("/.well-known/max-speech")).json()["live"]["idle_timeout_s"] == 120
     async with client(make_app()) as c:
         assert "live" not in (await c.get("/.well-known/max-speech")).json()
+
+
+class LegacyIdTts(FakeTts):
+    """Speaks the old id `old` (mapped to `alpha`) without listing it, as Kokoro does for its v1.0 Chinese ids."""
+
+    legacy_voice_ids = frozenset({"old"})
+
+    def synthesize(self, text, voice, **kw):
+        return super().synthesize(text, "alpha" if voice == "old" else voice, **kw)
+
+
+async def test_an_unlisted_legacy_voice_id_is_still_accepted(make_app):
+    body = {"model": "kokoro", "input": "Hello there.", "response_format": "pcm"}
+    async with client(make_app(tts=LegacyIdTts())) as c:
+        legacy = await c.post("/v1/audio/speech", json={**body, "voice": "old"})
+        other = await c.post("/v1/audio/speech", json={**body, "voice": "nobody"})
+    assert legacy.status_code == 200 and legacy.content
+    assert other.status_code == 404 and error(other)["code"] == "voice_not_found"

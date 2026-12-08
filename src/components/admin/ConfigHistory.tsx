@@ -27,7 +27,7 @@ const DEFAULT_API = { fetchStudioHistory, restoreStudioVersion };
 type Props = {
   /** Changes whenever the config on the relay has changed, so the list is read again. */
   revision: number;
-  /** True while the Studio has unsaved edits: a restore discards them, and says so first. */
+  /** True while Assistant settings has unsaved edits: a restore discards them, and says so first. */
   unsaved: boolean;
   disabled: boolean;
   onRestored: (state: StudioRestored) => void;
@@ -37,7 +37,7 @@ type Props = {
 };
 
 /**
- * Admin → Studio → History: the assistant configs that have been live on this
+ * Admin → Assistant settings → History: the assistant configs that have been live on this
  * relay, newest first, and a way back to any of them.
  */
 export function ConfigHistory({
@@ -78,7 +78,7 @@ export function ConfigHistory({
     by === "file"
       ? say("服务器上的配置文件", "the config file on the server")
       : by === "studio"
-        ? say("管理后台", "the Studio")
+        ? say("助手设置", "Assistant settings")
         : by === "defaults"
           ? say("中继内置的默认助手", "the relay's built-in assistant")
           : by;

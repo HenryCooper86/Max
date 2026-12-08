@@ -75,7 +75,7 @@ when it starts. The protocol, turn-taking rules and the session benchmark are in
 - Voice cloning with consent: an admin adds a voice from 5 to 30 seconds of recorded speech. On by default on Apple
   silicon; on a CPU it is opt-in with `SPEECH_CLONING_MODEL=moss-tts-nano-onnx`; there is none on NVIDIA yet.
 - Voice design: describe a voice and pick one of three candidates. Apple silicon with at least 24 GB of memory.
-- A **Voices** section in the relay's admin Studio to hear voices, clone or design one, choose the assistant's voice
+- A **Voices** section in the relay's Assistant settings to hear voices, clone or design one, choose the assistant's voice
   (`voice.id` in the assistant config, which overrides `MAX_SPEECH_VOICE`) and edit pronunciations. The relay proxies
   it, so the browser never sees the speech server's address or key; it needs `MAX_SPEECH=on` or `MAX_SPEECH_URL`.
 

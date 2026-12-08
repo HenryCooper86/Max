@@ -229,8 +229,8 @@ session core, so it behaves the same whichever model is plugged in.
 
 Everything about the assistant lives in one file, `assistant.config.json`: its name, what it is for (`"device": "app"`
 for a software assistant), its instructions, greeting, languages, voice, look and tools. Run `npm run setup` for an
-interactive wizard, or edit it in the browser at Admin → Studio. What you save there goes to the file named by
-`ASSISTANT_CONFIG`, or when that is unset to the Studio's own copy, `~/.max-relay/assistant.config.json` (the default
+interactive wizard, or edit it in the browser at Admin → Assistant settings. What you save there goes to the file named by
+`ASSISTANT_CONFIG`, or when that is unset to Assistant settings' own copy, `~/.max-relay/assistant.config.json` (the default
 `STUDIO_DIR`), which then takes precedence over this file. The [configuration reference](docs/configuration.md) lists
 every key.
 

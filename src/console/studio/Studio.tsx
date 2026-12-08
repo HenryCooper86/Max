@@ -31,7 +31,7 @@ const TABS: { id: StudioTab; zh: string; en: string }[] = [
   { id: "tools", zh: "工具", en: "Tools" },
   { id: "flow", zh: "流程", en: "Flow" },
   { id: "test", zh: "测试", en: "Test" },
-  { id: "install", zh: "安装", en: "Install" },
+  { id: "install", zh: "运行在哪", en: "Where it runs" },
   { id: "history", zh: "对话", en: "Conversations" },
   { id: "usage", zh: "用量", en: "Usage" },
   { id: "settings", zh: "设置", en: "Settings" }

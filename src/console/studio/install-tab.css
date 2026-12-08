@@ -170,3 +170,75 @@
   background: var(--accent);
   color: var(--on-accent);
 }
+
+/* Where it runs: the non-website scenarios */
+.cxsRun {
+  display: grid;
+  min-width: 0;
+  gap: 24px;
+}
+
+.cxsRunCards {
+  margin: 0;
+}
+
+.cxsRunQuestion {
+  margin: 0 0 12px;
+}
+
+.cxsRunQuestion p {
+  margin: 4px 0;
+}
+
+.cxsRunLink {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--fs-13);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.cxsRunHelp {
+  padding: 8px 12px;
+  border: var(--line-w, 1px) solid var(--line);
+  border-radius: var(--radius-control);
+}
+
+.cxsRunHelp summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.cxsRunHelp dt {
+  margin-top: 12px;
+  font-weight: 600;
+}
+
+.cxsRunHelp dd {
+  margin: 2px 0 0;
+  color: var(--text-2);
+}
+
+.cxsRunWarnings {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 20px;
+}
+
+.cxsRunFile h4 {
+  margin: 0;
+  font: var(--fs-15) var(--font-mono);
+}
+
+.cxsRunActions {
+  display: inline-flex;
+  gap: 8px;
+}
+
+.cxsScenarios {
+  margin: 0;
+}

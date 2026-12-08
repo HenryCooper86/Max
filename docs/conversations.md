@@ -14,10 +14,10 @@ These features belong to the relay's own assistant. A Max Cloud project has no c
 agents, analysis, conversation webhook and traces are set in its Studio rather than with the keys on this page (its
 history is in the console too, see [Max Cloud](cloud.md#the-studio)).
 
-Admin → Studio does not edit the keys on this page, and keeps them when it saves: `conversation`, `agents`, `analysis`,
-`privacy` and `guardrails` (and `knowledge` and `mcpServers`) are copied into the Studio's own file from the config the relay is
-running. After that first save the Studio's file is the one the relay reads, so later changes to these keys go there,
-or into a file named by `ASSISTANT_CONFIG`, which wins over the Studio's. See
+Admin → Assistant settings does not edit the keys on this page, and keeps them when it saves: `conversation`, `agents`, `analysis`,
+`privacy` and `guardrails` (and `knowledge` and `mcpServers`) are copied into Assistant settings' own file from the config the relay is
+running. After that first save Assistant settings' file is the one the relay reads, so later changes to these keys go there,
+or into a file named by `ASSISTANT_CONFIG`, which wins over Assistant settings'. See
 [where the config file is read from](configuration.md).
 
 ## Checking in, a time limit and ending the conversation
@@ -383,8 +383,8 @@ step, write when to come to it and what it does, tick its tools, and draw an arr
 step's right edge to another step (or choose the target in the step's editor, which also works from the keyboard).
 The condition is written on the arrow. Saving changes the `agents` key and leaves every other setting as it is, takes
 effect for new conversations at once, and is kept in the [config history](#going-back-to-an-earlier-config), so a
-flow can be gone back to. It writes the same file as a save in Admin → Studio: the file `ASSISTANT_CONFIG` names
-(rewritten as plain JSON), or else the Studio's own file, which from then on wins over `./assistant.config.json`
+flow can be gone back to. It writes the same file as a save in Admin → Assistant settings: the file `ASSISTANT_CONFIG` names
+(rewritten as plain JSON), or else Assistant settings' own file, which from then on wins over `./assistant.config.json`
 (see [the config file](configuration.md)). A flow that is not right in every part (a step without instructions, a
 name used twice) is not saved, and the builder says what to fix. It also points out, without stopping the save, a
 step that no arrow leads to from Start. A step's name is taken when you leave the field, and the arrows that lead to
@@ -1191,7 +1191,7 @@ and otherwise by the visitor's network address. Only a user id is exact:
 
 For a test you want to rely on, give users an id with a [session token](security.md#session-tokens).
 
-**The Studio.** Admin → Studio does not show `variants` or `version` in its form and keeps both as they are when it saves. So an
+**Assistant settings.** Admin → Assistant settings does not show `variants` or `version` in its form and keeps both as they are when it saves. So an
 edit there to a key that a variant replaces (the greeting, say) changes the config and every variant that does not
 replace it, and conversations before and after the edit are counted under the same `version`. Change `version` in the
 file when you want them told apart.
@@ -1293,15 +1293,15 @@ their servers for this feature.
 The relay keeps the assistant configs that have been live on it, so a change that made the assistant worse can be
 undone without finding the old file.
 
-A config is kept when an admin saves in the Studio or changes the logo, when one is restored, and when the relay
+A config is kept when an admin saves in Assistant settings or changes the logo, when one is restored, and when the relay
 starts with a config file that differs from the newest one kept, which is how an edit by hand gets in. A relay that
 runs its built-in assistant keeps that as the first entry when the first config is saved. Saving the same config twice
 in a row keeps it once. The last 50 are kept, as files in `$STUDIO_DIR/config-history` (default
-`~/.max-relay/config-history`) that only the relay's user can read. Each one is the whole config: the keys the Studio
+`~/.max-relay/config-history`) that only the relay's user can read. Each one is the whole config: the keys Assistant settings
 does not edit (`tools`, `guardrails`, `variants`, `knowledge` and the rest) are in it too.
 
-**In the app.** Admin → Studio → History lists them, newest first: when each went live, who made it so (an admin's
-name, "the Studio" for a logo change, "the config file on the server" for one found at startup), its `version` label,
+**In the app.** Admin → Assistant settings → History lists them, newest first: when each went live, who made it so (an admin's
+name, "Assistant settings" for a logo change, "the config file on the server" for one found at startup), its `version` label,
 and which top-level keys differ from the one before. **Restore** makes one the live config again, after a
 confirmation.
 
@@ -1311,7 +1311,7 @@ confirmation.
 | --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | `GET /auth/admin/studio/history`              | `versions`: `id`, `savedAt`, `by`, `name`, `version`, `changed`, `current`, and `restoredFrom` |
 | `GET /auth/admin/studio/history/:id`          | One version with its whole `config` (without the path of an uploaded logo)                     |
-| `POST /auth/admin/studio/history/:id/restore` | The Studio's state after the restore, and `restartFor`                                         |
+| `POST /auth/admin/studio/history/:id/restore` | Assistant settings' state after the restore, and `restartFor`                                  |
 | `DELETE /auth/admin/studio/history/:id`       | Removes that version, and answers with the list that is left                                   |
 
 **What a restore does not change.** `toolsModule` and `mcpServers` stay as the config file has them now. They can
@@ -1324,7 +1324,7 @@ itself a step you can undo. New conversations use it at once; one in progress ke
 persona, greeting, conversation settings, agents, guardrails and the variants' own keys change at once. Four things
 the relay reads only when it starts: the tools (with `mcpServers` and `knowledge`), `analysis`, `privacy`, and whether
 there are variants at all. When the restored config differs in one of them from what the relay started with, the
-answer's `restartFor` names it (for example `["tools"]`), the Studio says so, and the running relay keeps the old one
+answer's `restartFor` names it (for example `["tools"]`), Assistant settings says so, and the running relay keeps the old one
 until you restart it. `privacy` is the one that is split: what is remembered about a user is redacted by the restored
 setting at once, while records, traces and the webhook keep the old setting until the restart. When the config file
 cannot be written (a read-only mount, say) the restore fails with a 500 and nothing changes.
@@ -1341,7 +1341,7 @@ config, so no restore brings back a voice that does not exist. API keys and back
 assistant config and are not in the history. A Max Cloud project keeps less: its live settings, the previous ones and a
 draft, with a way back to the previous ones (see [restoring a revision](cloud.md#testing-publishing-and-restoring-a-revision)).
 
-**What was tested.** On a local relay: a config file with a webhook tool and guardrails, a save from the Studio, the
+**What was tested.** On a local relay: a config file with a webhook tool and guardrails, a save from Assistant settings, the
 list, a restore, an edit of the file by hand followed by a restart (kept as a new entry), a restart with nothing
 changed (nothing added), and a restore that brought a removed tool back (`restartFor: ["tools"]`, the tool loaded
 after the restart). Requests without an admin's token and ids that are not versions were refused. The History panel

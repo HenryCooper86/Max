@@ -4,7 +4,7 @@ Two places configure the relay:
 
 - **`assistant.config.json`**: who the assistant is, what it does and how it looks. It is safe to keep in version
   control. `npm run setup` writes it interactively (run again, it changes only what it asks about and keeps the rest),
-  and admins can edit most of it at Admin → Studio.
+  and admins can edit most of it at Admin → Assistant settings.
 - **Environment variables** (`.env`): secrets, the voice backend, and how the relay runs. Start from `.env.example`,
   which documents every variable.
 
@@ -13,7 +13,7 @@ Two places configure the relay:
 The first of these that exists wins:
 
 1. The file named by `ASSISTANT_CONFIG` (set `ASSISTANT_CONFIG=off` to ignore every config file).
-2. The file the Studio saved: `$STUDIO_DIR/assistant.config.json` (default `~/.max-relay/`). It lives
+2. The file Assistant settings saved: `$STUDIO_DIR/assistant.config.json` (default `~/.max-relay/`). It lives
    outside the app directory so a deploy does not erase it.
 3. `assistant.config.json` in the directory the relay was started from.
 
@@ -51,7 +51,7 @@ Every key is optional.
 | `toolsModule` | string | A TypeScript or JavaScript module whose default export is a list of code tools. Relative to this file.      |
 | `tools`       | array  | Webhook tools: `name`, `description`, `parameters` and `webhook` (`url`, `headers`, `secret`, `timeoutMs`). |
 
-Both are described in the [tools guide](tools.md). The Studio keeps them when it saves, but does not edit them: a
+Both are described in the [tools guide](tools.md). Assistant settings keeps them when it saves, but does not edit them: a
 module path is code on the server's disk, so it is set by whoever deploys the relay.
 
 Two more keys add tools from other places:
@@ -79,16 +79,16 @@ to Max Cloud projects. Each is explained in [running a conversation](conversatio
 A bad entry in any of these is skipped or ignored with a line in the relay's startup log, and the rest of the file still
 applies.
 
-Admin → Studio edits only the identity, look and sound keys. When it saves, it copies `tools`, `toolsModule`,
+Admin → Assistant settings edits only the identity, look and sound keys. When it saves, it copies `tools`, `toolsModule`,
 `conversation`, `agents`, `analysis`, `privacy`, `guardrails`, `variants`, `version`, `knowledge` and `mcpServers` into its own file from the config the
-relay is running (relative `knowledge` paths become absolute), so a save never drops them. The Studio's file then wins
+relay is running (relative `knowledge` paths become absolute), so a save never drops them. Assistant settings' file then wins
 over `./assistant.config.json`: change these keys there afterwards, or keep your config in a file named by
-`ASSISTANT_CONFIG`, which wins over the Studio's.
+`ASSISTANT_CONFIG`, which wins over Assistant settings'.
 
 Admin → Flow edits `agents` on a canvas and leaves the other keys as they are. It writes the same file as a save
-in the Studio, with the same carry-over when that file does not exist yet: see [flows](conversations.md#flows).
+in Assistant settings, with the same carry-over when that file does not exist yet: see [flows](conversations.md#flows).
 
-The relay keeps the last 50 configs that were live, and Admin → Studio → History goes back to any of them. See
+The relay keeps the last 50 configs that were live, and Admin → Assistant settings → History goes back to any of them. See
 [going back to an earlier config](conversations.md#going-back-to-an-earlier-config).
 
 ### Look and sound
@@ -334,7 +334,7 @@ Set `WEBRTC=on` to let web clients send audio over WebRTC instead of the WebSock
 | Variable                                    | Default        | What it does                                                                              |
 | ------------------------------------------- | -------------- | ----------------------------------------------------------------------------------------- |
 | `ASSISTANT_CONFIG`                          | none           | Path of the config file, or `off`.                                                        |
-| `STUDIO_DIR`                                | `~/.max-relay` | Where the Studio keeps its config, its history, the logo and saved backend keys.          |
+| `STUDIO_DIR`                                | `~/.max-relay` | Where Assistant settings keeps its config, its history, the logo and saved backend keys.  |
 | `AGENT_WAKE_WORD`                           | `on`           | `off` turns the wake word off for every assistant.                                        |
 | `NOISE_SUPPRESSION`                         | `off`          | `phone` cleans the audio of phone calls, `on` of every session. See below.                |
 | `VOICE_EQUALIZER_ADJUSTABLE`                | `on`           | `off` stops users changing the voice equaliser.                                           |

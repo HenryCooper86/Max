@@ -35,10 +35,13 @@ import collections
 import json
 import math
 import os
+import socket
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 import wave
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Deque, Dict, List, Optional
@@ -57,8 +60,10 @@ POLICY_CLOSE_CODE = 1008  # the relay refused the credentials; do not retry with
 # from (docs/protocol.md, "Close codes"). The relay's own close reason is quoted
 # after the cause: for 1008 only the relay knows whether the session expired,
 # the account was deleted, a key was rotated or a project is not ready. This
-# client is given one token on its command line and has no way to fetch another,
-# so refused credentials are as final as an empty allowance.
+# client either has one token from its command line or fetches a fresh one per
+# connect with --token-url, so a refusal is about the credentials behind the token
+# (a rotated key, a deleted account, a project not ready), which another token
+# from the same place would not fix: it is as final as an empty allowance.
 FINAL_CLOSES = {
     USAGE_LIMIT_CLOSE_CODE: (
         "voice minutes used up ({reason}); the relay will refuse every connection until the allowance resets "
@@ -201,6 +206,48 @@ class InterruptionGuard:
 
     def confirmed(self, now: float) -> bool:
         return now - self._heard_at <= self.window_seconds
+
+
+class TokenFetchError(Exception):
+    """The token URL gave no usable token. `final` is set when asking again cannot help."""
+
+    def __init__(self, message: str, final: bool = False):
+        super().__init__(message)
+        self.final = final
+
+
+def fetch_token(url: str, timeout: float = 10.0, key: str = "", device_id: str = "") -> str:
+    """Ask the token URL for a fresh token: POST, empty body, JSON back with a `token` string.
+
+    Max Cloud session tokens (vst_...) are short-lived, so a device cannot hold one. It asks a small
+    endpoint on your own server, which mints one with your project key (the key never reaches the device).
+    With `key`, it is sent as `Authorization: Bearer <key>` so the endpoint can refuse strangers; `device_id`
+    goes in `x-device-id` so the server can count usage per device. Blocking; the session loop runs it in a thread.
+    """
+    headers = {"content-type": "application/json"}
+    if key:
+        headers["authorization"] = f"Bearer {key}"
+    if device_id:
+        headers["x-device-id"] = device_id
+    try:
+        request = urllib.request.Request(url, data=b"", method="POST", headers=headers)
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = response.read()
+    except urllib.error.HTTPError as error:
+        # 401/403: the token URL itself refuses this device. Asking again will not change that.
+        raise TokenFetchError(f"the token URL answered {error.code}", final=error.code in (401, 403)) from None
+    except (urllib.error.URLError, OSError) as error:
+        raise TokenFetchError(f"could not reach the token URL: {getattr(error, 'reason', error)}") from None
+    except ValueError as error:
+        # A URL or header the request cannot be built from (a newline in --device-id, a URL with no scheme).
+        raise TokenFetchError(f"the token request is not valid: {error}") from None
+    try:
+        token = json.loads(body).get("token")
+    except (ValueError, AttributeError):
+        raise TokenFetchError("the token URL did not answer with a JSON object") from None
+    if not isinstance(token, str) or not token:
+        raise TokenFetchError("the token URL's reply has no `token` string")
+    return token
 
 
 # --------------------------------------------------------------------------
@@ -355,6 +402,9 @@ class WavSpeaker:
 class Settings:
     relay: str
     token: str = ""
+    token_url: str = ""  # when set, a fresh token is fetched from here before every connect
+    token_url_key: str = ""  # sent as `Authorization: Bearer` on the token POST
+    device_id: str = ""  # sent as `x-device-id` on the token POST
     label: str = "Reference device"
     audio: DeviceAudio = field(default_factory=DeviceAudio)
     gate_threshold: float = 900.0
@@ -389,7 +439,17 @@ class Device:
             close_code = None
             close_reason = None
             try:
-                url = relay_url(self.settings.relay, self.settings.token)
+                token = self.settings.token
+                if self.settings.token_url:
+                    # Session tokens expire, so every connect and reconnect gets a fresh one.
+                    token = await asyncio.get_running_loop().run_in_executor(
+                        None,
+                        lambda: fetch_token(
+                            self.settings.token_url, key=self.settings.token_url_key, device_id=self.settings.device_id
+                        ),
+                    )
+                    self.log("[token] fetched a fresh token")
+                url = relay_url(self.settings.relay, token)
                 async with websockets.connect(url, ping_interval=15, ping_timeout=15, max_size=None) as socket:
                     attempt = 0  # a successful connection resets the backoff
                     try:
@@ -402,6 +462,12 @@ class Device:
                     close_code, close_reason = socket.close_code, socket.close_reason
             except asyncio.CancelledError:
                 raise
+            except TokenFetchError as error:
+                self.log(f"[token] {error}")
+                if error.final:
+                    self.log("[token] the token URL refused this device, so this client is not retrying")
+                    return
+                # Anything else is treated like a failed connect: back off below and ask again.
             except Exception as error:  # refused, dropped, timed out: all end up here
                 self.log(f"[link] {type(error).__name__}: {error}")
                 # A close the relay started arrives as an exception carrying its close frame.
@@ -527,7 +593,16 @@ def parse_arguments(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Reference device client for the Max voice kit.")
     parser.add_argument("--relay", default=os.environ.get("MAX_RELAY_URL", "ws://localhost:8787/agent"),
                         help="the relay's /agent address (ws:// or wss://)")
-    parser.add_argument("--token", default=os.environ.get("MAX_RELAY_TOKEN", ""), help="relay or session token, if the relay needs one")
+    parser.add_argument("--token", default=None, help="relay or session token, if the relay needs one (env MAX_RELAY_TOKEN)")
+    parser.add_argument("--token-url", default=None, metavar="URL",
+                        help="POST here before every connect for a fresh token ({\"token\": ...}); for Max Cloud session "
+                             "tokens, which expire. Not with --token (env MAX_TOKEN_URL)")
+    parser.add_argument("--token-url-key", default=None, metavar="KEY",
+                        help="the device key your token URL expects, sent as `Authorization: Bearer KEY` on the token "
+                             "POST. Only with --token-url (env MAX_TOKEN_URL_KEY)")
+    parser.add_argument("--device-id", default=None, metavar="ID",
+                        help="sent as `x-device-id` on the token POST so usage is counted per device "
+                             "(env MAX_DEVICE_ID; default: this machine's hostname)")
     parser.add_argument("--label", default="Reference device", help="how this device shows up in the relay's logs")
     sound = parser.add_argument_group("sound card")
     sound.add_argument("--input-device", help="microphone device name or index (default: system default)")
@@ -544,7 +619,23 @@ def parse_arguments(argv: Optional[List[str]] = None) -> argparse.Namespace:
     declare.add_argument("--microphones", type=int, help="number of microphones")
     declare.add_argument("--speaker", choices=("sealed", "open", "bone", "loudspeaker"), help="how the voice reaches the wearer")
     parser.add_argument("--gate-threshold", type=float, default=900.0, help="loudness (RMS, 0-32768) that counts as speech")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.token_url == "":
+        args.token_url = None  # `--token-url ""` (an unset shell variable) counts as not given
+    # A flag beats the environment; the two sources of a token only clash when both are given alike.
+    if args.token is not None and args.token_url is not None:
+        parser.error("--token and --token-url are mutually exclusive")
+    if args.token is None and args.token_url is None:
+        args.token, args.token_url = os.environ.get("MAX_RELAY_TOKEN", ""), os.environ.get("MAX_TOKEN_URL", "")
+        if args.token and args.token_url:
+            parser.error("MAX_RELAY_TOKEN and MAX_TOKEN_URL are mutually exclusive: set only one")
+    args.token, args.token_url = args.token or "", args.token_url or ""
+    args.token_url_key = args.token_url_key if args.token_url_key is not None else os.environ.get("MAX_TOKEN_URL_KEY", "")
+    if args.token_url_key and not args.token_url:
+        parser.error("--token-url-key (MAX_TOKEN_URL_KEY) only works with --token-url")
+    args.device_id = args.device_id if args.device_id is not None else os.environ.get("MAX_DEVICE_ID", "")
+    args.device_id = args.device_id or socket.gethostname()
+    return args
 
 
 async def main(argv: Optional[List[str]] = None) -> Device:
@@ -558,7 +649,7 @@ async def main(argv: Optional[List[str]] = None) -> Device:
         microphones=args.microphones,
         speaker=args.speaker,
     )
-    settings = Settings(relay=args.relay, token=args.token, label=args.label, audio=audio, gate_threshold=args.gate_threshold)
+    settings = Settings(relay=args.relay, token=args.token, token_url=args.token_url, token_url_key=args.token_url_key, device_id=args.device_id, label=args.label, audio=audio, gate_threshold=args.gate_threshold)
     mic = WavMic(args.play) if args.play else SoundCardMic(args.input_device)
     speaker = WavSpeaker(args.record) if (args.record or args.play) else SoundCardSpeaker(args.output_device)
     device = Device(settings, mic, speaker)

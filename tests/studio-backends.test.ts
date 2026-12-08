@@ -147,7 +147,7 @@ describe("studio voice backends", () => {
 
   it("refuses settings it does not own and values that could smuggle another line", () => {
     expect(() => saveStudioBackends({ values: { RELAY_AUTH_TOKEN: "x" } })).toThrow(
-      /not a setting the Studio can change/
+      /not a setting Assistant settings can change/
     );
     expect(() => saveStudioBackends({ values: { PATH: "/tmp" } })).toThrow(/not a setting/);
     expect(() => saveStudioBackends({ values: { OPENAI_VOICE: "a\nRELAY_AUTH_TOKEN=x" } })).toThrow(

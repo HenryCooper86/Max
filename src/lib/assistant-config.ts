@@ -1,5 +1,5 @@
 // One model of an assistant's configuration, shared by the public
-// configurator (/build) and the admin Studio: parse a stored
+// configurator (/build) and Admin → Assistant settings: parse a stored
 // assistant.config.json into an editable draft, validate it, and write it
 // back in the shape the relay accepts (server/assistant.ts). Fields the
 // editor does not touch (persona, wearer, theme, …) ride along untouched.

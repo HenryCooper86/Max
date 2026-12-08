@@ -13,7 +13,7 @@ import { VisualizerPicker } from "../VisualizerPicker";
 import { VoiceEqualizerPanel } from "../VoiceEqualizerPanel";
 
 // The one set of controls for an assistant's configuration. The public
-// configurator shows them as steps; the admin Studio shows them all at once.
+// configurator shows them as steps; Admin → Assistant settings shows them all at once.
 
 type FieldProps = {
   draft: AssistantDraft;
@@ -419,8 +419,8 @@ export function BackendChooser({ draft, onChange }: Pick<FieldProps, "draft" | "
       label={localized(language, "语音后端", "Voice backend")}
       hint={localized(
         language,
-        "密钥写在你自己机器上的 .env 里，这个页面不会要你输入。中继运行后，也可以在应用的「管理 → 助手工作室」里填写。",
-        "Keys go in the .env file on your own machine; this page never asks you to type one. Once your relay is running, you can also enter them in the app under Admin → Studio."
+        "密钥写在你自己机器上的 .env 里，这个页面不会要你输入。中继运行后，也可以在应用的「管理 → 助手设置」里填写。",
+        "Keys go in the .env file on your own machine; this page never asks you to type one. Once your relay is running, you can also enter them in the app under Admin → Assistant settings."
       )}
     >
       <fieldset className="backendChoices">

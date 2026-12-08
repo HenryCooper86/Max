@@ -22,6 +22,12 @@
   returns, and a smart home for lights and heating. In a checkout, `npm run template` applies one in place. CI runs
   every template's conversations through a relay, and makes, installs and talks to a project made from the commit.
   See [templates](templates/README.md).
+- **Every live voice backend is checked every night.** `npm run voice:check` speaks a recorded question to a running
+  relay as microphone audio and checks that the backend heard it, answered and answered out loud, with the time to the
+  first sound. A nightly workflow runs it against OpenAI Realtime, Gemini Live, Grok Voice, the OpenAI pipeline and
+  Doubao with real keys, and has the backends that take typed turns call the example shop's tools
+  (`examples/agent-tests/live`). A backend without a key is skipped. See
+  [testing your agent](docs/testing-agents.md#checking-a-voice-backend-by-speaking-to-it).
 
 ## 2026-12-05 — Crash alerts without a voice session and fixes across the kit
 

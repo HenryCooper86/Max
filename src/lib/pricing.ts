@@ -1,6 +1,7 @@
 // What Max costs, in one place. The pricing page, the README and docs/pricing.md
 // say the same thing; change it here first.
 
+import { contactUrl } from "./contact";
 import { REPOSITORY_URL } from "./routes";
 
 type Bilingual = { zh: string; en: string };
@@ -13,22 +14,30 @@ export type Plan = {
   priceNote: Bilingual;
   summary: Bilingual;
   features: Bilingual[];
-  cta: { label: Bilingual; href: string };
+  /** A link, or a mail to the relay's contact address (CONTACT_EMAIL) with this subject. */
+  cta: { label: Bilingual; href?: string; mailSubject?: string };
   /** A short label beside the name, such as "Early access". */
   badge?: Bilingual;
   /** The plan to look at first. */
   featured?: boolean;
 };
 
-/** Where people reach the maker of Max: invitations, Enterprise, balance. */
-export const CONTACT_EMAIL = "henry.cooper86@gmail.com";
+/** Where a plan's button goes when the relay has no contact address (CONTACT_EMAIL): the project's issues. */
+const NO_CONTACT_URL = `${REPOSITORY_URL}/issues`;
 
-/** A mailto link to CONTACT_EMAIL with a subject that says what it is about. */
-export function contactUrl(subject: string): string {
-  return `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(subject)}`;
+/** The subject of an invitation request, in the pricing page's button and the console's sign-up. */
+export const INVITE_SUBJECT = "Max Cloud invitation";
+
+/** Where a plan's button goes: its link, or a mail to the relay's contact address about it. */
+export function planHref(plan: Plan, contact: string | undefined): string {
+  if (plan.cta.href) return plan.cta.href;
+  return contact ? contactUrl(contact, plan.cta.mailSubject ?? plan.name.en) : NO_CONTACT_URL;
 }
 
-export const INVITE_REQUEST_URL = contactUrl("Max Cloud invitation");
+/** A question's answer, which may name the relay's contact address. */
+export function answerText(question: Question, contact: string | undefined): Bilingual {
+  return typeof question.answer === "function" ? question.answer(contact) : question.answer;
+}
 
 /** Max Cloud's price, used in the copy below. */
 export const CLOUD_PRICE_PER_MINUTE_USD = 0.02;
@@ -92,7 +101,7 @@ export const PLANS: readonly Plan[] = [
         en: "Same SDK and protocol: move to self-hosting any time"
       }
     ],
-    cta: { label: { zh: "申请邀请", en: "Request an invite" }, href: INVITE_REQUEST_URL },
+    cta: { label: { zh: "申请邀请", en: "Request an invite" }, mailSubject: INVITE_SUBJECT },
     badge: { zh: "凭邀请", en: "By invitation" },
     featured: true
   },
@@ -111,11 +120,11 @@ export const PLANS: readonly Plan[] = [
       { zh: "定制工具、后端和集成", en: "Custom tools, backends and integrations" },
       { zh: "安全评审和团队培训", en: "Security review and team onboarding" }
     ],
-    cta: { label: { zh: "联系我们", en: "Talk to us" }, href: contactUrl("Max Enterprise") }
+    cta: { label: { zh: "联系我们", en: "Talk to us" }, mailSubject: "Max Enterprise" }
   }
 ];
 
-export type Question = { question: Bilingual; answer: Bilingual };
+export type Question = { question: Bilingual; answer: Bilingual | ((contact: string | undefined) => Bilingual) };
 
 export const PRICING_FAQ: readonly Question[] = [
   {
@@ -155,10 +164,10 @@ export const PRICING_FAQ: readonly Question[] = [
   },
   {
     question: { zh: "Max Cloud 现在可以用吗？", en: "Can I use Max Cloud today?" },
-    answer: {
-      zh: `抢先体验期间凭邀请使用：发邮件到 ${CONTACT_EMAIL} 申请邀请，收到邀请链接后在控制台注册。每月前 1,000 分钟免费。`,
-      en: `By invitation during early access: email ${CONTACT_EMAIL} for an invite, then sign up in the console with your invitation link. The first 1,000 minutes every month are free.`
-    }
+    answer: (contact) => ({
+      zh: `抢先体验期间凭邀请使用：${contact ? `发邮件到 ${contact} ` : ""}申请邀请，收到邀请链接后在控制台注册。每月前 1,000 分钟免费。`,
+      en: `By invitation during early access: ${contact ? `email ${contact} for` : "ask for"} an invite, then sign up in the console with your invitation link. The first 1,000 minutes every month are free.`
+    })
   },
   {
     question: { zh: "怎么付款？", en: "How do I pay?" },

@@ -164,6 +164,7 @@ Before going live:
 | Production mode            | `NODE_ENV=production`.                                                                                 |
 | Rate limits                | `RELAY_CONN_PER_MINUTE` suits your traffic (default 30 per IP per minute).                             |
 | Account sign-up            | `AUTH_REGISTRATION=off` if you use accounts and the team has registered.                               |
+| Contact address            | `CONTACT_EMAIL` set to where your users ask for an account or help, if they should see one.            |
 | Backend switching          | `VOICE_PROVIDER_SWITCHING=off` if clients must not choose a backend.                                   |
 | Webhook secrets            | `TOOL_WEBHOOK_SECRET` (or your name) set, and referenced as `${TOOL_WEBHOOK_SECRET}`.                  |
 | Assistant identity         | `ASSISTANT_CONFIG` points at your `assistant.config.json`, or run `npm run setup`.                     |

@@ -82,6 +82,10 @@ export function validateConfig(): string[] {
   const logoIssue = assistantLogoProblem();
   if (logoIssue) warnings.push(`assistant.config.json: ${logoIssue} — the built-in mark is used instead.`);
 
+  const contact = process.env.CONTACT_EMAIL?.trim();
+  if (contact && !config.contactEmail)
+    warnings.push(`CONTACT_EMAIL=${contact} is not an email address; no contact is shown.`);
+
   const requested = process.env.VOICE_PROVIDER?.trim();
   if (requested && !resolveVoiceProviderId(requested)) {
     warnings.push(`VOICE_PROVIDER=${requested} 不是已知的语音后端，已回退到演示模式（mock）。`);
@@ -200,6 +204,7 @@ export function buildHealth(uptimeSec: number, includeTesting = false): AgentHea
     metricsWindow: { ...metricsWindow() },
     // Lets clients decide whether to show the login/registration UI.
     auth: { enabled: authActive(), registrationOpen: registrationOpen() },
+    ...(config.contactEmail ? { contact: config.contactEmail } : {}),
     build: { ...buildInfo },
     // Safe-by-default legacy/internal hook. The public route never opts in;
     // authenticated evidence is served by the scoped /testing APIs.

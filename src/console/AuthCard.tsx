@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { INVITE_REQUEST_URL } from "../lib/pricing";
+import { contactUrl, useContactEmail } from "../lib/contact";
+import { INVITE_SUBJECT } from "../lib/pricing";
 import { ApiError, type CloudApi } from "./api";
 import { useSay } from "./hooks";
 import "./account.css";
@@ -36,6 +37,7 @@ export function AuthCard({
   notice?: Notice | null;
 }) {
   const say = useSay();
+  const contact = useContactEmail();
   const noticeRef = useRef<HTMLParagraphElement>(null);
   const [mode, setMode] = useState<Mode>(initialInvite ? "signup" : "login");
   const [invite, setInvite] = useState(initialInvite);
@@ -152,10 +154,12 @@ export function AuthCard({
               {initialInvite
                 ? say("已从你的邀请链接填好。", "Filled in from your invitation link.")
                 : say("没有邀请？", "No invitation yet?")}{" "}
-              {initialInvite ? null : (
-                <a className="siteTextLink" href={INVITE_REQUEST_URL}>
+              {initialInvite ? null : contact ? (
+                <a className="siteTextLink" href={contactUrl(contact, INVITE_SUBJECT)}>
                   {say("申请邀请", "Request one")}
                 </a>
+              ) : (
+                say("请向运行本服务的人申请。", "Ask whoever runs this service for one.")
               )}
             </small>
           </label>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LanguageProvider, LanguageToggle } from "../components/LanguageToggle";
-import { CONTACT_EMAIL, contactUrl } from "../lib/pricing";
+import { contactUrl, useContactEmail } from "../lib/contact";
 import { CONSOLE_PATH, PRICING_PATH, REPOSITORY_URL } from "../lib/routes";
 import { ApiError, createCloudApi } from "./api";
 import { Mascot } from "../components/Mascot";
@@ -19,11 +19,13 @@ const DOCS_URL = `${REPOSITORY_URL}#readme`;
 
 function ConsoleFooter() {
   const say = useSay();
+  const contact = useContactEmail();
+  if (!contact) return null;
   return (
     <footer className="siteFooter cxFooter">
       <p className="siteFooterContact">
         {say("问题、邀请或增加余额：", "Questions, invitations or balance: ")}
-        <a href={contactUrl("Max Cloud")}>{CONTACT_EMAIL}</a>
+        <a href={contactUrl(contact, "Max Cloud")}>{contact}</a>
       </p>
     </footer>
   );

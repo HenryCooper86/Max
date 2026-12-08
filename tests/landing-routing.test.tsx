@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { LanguageProvider } from "../src/components/LanguageToggle";
 import { LandingPage } from "../src/landing/LandingPage";
 import { PricingPage } from "../src/landing/PricingPage";
-import { CLOUD_PRICE_PER_MINUTE_USD, CONTACT_EMAIL, PLANS, PRICING_FAQ } from "../src/lib/pricing";
+import { answerText, CLOUD_PRICE_PER_MINUTE_USD, planHref, PLANS, PRICING_FAQ } from "../src/lib/pricing";
 import { findTemplate } from "../src/lib/agent-templates";
 import { DEVICES } from "../src/lib/device-catalog";
 import { REPOSITORY_URL, resolveRoute } from "../src/lib/routes";
@@ -178,22 +178,35 @@ describe("pricing page", () => {
   it("shows every plan with its price and a way to act on it", () => {
     for (const plan of PLANS) {
       expect(html).toContain(plan.name.zh);
-      expect(html).toContain(plan.cta.href.replace(/&/g, "&amp;"));
+      expect(html).toContain(planHref(plan, undefined).replace(/&/g, "&amp;"));
     }
     expect(html).toContain(`$${CLOUD_PRICE_PER_MINUTE_USD}`);
   });
 
-  it("names no address in the answers but the contact address", () => {
-    const text = PRICING_FAQ.flatMap(({ answer }) => [answer.zh, answer.en]).join("\n");
-    const addresses = text.match(/[\w.+-]+@[\w-]+\.[\w.-]+/g) ?? [];
-    expect(addresses.length).toBeGreaterThan(0);
-    expect(new Set(addresses)).toEqual(new Set([CONTACT_EMAIL]));
+  const addressesIn = (contact: string | undefined) => {
+    const text = PRICING_FAQ.flatMap((question) => Object.values(answerText(question, contact))).join("\n");
+    return text.match(/[\w.+-]+@[\w-]+\.[\w.-]+/g) ?? [];
+  };
+
+  it("names the relay's contact address in the answers, and no other", () => {
+    expect(new Set(addressesIn("help@example.com"))).toEqual(new Set(["help@example.com"]));
+    expect(addressesIn(undefined)).toEqual([]);
   });
 
-  it("sends business conversations to the maker's email", () => {
-    expect(CONTACT_EMAIL).toBe("henry.cooper86@gmail.com");
+  it("sends business conversations to the relay's contact address, or to the project's issues without one", () => {
     for (const id of ["cloud", "enterprise"]) {
-      expect(PLANS.find((plan) => plan.id === id)!.cta.href).toMatch(/^mailto:henry\.cooper86@gmail\.com\?subject=/);
+      const plan = PLANS.find((candidate) => candidate.id === id)!;
+      expect(planHref(plan, "help@example.com")).toMatch(/^mailto:help@example\.com\?subject=Max%20/);
+      expect(planHref(plan, undefined)).toBe(`${REPOSITORY_URL}/issues`);
     }
+    const openSource = PLANS.find((plan) => plan.id === "open-source")!;
+    expect(planHref(openSource, "help@example.com")).toBe(`${REPOSITORY_URL}#quick-start`);
+  });
+
+  it("carries no personal address in the code", () => {
+    const sources = ["src/lib/pricing.ts", "src/lib/contact.ts"].map((file) =>
+      readFileSync(new URL(`../${file}`, import.meta.url), "utf8")
+    );
+    for (const source of sources) expect(source).not.toMatch(/[\w.+-]+@(gmail|qq|163|outlook|hotmail)\./);
   });
 });

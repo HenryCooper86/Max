@@ -73,9 +73,10 @@ Requests to any path other than `/agent` and `/companion` are dropped without a 
 | 4003 | relay  | Voice minutes used up: a spent monthly allowance, a Max Cloud balance, or a project's or one user's monthly minutes limit (see [usage and billing](usage-and-billing.md)). New connections are refused until the allowance resets, the balance is topped up or the limit is raised. Do not reconnect. |
 
 The RDK agent ([`rdk/agent`](../rdk/README.md)) and the reference device client
-([`examples/device-client/max_device.py`](../examples/device-client/max_device.py)) are each given one token and have
-no way to fetch another, so for them 4003 and 1008 are final: both stop reconnecting and log the cause, quoting the
-relay's close reason. The agent stays up and shows it on its HUD until it is restarted; the reference client exits.
+([`examples/device-client/max_device.py`](../examples/device-client/max_device.py)) treat 4003 and 1008 as final: a
+refusal is about the credentials behind the token (the reference client can fetch a fresh token per connect with
+`--token-url`, which does not change that), so both stop reconnecting and log the cause, quoting the relay's close
+reason. The agent stays up and shows it on its HUD until it is restarted; the reference client exits.
 
 The relay pings every `RELAY_HEARTBEAT_MS` (default 30 s) and drops a client that does not answer. Any WebSocket library
 answers pings on its own. A client that sends nothing at all (no events, no audio) is idle in the sense above, so a
@@ -669,4 +670,6 @@ typed messages.
 The client above never opens the microphone, so it never sends `audio.start`. For a voice client, also send
 `audio.start`, stream 20 ms frames of 16 kHz PCM16 as binary messages, play the 24 kHz PCM16 messages you receive, and
 stop playback when you get `status` with `state: "hearing"`. A complete reference implementation with echo handling
-and reconnect is [`examples/device-client/max_device.py`](../examples/device-client/max_device.py).
+and reconnect is [`examples/device-client/max_device.py`](../examples/device-client/max_device.py). For a
+microcontroller, [`examples/esp32-client`](../examples/esp32-client/) is the same client as an ESP32-S3 Arduino sketch
+(a reference that has not yet been run on hardware).

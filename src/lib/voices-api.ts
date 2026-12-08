@@ -1,4 +1,4 @@
-// The admin Studio's voice library, through the relay (never the speech
+// Assistant settings' voice library, through the relay (never the speech
 // server directly: the relay holds its address and key). JSON routes return
 // parsed data; audio routes return Blobs the caller turns into object URLs.
 // Errors keep the speech server's `code` so the UI can explain it.

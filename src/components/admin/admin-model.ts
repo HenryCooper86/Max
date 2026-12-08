@@ -40,7 +40,7 @@ const ADMIN_SECTION_LABELS: Record<WorkspaceSection, string> = {
   policies: "测试策略",
   accounts: "账号管理",
   audit: "审计历史",
-  studio: "助手工作室",
+  studio: "助手设置",
   flow: "流程"
 };
 
@@ -54,7 +54,7 @@ const ADMIN_SECTION_LABELS_EN: Record<WorkspaceSection, string> = {
   policies: "Testing policies",
   accounts: "Accounts",
   audit: "Audit history",
-  studio: "Studio",
+  studio: "Assistant settings",
   flow: "Flow"
 };
 

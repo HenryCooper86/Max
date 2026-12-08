@@ -486,7 +486,7 @@ LOCAL_LLM_MODEL=qwen3:8b
 
 Optional: `MAX_SPEECH_API_KEY` (when the server sets `SPEECH_API_KEY`; required for a Docker server) and
 `MAX_SPEECH_VOICE`, the default voice (a Kokoro preset or a custom voice id). The assistant's own `voice.id` in its
-config, which the Studio's Voices section sets, takes precedence. That section also clones and designs voices and
+config, which Admin → Assistant settings → Voices sets, takes precedence. That section also clones and designs voices and
 edits pronunciations, through the relay; it needs `MAX_SPEECH=on` or `MAX_SPEECH_URL`. Unlike `local`, the user's
 words arrive while they are still talking, and a learned turn detector decides when they have finished instead of a
 fixed silence. See [local models](local-models.md) and

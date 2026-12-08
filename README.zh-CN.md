@@ -201,7 +201,7 @@ const agent = new VoiceAgent({
 
 ## 打造你自己的助手
 
-助手的一切都写在一个文件 `assistant.config.json` 里：名称、用途（软件助手用 `"device": "app"`）、指令、问候语、语言、音色、外观和工具。运行 `npm run setup` 启动交互式向导，或在浏览器里通过 Admin → Studio 编辑。在 Studio 里保存的内容会写进 `ASSISTANT_CONFIG` 指向的文件；未设置时写进 Studio 自己的那份 `~/.max-relay/assistant.config.json`（目录由 `STUDIO_DIR` 指定），此后以它为准，优先于仓库里的这个文件。每个配置项见[配置参考](docs/configuration.md)。
+助手的一切都写在一个文件 `assistant.config.json` 里：名称、用途（软件助手用 `"device": "app"`）、指令、问候语、语言、音色、外观和工具。运行 `npm run setup` 启动交互式向导，或在浏览器里通过 管理 → 助手设置编辑。在助手设置里保存的内容会写进 `ASSISTANT_CONFIG` 指向的文件；未设置时写进助手设置自己的那份 `~/.max-relay/assistant.config.json`（目录由 `STUDIO_DIR` 指定），此后以它为准，优先于仓库里的这个文件。每个配置项见[配置参考](docs/configuration.md)。
 
 ```json
 {

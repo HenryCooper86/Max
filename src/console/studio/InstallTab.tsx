@@ -5,7 +5,9 @@ import { InstallDiagnostics } from "./InstallDiagnostics";
 import { CopyButton } from "../CopyButton";
 import { useSay } from "../hooks";
 import { FRAMEWORKS, frameworkSnippets, mintTokenCurl, publicEmbedSnippet, type Framework } from "./install-snippets";
-import type { StudioTabProps } from "./types";
+import { RunAnywherePanel } from "./RunAnywherePanel";
+import { SCENARIOS, type Scenario } from "./run-anywhere";
+import { recalledRunScenario, rememberRunScenario, type StudioTabProps } from "./types";
 
 const FRAMEWORK_LABELS: Record<Framework, string> = {
   html: "HTML + JS",
@@ -16,6 +18,41 @@ const FRAMEWORK_LABELS: Record<Framework, string> = {
 };
 
 export function InstallTab(props: StudioTabProps) {
+  const say = useSay();
+  const ids = useId();
+  const [scenario, setScenario] = useState<Scenario>(() => {
+    const saved = recalledRunScenario(props.project.id);
+    return SCENARIOS.find((entry) => entry.id === saved)?.id ?? "website";
+  });
+  const choose = (next: Scenario) => {
+    setScenario(next);
+    rememberRunScenario(props.project.id, next);
+  };
+
+  return (
+    <div className="cxsInstall">
+      <fieldset className="cxsVoices cxsScenarios">
+        <legend>{say("你的助手要在哪里运行？", "Where will your agent run?")}</legend>
+        {SCENARIOS.map((entry) => (
+          <label key={entry.id} className={scenario === entry.id ? "active" : undefined}>
+            <input
+              type="radio"
+              name={`${ids}-scenario`}
+              value={entry.id}
+              checked={scenario === entry.id}
+              onChange={() => choose(entry.id)}
+            />
+            <strong>{say(entry.title.zh, entry.title.en)}</strong>
+            <span>{say(entry.blurb.zh, entry.blurb.en)}</span>
+          </label>
+        ))}
+      </fieldset>
+      {scenario === "website" ? <WebsiteInstall {...props} /> : <RunAnywherePanel {...props} scenario={scenario} />}
+    </div>
+  );
+}
+
+function WebsiteInstall(props: StudioTabProps) {
   const { project, draft, updateStudio, origin } = props;
   const say = useSay();
   const ids = useId();
@@ -68,7 +105,7 @@ export function InstallTab(props: StudioTabProps) {
   );
 
   return (
-    <div className="cxsInstall">
+    <>
       <InstallDiagnostics {...props} />
       <section className="cxsInstallHero" aria-labelledby={`${ids}-easy`}>
         <h3 id={`${ids}-easy`}>
@@ -256,6 +293,6 @@ export function InstallTab(props: StudioTabProps) {
           {block(say("或直接用 curl 试一下", "Or try it with curl"), mintTokenCurl(origin))}
         </div>
       </section>
-    </div>
+    </>
   );
 }

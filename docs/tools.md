@@ -397,7 +397,7 @@ available are the same.
   gets `PATH`, `HOME`, the user's name, the locale, the time zone and the temporary directory (on Windows, the
   equivalents), and what you list under `env`. A `${NAME}` the relay does not have keeps the program from being
   started at all, so it never runs with a blank credential. Write a secret as `${NAME}`, never as itself: admins
-  can read the config, `env` and `args` included, in the Studio.
+  can read the config, `env` and `args` included, in Assistant settings.
 - **It is a program with the relay's rights.** That its environment is small does not confine it: it starts in the
   relay's directory (or `cwd`) and can read and write what the relay's user can, the relay's `.env` file among it.
   Run only programs you trust, give them only the directories and keys they need, list `allowedTools`, and

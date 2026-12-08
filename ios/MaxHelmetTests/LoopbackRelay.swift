@@ -25,6 +25,11 @@ final class LoopbackRelay {
             link.send(content: Self.frame(opcode: 0x1, payload: Data(text.utf8)), completion: .contentProcessed { _ in })
         }
 
+        /// Sends one binary frame (the agent's PCM audio).
+        func send(binary: Data) {
+            link.send(content: Self.frame(opcode: 0x2, payload: binary), completion: .contentProcessed { _ in })
+        }
+
         /// Closes the WebSocket with `code`, the way a relay does (RFC 6455 5.5.1).
         func close(code: UInt16, reason: String = "") {
             var payload = Data([UInt8(code >> 8), UInt8(code & 0xFF)])
@@ -53,6 +58,7 @@ final class LoopbackRelay {
                     return
                 }
                 let header = String(decoding: request[..<headerEnd.lowerBound], as: UTF8.self)
+                self.relay.upgrades.append(header)
                 let key = header.components(separatedBy: "\r\n")
                     .first { $0.lowercased().hasPrefix("sec-websocket-key:") }?
                     .split(separator: ":", maxSplits: 1).last?
@@ -149,6 +155,8 @@ final class LoopbackRelay {
     /// Below here, touched only on `queue`.
     private var connections: [Connection] = []
     private var sent: [String] = []
+    /// The request line and headers of every upgrade, oldest first.
+    private var upgrades: [String] = []
 
     init() throws {
         listener = try NWListener(using: .tcp, on: .any)
@@ -169,6 +177,9 @@ final class LoopbackRelay {
 
     /// Connections accepted so far.
     var connectionCount: Int { queue.sync { connections.count } }
+
+    /// The request line and headers of every WebSocket upgrade so far, oldest first.
+    var upgradeRequests: [String] { queue.sync { upgrades } }
 
     /// The connection most recently accepted.
     var current: Connection? { queue.sync { connections.last } }

@@ -26,15 +26,8 @@ final class HudUtilityAnchoringTests: XCTestCase {
         let root = AnyView(
             HudRegionLayout(
                 layout: layout,
-                inputs: hudLayoutInputs(
-                    hazardVisible: false,
-                    crashCheckInVisible: false,
-                    guidanceVisible: false,
-                    recordingVisible: false,
-                    captionsRequested: false,
-                    handsFreeActive: true
-                ),
-                alertContent: { _ in Text("提醒") },
+                inputs: HudLayoutInputs(captionsRequested: false, handsFreeActive: true),
+                topBar: { Text("Max") },
                 helmetContent: { _ in
                     Button("开始或停止免提") {}
                         .frame(maxWidth: .infinity, maxHeight: .infinity)

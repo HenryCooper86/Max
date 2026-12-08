@@ -31,6 +31,13 @@ struct MaxHelmetApp: App {
                         viewModel.toggleHandsFree()
                     }
                     #endif
+                    // A crash cancel owed when the app last stopped (suspended
+                    // or killed): its notice comes back, and it is tried again.
+                    if !Loc.isRunningTests {
+                        session.resumeOwedCrashCancels(credentialFor: { [viewModel] relay in
+                            viewModel.crashCredential(forRelay: relay)
+                        })
+                    }
                     updateIdleTimer()
                 }
                 .onChange(of: scenePhase) { _, phase in

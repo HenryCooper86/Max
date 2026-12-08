@@ -8,7 +8,9 @@ struct GalleryView: View {
 
     @State private var selected: Capture?
 
-    private let columns = [GridItem(.adaptive(minimum: 104), spacing: Visor.Space.s1)]
+    /// The grid's adaptive minimum cell width; cells are narrower than twice it.
+    static let cellMinimum: CGFloat = 104
+    private let columns = [GridItem(.adaptive(minimum: GalleryView.cellMinimum), spacing: Visor.Space.s1)]
 
     var body: some View {
         NavigationStack {
@@ -39,10 +41,10 @@ struct GalleryView: View {
                         .frame(minHeight: Visor.hit)
                 }
             }
-            .sheet(item: $selected) { capture in
+            .gatedSheet(item: $selected) { capture in
                 CaptureViewer(capture: capture, model: model)
             }
-            .alert(L("gallery.exportFailed"), isPresented: Binding(
+            .gatedAlert(L("gallery.exportFailed"), isPresented: Binding(
                 get: { model.exportError != nil },
                 set: { if !$0 { model.exportError = nil } }
             )) {

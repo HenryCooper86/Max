@@ -277,13 +277,18 @@ re-run the build/install to refresh it. The installed app defaults to `wss://<MA
 
 ### Permissions
 
-| Permission / capability               | Why it is needed                                                            |
-| ------------------------------------- | --------------------------------------------------------------------------- |
-| `NSMicrophoneUsageDescription`        | Stream rider speech to the relay.                                           |
-| `NSLocationWhenInUseUsageDescription` | With precise When In Use approval, forward Helmet Ride navigation fixes.    |
-| `NSLocalNetworkUsageDescription`      | Connect to a relay running on the same LAN during local development.        |
-| `UIBackgroundModes = audio, location` | Keep voice active and an explicitly started Helmet Ride alive while locked. |
-| `NSAllowsArbitraryLoads`              | Debug-plist-only support for `ws://` development relays.                    |
+| Permission / capability               | Why it is needed                                                                                                                               |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NSMicrophoneUsageDescription`        | Stream rider speech to the relay.                                                                                                              |
+| `NSLocationWhenInUseUsageDescription` | With precise When In Use approval, forward Helmet Ride navigation fixes.                                                                       |
+| `NSLocalNetworkUsageDescription`      | Connect to a relay running on the same LAN during local development, and find nearby helmets to pair (`NSBonjourServices`, `_maxhelmet._tcp`). |
+| `NSContactsUsageDescription`          | Look up a contact by name to place a call or send a message when the rider asks.                                                               |
+| `NSAppleMusicUsageDescription`        | Control music playback from the music library.                                                                                                 |
+| `NSCameraUsageDescription`            | Take photos and record video on request, and show the assistant the camera view when the rider turns it on.                                    |
+| `NSPhotoLibraryAddUsageDescription`   | Save exported captures to the Photos library (add-only access).                                                                                |
+| `NSMotionUsageDescription`            | Read the motion sensors to detect a crash.                                                                                                     |
+| `UIBackgroundModes = audio, location` | Keep voice active and an explicitly started Helmet Ride alive while locked.                                                                    |
+| `NSAllowsArbitraryLoads`              | Debug-plist-only support for `ws://` development relays.                                                                                       |
 
 Location is optional. If denied, the server can use fallback weather coordinates.
 
@@ -321,7 +326,8 @@ hide the toggle, use the hardened `Info.plist`, and require a trusted certificat
   相册 button or "打开相册".
 - Voice-triggered device actions: spoken commands drive the phone through the `device.command` /
   `device.result` protocol — torch on/off, Max's own playback volume, Apple Music / local-library
-  playback, SMS composition, and dialing (including 110/120/122). Max's spoken confirmation always
+  playback, SMS composition, and dialing (including 110/120/122, which are dialled as the local
+  emergency number when the phone is known to be outside China). Max's spoken confirmation always
   matches the real outcome, and every failure is spoken. Limits are deliberate and honest: dialing
   and SMS require the native iOS confirmation tap (truly hands-free dialing is impossible on iOS);
   music reaches only Apple Music and the local library, never 网易云/QQ音乐; SMS is refused above
@@ -352,9 +358,10 @@ hide the toggle, use the hardened `Info.plist`, and require a trusted certificat
   a fresh retry budget; drops while there is no network at all do not spend that budget.
 - Closes the relay sends for good end hands-free instead of reconnecting (docs/protocol.md, Close
   codes): idle (4001), voice minutes used up (4003) and refused credentials (1008). The idle screen
-  then says why the session ended. After 1008 the account settings open, as after an HTTP 401, and
-  a sign-in restarts hands-free. The app has no silent token refresh, so dead credentials are never
-  retried.
+  then says why the session ended. After 1008 the account settings open, as after an HTTP 401 (during
+  a crash incident, only once it is over), and a sign-in made while they are open restarts
+  hands-free; closing them ends that. The app has no silent token refresh, so dead credentials are
+  never retried.
 - A dropped link resumes the conversation. The relay's `session.started` carries a `resume` id
   (docs/protocol.md, Resuming); the app keeps it for as long as hands-free lasts and sends it back in
   every later `session.start`, so the conversation carries on with its history and its agent instead
@@ -422,6 +429,184 @@ hide the toggle, use the hardened `Info.plist`, and require a trusted certificat
 - `AVSpeechSynthesizer` fallback when the provider sends text without audio.
 - Debug-only trust-all TLS path for a self-signed test relay.
 - Keychain storage for relay/login bearer tokens, with migration from older `UserDefaults` values.
+  Every socket the app opens to the relay (`/agent`, `/companion`) and the crash endpoints send the
+  credential as `Authorization: Bearer …`, on every reconnect too; it is never put in the URL. A
+  `?token=` pasted into the relay URL is taken out of it, and is used as the credential only when the
+  app has none of its own.
+- The login session belongs to the relay that issued it (same scheme, host and port; a default port
+  is the same as writing it out). It is presented only to that relay: the voice and companion
+  sockets, the crash endpoints and `/auth/*`. Typing another relay's address shows that relay's
+  sign-in; going back restores the session. While another relay's address is typed, 设置 → 账号 shows
+  "Signed in on <host>" (an internationalised host name shows in its xn-- form, which cannot pass
+  for another host) with its own Sign out, which signs the phone out of that session without
+  touching anything of the current relay (hands-free, crash delivery, the transcript). Signing out
+  ends the session at the relay that issued it, and signing in on another relay ends the earlier
+  session there. Ending it at the relay is best effort: when that relay cannot be reached the phone
+  is signed out all the same, settings say the session at <host> ends when it expires (one notice
+  per relay, cleared when the retry at that relay gets through), and the app
+  tries again after 30 s, 2 min and 10 min while it runs (the token is held in memory for that and
+  never written back). A sign-out the rider made never opens a sign-in prompt. The username goes in
+  `session.start` only to the relay that issued the session. The token and its relay are kept
+  together in one Keychain record. A session an earlier build kept is moved into it once, at the
+  first launch: with the relay that build stored beside it, or, when it stored none, the relay the
+  app had then; with no relay to bind it to, or one that is not a relay address, it is signed out
+  and the token cleared. The earlier build's relay entry is removed only after the record was
+  written. A record that does not add up (no token, or a relay that is not a relay address) is
+  signed out, cleared and presented to no relay; a record a newer build wrote is left alone and this
+  build is signed out. The operator token typed in settings is not bound to a relay. `/health` and
+  the logo carry no credential.
+- Crash detection: check-in, alarm with its own siren (on a second player node of the shared engine,
+  so cutting the agent's speech never cuts the siren), then a `crash.alert` to the relay. Delivery
+  follows the same rules as on Android:
+  - A socket send is not a delivery. The alert goes on the socket when one is started on its relay
+    with its credential; when no `crash.ack` has come after two socket sends, every later attempt is
+    also posted to `POST /crash/alert`, and with no session started (the rider stopped hands-free,
+    or the relay ended the session) it is only posted. Whichever answer comes first is the
+    incident's ack, handled once. An unacknowledged alert is tried again after 1, 2, 4, 8, 8 and 8
+    s, then every 30 s (the reconnect steps), until the relay acknowledges it or the rider cancels.
+    A cancel (only when the alert went out at least once; one held back by a refusal or the
+    per-minute limit and never sent owes none) is always posted to `POST /crash/cancel`,
+    and also sent on the socket when that reaches the same relay with the same credential; it stays
+    pending, retried on the same steps, until a POST is answered 204 or 400, and gives up after 10
+    minutes. It never holds up a later incident's alert. At most one POST of each kind is on its way
+    per incident, and at most 30 crash POSTs go in any minute, the last 6 of them kept for alerts. An
+    alert and its cancel keep the relay and credential the alert was first sent with; only an owed
+    cancel may go with another credential, one that same relay has accepted (below).
+  - An HTTP 400 on the alert is not retried: the rider hears that the contact could not be notified
+    and should call for help, as for a failed `crash.ack`.
+  - A 401 or 403 on any crash POST (alert or cancel, for any incident), a 401 on the socket
+    upgrade, or a 1008 close is a refused sign-in for that relay and credential (a 403 on the
+    upgrade is the relay's "origin not allowed", not a refusal). Nothing more goes to that relay with
+    that credential until the relay accepts it again (a session starts with it, or a crash POST made
+    with it is taken). A refusal pauses, it never stops: the open incident's alert that the relay
+    has not taken (nor refused with a 400, nor been cancelled) waits, and is sent again at once when
+    the relay accepts the credential again, then on its steps. Meanwhile the crash screen says, once,
+    that the contact was not notified: call for help now, sign in again later. It is the same sentence whether the credential was refused before or
+    after the incident started, and it is said at escalation, when the alert would go.
+    For a socket refusal this comes after hands-free has stopped; for a refused crash POST
+    hands-free keeps running. If a POST already on its way is answered after that line, the answer
+    wins and is spoken and shown.
+  - A refusal never un-sends an alert the relay took (acknowledged, by socket or HTTP, before or
+    after the cancel): its cancel is owed. It is tried on the same steps with the alert's
+    credential, or, once that is refused, with another credential the same relay has accepted (a
+    session started there, or a new sign-in there) after the alert's own was first used, until it
+    lands or the 10-minute give-up. The rider is told "Your emergency contact may not know you are
+    safe. Call them." (紧急联系人可能还不知道你没事，请打电话告诉他们。) when the cancel cannot get
+    there: its credential refused with no other accepted on that relay, a 400 on it, the give-up, or
+    iOS taking back the app's background time while it is still owed; never while a POST of it is
+    still on its way, which the relay may yet take. Told means a notice on the main screen at once
+    (shown whatever the hands-free and connection state, and read out by VoiceOver each time it is
+    raised, even with the same words) that nothing else overwrites and that stays until the cancel
+    lands or the rider dismisses it, and the line said aloud once, not cut off by the cancel that
+    caused it, and only while its notice is still up and its cancel has not landed. While another
+    incident is open the line waits until none is, so it is neither said over that incident nor
+    heard back as an answer to its check-in. A refused cancel for an alert
+    nobody took is dropped, not retried; if an ack for that alert comes later, the cancel is owed
+    again, and retried on the same steps. A sign-out by the rider drops nothing owed either, and its
+    refusal never opens a sign-in prompt. Signing in on another relay ends the earlier session there
+    as the rider's own sign-out: a later refusal of it asks for nothing, and a refusal of a
+    credential that is not the stored session never signs the rider out of the one they have.
+  - What outlives the app: an owed cancel (for an alert the relay took) is written to the app's
+    storage with the incident id, the relay address and its times, never the credential or the
+    contact, and removed when it lands or when it is given up and the rider told. Dismissing the
+    notice closes the reminder, not the cancel: the record stays on disk, flagged dismissed, and
+    keeps being retried silently (a 401 on it shows no notice again). A crash POST is never sent
+    without a credential, so a restored cancel with none for its relay waits for one until the
+    give-up. With hands-free off iOS gives the app only about 30 s in the background;
+    if that runs out with a cancel still owed, the rider is told then. On the next launch an owed
+    cancel shows its notice again until it lands or is dismissed, and, within 10 minutes of the
+    cancel, it is posted again with the credential the app then has for that relay. What does not
+    outlive the app: an alert the relay has not yet taken. If iOS suspends the app (hands-free off
+    and the app in the background or the phone locked) or the app is killed before the relay
+    answers, nothing more is sent and the app can do nothing about it: the contact is not
+    notified, and no one is told. The same holds for an incident still in its check-in or alarm:
+    if the app is killed or crashes then, the incident is lost (nothing is sent, nothing is said
+    on the next launch). Keep hands-free on (or the app in front) while riding. A refusal of the
+    credential a cancel restored on launch goes with asks for no sign-in (its notice is already
+    showing); it goes with the credential the app has for that relay then, so never with one the
+    rider has signed out of.
+  - A phone call during an incident: iOS takes the audio from the app as soon as a call rings (an
+    audio-session interruption), not only once it is answered, and the app cannot keep sound
+    playing over it; so on iOS a ringing call counts as a call. While the call has the audio no crash
+    line is said and the siren is silent. A crash line the call cut, or one that came due during it,
+    is held and said once the audio is back (when the call ends, or the ringing stops unanswered):
+    the check-in line, the ack line and the signed-out line only if the incident is still open
+    (the ack and signed-out lines once), the "contact may not know" line once no incident is open.
+    The siren comes back with the audio if the incident is still in its alarm or escalated. The
+    countdown and the escalation keep running through the call, and a tap still cancels.
+  - Bounds: at most 32 incident records are kept; a record is dropped 11 minutes after its incident
+    ended once nothing is owed for it, and an ack for it after that does nothing. The credentials a
+    relay accepted are remembered in memory only, and only since the oldest incident kept started.
+  - The notice is closed only by its labelled close button; a tap on its text does nothing.
+  - The sign-in is asked for only after the incident is over, only if that relay and credential are
+    still the app's, and not when the relay has accepted the credential again or the rider has
+    signed out of it by then; a voice
+    session that is still up stays up. Nothing here starts a voice session: after the sign-in,
+    hands-free restarts by itself only when the refusal ended a running hands-free session (a 401
+    upgrade or a 1008), the app is in front, and the sign-in is made while that prompt is open:
+    closing the prompt ends the restart, and a later refused crash POST does not take it back.
+  - While an incident is open (from the check-in to its end) the assistant is not heard: its reply
+    audio is not played and its transcripts are not spoken (they still show in the transcript).
+    Device commands the incident rule allows are still carried out, and what the rider says is
+    still listened to. A crash line (the check-in, the "not notified, call now" line, the ack line,
+    the "contact may not know" line) is cut only by a cancelling tap or answer, the incident
+    ending, or a phone call taking the audio (it is then said again; see above): never by another crash line (they are said one after another, in order), a relay
+    status, the rider stopping hands-free or a device result. The "contact may not know" line is not
+    cut by the cancel that caused it. While an incident is open, or a crash line is being said
+    (the "contact may not know" line after an incident too), nothing else is said or played at
+    all: hazard alerts (during an incident neither said nor shown), the assistant's transcripts and
+    reply audio, device results, "recording saved" and the rest are dropped, not kept for later. A
+    crash line whose finish callback never comes counts as finished after its bound, so nothing
+    waits behind a lost callback for ever.
+- When a check-in starts: device commands still being carried out that the incident rule below
+  refuses are answered `denied` / `crash.incident` at once, and their work, whenever it completes,
+  has no effect (a route search still under way shows no card, no prompt and no guidance, then or
+  afterwards); what the rule allows carries on. Every command gets exactly one answer: one still
+  being carried out when hands-free ends (during an incident or not) is answered `failed` /
+  `action.cancelled` then, and its late completion sends nothing. A destination
+  waiting for the rider's yes is not confirmed, and nothing said during the
+  incident confirms a route; music the app plays is paused and not resumed afterwards; the keyboard
+  closes and the typed field takes no focus until the incident is over. The check-in line, the "not
+  notified, call now" line and the ack line are not cut by rider speech, partial or final, unless it
+  cancels the check-in (nor by anything else but a cancel; see above). From the check-in to the
+  incident's end the crash screen is on top: every sheet, alert, dialog and picker the app has open
+  (settings, gallery, route details, the share sheet, the photo and music pickers, the message
+  composer and the rest) is closed, none opens until the incident is over, and none comes back by
+  itself afterwards. The app has no menus (choices are dialogs, which close with the rest), and its links out of the
+  app (QQ Music, the AMap terms) are hidden during an incident. The
+  alarm's two buttons stay on screen in full at the largest text size on the smallest phone; the
+  text above them scrolls. Device commands during an incident follow one rule, the same as on
+  Android. A call or a message the rider asks for by voice goes through ("打电话给120", "text my wife"):
+  the dialer, with the local emergency number, and the message composer open over the crash screen.
+  A message is refused at a known speed of 5 km/h or more, but not for want of a speed reading (a
+  rider who is down often has none). The app asks for no permission during an incident: a permission
+  not already held counts as refused. A call by contact name without contacts access is answered
+  `permission.contacts` (iOS cannot open the dialer without a number); a message by name without it
+  opens the composer with the body and no recipient. The torch, the volume, pausing music, a photo
+  or a recording (when the camera permission is held; the camera is video-only and leaves the audio
+  session, and so the siren and the check-in voice, alone), stopping a recording or guidance and
+  describing a capture go ahead. Opening the gallery, music that would play over the check-in and
+  the siren (play, next, previous) and starting guidance are refused with `denied` /
+  `crash.incident`, for which the relay says why. On a locked phone the incident rule answers first:
+  what it refuses is `crash.incident` whether or not the phone is locked, and what it carries out
+  still needs the phone unlocked (`device.locked`), except stopping guidance, which runs locked at
+  any time. iOS's own permission prompts and its call confirmation are not the app's to close.
+  During the check-in only a final transcript can answer, never the recogniser's partial guesses. An
+  answer cancels when it is 我没事, 没事 or 取消, or an English cancel phrase (I'm OK, I'm fine, I'm all
+  right, cancel, false alarm, no crash), alone or within what was heard, unless it is negated or a
+  question (不是没事, 没事吧, 不要取消, I'm not OK, I don't want to cancel). One of these said on its own
+  cancels even though the check-in line contains it; otherwise what repeats any line the phone says
+  during or about an incident never cancels, whatever the app's language: text found in such a line,
+  Chinese or English, or sharing a run of 5 characters with a Chinese line or 12 with an English one. The log-only switch (detect and record, never alarm)
+  only keeps new incidents from being spoken, shown and sent; switched on during one, it never keeps
+  the rider from ending it, and an incident already in its check-in still runs on to the alarm and
+  the alert. It is under 设置 → 紧急求助 (Emergency help), next to the contact and the call button's
+  target; a crash drill runs through the mock provider's 事故 scenario, whose `crash.simulate` starts
+  the check-in. The app has no hidden developer mode.
+- The crash call button shows and dials the emergency number for where the phone is: 120 in mainland
+  China, 911, 999, 995, 000, 111, 119 or 112 elsewhere. The place comes from a mainland China time zone,
+  else the locale's region; a Chinese locale outside a China time zone, or no region, keeps 120. The
+  stored "120" setting still means "emergency services".
 - Release-run/test-case/assignment attribution with explicit iOS platform and stamped git commit.
 
 ## Architecture
@@ -445,7 +630,7 @@ audio + session logic; the `UI/` layer is the SwiftUI HUD.
 | `Agent/PcmPlayer.swift`     | Gapless 24 kHz PCM16 playback + barge-in; attaches its player node to the shared engine                                                                             | playback cursor in `src/hooks/useHelmetAgent.ts`, `PcmPlayer.kt`                          |
 | `Agent/AudioRouter.swift`   | `AVAudioSession` voice-chat config + Bluetooth (HFP) routing                                                                                                        | `AudioRouter.kt`                                                                          |
 | `Agent/AgentSession.swift`  | Relay WebSocket, reconnect backoff, transcript dedup, barge-in, `AVSpeechSynthesizer` TTS fallback, location, self-signed TLS, published state                      | `useHelmetAgent` in `src/hooks/useHelmetAgent.ts`, `AgentSession.kt`                      |
-| `UI/AgentScreen.swift`      | Voice-mode screen: animated helmet centerpiece (ported SVG), status caption, ADAS banner, captions overlay, minimal controls, and the unified 设置 sheet            | `src/components/HelmetVisual.tsx`, `AgentScreen.kt`                                       |
+| `UI/AgentScreen.swift`      | Voice-mode screen: animated Visor and mascot centerpiece, status caption, ADAS banner, captions overlay, minimal controls, and the unified 设置 sheet               | `src/components/VisorVisual.tsx`, `src/components/Mascot.tsx`, `AgentScreen.kt`           |
 | `UI/MainViewModel.swift`    | Relay/cert preferences, Keychain-backed tokens, hands-free toggle, transcript export share sheet                                                                    | `MainViewModel.kt`                                                                        |
 | `UI/HudTheme.swift`         | Design tokens                                                                                                                                                       | `src/styles.css`, `theme/Theme.kt`                                                        |
 | `MaxHelmetApp.swift`        | App entry; keeps the screen awake, forces dark mode                                                                                                                 | `MainActivity.kt`                                                                         |

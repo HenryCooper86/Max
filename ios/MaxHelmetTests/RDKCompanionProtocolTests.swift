@@ -123,19 +123,20 @@ final class RDKCompanionProtocolTests: XCTestCase {
         }
     }
 
-    func testBuildsCompanionURLWithOnlyTrimmedToken() throws {
-        let url = try XCTUnwrap(RDKCompanionClient.companionURL(
+    func testBuildsCompanionRequestWithTheTrimmedTokenInTheHeaderOnly() throws {
+        let request = try XCTUnwrap(RDKCompanionClient.companionRequest(
             fromRelay: "  wss://relay.example:9443/agent/old?token=old&debug=1#voice  ",
             sessionToken: "  account token/+  "
         ))
-        let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        let components = try XCTUnwrap(URLComponents(url: request.url!, resolvingAgainstBaseURL: false))
 
         XCTAssertEqual(components.scheme, "wss")
         XCTAssertEqual(components.host, "relay.example")
         XCTAssertEqual(components.port, 9443)
         XCTAssertEqual(components.path, "/companion")
         XCTAssertEqual(components.fragment, nil)
-        XCTAssertEqual(components.queryItems, [URLQueryItem(name: "token", value: "account token/+")])
+        XCTAssertNil(components.query, "no credential, pasted or own, stays in the URL")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer account token/+")
     }
 
     func testCompanionURLRejectsInvalidRelayOrEmptyToken() {

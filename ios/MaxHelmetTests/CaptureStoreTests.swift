@@ -23,6 +23,27 @@ final class CaptureStoreTests: XCTestCase {
         return image.jpegData(compressionQuality: 0.8)!
     }
 
+    func testThumbnailsAreSizedForTheGridCellAtTheScreensScale() throws {
+        // Cells run from 104 to just under 208 points wide.
+        XCTAssertEqual(CaptureStore.thumbnailMaxPixels(screenScale: 2), 416)
+        XCTAssertEqual(CaptureStore.thumbnailMaxPixels(screenScale: 3), 600, "capped")
+        XCTAssertEqual(CaptureStore.thumbnailMaxPixels(screenScale: 1), 208)
+
+        let photo = UIGraphicsImageRenderer(size: CGSize(width: 3000, height: 2000), format: {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            return format
+        }()).image { ctx in
+            UIColor.red.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 3000, height: 2000))
+        }.jpegData(compressionQuality: 0.8)!
+        let store = CaptureStore(root: root, availableBytes: { 5_000_000_000 }, screenScale: 3)
+        let capture = try store.addPhoto(photo)
+        let thumb = try XCTUnwrap(UIImage(contentsOfFile: store.thumbnailURL(for: capture).path)?.cgImage)
+        // 300 px would be upscaled into a 125-point cell (375 px) on a 3x phone.
+        XCTAssertEqual(max(thumb.width, thumb.height), 600)
+    }
+
     func testAddsAPhotoAndWritesFileAndThumbnail() throws {
         let store = CaptureStore(root: root, availableBytes: { 5_000_000_000 })
         let capture = try store.addPhoto(jpegData())

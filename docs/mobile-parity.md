@@ -1,6 +1,6 @@
 # iOS / Android core feature parity
 
-Audit and implementation pass: 2026-09-16; resilience pass: 2026-11-22 (see [that section](#resilience-pass-2026-11-22)); final relay closes: 2026-11-25 (see [that section](#final-relay-closes-2026-11-25)); conversation resume and relay lifecycle events: 2026-11-26 (see [the last section](#conversation-resume-and-relay-lifecycle-events-2026-11-26)). This records functional behavior, not a claim that hardware-dependent features have been certified on both platforms. The iOS implementation in this checkout is the reference, including the new in-app music controls.
+Audit and implementation pass: 2026-09-16; resilience pass: 2026-11-22 (see [that section](#resilience-pass-2026-11-22)); final relay closes: 2026-11-25 (see [that section](#final-relay-closes-2026-11-25)); conversation resume and relay lifecycle events: 2026-11-26 (see [that section](#conversation-resume-and-relay-lifecycle-events-2026-11-26)); crash delivery parity: 2026-12-05 (see [the last section](#crash-delivery-parity-2026-12-05)). This records functional behavior, not a claim that hardware-dependent features have been certified on both platforms. The iOS implementation in this checkout is the reference, including the new in-app music controls.
 
 ## Architecture direction
 
@@ -48,7 +48,7 @@ The debug APK is `android/app/build/outputs/apk/debug/app-debug.apk`. It has not
 - Companion uses the signed-in account token exclusively; manual operator tokens cannot authorize a ride. It uses a separate `/companion` socket, strips previous query parameters, and follows the explicit debug-only self-signed TLS preference. Release always verifies TLS.
 - Pair/unpair waits for the relay's initial status before sending its mutation, so an old binding cannot confirm a new request. Pair-only connections close after confirmation and never send coordinates. Nearby discovery reads `_maxhelmet._tcp` TXT `dt` tokens only; it never connects to advertised hosts and stops when the screen/app leaves the foreground.
 - Helmet rides require precise location and an explicit in-app start. A location foreground service continues in the background with a stop action. Raw WGS-84 fixes are validated, freshness-checked, sequenced and throttled to one per second. Stop, unpair, logout, account expiry and terminal transport failures retire location ownership; stale callbacks cannot reopen it. Rides do not auto-resume after process death.
-- Crash detection uses the iOS thresholds with Android linear acceleration (converted from m/s² to g) and gyroscope samples. Unknown speed stays unknown. An active incident retains its countdown, siren, foreground notification and relay retry path when hands-free ends. Account teardown blocks further alert transmission while leaving local cancellation/dialing available.
+- Crash detection uses the iOS thresholds with Android linear acceleration (converted from m/s² to g) and gyroscope samples. Unknown speed stays unknown. An active incident retains its countdown, siren, foreground notification and relay retry path when hands-free ends. Signing out ends the session at the relay that issued it and leaves hands-free, the ride and crash delivery on the current relay running: nothing owed for an alert the relay took is dropped, and no crash request is ever sent without a credential (see [the 2026-12-05 section](#crash-delivery-parity-2026-12-05)).
 - Relay alerts contain a contact only after explicit opt-in. Late location callbacks cannot send a cancelled alert; retries retain the incident ID. Unknown acknowledgment status cannot claim success, and missing acknowledgment shows a manual-call message after ten seconds. Calls always open the dialer.
 - Debug drills exercise check-in/alarm UI without sending `crash.alert` or `crash.cancel`. Nearby discovery, physical crash traces, actual siren loudness/routing and delivery through the production notification provider still require acceptance on real hardware.
 - Emulator follow-up (synthetic relay/account): pairing closes without sending coordinates; explicit ride start forwards raw fixes while backgrounded; stop/unpair/logout remove the location service and close sharing. The complete 45-second crash drill survives ending hands-free and screen lock while microphone capture stops; it finishes without sending contact events. Cancelling then closes the relay and removes the foreground service.
@@ -101,9 +101,10 @@ After destination approval, both apps open a detailed navigation view. It includ
 ## Resilience pass, 2026-11-22
 
 Both apps gained the same set of behaviours. Everything here is covered by unit tests with injected clocks, audio,
-network and location sources (iOS: 755 tests on the simulator; Android: 383 JVM tests, lint and an unsigned release
-build). **None of it has run on a physical phone**, and audio, Bluetooth, network handover, heat and GPS behaviour
-can only be confirmed there.
+network and location sources (iOS: 755 tests on the simulator at the time; Android: 383 JVM tests, lint and an
+unsigned release build at the time; the current counts are in the
+[2026-12-05 section](#crash-delivery-parity-2026-12-05)). **None of it has run on a physical phone**, and audio,
+Bluetooth, network handover, heat and GPS behaviour can only be confirmed there.
 
 | Behaviour                      | iOS                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Android                                                                                                                                                                                                                                                                                                                               |
 | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -188,12 +189,18 @@ again, until the rider stopped hands-free or the relay rate-limited the phone. T
   settings open as after an HTTP 401: a stored login is dropped, and a new sign-in restarts hands-free. Neither app
   has a silent token refresh (signing in needs the password, and the relay has no refresh endpoint), so the dead
   credentials are never retried.
+  Superseded on 2026-12-05: the account settings open only once a crash incident is over, only a sign-in made while
+  they are open restarts hands-free, and a sign-in asked for because a crash post was refused restarts nothing
+  ([the current rules](#crash-delivery-parity-2026-12-05)).
 - **4001, idle.** Unchanged: hands-free ends and nothing reconnects. On Android it keeps retrying while a crash
   incident is open, as before.
 - **Anything else.** Unchanged: the reconnect budget applies.
 
 On Android, 1008 also ends an open crash incident's relay link, as an HTTP 401 does, because its alert cannot be sent
 without credentials. 4003 leaves the incident running, as ending hands-free does.
+
+Superseded on 2026-12-05: a refusal no longer stops an incident's delivery. It pauses it with that credential until
+the relay accepts the credential again, and the alert then goes out at once.
 
 A session that ends in an error now says why on the idle screen, in the line that otherwise says how to start. Before,
 the reason was only under 设置 → 诊断. This covers every error that ends a session (relay refused, relay unreachable,
@@ -266,3 +273,161 @@ isolated scripted relay (no account or provider):
 
 This does not cover a real camera sensor, orientation on a phone, microphone quality or echo cancellation, or
 camera and microphone sharing hardware on a real device.
+
+## Crash delivery parity, 2026-12-05
+
+A crash incident is where a dropped retry or a wrong word costs minutes. Both apps now follow one set of rules for
+it, and each has seeded interleaving tests that drive its real crash controller, wired to its session as in
+production as far as the test seams allow, through random orderings of the events below and check the rules after
+every step. Hand-picked sequences had been fixed several times, and each round found the neighbouring sequence
+broken; the generators are what closed that. The long form is in each app's README (`ios/README.md`,
+`android/README.md`).
+
+### Delivery
+
+- **A socket send is not a delivery.** A cancel is always posted to `POST /crash/cancel` as well, to the relay and
+  with the credential that took the alert, and stays owed until a POST is answered 204 (or 400, or its ten minutes
+  are over); a 200 to a cancel's POST is the relay's answer about the alert and settles nothing about the cancel. The
+  alert goes on the socket when the socket reaches its relay; if no `crash.ack` has come after two socket sends,
+  every later attempt is posted too. Whichever acknowledgement comes first is the incident's.
+- **Bound to its relay.** Everything about an incident goes only to the relay the alert was first sent to, with
+  the credential it was first sent with. An owed cancel may go with a newer credential that relay has accepted;
+  never with another relay's.
+- **A refusal pauses, it never stops.** A 401 or 403 on a crash POST, a 401 upgrade or a 1008 close stops nothing
+  for that credential for good. When the relay accepts it again (a session started with it, or a 2xx crash POST),
+  an alert the relay has not taken, not refused with a 400 and not had cancelled is sent again at once.
+- **Cadence.** 1, 2, 4, 8, 8 and 8 seconds, then every 30 seconds, socket and POST together; one POST of a kind in
+  flight per incident; at most 30 crash POSTs in any minute. An attempt counts only when something was sent, and only
+  a pair the relay has just accepted again after a refusal sends anything sooner.
+- **No crash POST without a credential.** A cancel restored from disk whose relay has no credential waits for one,
+  until the give-up.
+- **Nothing after a cancel.** Once the rider cancelled, no `crash.alert` for that incident leaves the phone by any
+  path, and nothing is spoken or shown as an acknowledgement of it.
+
+### What the rider is told
+
+The lines are the same words on both apps, spoken and shown, in both languages:
+
+| Line                                          | zh                                                                       | en                                                                                                                     |
+| --------------------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| Check-in                                      | 检测到疑似摔车。你还好吗？没事请回答“我没事”，或点一下屏幕。             | Possible crash detected. Are you OK? If you're fine, say I'm OK, or tap the screen.                                    |
+| Contact notified                              | 已通知紧急联系人。                                                       | Your emergency contact has been notified.                                                                              |
+| Notification failed (also a 400 on the alert) | 紧急联系人通知失败，请立即手动拨打求助电话。                             | Couldn't notify your emergency contact. Call for help yourself now.                                                    |
+| No notification channel on the server         | 服务器没有配置通知通道，请立即手动拨打求助电话。                         | The server has no notification channel set up. Call for help yourself now.                                             |
+| No answer from the relay for ten seconds      | 服务器没有确认，请立即手动拨打求助电话。                                 | The server didn't confirm. Call for help yourself now.                                                                 |
+| Sign-in refused                               | 登录已失效，未能通知紧急联系人。请立即手动拨打求助电话，事后再重新登录。 | Your sign-in was refused, so your emergency contact was not notified. Call for help yourself now; sign in again later. |
+| Cancel not confirmed                          | 紧急联系人可能还不知道你没事，请打电话告诉他们。                         | Your emergency contact may not know you are safe. Call them.                                                           |
+| Notice button                                 | 关闭提醒                                                                 | Dismiss notice                                                                                                         |
+
+- **The outcome is said once per incident** and names what happened: notified, failed, no channel on the server,
+  no answer from the relay, or the sign-in was refused (at escalation, when the alert would go).
+- **A refusal never un-sends an alert the relay took**, so its cancel is still owed. If the sign-in line was said
+  and an acknowledgement then arrives, the acknowledgement wins and is said.
+- **A cancel that cannot get through is told, not dropped.** If the relay took the alert and the rider cancelled,
+  then either the cancel lands, or the rider is told that the contact may not know they are safe. That line is said
+  once and not cut off. Its notice shows on the main screen at once, whatever the state of hands-free and the
+  connection; nothing else overwrites it, and it stays until the cancel lands or the rider puts it away. Until the
+  ten-minute give-up the cancel is tried again whenever a credential the relay accepts is available. The notice is
+  not raised while a POST of that cancel is still on its way, which the relay may yet take.
+- **The notice owns its line.** The "may not know" line belongs to its notice, not to an incident. A later incident
+  does not cut it: one already being said finishes, and the new incident's check-in waits behind it. One not yet
+  said waits while an incident is open and while a call is up, and is said once neither is, only while its notice
+  is still up and its cancel has not landed.
+- **Putting the notice away closes the reminder, not the cancel.** The cancel stays on disk and is retried silently
+  until it lands or the ten minutes are over, and no notice or line comes for it again. The notice closes only by
+  its labelled button; a tap on its text does nothing.
+
+### Crash lines are heard
+
+- A crash line being said (the check-in, the call-for-help line, the outcome line, the "may not know" line) is
+  stopped only by a cancelling tap or final transcript or, for an incident's own line, by that incident ending. The
+  "may not know" line is not cut by the cancel that caused it. A relay status, the end of hands-free and a device
+  result do not silence one. Crash lines never cut each other: one that arrives while another is being said waits
+  behind it.
+- While an incident is open the assistant's reply audio is not played and its transcripts are not spoken by the
+  phone. The rider is still listened to, and commands the incident allows are still carried out.
+- Outside an incident a crash line being said (the "may not know" line usually comes after one) is not cut or
+  talked over by a hazard alert or by the assistant's transcript or audio: what arrives meanwhile is dropped.
+- None of the phone's own lines, heard back by the microphone, cancels a check-in. The cancel rule's echo test is
+  applied to every crash line in both languages, whole and in part. A bare answer said on its own still cancels.
+- A line whose finish callback never comes counts as finished after a bound, so nothing waits behind it for good:
+  on Android 60 seconds without a callback; on iOS a second to start, about three Chinese characters or ten Latin
+  letters a second, and ten seconds of grace. On Android the bound advances during an open incident too, so a line
+  queued behind the stuck one still gets said.
+
+### A phone call
+
+- While a call has the phone's audio no crash line is said and the siren is silent. A line the call cut, or one
+  that came due during it, is said once the audio is back: the check-in line again if the incident is still open,
+  the outcome and sign-in lines once each, and the "may not know" line once no incident is open and only while its
+  notice is still up. The siren comes back with the audio if the incident is still in its alarm or escalated phase.
+  The countdown and the escalation keep running, and a tap or the notification still cancels.
+- Ringing is not a call on Android: lines and the siren carry on until the rider answers. iOS takes the audio from
+  the app as soon as a call rings, so there a ringing call counts as a call.
+- A call in another app over the internet uses the phone's communication mode, which is also the mode Max's own
+  voice uses. If that call already holds the mode when hands-free starts on Android, Max does not own it: crash
+  lines and the siren wait for the call even while hands-free is on, and ending hands-free leaves the mode to the
+  other app's call. When Max does own the mode, a call that starts later cannot be told from its own voice, so the
+  lines and the siren carry on.
+
+### What an incident's start stops
+
+From the moment the check-in starts:
+
+- No permission is asked for: one the app does not already hold counts as refused, with its usual reason.
+- Carried out: calling a number, texting, the torch, volume, pausing or stopping music, stopping a recording,
+  describing a capture and stopping navigation. A photo or a recording is taken only if its permission is already
+  held and nothing is presented. Refused with `denied` / `crash.incident`, which the relay explains: anything that
+  starts sound (playing or skipping music), opening the gallery, showing a destination and starting navigation.
+- A command still under way that the incident refuses is abandoned and gets exactly one `device.result`
+  (`denied` / `crash.incident`); its late completion has no visible or audible effect, a route search answering
+  late included. A command the incident allows is not abandoned.
+- A destination awaiting confirmation is not confirmed by "OK". Music the app is playing is paused and is not
+  resumed afterwards.
+- Commands still under way when hands-free ends during an incident are each answered `failed` / `action.cancelled`,
+  once.
+
+### Sign-in
+
+- A sign-in is asked for only after the incident is over, only if the refused credential is still the one in use,
+  and never because the rider signed out on purpose or for a cancel restored from disk. It is dropped if the relay
+  accepts the credential again or the rider signs in by then. A voice session that is still up stays up.
+- Nothing here starts a voice session. After the sign-in, hands-free restarts by itself only when the refusal ended
+  a running hands-free session (a 401 upgrade or a 1008 close), the app is in front, and the sign-in is made while
+  that prompt is open. Closing the prompt ends the restart. A sign-in asked for because a crash POST was refused
+  restarts nothing.
+
+### What outlives the app
+
+- An owed cancel is written down when it becomes owed (the incident id, its relay and its times; never the
+  credential, never the contact) and removed when it lands or when it is given up and the rider told. On the next
+  launch its notice shows again until it lands or is dismissed, and within ten minutes of the cancel it is posted
+  with the credential the app then has for that relay; a credential the rider signed out of is never used for it.
+- iOS gives the app only about 30 seconds in the background with hands-free off: if that runs out with a cancel
+  still owed, the rider is told then.
+- What does not outlive the app: an alert the relay has not yet taken, and an incident still in its check-in or
+  alarm. If the app is killed or suspended then, the incident is lost: nothing more is sent and nothing is said on
+  the next launch. Keep hands-free on, or the app in front, while riding.
+
+### Tests
+
+Each app has two generators: one for delivery (the crash controller through the session's seams) and one for
+commands over a relay session. They use fake clocks, sockets, HTTP, speech and location; answer crash POSTs with
+204, 400, 401 and retries; let time run past the ten-minute give-up; and hear the phone's own lines back. A fixed
+list of seeds runs in the normal suite. On iOS, `CRASH_INTERLEAVINGS=<n>` and `CRASH_SESSION_INTERLEAVINGS=<n>`
+(passed to `xcodebuild` as `TEST_RUNNER_…`) raise the counts; on Android, `MAX_CRASH_SEQUENCES=<n>` and
+`MAX_CRASH_SESSION_SEQUENCES=<n>`. 20,000 sequences of each pass on both apps, and each app has a table of
+deliberately broken copies, one or more per rule, that the normal run fails.
+
+iOS: `CrashDeliveryInterleavingTests`, `SessionLoopbackInterleavingTests`, `CrashDeliveryParityTests`,
+`CrashDeliveryRegressionTests`, `CrashLinesAndOwedCancelTests`, `SessionCrashDeliveryTests`,
+`SessionIncidentStartTests`, `IncidentDeviceActionTests` and `CrashCancelNoticeTests`. Android:
+`CrashDeliveryInterleavingTest`, `CrashSessionInterleavingTest`, `CrashLineProtectionTest`,
+`CrashLineCallStartTest`, `CrashControllerTest`, `CrashCancelNoticeTest` and `IncidentCommandsTest`. On Android
+the gate for this pass is 668 JVM tests in 72 classes (debug and release), lint and an unsigned release build,
+and 20,000 sequences of each generator on that code. On iOS it is 1059 tests in 125 classes on the simulator,
+and the same 20,000 sequences of each generator.
+
+**None of it has run on a physical phone.** No test has notified a real emergency contact, and the siren's
+loudness, its route to a Bluetooth helmet and delivery through the production notification provider can only be
+confirmed there.

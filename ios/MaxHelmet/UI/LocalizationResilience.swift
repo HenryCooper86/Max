@@ -9,10 +9,10 @@ extension LocalizationTable {
         ("main.audioPaused", "已为来电或 Siri 暂停", "Paused for a call or Siri"),
         ("main.audioFailed", "麦克风未恢复", "Microphone didn't come back"),
         ("main.networkWaiting", "等待网络…", "Waiting for network…"),
-        ("st.audioInterrupted", "音频被来电或 Siri 打断，结束后自动恢复", "Audio paused for a call or Siri. Max resumes when it ends"),
+        ("st.audioInterrupted", "音频被来电或 Siri 打断，结束后 {name} 自动恢复", "Audio paused for a call or Siri. {name} resumes when it ends"),
         ("st.audioResumed", "音频已恢复，继续听你说", "Audio is back. Listening"),
         ("st.audioResumeFailed", "麦克风未能恢复，请结束免提后重新开启", "Couldn't get the microphone back. End hands-free and start it again"),
-        ("st.networkWaiting", "网络已断开，恢复后自动重连", "No network. Max reconnects as soon as it's back"),
+        ("st.networkWaiting", "网络已断开，恢复后 {name} 自动重连", "No network. {name} reconnects as soon as it's back"),
         // device heat and Low Power Mode
         ("thermal.hot", "手机过热，已暂停录像和画面识别；语音和摔车检测照常工作。", "The phone is running hot, so I've paused video and image analysis. Voice and crash detection keep working."),
         ("thermal.critical", "手机温度过高，已关闭相机等非必要功能；语音和摔车检测保持运行。", "The phone is too hot, so I've turned off the camera and other extras. Voice and crash detection stay on."),

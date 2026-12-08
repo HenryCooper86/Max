@@ -1,5 +1,128 @@
 # Changelog
 
+## 2026-12-05 — Crash alerts without a voice session and fixes across the kit
+
+Most of what changed fixes behaviour a working setup would not notice. These it would:
+
+- **Crash alerts reach the relay without a voice session.** `POST /crash/alert` and `POST /crash/cancel` take the
+  same events the socket carries, from the relay's own credentials (not a Max Cloud project's token), and cost no
+  voice minutes; the iOS and Android apps use them when hands-free is off or the relay has closed the session (idle,
+  out of minutes). The relay remembers an incident for an hour, and at most 500 of them, so an alert sent again is
+  recorded and notified once unless its notification failed, which is retried, and one that arrives after its cancel
+  is not taken. A cancel sent again is recorded once and its contact told once; a cancel for an alert whose
+  notification failed sends no false-alarm message, because nobody was told of the crash. Sending follows one rule on both
+  phones: a socket send is not a delivery, so a cancel is always posted and an alert is posted as well once two
+  socket sends went unacknowledged; an unacknowledged alert is tried again after 1, 2, 4, 8, 8 and 8 seconds and then
+  every 30 seconds. A 400 stops it and tells the rider to call for help. A 401 or 403, or a 1008 close, pauses
+  delivery with that credential without stopping the incident, and the alert goes out at once when the relay accepts
+  the credential again. A cancel the relay has not taken is never dropped without a word: the rider is told that
+  their contact may not know they are safe. An answer about the alert that arrives on the cancel's own request is
+  never forgotten, however old the incident: the relay saying the alert was taken is what makes that warning owed.
+  A refused credential shows the sign-in notice on the crash screen again each time, not only the first. The SMS map
+  link is in the map's own coordinates (GCJ-02).
+- **The crash check-in is stricter about what cancels it,** the same way on both phones: a negation ("I don't want to
+  cancel", "不是没事"), a question ("没事吧") and any of the phone's own crash lines heard back through the microphone never
+  cancel (the English "may not know" line contained "false alarm", which cancelled a later crash). Crash lines never
+  cut each other. The English line now tells the rider that saying "I'm OK" works. The crash call dials the emergency
+  number of where the phone is (120 in mainland China, and when the place is unknown), and the siren plays on its own
+  channel, so cutting the assistant's speech no longer cuts it.
+- **A crash incident has the phone to itself, the same way on both phones.** Every line the phone speaks or shows
+  for a crash (the check-in, the acknowledgement, the sign-in and call-for-help notices) is worded the same on iOS
+  and Android in both languages. While an incident is open the assistant is not heard and nothing else is said or
+  played: a hazard alert is neither said nor shown, a device command still under way that the incident refuses is
+  answered `denied` with `crash.incident` and nothing comes of it later, and opening the gallery or playing music is
+  refused with the same reason, for which the relay says why. A call or a message the rider asks for still goes
+  through, and no permission is asked for during the incident (a message is not refused for want of a speed
+  reading); iOS closes every sheet, alert and picker it had open. A phone call holds a crash line it cut, and the
+  line is said once the call is over; the countdown goes on, the siren pauses and comes back, and on Android a call
+  that only rings is not a call. When the cancel of an alert the relay took cannot get through, the phone shows a
+  notice and says so; closing the notice closes the reminder only, and the cancel is still retried until the relay
+  takes it. That "may not know" line is not cut or talked over by a hazard alert or the assistant's reply, and one
+  owed for an earlier incident waits until no incident is open and is said only while its notice is still up; on
+  Android one the phone's voice had not begun is taken back when the new incident starts, so none of it is heard over
+  it. On Android a call in another app over the internet holds the crash lines and silences the siren like a cellular
+  call, including when hands-free started while that call already had the phone's communication mode: that mode is
+  the other app's then, the crash lines wait for the call, and ending hands-free leaves the mode to the call. A
+  crash post is never sent without a credential: a cancel brought back from disk waits for one. The notice is closed
+  only by its labelled button, a crash line whose finish is never reported counts as finished after a bound, and a
+  delivery attempt is counted only when something was sent. A device command still under way when hands-free ends is
+  answered `failed` with `action.cancelled`.
+- **The phone apps send their credential in an `Authorization` header,** not in the URL, and retry a connection the
+  relay refused with 408, 429 or a 5xx instead of ending hands-free. The Android app no longer sends it to `/health`
+  and `/brand/logo`, presents a sign-in only to the relay that issued it, and takes a release build's default relay
+  address from `MAX_RELAY_HOST`, as on iOS. A login session now belongs to the relay that issued it on iOS as well,
+  where the token and its relay are kept together in the Keychain: both phones show "Signed in on <host>", send the
+  username only to that relay, and end the session there when the rider signs out. After a 1008 the account settings
+  open only once a crash incident is over, and a sign-in made while they are open restarts hands-free (on Android
+  only with the app in front); one asked for because a crash post was refused restarts nothing. Android's crash
+  notification is public and top-priority, so it shows over the lock screen with its Cancel button; it does not take
+  the whole screen over a locked phone.
+- **Reserved user ids.** `anonymous`, `phone`, `other` and `project:*` are the relay's own usage buckets: a session
+  token minted with the relay's credentials, a call or a campaign of the relay's own that names one as `userId` is
+  refused with 400 (on an open relay, minting any token with a `userId` is refused with 403). Max Cloud projects keep
+  every id but `anonymous`.
+- **Dictated messages.** "给老王发短信说别迟到" sends that message: the words of a message are no longer read as a
+  command or a refusal. A call for help inside one still dials, and a command said before it is done first.
+- **Phone calls.** Every outbound call asks the carrier for status callbacks, and a ringing call holds a line, so the
+  429 of a full relay counts calls that have not been answered yet. When the caller's stream stops while a transfer
+  is being asked for, the carrier's refusal is recorded as the caller's hang-up it was, not as a transfer.
+- **Voice backends.** On Doubao, what the model went on to say after the relay cut a reply (a turn prompt, a device
+  action's real outcome) is no longer shown or spoken, a software assistant (the `app` device) gets no ride context or
+  device commands, and a turn prompt follows the session's language. With a wake word, a guardrail no longer speaks
+  to, or hangs up on, someone who was not talking to the assistant; with none, a turn whose transcript is late is
+  answered. A message typed while the wearer is still speaking replaces that spoken turn: what was transcribed of it
+  stays on screen, nothing more of it is acted on, and its remaining words are not taken for a new turn. The
+  follow-up window for a wake word is counted from the end of a turn's speech, not from when its words were written
+  down. On Gemini, a reply that may answer speech whose words are still to come, including what the model makes of a
+  tool's result, is held until it is done and judged on every turn heard while it plays, so a reply to something not
+  said to the assistant is neither heard nor run, and a fresh "Max …" opens a new turn instead of being appended to
+  the last one. Talking over such a continuation without saying words no longer ends the turn and cancels the reply:
+  the turn is settled by words arriving while it plays, or by its ending with none. A line the relay asks the backend to say (a greeting, a device result, a navigation prompt) is heard
+  as that line: a reply is not taken for it, and one given up because its time ran out is counted expired and its
+  synthesis stopped, on the board too, where the caption is what remains of a line never said. A helmet or glasses session that resumes keeps its flow's agent and values and does not greet again. On
+  the pipeline and local backends, a relay note to the model (a device's result, a rule it broke) travels with the
+  next turn, not as a system message in the middle of the conversation, which several local models refuse. A device that declared its own noise suppression is not cleaned a
+  second time by `NOISE_SUPPRESSION=on`.
+- **Web app.** The helmet page says why a session failed or ended (it kept that to itself), stops reconnecting after
+  the closes the protocol calls final (4003, 1008), checks the account and asks for a sign-in at once on a 1008, and
+  resumes the conversation after a dropped connection. The Studio keeps the settings and logo it had when a config
+  file cannot be written, and answers 500.
+- **SDK.** `new VoiceAgent(...)` throws for a client tool the relay would refuse (no description, one over 1,024
+  characters, parameters that are not an object schema); the widget shows the error and keeps the client it had.
+  `interrupt()` over WebSocket drops the rest of the reply as it arrives, not only what the page had queued. The
+  camera goes off when a session fails.
+- **`/ready`** reports companion storage trouble as `companion-storage-unavailable: …`, in the style of its other
+  issue codes, and recovers when the next write succeeds; before, one failed write kept `/ready` at 503 until a restart.
+- **Board client.** A hazard with no time-to-collision is no longer refused by the relay, the HUD escapes what it
+  shows and survives a bad frame from a peer, the mixer follows the playback card, and `max-aec --offline` reads WAV
+  files as ffmpeg and sox write them and refuses rates it cannot process; CI builds `max-aec` and checks that.
+- **Speech server.** The sentence chunker keeps closing quotes and brackets with their sentence and does not break at
+  `p. 5`; `nb`, `iw`, `in` and `ji` are taken as the languages they name; `verbose_json` always carries a language
+  string.
+- **Tools and examples.** The reference device client stays stopped when the relay ended the conversation, including
+  a guardrail's `endConversation`, and starts
+  a new one, never a resumed one, when its wearer speaks after an idle close. `npm run agent:test` stops a simulated
+  conversation the relay ended without failing it, and refuses a scenario with an empty list of checks or a
+  `sessionEnded` reason the relay does not send (`agent`, `idle`, `max_duration` and `guardrail` are the ones it
+  sends). The command-line tools run from a path with spaces, a URL-escaped path or a symlink. The dead-code check
+  now covers the board client.
+- **Smaller fixes a working setup could notice.** Off-route guidance interrupts at once and every navigation prompt
+  has a maximum wait; only the newest overlapping reroute applies; WebRTC capacity is rechecked after its module
+  loads; the idle sweep skips sockets already closing; recording retention keeps cleaning after one file fails; a
+  forced shutdown also closes the carrier's sockets; an embedded session's time limit is recorded as `max_duration`,
+  not a disconnect. A campaign is refused up front when it asks for voicemail on a carrier that cannot detect
+  answering machines, a carrier retry of an answered call reuses its live stream, and an order the provider never
+  gave a payment QR code to is closed instead of swept forever. A first Studio edit of a flow or logo, or removing a
+  startup voice id, writes the whole startup config instead of a one-key file that would win at the next start; Reset
+  to defaults says when the logo could not be removed; invitation errors and a manual-copy link show, and revoking an
+  invitation on a relay without Max Cloud answers 503 instead of claiming nothing was removed; the
+  operator scripts (`cloud-credit`, `cloud-reencrypt`, `cloud-settle`) refuse to run against an empty database. The
+  board's playback keeps pumping audio queued after a flush, a poweroff that cannot start logs it, losing the relay
+  takes the HUD offline, UTF-8 split across vision chunks is decoded whole, two rides started in the same second get
+  distinct directories, and `provision.sh` takes cleartext `ws://` only to the loopback addresses the agent itself
+  treats as loopback. The speech server accepts the legacy voice ids it still speaks, closes a synthesis cancelled
+  before its first step, and its command line misused prints an error and exits 1.
+
 ## 2026-12-03 — Doubao instructions, a working dev server and documentation that matches the code
 
 - The Doubao backend now gets the assistant's `instructions` from `assistant.config.json`. It was the only backend

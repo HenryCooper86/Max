@@ -3,14 +3,15 @@ import SwiftUI
 import XCTest
 @testable import MaxHelmet
 
-/// Landscape stacks badly: the card wants 284 points of height but the helmet
-/// floor caps the viewport near 198, so a stacked map is either clipped or
-/// dropped. The viewport is ~700 points wide and the card used barely a third
-/// of it, so landscape puts the map beside the summary instead of beneath it.
+/// The route card sits in the utility column under the pill row. In landscape
+/// that column is short (about 270 points under the top bar) but as wide as a
+/// portrait screen, so the map goes beside the summary. With a fixed 300-point
+/// map the summary was left about 50 points: the maneuver line wrapped a
+/// character or two per line and the card grew to 370-460 points, wider than
+/// the SE's column. The two now share the width.
 final class GuidanceCardLandscapeTests: XCTestCase {
     private let phone15Landscape = CGSize(width: 734, height: 342)
     private let phoneSELandscape = CGSize(width: 667, height: 355)
-    private let phone15Portrait = CGSize(width: 390, height: 751)
 
     private let guidance = GuidanceState(
         destinationName: "上海外滩验证路线",
@@ -26,27 +27,18 @@ final class GuidanceCardLandscapeTests: XCTestCase {
         offRoute: false
     )
 
-    private func available(_ size: CGSize, _ layout: HudLayout) -> CGSize {
-        let padding = HudMetrics.contentPadding(for: layout)
-        return CGSize(
-            width: size.width - padding.leading - padding.trailing,
-            height: size.height - padding.top - padding.bottom
+    /// The landscape utility column's width, as HudRegionLayout lays it out:
+    /// the outer width less AgentScreen's padding, less the helmet's stage.
+    private func landscapeColumnWidth(_ size: CGSize) -> CGFloat {
+        let padding = HudMetrics.contentPadding(for: .landscape)
+        let width = size.width - padding.leading - padding.trailing
+        let height = size.height - padding.top - padding.bottom - HudMetrics.topBarHeight - HudMetrics.landscapeStackGap
+        let allocation = hudDeterministicAllocation(
+            layout: .landscape,
+            available: CGSize(width: width, height: height),
+            inputs: HudLayoutInputs(captionsRequested: true, handsFreeActive: true)
         )
-    }
-
-    private func viewport(_ layout: HudLayout, _ size: CGSize) -> CGFloat {
-        hudDeterministicAllocation(
-            layout: layout,
-            available: available(size, layout),
-            inputs: hudLayoutInputs(
-                hazardVisible: false,
-                crashCheckInVisible: false,
-                guidanceVisible: true,
-                recordingVisible: false,
-                captionsRequested: true,
-                handsFreeActive: true
-            )
-        ).alertViewportHeight
+        return hudLandscapeUtilityWidth(availableWidth: width, helmetDiameter: allocation.helmetDiameter)
     }
 
     func testLandscapePutsTheMapBesideTheSummary() {
@@ -57,54 +49,30 @@ final class GuidanceCardLandscapeTests: XCTestCase {
         XCTAssertEqual(guidanceCardArrangement(for: .portrait), .stacked)
     }
 
-    /// Side by side, the map no longer competes with the summary for height,
-    /// so landscape recovers a usable map instead of dropping it.
-    func testLandscapeRecoversAUsableMap() {
+    /// Side by side in the real column, the 120-point map sets the card's
+    /// height (plus its 14 + 14 padding) and the card stays inside the column.
+    func testTheLandscapeCardFitsTheUtilityColumnItSitsIn() {
         for (name, size) in [("15", phone15Landscape), ("SE", phoneSELandscape)] {
-            let map = guidanceMapHeight(forAlertViewport: viewport(.landscape, size), layout: .landscape)
-
-            XCTAssertGreaterThanOrEqual(map, 96, name)
-        }
-    }
-
-    func testPortraitMapHeightIsUnchanged() {
-        XCTAssertEqual(
-            guidanceMapHeight(forAlertViewport: viewport(.portrait, phone15Portrait), layout: .portrait),
-            120
-        )
-    }
-
-    /// The whole point: the landscape card must fit the viewport holding it.
-    func testTheLandscapeCardFitsItsViewport() {
-        for (name, size) in [("15", phone15Landscape), ("SE", phoneSELandscape)] {
-            let viewportHeight = viewport(.landscape, size)
-            let map = guidanceMapHeight(forAlertViewport: viewportHeight, layout: .landscape)
+            let column = landscapeColumnWidth(size)
             let controller = UIHostingController(
-                rootView: GuidanceCard(guidance: guidance, mapHeight: map, arrangement: .sideBySide)
+                rootView: GuidanceCard(guidance: guidance, arrangement: .sideBySide)
             )
-            let rendered = controller.sizeThatFits(
-                in: CGSize(width: available(size, .landscape).width, height: CGFloat.greatestFiniteMagnitude)
-            ).height
+            let rendered = controller.sizeThatFits(in: CGSize(width: column, height: CGFloat.greatestFiniteMagnitude))
 
-            XCTAssertLessThanOrEqual(
-                44 + HudMetrics.alertStackSpacing + rendered,
-                viewportHeight,
-                name
-            )
+            XCTAssertLessThanOrEqual(rendered.height, 120 + 28 + 1, "\(name): column \(column), card \(rendered)")
+            XCTAssertLessThanOrEqual(rendered.width, column + 0.5, "\(name): column \(column), card \(rendered)")
         }
     }
 
-    /// A side-by-side card that stays 420 points wide would waste the ~700-point
-    /// viewport it was introduced to use.
-    func testTheLandscapeCardUsesTheWideViewport() {
-        let width = available(phone15Landscape, .landscape).width
+    /// On a wider screen the map stops at its designed width and the summary
+    /// takes the rest.
+    func testTheSideBySideMapStopsAtItsDesignedWidth() {
         let controller = UIHostingController(
-            rootView: GuidanceCard(guidance: guidance, mapHeight: 118, arrangement: .sideBySide)
+            rootView: GuidanceCard(guidance: guidance, arrangement: .sideBySide)
         )
-        let rendered = controller.sizeThatFits(
-            in: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
-        )
+        let rendered = controller.sizeThatFits(in: CGSize(width: 702, height: CGFloat.greatestFiniteMagnitude))
 
         XCTAssertGreaterThan(rendered.width, 420)
+        XCTAssertLessThanOrEqual(rendered.height, 120 + 28 + 1)
     }
 }

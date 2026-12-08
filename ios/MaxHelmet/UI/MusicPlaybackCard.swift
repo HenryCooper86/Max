@@ -21,7 +21,7 @@ struct MusicPlaybackCard: View {
                     .strokeBorder(Visor.line, lineWidth: Visor.hairline)
             )
             .accessibilityIdentifier("musicPlaybackCard")
-            .sheet(isPresented: Binding(
+            .gatedSheet(isPresented: Binding(
                 get: { presentsPicker && model.showingPicker },
                 set: { if presentsPicker { model.showingPicker = $0 } }
             )) {
@@ -44,7 +44,7 @@ struct MusicPlaybackCard: View {
             }
             Text(L("music.qqNote", ("name", Visor.assistantName)))
                 .visorFont(.caption).foregroundStyle(Visor.textSecondary)
-            Link(L("music.openQQ"), destination: URL(string: "https://y.qq.com/")!)
+            GatedLink(title: L("music.openQQ"), destination: URL(string: "https://y.qq.com/")!)
                 .frame(minHeight: 44)
             Button(L("music.useLocal")) { Task { await model.chooseLocalMusic() } }
                 .visorFont(.caption).foregroundStyle(Visor.textSecondary).frame(minHeight: 44)

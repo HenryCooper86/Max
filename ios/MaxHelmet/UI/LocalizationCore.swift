@@ -45,8 +45,6 @@ extension LocalizationTable {
         ("a11y.toggle.value.off", "免提未开启", "Hands-free off"),
         ("a11y.bluetooth", "蓝牙音频", "Bluetooth audio"),
         ("a11y.connection", "连接状态：{state}", "Connection: {state}"),
-        ("a11y.alerts.label", "状态、安全和导航提醒", "Status, safety and navigation alerts"),
-        ("a11y.alerts.hint", "上下滑动可查看全部提醒", "Swipe up or down to see all alerts"),
         ("a11y.utility.label", "会话状态和工具", "Session status and tools"),
         ("a11y.utility.hint", "上下滑动可查看字幕和工具", "Swipe up or down to see captions and tools"),
         // pills + captions

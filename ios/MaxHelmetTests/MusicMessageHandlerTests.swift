@@ -11,9 +11,9 @@ private final class FakePlayer: SystemMusicPlaying, @unchecked Sendable {
 }
 
 private final class FakePresenter: MessagePresenting, @unchecked Sendable {
-    var presented: [(String, String)] = []
+    var presented: [(String?, String)] = []
     var result = true
-    func present(number: String, body: String) async -> Bool {
+    func present(number: String?, body: String) async -> Bool {
         presented.append((number, body))
         return result
     }
@@ -22,7 +22,7 @@ private final class FakePresenter: MessagePresenting, @unchecked Sendable {
 private final class FakeResolver: ContactResolving, @unchecked Sendable {
     var number: String? = "13800000000"
     var authorized = true
-    func isAuthorized() async -> Bool { authorized }
+    func authorization() -> ContactAuthorization { authorized ? .authorized : .denied }; func requestAccess() async -> Bool { authorized }
     func number(matching name: String) async -> String? { number }
 }
 

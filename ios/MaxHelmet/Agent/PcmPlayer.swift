@@ -4,6 +4,9 @@ import AVFoundation
 /// the iOS counterpart of the playback-cursor scheduling in src/main.tsx and
 /// android/.../PcmPlayer.kt. AVAudioPlayerNode schedules buffers back to back; a
 /// generation counter implements barge-in by abandoning everything queued.
+/// The crash siren has a PcmPlayer of its own (`PcmPlayer.siren(engine:)`): a
+/// second node on the same engine, so cutting the agent's speech never cuts the
+/// siren and stopping the siren never cuts speech.
 final class PcmPlayer {
 
     static let sampleRate = 24_000
@@ -52,12 +55,58 @@ final class PcmPlayer {
     /// agent's opening words while the mic-permission dialog is still up
     /// (MicStreamer.start() only runs once permission is granted). Bounded;
     /// oldest chunks drop first. Drained by flushPending()/the next play().
-    private var pendingChunks: [Data] = []
+    private var pendingChunks: [(pcm: Data, gain: Float?)] = []
+    /// Buffers handed to the node and not yet played back.
+    private var scheduledUnplayed = 0
+    /// The engine was seen stopped since the node was last armed. A stopped
+    /// engine drops what the node held without saying so for every buffer,
+    /// and the node can still report playing once the engine is back.
+    private var engineWasDown = false
+    /// How many chunks `pendingChunks` holds at most.
+    private let maxPendingChunks: Int
     /// ~5 s of 24 kHz mono PCM16 in relay-sized chunks.
-    private static let maxPendingChunks = 256
+    static let speechPendingChunks = 256
 
-    init(engine: AVAudioEngine) {
+    /// A player for the crash siren on `engine`. It holds only the newest
+    /// chunk while the engine is down (a call, a route change): the siren
+    /// repeats on its own, so older chunks are stale, and replaying them all
+    /// when the engine came back would queue minutes of siren at once.
+    static func siren(engine: AVAudioEngine) -> PcmPlayer {
+        PcmPlayer(engine: engine, maxPendingChunks: 1)
+    }
+
+    /// Chunks waiting for the engine to run. Read by tests.
+    var pendingChunkCount: Int { queue.sync { pendingChunks.count } }
+
+    /// Chunks queued and not yet played through: those waiting for the engine,
+    /// and those scheduled on the node while it plays (a stopped engine drops
+    /// what the node held). The siren refills from this.
+    var queuedChunkCount: Int {
+        queue.sync {
+            guard attached, engine.isRunning else {
+                engineWasDown = true
+                return pendingChunks.count
+            }
+            if engineWasDown { rearmAfterEngineRestartLocked() }
+            return pendingChunks.count + (playerNode.isPlaying ? scheduledUnplayed : 0)
+        }
+    }
+
+    /// Must run on `queue` with the engine running. Forgets what the node held
+    /// before the engine went down: it is gone, and its late completions with it.
+    private func rearmAfterEngineRestartLocked() {
+        engineWasDown = false
+        generation += 1
+        scheduledUnplayed = 0
+        if playing {
+            playerNode.stop()
+            playing = false
+        }
+    }
+
+    init(engine: AVAudioEngine, maxPendingChunks: Int = PcmPlayer.speechPendingChunks) {
         self.engine = engine
+        self.maxPendingChunks = max(1, maxPendingChunks)
         inputFormat = AVAudioFormat(
             commonFormat: .pcmFormatInt16,
             sampleRate: Double(PcmPlayer.sampleRate),
@@ -86,21 +135,25 @@ final class PcmPlayer {
     }
 
     /// Queues a 24 kHz PCM16 buffer. Called from the WebSocket reader.
-    func play(_ pcm: Data) {
+    /// `gain` fixes the output gain for this buffer; leave it nil for speech,
+    /// which follows the rider's volume setting. The crash siren passes a fixed
+    /// gain so "Max, quieter" can never make the alarm quieter.
+    func play(_ pcm: Data, gain: Float? = nil) {
         queue.async { [weak self] in
             guard let self else { return }
             guard self.attached, self.engine.isRunning else {
+                self.engineWasDown = true
                 // The engine isn't up yet (mic permission still pending): hold
                 // the audio instead of dropping it, so the agent's greeting
                 // plays once the engine starts.
-                if self.pendingChunks.count >= Self.maxPendingChunks {
+                if self.pendingChunks.count >= self.maxPendingChunks {
                     self.pendingChunks.removeFirst()
                 }
-                self.pendingChunks.append(pcm)
+                self.pendingChunks.append((pcm, gain))
                 return
             }
             self.drainPendingLocked()
-            self.schedule(pcm)
+            self.schedule(pcm, gain: gain)
         }
     }
 
@@ -118,36 +171,41 @@ final class PcmPlayer {
         guard !pendingChunks.isEmpty else { return }
         let chunks = pendingChunks
         pendingChunks.removeAll()
-        for chunk in chunks { schedule(chunk) }
+        for chunk in chunks { schedule(chunk.pcm, gain: chunk.gain) }
     }
 
     /// Must run on `queue` with the engine running.
-    private func schedule(_ pcm: Data) {
+    private func schedule(_ pcm: Data, gain: Float?) {
+        if engineWasDown { rearmAfterEngineRestartLocked() }
         // An interruption or route change stops the engine, and the node with
         // it, while `playing` still says armed; re-arm whenever the node is
         // not actually playing, or the next utterance is queued into silence.
         if !playing || !playerNode.isPlaying {
+            // A stopped node holds nothing: what was scheduled before is gone.
+            scheduledUnplayed = 0
             playerNode.play()   // arm the node now that the engine runs
             playing = true
         }
-        guard let buffer = makeFloatBuffer(from: pcm) else { return }
+        guard let buffer = makeFloatBuffer(from: pcm, gain: gain) else { return }
         // stopPlayback() (barge-in) flushes the node, so any buffer scheduled
         // before it is discarded — the generation counter mirrors the Android
         // logic and guards against late callbacks if a completion handler is added.
-        #if DEBUG
         let sourceGeneration = generation
+        scheduledUnplayed += 1
+        #if DEBUG
         qaScheduledBytes += pcm.count
         qaPendingBytes += pcm.count
+        #endif
         playerNode.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             self?.queue.async { [weak self] in
                 guard let self, sourceGeneration == self.generation else { return }
+                self.scheduledUnplayed = max(0, self.scheduledUnplayed - 1)
+                #if DEBUG
                 self.qaPlayedBackBytes += pcm.count
                 self.qaPendingBytes = max(0, self.qaPendingBytes - pcm.count)
+                #endif
             }
         }
-        #else
-        playerNode.scheduleBuffer(buffer, completionHandler: nil)
-        #endif
     }
 
     /// Barge-in: drop queued audio and cut the current utterance immediately.
@@ -163,6 +221,7 @@ final class PcmPlayer {
             qaPendingBytes = 0
             #endif
             generation += 1
+            scheduledUnplayed = 0
             pendingChunks.removeAll()   // buffered audio belongs to the cut utterance
             guard playing else { return }
             playerNode.stop()
@@ -180,6 +239,7 @@ final class PcmPlayer {
     func release() {
         queue.sync {
             generation += 1
+            scheduledUnplayed = 0
             pendingChunks.removeAll()
             guard playing else { return }
             playerNode.stop()   // MicStreamer.stop() stops the shared engine
@@ -194,6 +254,7 @@ final class PcmPlayer {
     func rebind(to newEngine: AVAudioEngine) {
         queue.sync {
             generation += 1
+            scheduledUnplayed = 0
             pendingChunks.removeAll()
             #if DEBUG
             qaPendingBytes = 0
@@ -207,7 +268,7 @@ final class PcmPlayer {
 
     // MARK: - PCM16 → float32 conversion
 
-    private func makeFloatBuffer(from pcm: Data) -> AVAudioPCMBuffer? {
+    func makeFloatBuffer(from pcm: Data, gain fixedGain: Float? = nil) -> AVAudioPCMBuffer? {
         let sampleCount = pcm.count / 2
         guard sampleCount > 0,
               let inBuffer = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: AVAudioFrameCount(sampleCount)),
@@ -240,7 +301,7 @@ final class PcmPlayer {
         // Apply the playback boost, then soft-limit so loud peaks compress
         // smoothly toward ±1 instead of hard-clipping (matches Android / web).
         if let samples = outBuffer.floatChannelData {
-            let gain = currentGain
+            let gain = fixedGain ?? currentGain
             for i in 0..<Int(outBuffer.frameLength) {
                 samples[0][i] = softLimit(samples[0][i] * gain)
             }

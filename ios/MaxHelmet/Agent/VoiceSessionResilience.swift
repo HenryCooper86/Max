@@ -285,6 +285,8 @@ final class VoiceSessionResilience {
     private(set) var audioStatus: VoiceAudioStatus = .live
     private(set) var networkAvailable = true
     var isActive: Bool { active }
+    /// The audio is taken by a call or Siri and not given back yet.
+    var isInterrupted: Bool { interrupted }
 
     private let audioEvents: AudioSessionEventSource
     private let network: NetworkPathSource
@@ -483,6 +485,13 @@ final class VoiceSessionResilience {
 /// not the relay's fault and do not spend the budget.
 struct ReconnectPolicy {
     static let maxAttempts = 6
+    /// Past `maxAttempts`, with a crash incident open, the slow cadence.
+    static let outageRetryDelayS: TimeInterval = 30
+
+    /// 1, 2, 4, 8, 8, 8 s for attempts 1 to 6 (mirrors src/main.tsx).
+    static func retryDelayMs(attempt: Int) -> Int {
+        min(8_000, 1_000 * (1 << max(0, attempt - 1)))
+    }
 
     enum Decision: Equatable {
         /// No usable network: wait for the path monitor to report one.
@@ -505,7 +514,7 @@ struct ReconnectPolicy {
             attempts = 0
             return .giveUp
         }
-        return .retry(afterMs: min(8_000, 1_000 * (1 << (attempts - 1))))
+        return .retry(afterMs: Self.retryDelayMs(attempt: attempts))
     }
 
     /// Returns true when the network has just come back, which is the moment

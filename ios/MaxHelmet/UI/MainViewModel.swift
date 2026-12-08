@@ -32,6 +32,21 @@ struct MainViewModelVoiceActions {
     let selectTranscriptOwner: (String?) -> Void
     let isHandsFree: () -> Bool
     let stop: () -> Void
+    /// The rider signed in at a relay with a token: anything waiting on the
+    /// old credential is done with, and that relay has accepted this one.
+    var accountChanged: (_ relay: String, _ token: String) -> Void = { _, _ in }
+    /// The rider signed out of a token at a relay on purpose.
+    var riderSignedOut: (_ relay: String, _ token: String) -> Void = { _, _ in }
+    /// Whether the sign-in being asked for may restart hands-free by itself
+    /// (the refusal ended a running session), read when it is asked for.
+    var signInRestartsHandsFree: () -> Bool = { true }
+    /// Whether the app is in front, so hands-free may restart by itself.
+    var appIsActive: () -> Bool = { true }
+    /// The relay and token the sign-in being asked for was refused with; nil
+    /// when not known (the stored session is then taken to be the refused one).
+    var refusedCredential: () -> (relay: String, token: String)? = { nil }
+    /// Restarts hands-free after a sign-in; nil: the view model's own toggle.
+    var resumeHandsFreeAfterSignIn: (() -> Void)?
 }
 
 /// A hands-free session is considered active as soon as its start begins, so a
@@ -102,12 +117,13 @@ final class MainViewModel: ObservableObject {
         static let relayURL = "relay_url"
         static let authToken = "auth_token"
         static let sessionToken = "auth_session_token"
+        /// Where an earlier build kept the session's relay; read once, then removed.
+        static let sessionRelay = "auth_session_relay"
         static let authUserId = "auth_user_id"
         static let authUsername = "auth_username"
         static let authDisplayName = "auth_display_name"
         static let authRole = "auth_role"
         static let allowSelfSigned = "allow_self_signed"
-        static let devMode = "dev_mode"
         static let testingCampaignId = "testing_campaign_id"
         static let testingTestCaseId = "testing_test_case_id"
         static let testingRunId = "testing_run_id"
@@ -120,9 +136,18 @@ final class MainViewModel: ObservableObject {
 
     let session = AgentSession.shared
     private let defaults: UserDefaults
-    private let authClient: AuthClient?
+    /// POST /auth/login: relay, username, password, self-signed trust.
+    /// Ends a session at a relay; the completion says whether the relay was
+    /// reached, on the main thread.
+    typealias AuthLogoutReporting = (String, String, Bool, @escaping (Bool) -> Void) -> Void
+    typealias AuthLogin = (String, String, String, Bool, @escaping (Result<AuthClient.Login, AuthClient.Failure>) -> Void) -> Void
+    private let authLogin: AuthLogin?
     private let authLogout: (String, String, Bool) -> Void
-    private let persistSecret: (String, String) -> Void
+    /// Ends a session at its relay and says whether the relay was reached.
+    /// Used for the rider's own sign-out, which is tried again when not.
+    private let authLogoutReporting: AuthLogoutReporting?
+    /// Writes a Keychain value; false when the write failed.
+    private let persistSecret: (String, String) -> Bool
     private let companionClient: CompanionClientControlling
     private let locationStream: CompanionLocationStreaming
     private let helmetDiscovery: HelmetDiscovering
@@ -142,7 +167,7 @@ final class MainViewModel: ObservableObject {
     private var rideTeardownPhase: RideTeardownPhase?
     private var pendingHelmetRideStart = false
     private var sessionTokenTransitionActive = false
-    private var pendingSessionTokenIntent: String?
+    private var pendingSessionTokenIntent: SessionIntent?
     private var drainingSessionTokenTransition = false
     private var companionAccountTeardownActive = false
     private var companionAccountStopOwner: Int?
@@ -150,6 +175,7 @@ final class MainViewModel: ObservableObject {
     private var logoutRequestRelayURL = ""
     private var logoutRequestToken = ""
     private var logoutRequestAllowsSelfSigned = false
+    private var logoutRequestElsewhere = false
     /// A rider-initiated pair (manual code or discovery tap) is awaiting its
     /// outcome; used to consume the typed code only on a real binding.
     private var pairingSubmissionActive = false
@@ -229,8 +255,8 @@ final class MainViewModel: ObservableObject {
         }
     }
 
-    /// Optional shared auth token for the relay; appended to the /agent URL as
-    /// `?token=…` when non-empty. Empty means the relay requires no token.
+    /// Optional shared auth token for the relay; sent as `Authorization: Bearer …`
+    /// when non-empty. Empty means the relay requires no token.
     @Published var authToken: String {
         didSet { persistSecret(Keys.authToken, authToken) }
     }
@@ -245,20 +271,49 @@ final class MainViewModel: ObservableObject {
     @Published private var committedSessionToken: String
     var sessionToken: String {
         get { committedSessionToken }
-        set { transitionSessionToken(to: newValue) }
+        set { transitionSessionToken(to: newValue, relay: committedSessionRelay) }
     }
 
-    /// What the WebSocket presents: the login session first (a dead one is
-    /// cleared on 401 by handleAuthRequired, so it can't shadow a valid manual
-    /// token for long), the manual field as fallback.
+    /// The relay address that issued `sessionToken`. The session is presented
+    /// only to that relay: typing another server's address does not hand it
+    /// the rider's login. A session stored before this was kept belongs to the
+    /// address the app had then.
+    @Published private var committedSessionRelay: String
+
+    /// `sessionToken` when the current relay is the one that issued it, else empty.
+    private var relaySessionToken: String {
+        AuthClient.sameRelay(committedSessionRelay, relayURL)
+            ? committedSessionToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            : ""
+    }
+
+    /// What the WebSocket presents: the login session first, when this relay
+    /// issued it (a dead one is cleared on 401 by handleAuthRequired, so it
+    /// can't shadow a valid manual token for long), the manual field as
+    /// fallback. The manual token is the operator's and is not bound.
     var effectiveToken: String {
-        let session = sessionToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let session = relaySessionToken
         return session.isEmpty ? authToken.trimmingCharacters(in: .whitespacesAndNewlines) : session
     }
 
-    /// Set when a 401 interrupted hands-free; a successful login then restarts
-    /// the session automatically instead of demanding another helmet tap.
-    private var pendingHandsFreeRetry = false
+    /// The credential the app would present to `relay` now: the login session
+    /// that relay issued, or else the operator token. For a crash cancel owed
+    /// there when the app last stopped.
+    func crashCredential(forRelay relay: String) -> CrashRelayEndpoint {
+        let session = AuthClient.sameRelay(committedSessionRelay, relay)
+            ? committedSessionToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            : ""
+        let token = session.isEmpty ? authToken.trimmingCharacters(in: .whitespacesAndNewlines) : session
+        return CrashRelayEndpoint(relayURL: relay, authToken: token)
+    }
+
+
+    /// Set when a 401 or 1008 ended a running hands-free session; a sign-in
+    /// made from the prompt it opened then restarts the session instead of
+    /// demanding another helmet tap. It lasts only as long as that prompt:
+    /// closing it without signing in ends it, so a sign-in made later never
+    /// opens the microphone by itself.
+    private(set) var pendingHandsFreeRetry = false
 
     // The signed-in account (empty when signed out). Persisted so the identity
     // row survives relaunches, like the web HUD's stored session.
@@ -276,6 +331,13 @@ final class MainViewModel: ObservableObject {
     }
     @Published var loginBusy = false
     @Published var loginError: String?
+    /// After the rider signed out: a relay that could not be reached, and so
+    /// whose session ends when it expires. One per relay, each cleared by its
+    /// own retry reaching it.
+    @Published private var signOutNotices: [String: String] = [:]
+    var signOutNotice: String? {
+        signOutNotices.isEmpty ? nil : signOutNotices.keys.sorted().compactMap { signOutNotices[$0] }.joined(separator: "\n")
+    }
 
     @Published var testingCampaignId: String {
         didSet { defaults.set(testingCampaignId, forKey: Keys.testingCampaignId) }
@@ -301,7 +363,8 @@ final class MainViewModel: ObservableObject {
     @Published var crashRelayOptIn: Bool {
         didSet { defaults.set(crashRelayOptIn, forKey: Keys.crashRelayOptIn) }
     }
-    /// Who the crash alarm view dials: `"contact"` or `"120"`.
+    /// Who the crash alarm view dials: `"contact"`, or `"120"` for the emergency
+    /// services (shown and dialled as the local number, see EmergencyNumber).
     @Published var crashCallTarget: String {
         didSet { defaults.set(crashCallTarget, forKey: Keys.crashCallTarget) }
     }
@@ -325,27 +388,62 @@ final class MainViewModel: ObservableObject {
 
     var helmetRideOwned: Bool { rideOwned }
 
+    /// Signed in on the current relay: a session it issued.
     var isLoggedIn: Bool {
+        !authUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !relaySessionToken.isEmpty
+    }
+
+    /// Where a kept session belongs when it is not the current relay's: its
+    /// host, shown with a sign-out that ends it there. Nil when there is none
+    /// or it is the current relay's.
+    var signedInElsewhere: String? {
+        guard hasStoredSession, !AuthClient.sameRelay(committedSessionRelay, relayURL) else { return nil }
+        return Self.displayHost(committedSessionRelay)
+    }
+
+    /// The username `session.start` carries: only to the relay that issued the
+    /// session, never to an address typed since.
+    var handsFreeTesterId: String { isLoggedIn ? authUsername : "" }
+
+    /// A session is kept, whichever relay issued it.
+    private var hasStoredSession: Bool {
         !authUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !sessionToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !committedSessionToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// A 401 from the relay: the session (if any) is dead — drop the stale
     /// identity so the login form shows, consume the flag, and open settings
     /// on the 账号 section. Called by the screen when authRequired flips on.
     func handleAuthRequired() {
+        // Read before it is acknowledged: whether the refusal ended a running session.
+        let restartsHandsFree = voiceActions.signInRestartsHandsFree()
+        let refused = voiceActions.refusedCredential()
         voiceActions.acknowledgeAuthRequired()
-        endCompanionAccountSession()
-        if isLoggedIn {
-            sessionToken = ""
-            authUserId = ""
-            authUsername = ""
-            authDisplayName = ""
-            authRole = ""
+        // Only the stored session's own refusal ends it: a credential the app
+        // already replaced (a sign-in on another relay ended it there) being
+        // refused leaves the session the rider has just signed in with alone.
+        if refused.map({ refusesCommittedSession(relay: $0.relay, token: $0.token) }) ?? true {
+            endCompanionAccountSession()
+            if isLoggedIn {
+                sessionToken = ""
+                authUserId = ""
+                authUsername = ""
+                authDisplayName = ""
+                authRole = ""
+            }
+            voiceActions.selectTranscriptOwner(nil)
         }
-        voiceActions.selectTranscriptOwner(nil)
-        pendingHandsFreeRetry = true
+        // A later refusal of the same session (a refused crash POST) while the
+        // prompt is still open never takes back a restart the first one allowed.
+        pendingHandsFreeRetry = restartsHandsFree || (showPreferences && pendingHandsFreeRetry)
         showPreferences = true
+    }
+
+    /// Whether `token` at `relay` is the stored session (same token, same relay).
+    private func refusesCommittedSession(relay: String, token: String) -> Bool {
+        let committed = committedSessionToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !committed.isEmpty, committed == token.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+        return AuthClient.sameRelay(committedSessionRelay, relay)
     }
 
     /// POST /auth/login against the configured relay; on success the account
@@ -356,34 +454,44 @@ final class MainViewModel: ObservableObject {
             loginError = L("auth.needCreds")
             return
         }
-        guard let authClient else {
+        guard let authLogin else {
             loginError = L("auth.unavailable")
             return
         }
         loginBusy = true
         loginError = nil
-        authClient.login(
-            relayURL: relayURL.trimmingCharacters(in: .whitespacesAndNewlines),
-            username: name,
-            password: password,
-            allowSelfSignedTls: allowSelfSigned
-        ) { [weak self] result in
+        let url = relayURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        authLogin(url, name, password, allowSelfSigned) { [weak self] result in
             guard let self else { return }
             self.loginBusy = false
             switch result {
             case .success(let login):
-                self.sessionToken = login.token
+                // A session from another relay is replaced: it is ended there,
+                // at the relay that issued it.
+                let earlier = self.committedSessionToken.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !earlier.isEmpty, earlier != login.token {
+                    // Ended by the rider's own sign-in: a later refusal of it
+                    // (an owed cancel still carrying it, or the relay's 1008
+                    // closing a socket on it) never asks for a sign-in.
+                    self.voiceActions.riderSignedOut(self.committedSessionRelay, earlier)
+                    self.authLogout(self.committedSessionRelay, earlier, self.allowSelfSigned)
+                }
+                // Signed in there again: that relay's sign-out notice is over.
+                self.signOutNotices[AuthClient.relayOrigin(url) ?? url] = nil
+                self.transitionSessionToken(to: login.token, relay: url)
+                self.voiceActions.accountChanged(url, login.token)
                 self.authUserId = login.user.id
                 self.authUsername = login.user.username
                 self.authDisplayName = login.user.displayName
                 self.authRole = login.user.role
                 self.voiceActions.selectTranscriptOwner(login.user.id)
                 self.loginError = nil
-                // A 401 cut the last attempt short — resume hands-free with
-                // the fresh session instead of demanding another tap.
-                if self.pendingHandsFreeRetry, !self.session.state.handsFree {
+                // A refusal ended the running session — resume hands-free with
+                // the fresh session instead of demanding another tap, while the
+                // app is in front. A refused crash POST never starts one.
+                if self.pendingHandsFreeRetry, !self.voiceActions.isHandsFree(), self.voiceActions.appIsActive() {
                     self.pendingHandsFreeRetry = false
-                    self.toggleHandsFree()
+                    if let resume = self.voiceActions.resumeHandsFreeAfterSignIn { resume() } else { self.toggleHandsFree() }
                 }
             case .failure(let failure):
                 self.loginError = failure.message
@@ -391,14 +499,17 @@ final class MainViewModel: ObservableObject {
         }
     }
 
-    /// Invalidates the session on the relay (best-effort) and drops the local
-    /// identity + token. An active hands-free session is stopped — the login
-    /// that authorized it just ended.
+    /// Invalidates the session on the relay that issued it (best-effort;
+    /// never the address typed since) and drops the local identity + token.
+    /// An active hands-free session is stopped — the login that authorized it
+    /// just ended. A session another relay issued (`signedInElsewhere`) is
+    /// only ended there: hands-free here, and its transcript, are not its.
     func logout() {
         guard !logoutRequestActive else { return }
-        guard isLoggedIn || ownsCompanionAccountSession else { return }
+        guard hasStoredSession || ownsCompanionAccountSession else { return }
         logoutRequestActive = true
-        logoutRequestRelayURL = relayURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        logoutRequestElsewhere = signedInElsewhere != nil
+        logoutRequestRelayURL = committedSessionRelay
         logoutRequestToken = sessionToken.trimmingCharacters(in: .whitespacesAndNewlines)
         logoutRequestAllowsSelfSigned = allowSelfSigned
         endCompanionAccountSession()
@@ -417,15 +528,11 @@ final class MainViewModel: ObservableObject {
     /// Set when the rider exports the transcript; the view presents a share sheet.
     @Published var exportFile: ExportFile?
 
-    /// Developer mode reveals the test settings (relay URL, self-signed trust,
-    /// demo scenarios, telemetry, raw status, log export). Toggled by
-    /// long-pressing the Max logo; persisted so demos survive relaunch.
-    @Published var devMode: Bool {
-        didSet { defaults.set(devMode, forKey: Keys.devMode) }
-    }
-
     /// Rider preferences panel (voice / tone / ride mode), toggled by the gear.
-    @Published var showPreferences = false
+    @Published var showPreferences = false {
+        // The sign-in prompt closed without a sign-in: the restart it held is over.
+        didSet { if !showPreferences { pendingHandsFreeRetry = false } }
+    }
 
     /// The rider tried to start with no relay configured (the build had no
     /// MAX_RELAY_HOST and nobody typed an address). The HUD explains the fix
@@ -435,9 +542,6 @@ final class MainViewModel: ObservableObject {
     /// Captions overlay under the orb. Off by default for the clean voice-mode
     /// look; toggled by the 字幕 button (like ChatGPT's optional captions).
     @Published var showCaptions = false
-
-    /// Developer panel sheet, opened from the wrench (only shown when devMode is on).
-    @Published var showDevPanel = false
 
     convenience init() {
         let defaults = UserDefaults.standard
@@ -451,11 +555,19 @@ final class MainViewModel: ObservableObject {
             companionClient: RDKCompanionClient(),
             locationStream: CompanionLocationStream(),
             helmetDiscovery: BonjourHelmetDiscovery(),
-            authClient: authClient,
+            authLogin: { relayURL, username, password, allowSelfSigned, completion in
+                authClient.login(
+                    relayURL: relayURL, username: username, password: password,
+                    allowSelfSignedTls: allowSelfSigned, completion: completion
+                )
+            },
             authLogout: { relayURL, token, allowSelfSigned in
                 authClient.logout(relayURL: relayURL, token: token, allowSelfSignedTls: allowSelfSigned)
             },
             persistSecret: { account, value in SecureTokenStore.write(value, account: account) },
+            authLogoutReporting: { relayURL, token, allowSelfSigned, reached in
+                authClient.logout(relayURL: relayURL, token: token, allowSelfSignedTls: allowSelfSigned, completion: reached)
+            },
             monotonicNow: { ProcessInfo.processInfo.systemUptime },
             wallClock: Date.init,
             schedule: { callback, delay in
@@ -465,7 +577,14 @@ final class MainViewModel: ObservableObject {
                 acknowledgeAuthRequired: { session.acknowledgeAuthRequired() },
                 selectTranscriptOwner: { session.selectTranscriptOwner($0) },
                 isHandsFree: { session.state.handsFree },
-                stop: { session.stop() }
+                stop: { session.stop() },
+                accountChanged: { relay, token in session.accountChanged(relay: relay, token: token) },
+                riderSignedOut: { relay, token in session.riderSignedOut(relay: relay, token: token) },
+                signInRestartsHandsFree: { session.state.authRequiredRestartsHandsFree },
+                appIsActive: { UIApplication.shared.applicationState == .active },
+                refusedCredential: {
+                    session.state.authRequiredCredential.map { ($0.relayURL, $0.authToken) }
+                }
             )
         )
     }
@@ -478,17 +597,19 @@ final class MainViewModel: ObservableObject {
         companionClient: CompanionClientControlling,
         locationStream: CompanionLocationStreaming,
         helmetDiscovery: HelmetDiscovering = BonjourHelmetDiscovery(),
-        authClient: AuthClient? = nil,
+        authLogin: AuthLogin? = nil,
         authLogout: @escaping (String, String, Bool) -> Void,
-        persistSecret: @escaping (String, String) -> Void,
+        persistSecret: @escaping (String, String) -> Bool,
+        authLogoutReporting: AuthLogoutReporting? = nil,
         monotonicNow: @escaping () -> TimeInterval,
         wallClock: @escaping () -> Date,
         schedule: @escaping (@escaping () -> Void, TimeInterval) -> Void,
         voiceActions: MainViewModelVoiceActions
     ) {
         self.defaults = defaults
-        self.authClient = authClient
+        self.authLogin = authLogin
         self.authLogout = authLogout
+        self.authLogoutReporting = authLogoutReporting
         self.persistSecret = persistSecret
         self.companionClient = companionClient
         self.locationStream = locationStream
@@ -498,9 +619,25 @@ final class MainViewModel: ObservableObject {
         self.schedule = schedule
         self.voiceActions = voiceActions
 
-        relayURL = defaults.string(forKey: Keys.relayURL) ?? Self.defaultRelayURL
+        let initialRelayURL = defaults.string(forKey: Keys.relayURL) ?? Self.defaultRelayURL
+        relayURL = initialRelayURL
         authToken = initialAuthToken
-        committedSessionToken = initialSessionToken
+        // The token and the relay that issued it, from one Keychain record. A
+        // session an earlier build kept (the token alone, its relay in
+        // UserDefaults or nowhere) is written back as a record at once.
+        let restored = StoredSession.restore(
+            stored: initialSessionToken,
+            defaultsRelay: defaults.string(forKey: Keys.sessionRelay),
+            appRelay: initialRelayURL
+        )
+        committedSessionToken = restored.session.token
+        committedSessionRelay = restored.session.relay
+        // The old relay entry goes only once the record is safely written: a
+        // failed write leaves the earlier form to be read the same way again.
+        if restored.migrated,
+           persistSecret(Keys.sessionToken, StoredSession.record(token: restored.session.token, relay: restored.session.relay)) {
+            defaults.removeObject(forKey: Keys.sessionRelay)
+        }
         authUserId = defaults.string(forKey: Keys.authUserId) ?? ""
         authUsername = defaults.string(forKey: Keys.authUsername) ?? ""
         authDisplayName = defaults.string(forKey: Keys.authDisplayName) ?? ""
@@ -510,14 +647,13 @@ final class MainViewModel: ObservableObject {
         #else
         allowSelfSigned = false
         #endif
-        devMode = defaults.bool(forKey: Keys.devMode)
         testingCampaignId = defaults.string(forKey: Keys.testingCampaignId) ?? "release-readiness"
         testingTestCaseId = defaults.string(forKey: Keys.testingTestCaseId) ?? "baseline-live-session"
         testingRunId = defaults.string(forKey: Keys.testingRunId) ?? ""
         testingAssignmentId = defaults.string(forKey: Keys.testingAssignmentId) ?? ""
         crashContactNumber = initialCrashContactNumber
         crashRelayOptIn = defaults.bool(forKey: Keys.crashRelayOptIn)          // default OFF — the privacy carve-out is opt-in
-        crashCallTarget = defaults.string(forKey: Keys.crashCallTarget) ?? "120"
+        crashCallTarget = defaults.string(forKey: Keys.crashCallTarget) ?? EmergencyNumber.emergencyServicesTarget
         crashLogOnly = defaults.bool(forKey: Keys.crashLogOnly)
         voiceActions.selectTranscriptOwner(isLoggedIn && !authUserId.isEmpty ? authUserId : nil)
 
@@ -528,12 +664,11 @@ final class MainViewModel: ObservableObject {
         }
 
         session.crashSettingsProvider = { [weak self] in
-            guard let self else { return CrashSettings(contactNumber: nil, relayOptIn: false, callTarget: "120", logOnly: false) }
+            guard let self else { return CrashSettings(contactNumber: nil, relayOptIn: false, logOnly: false) }
             let number = self.crashContactNumber.trimmingCharacters(in: .whitespaces)
             return CrashSettings(
                 contactNumber: number.isEmpty ? nil : number,
                 relayOptIn: self.crashRelayOptIn,
-                callTarget: self.crashCallTarget,
                 logOnly: self.crashLogOnly
             )
         }
@@ -617,7 +752,7 @@ final class MainViewModel: ObservableObject {
         bindCompanionState(owner: owner)
         companionClient.connect(
             relayURL: relayURL.trimmingCharacters(in: .whitespacesAndNewlines),
-            sessionToken: sessionToken.trimmingCharacters(in: .whitespacesAndNewlines),
+            sessionToken: relaySessionToken,
             allowSelfSignedTLS: allowSelfSigned
         )
         guard ownsCompanionGeneration(owner), hasAccountSession, !rideOwned else { return }
@@ -644,7 +779,7 @@ final class MainViewModel: ObservableObject {
         bindCompanionState(owner: owner)
         companionClient.connect(
             relayURL: relayURL.trimmingCharacters(in: .whitespacesAndNewlines),
-            sessionToken: sessionToken.trimmingCharacters(in: .whitespacesAndNewlines),
+            sessionToken: relaySessionToken,
             allowSelfSignedTLS: allowSelfSigned
         )
         // Nothing follows the connect. The relay answers with `ready`,
@@ -673,7 +808,7 @@ final class MainViewModel: ObservableObject {
         bindCompanionState(owner: owner)
         companionClient.connect(
             relayURL: relayURL.trimmingCharacters(in: .whitespacesAndNewlines),
-            sessionToken: sessionToken.trimmingCharacters(in: .whitespacesAndNewlines),
+            sessionToken: relaySessionToken,
             allowSelfSignedTLS: allowSelfSigned
         )
         guard ownsCompanionGeneration(owner), hasAccountSession, !rideOwned else { return }
@@ -710,7 +845,7 @@ final class MainViewModel: ObservableObject {
 
         companionClient.connect(
             relayURL: relayURL.trimmingCharacters(in: .whitespacesAndNewlines),
-            sessionToken: sessionToken.trimmingCharacters(in: .whitespacesAndNewlines),
+            sessionToken: relaySessionToken,
             allowSelfSignedTLS: allowSelfSigned
         )
         guard ownsRide(owner), canContinueStart(from: authoritativeCompanionState) else {
@@ -826,7 +961,7 @@ final class MainViewModel: ObservableObject {
             bindCompanionState(owner: owner)
             companionClient.connect(
                 relayURL: relayURL.trimmingCharacters(in: .whitespacesAndNewlines),
-                sessionToken: sessionToken.trimmingCharacters(in: .whitespacesAndNewlines),
+                sessionToken: relaySessionToken,
                 allowSelfSignedTLS: allowSelfSigned
             )
             guard ownsPendingUnpair(owner), hasAccountSession else { return }
@@ -1296,9 +1431,14 @@ final class MainViewModel: ObservableObject {
         }
     }
 
-    private func transitionSessionToken(to newToken: String) {
+    private struct SessionIntent {
+        let token: String
+        let relay: String
+    }
+
+    private func transitionSessionToken(to newToken: String, relay: String) {
         dispatchPrecondition(condition: .onQueue(.main))
-        pendingSessionTokenIntent = newToken
+        pendingSessionTokenIntent = SessionIntent(token: newToken, relay: relay)
         if !sessionTokenTransitionActive {
             sessionTokenTransitionActive = true
         }
@@ -1318,7 +1458,7 @@ final class MainViewModel: ObservableObject {
         while sessionTokenTransitionActive, let intent = pendingSessionTokenIntent {
             pendingSessionTokenIntent = nil
             let oldAccount = committedSessionToken.trimmingCharacters(in: .whitespacesAndNewlines)
-            let newAccount = intent.trimmingCharacters(in: .whitespacesAndNewlines)
+            let newAccount = intent.token.trimmingCharacters(in: .whitespacesAndNewlines)
             if oldAccount != newAccount, ownsCompanionAccountSession {
                 endCompanionAccountSession()
                 if companionAccountTeardownActive {
@@ -1330,8 +1470,7 @@ final class MainViewModel: ObservableObject {
                 guard sessionTokenTransitionActive else { return }
             }
             guard pendingSessionTokenIntent == nil else { continue }
-            committedSessionToken = intent
-            persistSecret(Keys.sessionToken, intent)
+            commitSession(token: intent.token, relay: intent.relay)
         }
 
         guard sessionTokenTransitionActive, pendingSessionTokenIntent == nil else { return }
@@ -1341,29 +1480,85 @@ final class MainViewModel: ObservableObject {
         if shouldStart { performStartHelmetRide() }
     }
 
+    /// The token and the relay that issued it change together, in one
+    /// Keychain write, so the token is never paired with an address it was not
+    /// issued by.
+    private func commitSession(token: String, relay: String) {
+        committedSessionRelay = relay
+        committedSessionToken = token
+        _ = persistSecret(Keys.sessionToken, StoredSession.record(token: token, relay: relay))
+    }
+
     private func finalizePendingLogout() {
         dispatchPrecondition(condition: .onQueue(.main))
         guard logoutRequestActive, !companionAccountTeardownActive else { return }
 
-        authLogout(logoutRequestRelayURL, logoutRequestToken, logoutRequestAllowsSelfSigned)
+        voiceActions.riderSignedOut(logoutRequestRelayURL, logoutRequestToken)
+        if let authLogoutReporting {
+            endSessionAtRelay(
+                relay: logoutRequestRelayURL, token: logoutRequestToken,
+                allowSelfSigned: logoutRequestAllowsSelfSigned, report: authLogoutReporting, attempt: 0
+            )
+        } else {
+            authLogout(logoutRequestRelayURL, logoutRequestToken, logoutRequestAllowsSelfSigned)
+        }
         pendingSessionTokenIntent = nil
         sessionTokenTransitionActive = false
-        committedSessionToken = ""
-        persistSecret(Keys.sessionToken, "")
+        commitSession(token: "", relay: "")
         authUserId = ""
         authUsername = ""
         authDisplayName = ""
         authRole = ""
         loginError = nil
-        pendingHandsFreeRetry = false
-        pendingHelmetRideStart = false
-        voiceActions.selectTranscriptOwner(nil)
-        if voiceActions.isHandsFree() { voiceActions.stop() }
+        if !logoutRequestElsewhere {
+            pendingHandsFreeRetry = false
+            pendingHelmetRideStart = false
+            voiceActions.selectTranscriptOwner(nil)
+            if voiceActions.isHandsFree() { voiceActions.stop() }
+        }
 
         logoutRequestActive = false
+        logoutRequestElsewhere = false
         logoutRequestRelayURL = ""
         logoutRequestToken = ""
         logoutRequestAllowsSelfSigned = false
+    }
+
+    /// How long after each failed try the rider's sign-out is tried again at
+    /// its relay, while the app runs. The token is held only in this closure
+    /// chain, never written back.
+    static let logoutRetryDelays: [TimeInterval] = [30, 120, 600]
+
+    /// Ends the session at its relay. When the relay cannot be reached the
+    /// rider is told the session there ends when it expires, and it is tried
+    /// again a few times while the app runs.
+    private func endSessionAtRelay(relay: String, token: String, allowSelfSigned: Bool,
+                                   report: @escaping AuthLogoutReporting, attempt: Int) {
+        report(relay, token, allowSelfSigned) { [weak self] reached in
+            guard let self else { return }
+            let key = AuthClient.relayOrigin(relay) ?? relay
+            if reached {
+                if attempt > 0 { self.signOutNotices[key] = nil }
+                return
+            }
+            if attempt == 0 {
+                self.signOutNotices[key] = L("set.signOut.unreached", ("host", Self.displayHost(relay)))
+            }
+            guard attempt < Self.logoutRetryDelays.count else { return }
+            self.schedule({ [weak self] in
+                self?.endSessionAtRelay(relay: relay, token: token, allowSelfSigned: allowSelfSigned,
+                                        report: report, attempt: attempt + 1)
+            }, Self.logoutRetryDelays[attempt])
+        }
+    }
+
+    /// Host and port of a relay as the account rows show it. An
+    /// internationalised host shows as punycode (xn--…), as URL gives it:
+    /// that form cannot be made to look like another host.
+    static func displayHost(_ relay: String) -> String {
+        guard let base = AuthClient.authBaseURL(fromRelay: relay)?.absoluteString,
+              let range = base.range(of: "://") else { return relay }
+        return String(base[range.upperBound...])
     }
 
     private func advanceCompanionGeneration() -> Int {
@@ -1446,10 +1641,8 @@ final class MainViewModel: ObservableObject {
         return false
     }
 
-    private var hasAccountSession: Bool {
-        !authUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !sessionToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
+    /// A session the current relay issued: the only one the companion socket presents.
+    private var hasAccountSession: Bool { isLoggedIn }
 
     private var ownsCompanionAccountSession: Bool {
         rideOwned || helmetRideActive || authoritativeCompanionState != .signedOut
@@ -1526,10 +1719,6 @@ final class MainViewModel: ObservableObject {
         }
     }
 
-    func toggleDevMode() {
-        devMode.toggle()
-    }
-
     /// One toggle, like the web HUD's 开启免提 / 结束免提 button. On iOS, microphone
     /// (and best-effort location) permission prompts are surfaced by the system on
     /// first use; background audio keeps the session alive when backgrounded.
@@ -1547,7 +1736,7 @@ final class MainViewModel: ObservableObject {
             session.start(url: relayURL.trimmingCharacters(in: .whitespacesAndNewlines),
                           authToken: effectiveToken,
                           allowSelfSignedTls: allowSelfSigned,
-                          testerId: authUsername.isEmpty ? "ios-native" : authUsername,
+                          testerId: handsFreeTesterId,
                           testingCampaignId: testingCampaignId,
                           testingTestCaseId: testingTestCaseId,
                           testingRunId: testingRunId,

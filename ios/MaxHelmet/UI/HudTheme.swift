@@ -294,6 +294,12 @@ enum Visor {
 
     // Branding passthroughs so views have one import for everything.
     static var assistantName: String { VisorTheme.shared.assistantName }
+    /// The app's own name as iOS shows it (Settings, the app switcher), which
+    /// the relay's branding does not change. Text that sends the rider to a
+    /// system setting or back to the app uses this, not `assistantName`.
+    static var appName: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? VisorTheme.defaultAssistantName
+    }
     static var deviceKind: DeviceKind { VisorTheme.shared.deviceKind }
     static var wakePhrase: String? { VisorTheme.shared.wakePhrase }
 

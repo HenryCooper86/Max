@@ -3,9 +3,30 @@ import Foundation
 
 /// Resolves a spoken name to a phone number entirely on-device. The number
 /// never leaves the phone; the relay only ever sends the spoken name.
+enum ContactAuthorization {
+    case authorized
+    case denied
+    case notDetermined
+}
+
 protocol ContactResolving {
-    func isAuthorized() async -> Bool
+    func authorization() -> ContactAuthorization
+    /// Shows the system prompt. Only `isAuthorized(mayAsk:)` calls it.
+    func requestAccess() async -> Bool
     func number(matching name: String) async -> String?
+}
+
+extension ContactResolving {
+    /// Whether contacts may be read. The rider is asked (a system prompt) only
+    /// when `mayAsk` and they have not answered yet; otherwise an unanswered
+    /// permission counts as refused.
+    func isAuthorized(mayAsk: Bool = true) async -> Bool {
+        switch authorization() {
+        case .authorized: return true
+        case .denied: return false
+        case .notDetermined: return mayAsk ? await requestAccess() : false
+        }
+    }
 }
 
 /// Folds a spoken name to a comparable form: trims CJK and Latin punctuation,
@@ -20,15 +41,16 @@ func normalizeContactName(_ name: String) -> String {
 struct SystemContactResolver: ContactResolving {
     private let store = CNContactStore()
 
-    func isAuthorized() async -> Bool {
+    func authorization() -> ContactAuthorization {
         switch CNContactStore.authorizationStatus(for: .contacts) {
-        case .authorized, .limited:
-            return true
-        case .notDetermined:
-            return (try? await store.requestAccess(for: .contacts)) ?? false
-        default:
-            return false
+        case .authorized, .limited: return .authorized
+        case .notDetermined: return .notDetermined
+        default: return .denied
         }
+    }
+
+    func requestAccess() async -> Bool {
+        (try? await store.requestAccess(for: .contacts)) ?? false
     }
 
     func number(matching name: String) async -> String? {

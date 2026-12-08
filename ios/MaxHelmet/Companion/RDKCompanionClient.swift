@@ -183,9 +183,20 @@ final class RDKCompanionClient {
         components.user = nil
         components.password = nil
         components.path = "/companion"
-        components.queryItems = [URLQueryItem(name: "token", value: trimmedToken)]
+        // The session token goes in the Authorization header (companionRequest),
+        // never in the URL; a pasted ?token= is dropped with the rest of the query.
+        components.query = nil
         components.fragment = nil
         return components.url
+    }
+
+    /// The upgrade request for `/companion`, carrying the session token as
+    /// `Authorization: Bearer …`.
+    static func companionRequest(fromRelay relayURL: String, sessionToken: String) -> URLRequest? {
+        guard let url = companionURL(fromRelay: relayURL, sessionToken: sessionToken) else { return nil }
+        var request = URLRequest(url: url)
+        RelayCredential.authorize(&request, token: sessionToken.trimmingCharacters(in: .whitespacesAndNewlines))
+        return request
     }
 
     func connect(relayURL: String, sessionToken: String, allowSelfSignedTLS: Bool) {
@@ -367,14 +378,13 @@ final class RDKCompanionClient {
               socket == nil,
               openAttempt == nil,
               let configuration,
-              let url = Self.companionURL(
+              var request = Self.companionRequest(
                 fromRelay: configuration.relayURL,
                 sessionToken: configuration.sessionToken
               ) else {
             return
         }
 
-        var request = URLRequest(url: url)
         request.timeoutInterval = 12
         nextOpenAttemptIdentifier &+= 1
         let attempt = OpenAttemptReservation(

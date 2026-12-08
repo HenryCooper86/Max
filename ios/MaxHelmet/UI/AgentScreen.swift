@@ -119,6 +119,13 @@ struct AgentScreen: View {
 
     private var state: AgentSession.State { session.state }
 
+    /// A new value each time a crash check-in starts, so the utility region
+    /// scrolls back up to its banner.
+    private var checkInScrollRequest: AnyHashable? {
+        if case let .checkIn(sinceT) = state.crashPhase { return sinceT }
+        return nil
+    }
+
     var body: some View {
         let tint = visorTint(state)
         let presentedHazard = isHazardPresentationActive(state) ? state.fusedHazard : .normal
@@ -126,21 +133,17 @@ struct AgentScreen: View {
 
         ZStack {
             GeometryReader { proxy in
-                // Nothing claims space above the visor. Alerts and the
-                // navigation card arrive below the pill row instead, so the
-                // visor — the one control the rider taps — never moves.
-                let inputs = hudLayoutInputs(
-                    hazardVisible: false,
-                    crashCheckInVisible: false,
-                    guidanceVisible: false,
-                    recordingVisible: false,
-                    captionsRequested: viewModel.showCaptions,
-                    handsFreeActive: state.handsFree
-                )
+                // Nothing but the top bar claims space above the visor.
+                // Alerts and the navigation card arrive below the pill row
+                // instead, so the visor — the one control the rider taps —
+                // never moves.
                 HudRegionLayout(
                     layout: layout,
-                    inputs: inputs,
-                    alertContent: { _ in
+                    inputs: HudLayoutInputs(
+                        captionsRequested: viewModel.showCaptions,
+                        handsFreeActive: state.handsFree
+                    ),
+                    topBar: {
                         TopBar(state: state)
                     },
                     helmetContent: { stage in
@@ -169,12 +172,11 @@ struct AgentScreen: View {
                     },
                     utilityContent: { captionsVisible in
                         utilityContent(captionsVisible: captionsVisible, layout: layout)
-                    }
+                    },
+                    utilityTopRequest: checkInScrollRequest
                 )
             }
-            .padding(.horizontal, layout == .landscape ? 16 : 20)
-            .padding(.top, 10)
-            .padding(.bottom, layout == .landscape ? 10 : 18)
+            .padding(HudMetrics.contentPadding(for: layout))
             .frame(maxWidth: layout == .landscape ? .infinity : 560)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -182,7 +184,7 @@ struct AgentScreen: View {
                 CrashAlarmView(
                     phase: state.crashPhase,
                     locationText: state.crashLocationText,
-                    callNumber: viewModel.crashCallTarget == "contact" ? (viewModel.crashContactNumber.isEmpty ? "120" : viewModel.crashContactNumber) : "120",
+                    callNumber: crashCallNumber(target: viewModel.crashCallTarget, contactNumber: viewModel.crashContactNumber),
                     onCancel: { session.crashController.riderTapCancelled() }
                 )
                 .zIndex(10)
@@ -202,18 +204,18 @@ struct AgentScreen: View {
             // it so the login form (not the identity row) is what opens.
             if required { viewModel.handleAuthRequired() }
         }
-        .sheet(isPresented: $viewModel.showPreferences) {
+        .gatedSheet(isPresented: $viewModel.showPreferences) {
             SettingsSheet(title: L("pill.settings")) {
                 SettingsPanel(state: state, viewModel: viewModel)
             }
             // Attached to the settings sheet so 导出日志 (tapped from inside it)
             // can present the share sheet stacked on top — a second .sheet on the
             // main screen would be blocked while the settings sheet is up.
-            .sheet(item: $viewModel.exportFile) { file in
+            .gatedSheet(item: $viewModel.exportFile) { file in
                 ActivityView(items: [file.url])
             }
         }
-        .sheet(isPresented: $viewModel.showGallery) {
+        .gatedSheet(isPresented: $viewModel.showGallery) {
             GalleryView(model: viewModel.galleryModel, onClose: { viewModel.showGallery = false })
         }
         .onChange(of: state.galleryRequestToken) { _, _ in
@@ -231,7 +233,6 @@ struct AgentScreen: View {
         if let guidance = state.guidance {
             GuidanceCard(
                 guidance: guidance,
-                mapHeight: guidanceMapHeight(forAlertViewport: HudMetrics.guidanceAlertViewportCap, layout: layout),
                 arrangement: guidanceCardArrangement(for: layout),
                 onConfirm: { id, accepted in session.confirmNavigation(id: id, accepted: accepted) },
                 music: session.music,
@@ -249,14 +250,15 @@ struct AgentScreen: View {
         if viewModel.relaySetupRequired && !state.handsFree {
             RelaySetupNotice(onOpenSettings: { viewModel.showPreferences = true })
         }
+        if let notice = state.crashCancelNotice {
+            CrashCancelNotice(text: notice, serial: state.crashCancelNoticeSerial,
+                              onDismiss: { session.dismissCrashCancelNotice() })
+        }
         if let alert = state.hazardAlert {
             HazardBanner(alert: alert)
         }
         if let notice = state.transientNotice {
             DeviceNoticeBanner(text: notice)
-        }
-        if case let .checkIn(sinceT) = state.crashPhase {
-            CrashCheckInBanner(sinceT: sinceT, onCancel: { session.crashController.riderTapCancelled() })
         }
         if state.recording {
             RecordingIndicator(startedAt: state.recordingStartedAt)
@@ -297,6 +299,11 @@ struct AgentScreen: View {
         // scrolls instead.
         let navigating = state.guidance != nil
         return UtilityColumn(fillsViewport: captionsVisible && !navigating) {
+            // First, above everything else: the check-in must be answerable
+            // without scrolling, whatever the screen and the text size.
+            if case let .checkIn(sinceT) = state.crashPhase {
+                CrashCheckInBanner(sinceT: sinceT, onCancel: { session.crashController.riderTapCancelled() })
+            }
             StateReadout(
                 headline: readoutHeadline(state, name: Visor.assistantName),
                 hint: readoutHint(state, wakePhrase: Visor.wakePhrase)
@@ -331,7 +338,9 @@ private struct UtilityColumn<Content: View>: View {
 
 // MARK: - top bar: wordmark + connection state
 
-private struct TopBar: View {
+/// The wordmark and connection state above the visor. It takes the height its
+/// text needs, so at large Dynamic Type it grows rather than clipping.
+struct TopBar: View {
     let state: AgentSession.State
 
     var body: some View {
@@ -374,6 +383,46 @@ private struct TopBar: View {
 }
 
 // MARK: - alerts (safety-critical: kept on every screen)
+
+/// A cancel owed to the emergency contact did not reach them: they may not
+/// know the rider is safe. Shown whatever the hands-free and connection
+/// state, until that cancel lands or the rider closes it; VoiceOver reads it
+/// out when it appears and each time the rider is told again (another
+/// incident's, with the same words).
+struct CrashCancelNotice: View {
+    let text: String
+    let serial: Int
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Visor.Space.s3) {
+            Image(systemName: "phone.badge.exclamationmark")
+                .hudIcon(18, .bold, relativeTo: .headline)
+                .foregroundStyle(Visor.danger)
+                .accessibilityHidden(true)
+            Text(text)
+                .visorFont(.subhead, .semibold)
+                .foregroundStyle(Visor.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("crashCancelNotice")
+            Spacer(minLength: 0)
+            Button(action: onDismiss) {
+                Text(L("crash.cancel.notice.dismiss"))
+                    .visorFont(.footnote, .semibold)
+                    .frame(minHeight: Visor.hit)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Visor.textSecondary)
+            .accessibilityLabel(L("crash.cancel.notice.dismiss"))
+        }
+        .padding(Visor.Space.s3)
+        .background(Visor.soft(Visor.danger), in: RoundedRectangle(cornerRadius: Visor.Radius.card, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .onAppear { UIAccessibility.post(notification: .announcement, argument: text) }
+        .onChange(of: serial) { _, _ in UIAccessibility.post(notification: .announcement, argument: text) }
+    }
+}
 
 private struct RecordingIndicator: View {
     let startedAt: Double?
@@ -552,12 +601,6 @@ private struct CaptionsOverlay: View {
     var onStopVideo: () -> Void = {}
     var onSwitchVideoCamera: () async -> Void = {}
 
-    private let timeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        return f
-    }()
-
     /// The transcript scrolls inside its own card and follows the newest turn.
     /// It must never scroll the screen: that would carry the readout and the
     /// pill row (including the 字幕 pill that closes it) out of reach.
@@ -606,7 +649,7 @@ private struct CaptionsOverlay: View {
                             ChatBubble(
                                 item: item,
                                 assistantName: assistantName,
-                                time: timeFormatter.string(from: item.at),
+                                time: captionTime(item.at),
                                 flaggable: canFlag(item),
                                 onFlag: { reason in onFlag(item, reason) }
                             )
@@ -656,7 +699,10 @@ private struct TypedInputBar: View {
     @State private var videoNote: String?
     @State private var text = ""
     @FocusState private var focused: Bool
+    /// Closed from a crash check-in to its end: the field takes no focus then.
+    @ObservedObject private var gate = PresentationGate.shared
     @State private var picked: PhotosPickerItem?
+    @State private var pickingPicture = false
     @State private var sendingPicture = false
     /// What became of the last picture, said under the field until the next one.
     @State private var pictureNote: String?
@@ -687,12 +733,14 @@ private struct TypedInputBar: View {
             picked = nil
             sendPicture(item)
         }
+        .gatedPhotosPicker(isPresented: $pickingPicture, selection: $picked, matching: .images)
+        .gatedFocus($focused)
     }
 
     private var bar: some View {
         HStack(spacing: Visor.Space.s2) {
             TextField(locked ? L("typed.locked") : L("typed.placeholder", ("name", assistantName)), text: $text, axis: .vertical)
-                .disabled(locked)
+                .disabled(locked || gate.isClosed)
                 .lineLimit(1...3)
                 .visorFont(.subhead)
                 .foregroundStyle(Visor.text)
@@ -706,7 +754,7 @@ private struct TypedInputBar: View {
                 .frame(minHeight: Visor.hit)
                 .accessibilityLabel(typedInputAccessibility.fieldLabel)
             if pictures {
-                PhotosPicker(selection: $picked, matching: .images, photoLibrary: .shared()) {
+                Button { pickingPicture = true } label: {
                     Image(systemName: "photo")
                         .hudIcon(20, .semibold, relativeTo: .title3, maximum: 32)
                         .foregroundStyle(locked || sendingPicture ? Visor.textTertiary : Visor.textSecondary)
@@ -924,6 +972,7 @@ private struct ChatBubble: View {
     let time: String
     var flaggable = false
     var onFlag: (String) -> Void = { _ in }
+    @State private var choosingFlag = false
 
     private var isRider: Bool { item.speaker == .rider }
 
@@ -954,11 +1003,9 @@ private struct ChatBubble: View {
                             .foregroundStyle(Visor.danger)
                     } else if flaggable {
                         // One tap opens the preset reasons — no typing mid-ride.
-                        Menu {
-                            ForEach(turnFlagReasons, id: \.self) { reason in
-                                Button(turnFlagReasonLabel(reason)) { onFlag(reason) }
-                            }
-                        } label: {
+                        // A dialog, not a Menu: the gate closes it if a crash
+                        // check-in starts, and an open menu cannot be closed.
+                        Button { choosingFlag = true } label: {
                             Text(L("caption.flag"))
                                 .visorFont(.caption, .semibold)
                                 .foregroundStyle(Visor.danger)
@@ -967,6 +1014,12 @@ private struct ChatBubble: View {
                                 .overlay(Capsule().strokeBorder(Visor.danger.opacity(0.4), lineWidth: Visor.hairline))
                                 .frame(minHeight: Visor.hit)
                                 .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .gatedConfirmationDialog(L("caption.flag"), isPresented: $choosingFlag) {
+                            ForEach(turnFlagReasons, id: \.self) { reason in
+                                Button(turnFlagReasonLabel(reason)) { onFlag(reason) }
+                            }
                         }
                     }
                 }
@@ -1032,4 +1085,23 @@ private struct CameraPreview: UIViewRepresentable {
     func updateUIView(_ view: PreviewView, context: Context) {
         view.follow(camera.current)
     }
+}
+
+/// A caption's "HH:mm". The formatter is made once: the captions are rebuilt on
+/// every voice-level update, and a DateFormatter is costly to create.
+/// Caption times are 24-hour "HH:mm" whatever the region, as the captions
+/// have always shown them: a narrow, fixed-width HUD stamp. The formatter
+/// takes the current time zone before each use, so a time-zone change while
+/// the app runs is shown at once.
+private let captionTimeFormatter: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "HH:mm"
+    return formatter
+}()
+
+func captionTime(_ date: Date) -> String {
+    let zone = NSTimeZone.default   // what a new formatter would take
+    if captionTimeFormatter.timeZone != zone { captionTimeFormatter.timeZone = zone }
+    return captionTimeFormatter.string(from: date)
 }

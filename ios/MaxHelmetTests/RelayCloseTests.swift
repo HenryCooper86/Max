@@ -9,12 +9,15 @@ import XCTest
 /// exactly as the relay sends it.
 private final class ClosingRelay {
     private let closeCode: UInt16
+    /// When set, the upgrade is refused with this HTTP status instead.
+    private let refusalStatus: Int?
     private let queue = DispatchQueue(label: "max.tests.closing-relay")
     private let listener: NWListener
     private var accepted = 0
 
-    init(closeCode: UInt16) throws {
+    init(closeCode: UInt16 = 1000, refusingWith refusalStatus: Int? = nil) throws {
         self.closeCode = closeCode
+        self.refusalStatus = refusalStatus
         listener = try NWListener(using: .tcp, on: .any)
         listener.newConnectionHandler = { [weak self] in self?.closeAfterUpgrade($0) }
     }
@@ -63,6 +66,11 @@ private final class ClosingRelay {
                 .first { $0.lowercased().hasPrefix("sec-websocket-key:") }?
                 .split(separator: ":", maxSplits: 1).last?
                 .trimmingCharacters(in: .whitespaces) ?? ""
+            if let refusalStatus = self.refusalStatus {
+                let response = "HTTP/1.1 \(refusalStatus) Refused\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
+                return
+            }
             connection.send(content: Self.upgradeResponse(key: key), completion: .contentProcessed { _ in
                 self.sendClose(connection)
             })
@@ -106,6 +114,70 @@ final class RelayCloseTests: XCTestCase {
         XCTAssertEqual(session.state.connection, .degraded)
         XCTAssertEqual(session.state.statusText, L("st.signInAgain"))
         XCTAssertTrue(session.state.authRequired)
+    }
+
+    func testARateLimitedUpgradeIsRetriedAndKeepsTheSession() async throws {
+        let (state, connections) = try await refusedSession(status: 429)
+        XCTAssertGreaterThan(connections, 1, "429 means retry with backoff")
+        XCTAssertTrue(state.handsFree)
+        XCTAssertFalse(state.authRequired)
+    }
+
+    func testAShuttingDownRelayIsRetriedAndKeepsTheSession() async throws {
+        let (state, connections) = try await refusedSession(status: 503)
+        XCTAssertGreaterThan(connections, 1, "503 means retry with backoff")
+        XCTAssertTrue(state.handsFree)
+        XCTAssertFalse(state.authRequired)
+    }
+
+    func testAnUnauthorisedUpgradeStaysFinalAndAsksForASignIn() async throws {
+        let (state, connections) = try await refusedSession(status: 401)
+        XCTAssertEqual(connections, 1, "a credential refusal must not be retried")
+        XCTAssertFalse(state.handsFree)
+        XCTAssertTrue(state.authRequired)
+        XCTAssertEqual(state.statusText, L("st.authRequired"))
+    }
+
+    /// A 403 on the upgrade is this relay's "origin not allowed" (or a
+    /// proxy's), not a refused credential: crash delivery with the credential
+    /// carries on. A 401 is a refusal.
+    func testOnlyA401UpgradeRefusesTheCredentialForCrashDelivery() async throws {
+        for (status, refused) in [(403, false), (401, true)] {
+            let relay = try ClosingRelay(refusingWith: status)
+            try await relay.start()
+            let session = AgentSession()
+            try session.prepareSyntheticAudioQA()
+            session.start(url: relay.agentURL.absoluteString, allowSelfSignedTls: false)
+            try await waitUntil("the refusal of \(status) to end hands-free") { !session.state.handsFree }
+            XCTAssertEqual(session.debugCrashRefusesCurrentCredential, refused, "\(status)")
+            XCTAssertEqual(session.state.authRequired, status == 401, "\(status)")
+            session.finishSyntheticAudioQA()
+            relay.stop()
+        }
+    }
+
+    func testAMisconfiguredPathStaysFinal() async throws {
+        let (state, connections) = try await refusedSession(status: 404)
+        XCTAssertEqual(connections, 1)
+        XCTAssertFalse(state.handsFree)
+        XCTAssertFalse(state.authRequired)
+    }
+
+    /// Runs hands-free against a relay that refuses the upgrade with `status`
+    /// and returns the session and how many connections the relay saw after
+    /// the first reconnect backoff had time to pass.
+    private func refusedSession(status: Int) async throws -> (state: AgentSession.State, connections: Int) {
+        let relay = try ClosingRelay(refusingWith: status)
+        try await relay.start()
+        defer { relay.stop() }
+        let session = AgentSession()
+        try session.prepareSyntheticAudioQA()
+        defer { session.finishSyntheticAudioQA() }
+        session.start(url: relay.agentURL.absoluteString, allowSelfSignedTls: false)
+        try await Task.sleep(nanoseconds: 2_500_000_000)
+        let result = (session.state, relay.connections)
+        session.stop()
+        return result
     }
 
     /// Runs hands-free against a relay that closes with `closeCode`, and

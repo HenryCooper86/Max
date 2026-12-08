@@ -72,7 +72,7 @@ final class SystemLocationStream: NSObject, LocationStreaming, CLLocationManager
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         // A temporary inability to acquire satellites is retried by Core Location.
         if (error as? CLError)?.code == .locationUnknown { return }
-        onFailure?(L("loc.unavailable", ("name", "Max")))
+        onFailure?(L("loc.unavailable", ("name", Visor.appName)))
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {

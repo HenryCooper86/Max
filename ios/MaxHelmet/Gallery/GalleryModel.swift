@@ -24,7 +24,24 @@ final class GalleryModel: ObservableObject {
         captures = store.captures()
     }
 
+    /// What the viewer's export control shows for a capture, read live from
+    /// the list: a viewer opened before the export holds an old copy of the
+    /// capture, whose `exported` flag never changes.
+    enum ExportState: Equatable {
+        case available
+        case exporting
+        case exported
+    }
+
+    func exportState(of id: String) -> ExportState {
+        if exporting.contains(id) { return .exporting }
+        return captures.first { $0.id == id }?.exported == true ? .exported : .available
+    }
+
+    /// Adds the capture to Photos once: one already exported, or on its way,
+    /// is not added a second time.
     func export(_ capture: Capture) async {
+        guard exportState(of: capture.id) == .available else { return }
         exporting.insert(capture.id)
         defer { exporting.remove(capture.id) }
         let ok = await exporter.add(fileURL: store.fileURL(for: capture), isVideo: capture.type == .video)

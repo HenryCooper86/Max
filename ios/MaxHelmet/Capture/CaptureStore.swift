@@ -27,7 +27,16 @@ final class CaptureStore: CaptureStoring, @unchecked Sendable {
     /// Captures below this free-space floor are refused rather than dropping old
     /// ones — the gallery never auto-prunes.
     static let minimumFreeBytes: UInt64 = 500_000_000
-    private static let thumbnailMaxDimension: CGFloat = 300
+    /// The thumbnail's longest side in pixels: the widest gallery cell (just
+    /// under twice the grid's adaptive minimum) at the screen's scale, so a
+    /// thumbnail is never upscaled into its cell, capped at 600 px.
+    static func thumbnailMaxPixels(screenScale: CGFloat) -> CGFloat {
+        // An unresolved trait collection reports 0: size for a 3x screen then.
+        let scale = screenScale > 0 ? screenScale : 3
+        return min(600, (GalleryView.cellMinimum * 2 * scale).rounded(.up))
+    }
+
+    private let thumbnailMaxDimension: CGFloat
 
     private let root: URL
     private let availableBytes: () -> UInt64
@@ -37,8 +46,9 @@ final class CaptureStore: CaptureStoring, @unchecked Sendable {
 
     /// - Parameter availableBytes: free capacity probe, injected so tests can
     ///   simulate a full disk. Production passes the real volume capacity.
-    init(root: URL, availableBytes: @escaping () -> UInt64) {
+    init(root: URL, availableBytes: @escaping () -> UInt64, screenScale: CGFloat = 3) {
         self.root = root
+        self.thumbnailMaxDimension = Self.thumbnailMaxPixels(screenScale: screenScale)
         self.availableBytes = availableBytes
         self.indexURL = root.appendingPathComponent("captures.json")
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -56,13 +66,13 @@ final class CaptureStore: CaptureStoring, @unchecked Sendable {
 
     /// Production initializer: probes the real volume capacity for the Captures
     /// folder.
-    convenience init() {
+    convenience init(screenScale: CGFloat = UITraitCollection.current.displayScale) {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let captures = support.appendingPathComponent("Captures", isDirectory: true)
         self.init(root: captures, availableBytes: {
             let values = try? captures.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
             return UInt64(values?.volumeAvailableCapacityForImportantUsage ?? 0)
-        })
+        }, screenScale: screenScale)
     }
 
     func hasSpace() -> Bool {
@@ -145,7 +155,7 @@ final class CaptureStore: CaptureStoring, @unchecked Sendable {
 
     private func writePhotoThumbnail(from data: Data, to url: URL) throws {
         guard let image = UIImage(data: data),
-              let thumb = image.downscaled(to: Self.thumbnailMaxDimension),
+              let thumb = image.downscaled(to: thumbnailMaxDimension),
               let jpeg = thumb.jpegData(compressionQuality: 0.7) else {
             throw CaptureStoreError.thumbnailFailed
         }
@@ -156,7 +166,7 @@ final class CaptureStore: CaptureStoring, @unchecked Sendable {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         let cg = try generator.copyCGImage(at: .zero, actualTime: nil)
-        guard let thumb = UIImage(cgImage: cg).downscaled(to: Self.thumbnailMaxDimension),
+        guard let thumb = UIImage(cgImage: cg).downscaled(to: thumbnailMaxDimension),
               let jpeg = thumb.jpegData(compressionQuality: 0.7) else {
             throw CaptureStoreError.thumbnailFailed
         }

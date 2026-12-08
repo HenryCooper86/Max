@@ -203,7 +203,7 @@ describe("overview pieces", () => {
     expect(studio).toContain("•••• 已保存");
     expect(studio).toContain('type="password"');
     expect(studio).toContain('role="tablist"');
-    for (const tab of ["助手", "知识", "工具", "测试", "安装", "对话", "设置"]) expect(studio).toContain(tab);
+    for (const tab of ["助手", "知识", "工具", "测试", "运行在哪", "对话", "设置"]) expect(studio).toContain(tab);
     // Getting started: the key is in, testing and installing are next.
     expect(studio).toContain("和它说说话");
     expect(studio).not.toContain("confirm(");

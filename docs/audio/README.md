@@ -82,6 +82,6 @@ of those jobs the device does, and whether it does them well enough.
   should clean its signal first or use a realtime backend.
 - The iOS, Android and RDK clients do not send a declaration yet. The web
   client sends what the browser reports.
-- There is no reference firmware for a microcontroller. The Python client is
-  the pattern to port.
+- The microcontroller reference, [`examples/esp32-client`](../../examples/esp32-client/) (ESP32-S3, Arduino), has
+  not yet been compiled or run on hardware, and it has no echo cancellation: it mutes its microphone while it speaks.
 - The bench's speech and noise are synthesised unless you supply recordings.

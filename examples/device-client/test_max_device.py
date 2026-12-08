@@ -15,7 +15,9 @@ import os
 import struct
 import tempfile
 import unittest
+import urllib.error
 import wave
+from unittest import mock
 
 import websockets
 
@@ -25,11 +27,14 @@ from max_device import (
     DeviceAudio,
     InterruptionGuard,
     Settings,
+    TokenFetchError,
     VoiceGate,
     WavMic,
     WavSpeaker,
     backoff_seconds,
+    fetch_token,
     frame_rms,
+    parse_arguments,
     relay_url,
     session_start,
 )
@@ -87,6 +92,122 @@ class PureParts(unittest.TestCase):
             guard.observe(3000, now=10.0 + step * 0.02)
         self.assertTrue(guard.confirmed(now=10.3))
         self.assertFalse(guard.confirmed(now=11.0))
+
+
+class FakeResponse:
+    def __init__(self, body):
+        self._body = body
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+
+class TokenUrl(unittest.TestCase):
+    def test_posts_an_empty_json_request_and_returns_the_token(self):
+        with mock.patch("urllib.request.urlopen", return_value=FakeResponse(b'{"token": "vst_abc"}')) as opened:
+            self.assertEqual(fetch_token("https://app.example/token"), "vst_abc")
+        request = opened.call_args.args[0]
+        self.assertEqual((request.full_url, request.get_method(), request.data), ("https://app.example/token", "POST", b""))
+        self.assertEqual(request.get_header("Content-type"), "application/json")
+        self.assertEqual(opened.call_args.kwargs["timeout"], 10.0)
+
+    def test_a_reply_without_a_token_string_is_an_error_that_can_be_retried(self):
+        for body in (b'{"nope": 1}', b'{"token": 7}', b'{"token": ""}', b"not json", b"[]"):
+            with mock.patch("urllib.request.urlopen", return_value=FakeResponse(body)):
+                with self.assertRaises(TokenFetchError) as caught:
+                    fetch_token("https://app.example/token")
+            self.assertFalse(caught.exception.final, body)
+
+    def test_401_and_403_are_final_and_other_failures_are_not(self):
+        def failing(code):
+            return urllib.error.HTTPError("https://app.example/token", code, "no", {}, None)
+
+        for code, final in ((401, True), (403, True), (500, False)):
+            with mock.patch("urllib.request.urlopen", side_effect=failing(code)):
+                with self.assertRaises(TokenFetchError) as caught:
+                    fetch_token("https://app.example/token")
+            self.assertEqual(caught.exception.final, final, code)
+        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("down")):
+            with self.assertRaises(TokenFetchError) as caught:
+                fetch_token("https://app.example/token")
+        self.assertFalse(caught.exception.final)
+
+    def test_a_request_that_cannot_be_built_is_a_token_error_not_a_crash(self):
+        # A newline in the device id is refused when the header is sent; a URL with no scheme when it is built.
+        def refuse_header(request, timeout):
+            raise ValueError("Invalid header value b'x\\ny'")
+
+        with mock.patch.object(max_device.urllib.request, "urlopen", refuse_header):
+            with self.assertRaises(TokenFetchError) as caught:
+                fetch_token("https://app.example/token", device_id="x\ny")
+        self.assertFalse(caught.exception.final)
+        with self.assertRaises(TokenFetchError):
+            fetch_token("no-scheme", device_id="x\ny")
+
+    def test_an_empty_token_url_counts_as_not_given(self):
+        env = {"MAX_RELAY_TOKEN": "envtoken"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            args = parse_arguments(["--token-url", ""])
+        self.assertEqual((args.token, args.token_url), ("envtoken", ""))
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(parse_arguments(["--token", "a", "--token-url", ""]).token, "a")
+            self.assertEqual(parse_arguments(["--token-url", ""]).token_url, "")
+
+    def test_sends_the_device_key_and_device_id_when_given(self):
+        seen = {}
+
+        def urlopen(request, timeout):
+            seen.update({k.lower(): v for k, v in request.header_items()})
+            return FakeResponse(b'{"token": "vst_abc"}')
+
+        with mock.patch.object(max_device.urllib.request, "urlopen", urlopen):
+            fetch_token("https://app.example/token", key="k1", device_id="board-1")
+        self.assertEqual(seen["authorization"], "Bearer k1")
+        self.assertEqual(seen["x-device-id"], "board-1")
+
+    def test_sends_no_authorization_without_a_key(self):
+        seen = {}
+
+        def urlopen(request, timeout):
+            seen.update({k.lower(): v for k, v in request.header_items()})
+            return FakeResponse(b'{"token": "vst_abc"}')
+
+        with mock.patch.object(max_device.urllib.request, "urlopen", urlopen):
+            fetch_token("https://app.example/token")
+        self.assertNotIn("authorization", seen)
+
+    def test_token_url_key_needs_a_token_url_and_reads_the_environment(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                parse_arguments(["--token-url-key", "k"])
+            args = parse_arguments(["--token-url", "https://x/t", "--token-url-key", "k", "--device-id", "d"])
+            self.assertEqual((args.token_url_key, args.device_id), ("k", "d"))
+            self.assertEqual(parse_arguments([]).device_id, max_device.socket.gethostname())
+        env = {"MAX_TOKEN_URL": "https://x/t", "MAX_TOKEN_URL_KEY": "ek", "MAX_DEVICE_ID": "ed"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            args = parse_arguments([])
+        self.assertEqual((args.token_url_key, args.device_id), ("ek", "ed"))
+
+    def test_token_and_token_url_are_mutually_exclusive(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            parse_arguments(["--token", "a", "--token-url", "https://app.example/token"])
+        with mock.patch.dict(os.environ, {"MAX_RELAY_TOKEN": "a", "MAX_TOKEN_URL": "https://app.example/token"}):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                parse_arguments([])
+            # An explicit flag beats the other one's environment variable.
+            self.assertEqual(parse_arguments(["--token-url", "https://x/t"]).token, "")
+            self.assertEqual(parse_arguments(["--token", "b"]).token_url, "")
+
+    def test_the_environment_can_supply_the_token_url(self):
+        with mock.patch.dict(os.environ, {"MAX_TOKEN_URL": "https://app.example/token"}, clear=True):
+            args = parse_arguments([])
+        self.assertEqual((args.token, args.token_url), ("", "https://app.example/token"))
 
 
 class ScriptedRelay:
@@ -333,6 +454,64 @@ class Sessions(unittest.IsolatedAsyncioTestCase):
             device, _ = self.device(relay, tail=3.0)
             await self.run_for(device, 1.5)
             self.assertEqual(relay.connections, 1)
+
+    async def test_asks_the_token_url_for_a_fresh_token_before_every_connect(self):
+        original = max_device.backoff_seconds
+        max_device.backoff_seconds = lambda attempt: 0.05
+        tokens = iter(["vst_one", "vst_two", "vst_three"])
+        seen = []
+
+        class Recording(ScriptedRelay):
+            async def _serve(self, socket, *args):
+                seen.append(socket.request.path)
+                await super()._serve(socket, *args)
+
+        try:
+            with mock.patch.object(max_device, "fetch_token", side_effect=lambda url, **_: next(tokens)) as fetch:
+                async with Recording(drop_first=True) as relay:
+                    device, _ = self.device(relay, tail=3.0, token_url="https://app.example/token")
+                    await self.run_for(device, 1.2)
+            self.assertEqual(relay.connections, 2)
+            self.assertEqual(seen, ["/agent?token=vst_one", "/agent?token=vst_two"])  # not the first one again
+            self.assertEqual(fetch.call_count, 2)
+        finally:
+            max_device.backoff_seconds = original
+
+    async def test_a_failed_token_fetch_backs_off_and_asks_again(self):
+        original = max_device.backoff_seconds
+        max_device.backoff_seconds = lambda attempt: 0.05
+        replies = [TokenFetchError("the token URL answered 500"), TokenFetchError("the token URL's reply has no `token` string"), "vst_ok"]
+
+        def fetch(url, **_):
+            reply = replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+        said = io.StringIO()
+        try:
+            with mock.patch.object(max_device, "fetch_token", side_effect=fetch), contextlib.redirect_stdout(said):
+                async with ScriptedRelay() as relay:
+                    device, _ = self.device(relay, tail=3.0, token_url="https://app.example/token", verbose=True)
+                    await self.run_for(device, 1.0)
+            self.assertEqual(relay.connections, 1)  # it only connected once it had a token
+            self.assertEqual(relay.audio_started, 1)
+            self.assertIn("[token] the token URL answered 500", said.getvalue())
+            self.assertIn("has no `token` string", said.getvalue())
+            self.assertEqual(said.getvalue().count("reconnecting in"), 2)  # the same backoff as a failed connect
+        finally:
+            max_device.backoff_seconds = original
+
+    async def test_a_token_url_that_refuses_the_device_ends_the_client(self):
+        said = io.StringIO()
+        with mock.patch.object(max_device, "fetch_token", side_effect=TokenFetchError("the token URL answered 401", final=True)):
+            with contextlib.redirect_stdout(said):
+                async with ScriptedRelay() as relay:
+                    device, _ = self.device(relay, token_url="https://app.example/token", verbose=True)
+                    await asyncio.wait_for(device.run(), 2.0)  # it returns instead of retrying
+        self.assertEqual(relay.connections, 0)
+        self.assertIn("the token URL answered 401", said.getvalue())
+        self.assertIn("not retrying", said.getvalue())
 
     async def test_keeps_retrying_a_refusal_that_may_clear(self):
         # 1013 asks to be tried again later. Only 4003 and 1008 are final.

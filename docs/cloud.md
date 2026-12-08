@@ -113,10 +113,33 @@ their website in a few minutes, without writing a backend:
   The test runs the selected revision and its actual tools, including webhook calls that may change data at the
   destination. Test minutes count toward the project's balance and live spending limit. Studio revision tests
   skip conversation history, memory, post-call analysis, conversation webhooks, and trace export.
-- **Install.** The one-line embed (below), the widget's label, colour and side, and copyable code for a backend in
-  plain JavaScript, React, Next.js, Express or Flask.
+- **Where it runs.** First, where the agent will live: a website, a phone app, a Linux board, a microcontroller,
+  phone calls, or the person's own server. **Website** is the one-line embed (below), the widget's label, colour and
+  side, and copyable code for a backend in plain JavaScript, React, Next.js, Express or Flask. Every other choice
+  produces finished files to copy or download, and numbered steps to run them; nothing in them is a secret (keys are
+  `<PLACEHOLDERS>`, with where to get each one):
+  - _Who runs the voice:_ this Max Cloud project, or the person's own relay. Phone calls and "my own server" are
+    self-hosted only.
+  - _How it listens and speaks_ (own relay): live voice (OpenAI, Gemini, Grok, or Doubao for Chinese), step by step
+    (speech to text, a chat model, text to speech), or fully offline on Max Speech and Ollama. **Help me choose** asks
+    three plain questions and picks one. The files are `assistant.config.json` made from the project, a `.env` with
+    only what that engine needs, a compose override and a `run.sh`.
+  - _Hardware_ (boards and microcontrollers): whether the microphone cancels echo or noise, how many microphones,
+    and what kind of speaker. The answers become the device's declaration and turn on the relay's noise suppression
+    when the device has none. Boards get the [reference device client](../examples/device-client/) command; ESP32-S3
+    boards get a `config.h` for the [ESP32 reference client](../examples/esp32-client/). With Max Cloud a device fetches
+    a fresh session token from a small endpoint on the person's server, which only answers devices that send its
+    device key.
+  - _Phone apps_: the widget in a WebView first, then Swift and Kotlin starters for the [protocol](protocol.md); the
+    token endpoint belongs behind the app's own sign-in.
+  - _Phone calls_: the Twilio or Telnyx settings and the webhook address to paste into the provider.
+  - **Voice words, in plain language**: a glossary of live voice, pipeline, STT/ASR, TTS, chat model, turn detection,
+    barge-in, echo cancellation, noise suppression, wake word, offline and session token, linked from each term.
+
+  The choices are not saved with the project: the browser remembers the last one per project.
   The Studio installation checklist completes when the relay observes a visitor get an answer through the widget or browser SDK.
   It keeps the first verified time on the project even when transcript storage is off. Studio tests are tracked separately.
+
 - **Usage.** A month's minutes and conversations per user, the users with the most minutes first, for the current month
   or an earlier one, and each user's share of the per-user monthly limit. It needs tokens minted with a `userId`; see
   [Usage per user](#usage-per-user).

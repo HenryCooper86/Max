@@ -1,0 +1,30 @@
+[
+  {
+    "name": "live: order status",
+    "context": "The shopper is on the orders page.",
+    "language": "en",
+    "turns": [
+      {
+        "user": "Where is my order A-1042?",
+        "expect": {
+          "toolCalled": "get_order_status",
+          "toolNotCalled": ["check_stock"],
+          "replyMatches": "shipped|UPS|on (its|the) way"
+        }
+      }
+    ]
+  },
+  {
+    "name": "live: stock and price",
+    "language": "en",
+    "turns": [
+      {
+        "user": "How much is the Trail Runner 2, and do you have it in stock?",
+        "expect": {
+          "toolCalled": "check_stock",
+          "replyMatches": "129|hundred (and )?twenty[- ]nine"
+        }
+      }
+    ]
+  }
+]

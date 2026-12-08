@@ -1,0 +1,171 @@
+name: Live backends
+
+# Every night, each live voice backend is spoken to through a real relay, with real keys: a recorded question goes
+# in as microphone audio, and the run checks that the backend heard it, answered, and answered out loud
+# (`npm run voice:check`). The backends that take typed turns then run the live shop scenarios, which check that
+# the model calls the right tool (`npm run agent:test`, examples/agent-tests/live).
+#
+# Keys are repository secrets. A backend whose key is not set is skipped, not failed. Each backend is its own job,
+# so one vendor's outage does not hide the others. A run costs a few cents per backend.
+#
+# Results: the run's summary has a table per backend, and the JSON reports (timings included) are kept 30 days.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      backends:
+        description: "Backends to check, separated by commas (empty: all)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-backends
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: ${{ matrix.backend }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: openai
+            key: OPENAI_API_KEY
+            question: public/audio/stage/talk-en-1.mp3
+            expect: fuel
+            language: en
+            config: examples/web-embed/assistant.config.json
+            typed: true
+          - backend: gemini
+            key: GEMINI_API_KEY
+            question: public/audio/stage/talk-en-1.mp3
+            expect: fuel
+            language: en
+            config: examples/web-embed/assistant.config.json
+            typed: true
+          - backend: grok
+            key: XAI_API_KEY
+            question: public/audio/stage/talk-en-1.mp3
+            expect: fuel
+            language: en
+            config: examples/web-embed/assistant.config.json
+            typed: true
+          # Speech-to-text, a chat model and text-to-speech, all on OpenAI's endpoints by default.
+          - backend: pipeline
+            key: OPENAI_API_KEY
+            question: public/audio/stage/talk-en-1.mp3
+            expect: fuel
+            language: en
+            config: examples/web-embed/assistant.config.json
+            typed: true
+          # Doubao takes no typed turns. It runs the relay's own assistant, the Chinese-first helmet one that answers
+          # to "Max", which the question starts with.
+          - backend: doubao
+            key: DOUBAO_API_KEY
+            question: public/audio/stage/talk-zh-1.mp3
+            expect: 加油
+            language: zh-CN
+            config: ""
+            typed: false
+    steps:
+      # The key itself reaches only the step that starts the relay: not `npm ci`, whose packages run install scripts.
+      - name: Decide whether to run
+        id: gate
+        env:
+          HAS_KEY: ${{ secrets[matrix.key] != '' }}
+          SELECTED: ${{ github.event.inputs.backends || '' }}
+        run: |
+          if [ -n "$SELECTED" ] && [[ ",${SELECTED// /}," != *",${{ matrix.backend }},"* ]]; then
+            echo "Not selected for this run."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          elif [ "$HAS_KEY" != "true" ]; then
+            echo "::notice title=${{ matrix.backend }} skipped::Add the ${{ matrix.key }} repository secret to check this backend."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.gate.outputs.run == 'true'
+        uses: actions/checkout@v7
+      - if: steps.gate.outputs.run == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - if: steps.gate.outputs.run == 'true'
+        run: npm ci
+      - if: steps.gate.outputs.run == 'true'
+        name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - if: steps.gate.outputs.run == 'true'
+        name: Start the example shop and the relay
+        id: relay
+        env:
+          PROVIDER_KEY: ${{ secrets[matrix.key] }}
+          BACKEND: ${{ matrix.backend }}
+          KEY_NAME: ${{ matrix.key }}
+          CONFIG: ${{ matrix.config }}
+        run: |
+          relay_token=$(openssl rand -hex 24)
+          webhook_secret=$(openssl rand -hex 24)
+          echo "::add-mask::$relay_token"
+          echo "::add-mask::$webhook_secret"
+          echo "RELAY_AUTH_TOKEN=$relay_token" >> "$GITHUB_ENV"
+          home=$(mktemp -d)
+          mkdir -p reports
+
+          RELAY_AUTH_TOKEN=$relay_token TOOL_WEBHOOK_SECRET=$webhook_secret PORT=3000 \
+            RELAY_URL=http://localhost:8787 nohup node examples/web-embed/server.mjs > shop.log 2>&1 &
+
+          # The provider's key goes in under its own name; the rest keeps the relay's writes out of the workspace.
+          export "$KEY_NAME=$PROVIDER_KEY"
+          RELAY_AUTH_TOKEN=$relay_token TOOL_WEBHOOK_SECRET=$webhook_secret PORT=8787 VOICE_PROVIDER=$BACKEND \
+            ASSISTANT_CONFIG=$CONFIG HOME=$home STUDIO_DIR=$home TESTING_DATABASE=off TESTING_HISTORY_DIR=off \
+            nohup npx tsx server/index.ts > relay.log 2>&1 &
+
+          for _ in $(seq 60); do
+            if curl -sf http://localhost:8787/health > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          echo "The relay did not come up within 60 seconds."
+          exit 1
+
+      - if: steps.gate.outputs.run == 'true' && steps.relay.outcome == 'success'
+        name: Speak a question and check the spoken answer
+        run: |
+          echo "### ${{ matrix.backend }}" >> "$GITHUB_STEP_SUMMARY"
+          npm run --silent voice:check -- --relay http://localhost:8787 \
+            --audio "${{ matrix.question }}" --expect "${{ matrix.expect }}" --language "${{ matrix.language }}" \
+            --label "${{ matrix.backend }}" --report reports/voice.json --summary "$GITHUB_STEP_SUMMARY"
+
+      - if: "!cancelled() && steps.gate.outputs.run == 'true' && steps.relay.outcome == 'success' && matrix.typed"
+        name: Typed turns that must call the shop's tools
+        run: |
+          set -o pipefail
+          npm run --silent agent:test -- --relay ws://localhost:8787 examples/agent-tests/live \
+            --report reports/typed.json | tee typed.txt
+          { echo ""; echo '```text'; cat typed.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      # The logs are printed, not uploaded: GitHub hides the secrets in a job's log, not in an uploaded file.
+      - if: failure() && steps.gate.outputs.run == 'true'
+        name: Show the relay's log
+        run: |
+          echo "--- relay ---"; tail -n 200 relay.log || true
+          echo "--- shop ---"; tail -n 50 shop.log || true
+
+      - if: "!cancelled() && steps.gate.outputs.run == 'true'"
+        uses: actions/upload-artifact@v7
+        with:
+          name: live-${{ matrix.backend }}
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 30

@@ -35,17 +35,28 @@ class HelmetRideService : Service(), LocationListener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val client = CompanionHolder.get(this)
         if (intent?.action == "stop") { client.stopRide(); stopSelf(); return START_NOT_STICKY }
-        if (!client.state.value.riding || ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            client.fail(tr(Str.ERR_PRECISE_LOCATION)); stopSelf(); return START_NOT_STICKY
-        }
+        // A service started with startForegroundService must reach startForeground before it can stop
+        // itself, or the system kills the app for not doing so in time.
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("helmet_ride", tr(Str.NOTIF_RIDE_CHANNEL), NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 31, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 32, Intent(this, HelmetRideService::class.java).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(this, "helmet_ride").setSmallIcon(R.drawable.ic_stat_voice)
             .setContentTitle(tr(Str.NOTIF_RIDE_TITLE, "name" to AssistantBranding.name)).setContentText(tr(Str.NOTIF_RIDE_TEXT)).setContentIntent(open).setOngoing(true)
             .addAction(0, tr(Str.NOTIF_RIDE_STOP), stop).build()
+        val permitted = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        // A ride that is no longer on (stopped, or failed with its own reason, before this start
+        // arrived) has nothing to report: its status stays as it is.
+        val riding = client.state.value.riding
         try {
             ServiceCompat.startForeground(this, 3, notification, if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0)
+        } catch (_: Exception) {
+            // Without the location permission a location-typed foreground service is refused.
+            if (riding) client.fail(tr(if (permitted) Str.ERR_RIDE_TRACKING else Str.ERR_PRECISE_LOCATION))
+            stopSelf(); return START_NOT_STICKY
+        }
+        if (!riding) { stopSelf(); return START_NOT_STICKY }
+        if (!permitted) { client.fail(tr(Str.ERR_PRECISE_LOCATION)); stopSelf(); return START_NOT_STICKY }
+        try {
             manager = getSystemService(LocationManager::class.java)
             if (manager?.isProviderEnabled(LocationManager.GPS_PROVIDER) != true) { client.fail(tr(Str.ERR_LOCATION_OFF)); stopSelf() }
             else manager?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper())

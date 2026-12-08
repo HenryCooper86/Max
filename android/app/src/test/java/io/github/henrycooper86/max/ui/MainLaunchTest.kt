@@ -1,5 +1,6 @@
 package io.github.henrycooper86.max.ui
 
+import io.github.henrycooper86.max.agent.FreshAgentSession
 import android.content.Context
 import android.provider.Settings
 import android.view.ViewGroup
@@ -16,6 +17,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
@@ -32,6 +34,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35])
 class MainLaunchTest {
+    @get:Rule val freshSession = FreshAgentSession()
+
     /**
      * What ends the app on a device. Robolectric's JVM only prints an uncaught exception, so it is
      * kept here to fail the test: a collector that throws while the view model is built does not

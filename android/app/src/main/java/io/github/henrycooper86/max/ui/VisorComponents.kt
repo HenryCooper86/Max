@@ -33,7 +33,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -112,35 +114,6 @@ internal fun VisorButton(
     ) {
         if (icon != null) Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(20.dp))
         Text(text, color = fg, style = VisorType.body.copy(fontWeight = FontWeight.SemiBold), maxLines = 2)
-    }
-}
-
-/** Selectable pill (filters, toggles). Accent-soft fill + accent text when selected. */
-@Composable
-internal fun VisorChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    selectedColor: Color = Visor.colors.accent
-) {
-    val c = Visor.colors
-    val bg by animateColorAsState(
-        if (selected) c.soft(selectedColor) else c.surface2,
-        tween(VisorMotion.FAST, easing = VisorMotion.easeOut), label = "chipBg"
-    )
-    val fg = if (selected) selectedColor else c.textSecondary
-    Box(
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .semantics { role = Role.Button; this.selected = selected }
-            .clip(VisorShapes.pill)
-            .background(bg)
-            .clickable(onClick = onClick)
-            .padding(horizontal = VisorSpace.x3, vertical = VisorSpace.x2),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(label, color = fg, style = VisorType.label, maxLines = 1)
     }
 }
 
@@ -244,13 +217,6 @@ internal fun ChevronIcon() {
         tint = Visor.colors.textTertiary,
         modifier = Modifier.size(20.dp)
     )
-}
-
-/** Trailing value text + chevron, for navigational/action rows. */
-@Composable
-internal fun RowScope.ValueChevron(value: String? = null) {
-    if (value != null) Text(value, color = Visor.colors.textSecondary, style = VisorType.bodySmall, maxLines = 1)
-    ChevronIcon()
 }
 
 /**
@@ -394,7 +360,9 @@ internal fun VisorTextField(
     visualTransformation: VisualTransformation? = null,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     mono: Boolean = false,
-    keyboardActions: KeyboardActions = KeyboardActions.Default
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    /** A line under the field (what is missing, what it is for); none when null. */
+    supporting: String? = null
 ) {
     OutlinedTextField(
         value = value,
@@ -402,6 +370,7 @@ internal fun VisorTextField(
         enabled = enabled,
         singleLine = true,
         label = { Text(label, style = VisorType.caption) },
+        supportingText = supporting?.let { { Text(it, style = VisorType.caption) } },
         textStyle = if (mono) VisorType.mono else VisorType.body,
         shape = VisorShapes.control,
         colors = visorTextFieldColors(),
@@ -421,6 +390,12 @@ internal fun VisorAlertDialog(
     confirmButton: @Composable () -> Unit,
     dismissButton: @Composable (() -> Unit)? = null
 ) {
+    // Never over the crash screen: it is dismissed instead, and does not come back after the incident.
+    if (LocalCrashCovers.current) {
+        val dismiss by rememberUpdatedState(onDismissRequest)
+        LaunchedEffect(Unit) { dismiss() }
+        return
+    }
     val c = Visor.colors
     AlertDialog(
         onDismissRequest = onDismissRequest,

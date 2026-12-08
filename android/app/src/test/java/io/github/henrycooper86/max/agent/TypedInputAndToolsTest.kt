@@ -1,9 +1,10 @@
 package io.github.henrycooper86.max.agent
 
+import io.github.henrycooper86.max.AppLanguageReset
+import org.junit.Rule
 import io.github.henrycooper86.max.ui.AppLanguage
 import io.github.henrycooper86.max.ui.Localization
 import org.json.JSONObject
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -11,7 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TypedInputAndToolsTest {
-    @After fun resetLanguage() = Localization.forTest(AppLanguage.ZH)
+    @get:Rule val language = AppLanguageReset()
 
     private fun started(capabilities: String) = parseAgentEvent(
         """{"type":"session.started","provider":"openai","mode":"live","capabilities":$capabilities}"""

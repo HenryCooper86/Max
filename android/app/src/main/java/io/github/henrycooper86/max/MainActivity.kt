@@ -13,11 +13,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import io.github.henrycooper86.max.ui.AgentScreen
 import io.github.henrycooper86.max.ui.MainViewModel
 import io.github.henrycooper86.max.ui.theme.MaxHelmetTheme
 import io.github.henrycooper86.max.actions.DeviceActivityHost
+import io.github.henrycooper86.max.ui.crashCoversScreen
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity(), DeviceActivityHost {
 
@@ -51,6 +54,11 @@ class MainActivity : ComponentActivity(), DeviceActivityHost {
         super.onCreate(savedInstanceState)
         // Riders glance at the HUD; keep it visible while the app is open.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // A prompt a command still waits on when the crash screen comes up is answered as refused:
+        // the command ends, and what the rider asks for next does not wait behind it.
+        lifecycleScope.launch {
+            viewModel.crash.ui.collect { if (crashCoversScreen(it.phase)) { actionPermission?.complete(false); actionPermission = null } }
+        }
 
         setContent {
             MaxHelmetTheme {
@@ -101,6 +109,8 @@ class MainActivity : ComponentActivity(), DeviceActivityHost {
 
     override suspend fun requestPermission(permission: String): Boolean {
         if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) return true
+        // The system's permission prompt would cover the crash screen: not asked while it is up.
+        if (viewModel.crashCoversUi) return false
         if (actionPermission != null) return false
         val pending = CompletableDeferred<Boolean>()
         actionPermission = pending
@@ -108,6 +118,7 @@ class MainActivity : ComponentActivity(), DeviceActivityHost {
         return try { pending.await() } finally { if (actionPermission === pending) actionPermission = null }
     }
 
+    /** Another app opened for a device command; during a crash incident [io.github.henrycooper86.max.actions.DeviceActions] lets only a call or a message through. */
     override fun launch(intent: Intent): Boolean = runCatching { startActivity(intent); true }.getOrDefault(false)
 
     private fun toggleHandsFreeWithPermissions() {

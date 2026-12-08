@@ -1,12 +1,13 @@
 package io.github.henrycooper86.max.ui
 
+import io.github.henrycooper86.max.AppLanguageReset
+import org.junit.Rule
 import io.github.henrycooper86.max.agent.DemoScenario
 import io.github.henrycooper86.max.agent.RideMode
 import io.github.henrycooper86.max.agent.VoiceGender
 import io.github.henrycooper86.max.agent.VoicePersonality
 import io.github.henrycooper86.max.agent.buildSessionStart
 import org.json.JSONObject
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -14,8 +15,7 @@ import org.junit.Test
 import java.util.Locale
 
 class LocalizationTest {
-    @After
-    fun reset() = Localization.forTest(AppLanguage.ZH)
+    @get:Rule val language = AppLanguageReset()
 
     private val placeholder = Regex("\\{(\\w+)\\}")
 
@@ -95,6 +95,16 @@ class LocalizationTest {
         ))
         assertEquals("Misheard", flagReasonLabel("听错了"))
         assertEquals("QQ Music", musicLabel("QQ音乐"))
+    }
+
+    @Test
+    fun `qa task fields are labelled in the app language`() {
+        Localization.forTest(AppLanguage.ZH)
+        assertEquals("测试活动 ID", tr(Str.CAMPAIGN_ID))
+        assertEquals("测试用例 ID", tr(Str.TEST_CASE_ID))
+        Localization.forTest(AppLanguage.EN)
+        assertEquals("Campaign ID", tr(Str.CAMPAIGN_ID))
+        assertEquals("Test case ID", tr(Str.TEST_CASE_ID))
     }
 
     @Test

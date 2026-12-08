@@ -23,6 +23,15 @@ private val CALL_MODES = setOf(AudioManager.MODE_IN_CALL, AudioManager.MODE_RING
 internal fun isCallMode(mode: Int): Boolean = mode in CALL_MODES
 
 /**
+ * Whether the phone is off-hook in a call. Ringing (or a call being screened) is not: the rider has not
+ * answered. The communication mode is a call too when the app's own voice did not put the phone in it
+ * ([own]: hands-free does), since a call in another app over the internet uses that mode. One that starts
+ * while the app's own voice is using it cannot be told apart, and is not a call here.
+ */
+internal fun isOffHookMode(mode: Int, own: Boolean = false): Boolean =
+    mode == AudioManager.MODE_IN_CALL || (mode == AudioManager.MODE_IN_COMMUNICATION && !own)
+
+/**
  * The helmet headset first, then a wired headset, then the loudspeaker. Never
  * the earpiece: held away from the ear inside a helmet it is inaudible, so with
  * nothing better the platform default is left alone (null).
@@ -110,19 +119,22 @@ class AudioRouter(private val audio: CommunicationAudio) {
     private var legacy: LegacyRoute? = null
     private var previousMode = AudioManager.MODE_NORMAL
     private var previousSpeaker = false
-
-    val hasBluetoothHeadset: Boolean
-        get() = runCatching {
-            if (audio.modernRouting) audio.communicationCandidates().any { it.type in HEADSET_TYPES }
-            else audio.bluetoothScoAvailable()
-        }.getOrDefault(false)
+    /** Whether the communication mode was set by this router, not left over from another app's call. */
+    private var ownsMode = false
+    /** The app's own voice has a routing session (hands-free is on). */
+    val routing: Boolean get() = active
+    /** The phone's communication mode is this app's own doing: only then is it not another app's call. */
+    val ownsCommunicationMode: Boolean get() = active && ownsMode
 
     fun startVoiceRouting(): Boolean {
         if (active) return bluetooth
-        previousMode = audio.mode
+        // Started during a call: the call's mode is not the rider's to come back to; the phone returns to normal after it.
+        previousMode = audio.mode.takeUnless { isOffHookMode(it) } ?: AudioManager.MODE_NORMAL
         previousSpeaker = audio.speakerphoneOn
         return runCatching {
-            audio.mode = AudioManager.MODE_IN_COMMUNICATION
+            // Started during an answered call: the call keeps its mode, and the resume after it re-routes.
+            ownsMode = !isOffHookMode(audio.mode)
+            if (ownsMode) audio.mode = AudioManager.MODE_IN_COMMUNICATION
             active = true
             if (audio.modernRouting) {
                 val chosen = chooseCommunicationDevice(audio.communicationCandidates())
@@ -151,7 +163,7 @@ class AudioRouter(private val audio: CommunicationAudio) {
         return runCatching {
             // A cellular call ends by putting the phone back in normal mode.
             val modeRestored = audio.mode != AudioManager.MODE_IN_COMMUNICATION
-            if (modeRestored) audio.mode = AudioManager.MODE_IN_COMMUNICATION
+            if (modeRestored) { audio.mode = AudioManager.MODE_IN_COMMUNICATION; ownsMode = true }
             val wasBluetooth = bluetooth
             val changed = if (audio.modernRouting) {
                 val chosen = chooseCommunicationDevice(audio.communicationCandidates())
@@ -190,9 +202,11 @@ class AudioRouter(private val audio: CommunicationAudio) {
             if (audio.modernRouting) audio.clearCommunicationDevice()
             else if (legacy == LegacyRoute.BLUETOOTH_SCO) audio.stopBluetoothSco()
             audio.speakerphoneOn = previousSpeaker
-            audio.mode = previousMode
+            // A call answered since owns the mode: setting it back would tell everyone the call is over. So
+            // would restoring over another app's call we started in and never owned the mode of.
+            if (ownsMode && !isOffHookMode(audio.mode, own = true)) audio.mode = previousMode
         }
-        active = false; bluetooth = false; legacy = null
+        active = false; bluetooth = false; legacy = null; ownsMode = false
     }
 
     private fun applyLegacy(route: LegacyRoute) {

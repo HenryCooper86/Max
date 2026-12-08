@@ -13,7 +13,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.henrycooper86.max.BuildConfig
 import io.github.henrycooper86.max.crash.*
 import io.github.henrycooper86.max.ui.theme.Visor
 import io.github.henrycooper86.max.ui.theme.VisorType
@@ -66,6 +65,8 @@ internal fun RideSafetySettings(vm: MainViewModel) {
     }
 
     var config by remember { mutableStateOf(vm.crash.settings) }
+    val context = LocalContext.current
+    val emergency = remember { emergencyNumber(phoneRegion(context)) }
     SettingsGroup(
         tr(Str.CRASH_GROUP),
         footer = tr(Str.CRASH_FOOTER)
@@ -89,11 +90,11 @@ internal fun RideSafetySettings(vm: MainViewModel) {
         SettingsRow(tr(Str.HELP_NUMBER)) {
             SegmentedControl(
                 listOf(true, false), config.callContact,
-                { if (it) tr(Str.CONTACT) else "120" },
+                { if (it) tr(Str.CONTACT) else emergency },
                 { config = config.copy(callContact = it); vm.crash.settings = config }
             )
         }
-        if (BuildConfig.DEBUG && vm.devMode) {
+        if (vm.developerTools) {
             SettingsSwitchRow(tr(Str.LOG_ONLY), config.logOnly, { config = config.copy(logOnly = it); vm.crash.settings = config })
             SettingsRow(
                 tr(Str.CRASH_DRILL),
@@ -113,8 +114,9 @@ internal fun RideSafetySettings(vm: MainViewModel) {
 internal fun CrashOverlay(vm: MainViewModel) {
     val state by vm.crash.ui.collectAsStateWithLifecycle()
     val session by vm.sessionState.collectAsStateWithLifecycle()
-    if (state.phase !in setOf(CrashPhase.CHECK_IN, CrashPhase.ALARM, CrashPhase.ESCALATED)) return
+    if (!crashCoversScreen(state.phase)) return
     val context = LocalContext.current
+    val emergency = remember { emergencyNumber(phoneRegion(context)) }
     val insets = WindowInsets.safeDrawing.asPaddingValues()
     Dialog(onDismissRequest = {}, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnBackPress = false, dismissOnClickOutside = false)) {
         io.github.henrycooper86.max.ui.theme.DialogSystemBars()
@@ -124,11 +126,13 @@ internal fun CrashOverlay(vm: MainViewModel) {
                 if (state.phase != CrashPhase.ESCALATED) Text(tr(Str.SECONDS, "n" to state.remaining), style = VisorType.display.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace), color = Visor.colors.text)
                 Text(state.message ?: if (state.phase == CrashPhase.CHECK_IN) tr(Str.CRASH_CHECK_BODY) else tr(Str.CRASH_ALARM_BODY), color = Visor.colors.text, style = VisorType.body)
                 state.coordinate?.let { Text(it, color = Visor.colors.textSecondary, style = VisorType.mono) }
+                // An earlier incident's contact may not know it was a false alarm.
+                state.notice?.let { Text(it, color = Visor.colors.danger, style = VisorType.body) }
                 VisorButton(tr(Str.IM_OK_CANCEL), { vm.crash.controller.cancel() }, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp), style = VisorButtonStyle.PRIMARY)
                 if (session.handsFree) VisorButton(tr(Str.END_HF_KEEP_ALARM), { vm.toggleHandsFree() }, style = VisorButtonStyle.GHOST, modifier = Modifier.fillMaxWidth())
                 val config = vm.crash.settings
-                val number = if (config.callContact) config.contact.trim().takeIf(CrashController::validContact) else "120"
-                VisorButton(if (config.callContact) tr(Str.OPEN_CONTACT_DIAL) else tr(Str.OPEN_120_DIAL), { if (number != null) runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null))) } }, enabled = number != null, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp), style = VisorButtonStyle.DANGER)
+                val number = if (config.callContact) config.contact.trim().takeIf(CrashController::validContact) else emergency
+                VisorButton(if (config.callContact) tr(Str.OPEN_CONTACT_DIAL) else tr(Str.OPEN_EMERGENCY_DIAL, "number" to emergency), { if (number != null) runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null))) } }, enabled = number != null, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp), style = VisorButtonStyle.DANGER)
             }
         }
     }

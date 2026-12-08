@@ -5,7 +5,9 @@ import org.junit.Test
 class CompanionProtocolTest {
     @Test fun endpointRequiresAccountAndStripsOldTokenAndPath() {
         assertNull(CompanionProtocol.endpoint("wss://example.org/agent?token=operator", ""))
-        assertEquals("https://example.org/companion?token=account", CompanionProtocol.endpoint("wss://example.org/agent?token=operator&x=y", "account"))
+        // The account token travels in the Authorization header, so the address carries no token at all.
+        assertEquals("https://example.org/companion", CompanionProtocol.endpoint("wss://example.org/agent?token=operator&x=y", "account"))
+        assertEquals("Bearer account", CompanionProtocol.authorization(" account "))
         assertNull(CompanionProtocol.endpoint("https://user:password@example.org", "account"))
     }
     @Test fun pairingAndDiscoveryValidate() {

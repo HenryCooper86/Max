@@ -14,16 +14,23 @@ import kotlin.concurrent.thread
 /**
  * A loopback relay for session tests. It completes each WebSocket upgrade by hand, keeps the JSON
  * text events the client sends, and sends what a test scripts, so the session's real OkHttp
- * transport and listener callbacks see everything as a relay sends it.
+ * transport and listener callbacks see everything as a relay sends it. A plain HTTP request on the
+ * same port is recorded and answered as [httpReply] says.
  */
 internal class LoopbackRelay : AutoCloseable {
     /** One accepted WebSocket connection. Sending and closing are safe from any thread. */
     inner class Connection(private val socket: Socket) {
         private val input = DataInputStream(socket.getInputStream())
         private val output = socket.getOutputStream()
+        /** True once it turned out to be a plain HTTP request, not a WebSocket. */
+        @Volatile var plainHttp = false
+            private set
 
         /** Sends one text (JSON) event. */
         fun send(text: String) = write(0x1, text.toByteArray())
+
+        /** Sends one binary frame (the agent's PCM reply audio). */
+        fun sendBinary(bytes: ByteArray) = write(0x2, bytes)
 
         /** Closes the WebSocket with `code`, the way a relay does (RFC 6455 5.5.1). */
         fun close(code: Int, reason: String = "") =
@@ -60,7 +67,7 @@ internal class LoopbackRelay : AutoCloseable {
         /** Answers the upgrade, then reads this connection until it closes; meant for its own thread. */
         fun serve() {
             try {
-                respondToUpgrade()
+                if (!respondToUpgrade()) return
                 readFrames()
             } catch (_: IOException) {
             } finally {
@@ -68,12 +75,40 @@ internal class LoopbackRelay : AutoCloseable {
             }
         }
 
-        private fun respondToUpgrade() {
+        /** Answers the upgrade with a 101, or refuses it with [refuseUpgradeWith]; false when refused. */
+        private fun respondToUpgrade(): Boolean {
             val request = StringBuilder()
             while (!request.endsWith("\r\n\r\n")) {
                 val next = input.read()
                 if (next < 0) throw IOException("the client closed before its upgrade")
                 request.append(next.toChar())
+            }
+            val lines = request.lines()
+            fun header(name: String) = lines.firstOrNull { it.startsWith("$name:", ignoreCase = true) }?.substringAfter(':')?.trim()
+            val target = lines.first().split(' ').getOrElse(1) { "" }
+            if (header("Upgrade")?.equals("websocket", ignoreCase = true) != true) {
+                // A plain HTTP request (the crash endpoints): record it and answer as scripted.
+                plainHttp = true
+                val body = ByteArray(header("Content-Length")?.toIntOrNull() ?: 0).also { input.readFully(it) }
+                val recorded = HttpRequest(lines.first().substringBefore(' '), target, header("Authorization"), String(body, Charsets.UTF_8))
+                httpRequests.add(recorded)
+                val (status, answer) = httpReply(recorded)
+                val bytes = answer.toByteArray()
+                synchronized(output) {
+                    output.write(("HTTP/1.1 $status Scripted\r\nContent-Type: application/json\r\n" +
+                        "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray())
+                    output.write(bytes)
+                    output.flush()
+                }
+                return false
+            }
+            upgrades.add(Upgrade(target, header("Authorization")))
+            refuseUpgradeWith?.let { status ->
+                synchronized(output) {
+                    output.write("HTTP/1.1 $status Refused\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                    output.flush()
+                }
+                return false
             }
             val key = request.lineSequence()
                 .first { it.startsWith("Sec-WebSocket-Key:", ignoreCase = true) }
@@ -88,6 +123,7 @@ internal class LoopbackRelay : AutoCloseable {
                 output.write(response.toByteArray())
                 output.flush()
             }
+            return true
         }
 
         /** Client frames are masked (RFC 6455 5.3), so each payload is unmasked on the way in. */
@@ -118,6 +154,22 @@ internal class LoopbackRelay : AutoCloseable {
         }
     }
 
+    /** One upgrade request as the relay saw it: the request target (path and query) and its Authorization header. */
+    data class Upgrade(val target: String, val authorization: String?)
+
+    /** Every upgrade request received, refused ones included, oldest first. */
+    val upgrades = CopyOnWriteArrayList<Upgrade>()
+
+    /** A plain HTTP request on the relay's port, such as POST /crash/alert. */
+    data class HttpRequest(val method: String, val target: String, val authorization: String?, val body: String)
+
+    /** Every plain HTTP request received, oldest first, and how the relay answers one: (status, body). */
+    val httpRequests = CopyOnWriteArrayList<HttpRequest>()
+    @Volatile var httpReply: (HttpRequest) -> Pair<Int, String> = { 404 to "" }
+
+    /** When set, every WebSocket upgrade is refused with this HTTP status instead of being completed. */
+    @Volatile var refuseUpgradeWith: Int? = null
+
     private val server = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
     private val connections = CopyOnWriteArrayList<Connection>()
     private val received = CopyOnWriteArrayList<String>()
@@ -136,8 +188,8 @@ internal class LoopbackRelay : AutoCloseable {
     /** Connections accepted so far. */
     val connectionCount: Int get() = connections.size
 
-    /** The connection most recently accepted. */
-    val current: Connection? get() = connections.lastOrNull()
+    /** The WebSocket connection most recently accepted (a plain HTTP request is not one). */
+    val current: Connection? get() = connections.lastOrNull { !it.plainHttp }
 
     /** Every event of one `type` the client has sent, decoded, oldest first across connections. */
     fun events(type: String): List<JSONObject> = received.mapNotNull { text ->

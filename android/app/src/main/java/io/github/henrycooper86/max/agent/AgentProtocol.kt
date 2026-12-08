@@ -6,8 +6,7 @@ import io.github.henrycooper86.max.navigation.LatLon
 import io.github.henrycooper86.max.navigation.ManeuverStep
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URLEncoder
-import java.text.Normalizer
+import java.net.URLDecoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -111,13 +110,6 @@ fun rideModeHazard(mode: RideMode): HazardLevel = when (mode) {
     RideMode.EMERGENCY -> HazardLevel.CRITICAL
     RideMode.NAVIGATION -> HazardLevel.CAUTION
     else -> HazardLevel.NORMAL
-}
-
-/** Mirror of NETWORK_LABELS in src/main.tsx. */
-fun networkLabel(network: String): String = when (network) {
-    "online" -> tr(Str.NET_ONLINE)
-    "degraded" -> tr(Str.NET_WEAK)
-    else -> tr(Str.CONN_OFFLINE)
 }
 
 /** Mirror of RESPONSE_MODE_LABELS in src/main.tsx. */
@@ -735,24 +727,34 @@ fun buildTextInput(text: String): String? {
 const val AUDIO_START_EVENT = """{"type":"audio.start"}"""
 const val AUDIO_STOP_EVENT = """{"type":"audio.stop"}"""
 
+/** A relay address with no credential in it, and the credential that goes with it ("" for none). */
+data class RelayEndpoint(val url: String, val token: String) {
+    /** The value of the Authorization header, or null when there is no credential to present. */
+    val authorization: String? get() = token.takeIf { it.isNotEmpty() }?.let { "Bearer $it" }
+}
+
 /**
- * Appends the optional relay auth token as a `token` query parameter
- * (buildAgentUrl in src/lib/utils.ts). Handles a URL that already has a query.
+ * Takes the credential out of a relay address. The relay reads `Authorization: Bearer` as well as
+ * `?token=` (server/auth.ts presentedTokens), and a URL is what proxies and logs record, so the
+ * credential travels in the header and the URL keeps every other parameter but no `token`. The
+ * app's own [token] wins; with none set, a token the rider pasted into the address is used.
  */
-fun appendAuthToken(url: String, token: String): String {
-    val clean = token.trim()
-    if (clean.isEmpty()) return url
-    // Query parameters must precede a URL fragment. Appending after `#…` makes
-    // the token client-side-only, so the relay receives an unauthenticated URL.
+fun relayEndpoint(url: String, token: String): RelayEndpoint {
     val fragmentIndex = url.indexOf('#')
     val base = if (fragmentIndex >= 0) url.substring(0, fragmentIndex) else url
     val fragment = if (fragmentIndex >= 0) url.substring(fragmentIndex) else ""
-    // Replace, never duplicate: a pasted relay URL may already carry ?token=.
-    val stripped = base
-        .replace(Regex("([?&])token=[^&#]*&"), "$1")
-        .replace(Regex("[?&]token=[^&#]*"), "")
-    val separator = if ('?' in stripped) '&' else '?'
-    return stripped + separator + "token=" + URLEncoder.encode(clean, "UTF-8") + fragment
+    val queryIndex = base.indexOf('?')
+    if (queryIndex < 0) return RelayEndpoint(url, token.trim())
+    val (tokens, kept) = base.substring(queryIndex + 1).split('&')
+        .filter { it.isNotEmpty() }
+        .partition { it == "token" || it.startsWith("token=") }
+    // The relay takes the first `token` parameter, so that is the one a pasted address meant.
+    val pasted = tokens.firstOrNull()?.substringAfter('=', "")
+        ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
+        ?.trim().orEmpty()
+    val query = kept.joinToString("&")
+    val stripped = base.substring(0, queryIndex) + (if (query.isEmpty()) "" else "?$query") + fragment
+    return RelayEndpoint(stripped, token.trim().ifEmpty { pasted })
 }
 
 /** Serializes finished turns for SharedPreferences (saveStoredTranscript in src/lib/persistence.ts). */
@@ -830,20 +832,6 @@ fun detectLanguage(text: String): String {
         Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.HAN
     }
     return if (hasHan) "zh" else "en"
-}
-
-/**
- * Port of normalizeTranscriptText in src/main.tsx (and server/providers/doubao.ts):
- * NFKC-normalize, lowercase, and keep only letters, digits, and Han characters,
- * so repeated agent lines can be deduplicated.
- */
-fun normalizeTranscriptText(text: String): String {
-    val normalized = Normalizer.normalize(text, Normalizer.Form.NFKC).lowercase()
-    val builder = StringBuilder()
-    normalized.codePoints().forEach { codePoint ->
-        if (Character.isLetterOrDigit(codePoint)) builder.appendCodePoint(codePoint)
-    }
-    return builder.toString()
 }
 
 /** Port of exportTranscriptLog in src/main.tsx — builds the export JSON payload. */

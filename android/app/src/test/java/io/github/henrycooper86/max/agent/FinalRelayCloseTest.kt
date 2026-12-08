@@ -1,10 +1,11 @@
 package io.github.henrycooper86.max.agent
 
+import io.github.henrycooper86.max.AppLanguageReset
+import org.junit.Rule
 import io.github.henrycooper86.max.ui.AppLanguage
 import io.github.henrycooper86.max.ui.Localization
 import io.github.henrycooper86.max.ui.Str
 import io.github.henrycooper86.max.ui.tr
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -13,8 +14,7 @@ import org.junit.Test
 
 /** The relay's final closes (docs/protocol.md, Close codes) as AgentSession.handleSocketClosed classifies them. */
 class FinalRelayCloseTest {
-    @After
-    fun resetLanguage() = Localization.forTest(AppLanguage.ZH)
+    @get:Rule val language = AppLanguageReset()
 
     @Test
     fun `idle, used-up minutes and refused credentials end hands-free instead of reconnecting`() {

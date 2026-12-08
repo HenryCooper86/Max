@@ -121,6 +121,15 @@ internal fun SettingsPanel(
                 VisorButton(tr(Str.SIGN_OUT), onClick = viewModel::logout, style = VisorButtonStyle.DANGER)
             }
         } else {
+            // A session another relay issued is not used here, but it is still the rider's to end.
+            viewModel.signedInElsewhere?.let { host ->
+                SettingsRow(
+                    title = tr(Str.SIGNED_IN_ELSEWHERE, "host" to host),
+                    supporting = tr(Str.SIGNED_IN_ELSEWHERE_NOTE, "host" to host)
+                ) {
+                    VisorButton(tr(Str.SIGN_OUT), onClick = viewModel::logout, style = VisorButtonStyle.DANGER)
+                }
+            }
             LoginFields(viewModel)
         }
     }
@@ -165,8 +174,11 @@ internal fun SettingsPanel(
             }
         } else {
             SettingsBlock {
-                VisorTextField(viewModel.relayUrl, viewModel::updateRelayUrl, tr(Str.RELAY_FIELD), mono = true)
-                // Optional shared relay secret, sent as the ?token= query parameter.
+                VisorTextField(
+                    viewModel.relayUrl, viewModel::updateRelayUrl, tr(Str.RELAY_FIELD), mono = true,
+                    supporting = if (relaySetupRequired(viewModel.relayUrl)) tr(Str.RELAY_FIELD_UNSET) else null
+                )
+                // Optional shared relay secret, sent in the Authorization header.
                 VisorTextField(viewModel.authToken, viewModel::updateAuthToken, tr(Str.TOKEN_FIELD), secret = true)
             }
             if (BuildConfig.DEBUG) {
@@ -183,8 +195,8 @@ internal fun SettingsPanel(
                 style = VisorType.caption
             )
             val qaFields: List<Triple<String, String, (String) -> Unit>> = listOf(
-                Triple("Campaign ID", viewModel.testingCampaignId, viewModel::updateTestingCampaignId),
-                Triple("Test case ID", viewModel.testingTestCaseId, viewModel::updateTestingTestCaseId),
+                Triple(tr(Str.CAMPAIGN_ID), viewModel.testingCampaignId, viewModel::updateTestingCampaignId),
+                Triple(tr(Str.TEST_CASE_ID), viewModel.testingTestCaseId, viewModel::updateTestingTestCaseId),
                 Triple(tr(Str.RUN_ID), viewModel.testingRunId, viewModel::updateTestingRunId),
                 Triple(tr(Str.ASSIGNMENT_ID), viewModel.testingAssignmentId, viewModel::updateTestingAssignmentId)
             )

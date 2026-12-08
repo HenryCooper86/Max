@@ -9703,7 +9703,7 @@ button.opsCard:disabled {
   }
 }
 
-/* ---- Shared assistant controls (configurator + admin Studio) -----------
+/* ---- Shared assistant controls (configurator + Assistant settings) -----------
    Prefixed with .studioScope so they hold their own inside the admin
    workspace, whose element rules (button, input) would otherwise win. */
 .studioScope .studioField {

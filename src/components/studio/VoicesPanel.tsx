@@ -251,7 +251,7 @@ type Load =
   | { kind: "ready"; overview: Extract<VoicesOverview, { available: true }> };
 
 /**
- * Admin → Studio → Voices: the Max Speech voice library. Everything goes
+ * Admin → Assistant settings → Voices: the Max Speech voice library. Everything goes
  * through the relay; choosing the assistant's voice only edits the Studio
  * draft, so the Studio's own Save writes it.
  */

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Admin → Studio is now Admin → Assistant settings** (管理 → 助手设置), and so is its row in the app's settings
+  sheet. Only the name changed: it edits the running relay's assistant, as before, and `#/admin/studio` links still
+  open it. "Studio" now means only the Max Cloud project editor in the console.
+
 ## 2026-12-05 — Crash alerts without a voice session and fixes across the kit
 
 Most of what changed fixes behaviour a working setup would not notice. These it would:

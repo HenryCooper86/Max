@@ -292,7 +292,7 @@ export function saveStudioBackends(raw: unknown): { state: StudioBackendsState; 
     }
     for (const [env, value] of Object.entries(input.values as Record<string, unknown>)) {
       const field = FIELD_BY_ENV.get(env);
-      if (!field) throw new Error(`"${env}" is not a setting the Studio can change.`);
+      if (!field) throw new Error(`"${env}" is not a setting Assistant settings can change.`);
       if (value === null || value === "") {
         if (next.values[env] !== undefined) changed.push(env);
         delete next.values[env];

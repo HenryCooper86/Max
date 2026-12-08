@@ -29,7 +29,7 @@ export type RunChoice = {
   hardware: Hardware;
   telephony: Telephony;
 };
-export type FileLanguage = "json" | "dotenv" | "bash" | "cpp" | "swift" | "kotlin" | "html" | "text";
+type FileLanguage = "json" | "dotenv" | "bash" | "cpp" | "swift" | "kotlin" | "html" | "text";
 export type GeneratedFile = { name: string; language: FileLanguage; content: string; note?: Bilingual };
 export type RunPlan = { files: GeneratedFile[]; steps: Bilingual[]; warnings: Bilingual[] };
 export type RunInput = { draft: StudioDraft; origin: string; publicId: string };
@@ -317,7 +317,7 @@ function literalUrl(url: string): string {
 }
 
 /** True when a tool's URL had a `${` that had to be escaped. */
-export function toolUrlsEscaped(draft: StudioDraft): boolean {
+function toolUrlsEscaped(draft: StudioDraft): boolean {
   return draft.studio.tools.some((tool) => tool.url !== literalUrl(tool.url));
 }
 

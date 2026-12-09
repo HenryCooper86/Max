@@ -182,6 +182,9 @@ import {
 } from "./user-memory";
 import { registerAmapRoutes } from "./amap-proxy";
 import { createCampaigns } from "./telephony/campaigns";
+import { sipSettingsFromEnv } from "./telephony/sip/settings";
+import { startSipCalls, type SipCalls } from "./telephony/sip/sip-calls";
+import { loadOpus } from "./webrtc/opus";
 import { createCompanionBindingStore } from "./companion-store";
 import { createCompanionRegistry } from "./companion-registry";
 import { createCompanionSocketServer } from "./companion-socket";
@@ -227,6 +230,9 @@ const recordings = recordingConfig.settings
   : undefined;
 let telephony: Telephony | undefined;
 let telnyx: Telephony | undefined;
+// Direct SIP (server/telephony/sip/): off until SIP_LISTEN is set.
+const sipConfig = sipSettingsFromEnv();
+let sip: SipCalls | undefined;
 /** Media-stream sockets that have not presented a ticket yet, by client address. */
 const pendingStreams = new Map<string, number>();
 let pendingStreamTotal = 0;
@@ -2053,6 +2059,33 @@ if (telnyxConfig.settings) {
   });
 }
 
+for (const problem of [...sipConfig.problems, ...sipConfig.warnings]) log.warn(problem);
+if (sipConfig.settings) {
+  const settings = sipConfig.settings;
+  const sipLog = createLogger("sip");
+  startSipCalls({
+    settings,
+    log: sipLog,
+    openSession: callDeps("sip").openSession,
+    ...(assistant().languages[0] ? { language: assistant().languages[0] } : {}),
+    loadOpus
+  }).then(
+    (started) => {
+      sip = started;
+      sipLog.info("SIP ready", {
+        listen: started.bound().map((where) => `${where.transport}:${where.host}:${where.port}`),
+        codecs: settings.codecs,
+        rtpPorts: `${settings.rtpPorts.min}-${settings.rtpPorts.max}`,
+        allowedSources: settings.allowedSourceCount,
+        digest: Boolean(settings.inboundSecret)
+      });
+    },
+    (error: unknown) => {
+      sipLog.error("SIP could not start", { message: error instanceof Error ? error.message : String(error) });
+    }
+  );
+}
+
 // Batch calls go through the same placing as POST /v1/calls.
 const campaigns = createCampaigns({
   log: createLogger("campaigns"),
@@ -2534,12 +2567,14 @@ function shutdown(signal: NodeJS.Signals): Promise<void> {
 
     // No new calls from here on: nobody would be there when they are answered.
     campaigns.stop();
+    const sipClosed = sip?.close().catch(() => {});
     for (const client of wss.clients) client.close(1001, "server shutdown");
     for (const client of telephonySockets.clients) client.close(1001, "server shutdown");
     webRtc?.close();
     await companionSockets.close();
     await companionRegistry.close();
     await companionStore.flush();
+    await sipClosed;
     await Promise.allSettled([...activeSessions.values()].map((session) => session.close()));
     // No session is left to call a tool: the MCP servers the relay runs itself are stopped with it.
     closeServerTools();

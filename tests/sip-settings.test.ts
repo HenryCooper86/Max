@@ -1,0 +1,106 @@
+import { describe, expect, it } from "vitest";
+import { isPublicAddress, sipSettingsFromEnv, sourceAllowed } from "../server/telephony/sip/settings";
+
+describe("SIP settings", () => {
+  it("leaves SIP off without SIP_LISTEN", () => {
+    expect(sipSettingsFromEnv({})).toEqual({ problems: [], warnings: [] });
+  });
+
+  it("reads where to listen, and leaves out what is wrong", () => {
+    const { settings, problems } = sipSettingsFromEnv({
+      SIP_LISTEN: "udp:0.0.0.0:5060, tcp:[::]:5060, tls:0.0.0.0:5061, udp:example.com:5060, sctp:1.2.3.4:5060",
+      SIP_ALLOWED_SOURCES: "203.0.113.7"
+    });
+    expect(settings!.listen).toEqual([
+      { transport: "udp", host: "0.0.0.0", port: 5060 },
+      { transport: "tcp", host: "::", port: 5060 }
+    ]);
+    expect(problems).toHaveLength(3);
+    expect(problems[0]).toContain("tls comes in a later version");
+  });
+
+  it("is off when no listen address can be used", () => {
+    const { settings, problems } = sipSettingsFromEnv({ SIP_LISTEN: "tls:0.0.0.0:5061" });
+    expect(settings).toBeUndefined();
+    expect(problems.at(-1)).toContain("SIP is off");
+  });
+
+  it("takes defaults: G.711 and Opus, 100 calls of RTP ports, 20 lines", () => {
+    const { settings, warnings } = sipSettingsFromEnv({ SIP_LISTEN: "udp:0.0.0.0:5060" });
+    expect(settings).toMatchObject({
+      codecs: ["opus", "pcmu", "pcma"],
+      rtpPorts: { min: 10_000, max: 10_199 },
+      maxCalls: 20
+    });
+    // Nobody is allowed until someone is named: SIP scanners find port 5060 within minutes.
+    expect(warnings[0]).toContain("SIP_ALLOWED_SOURCES is not set");
+    expect(sourceAllowed(settings!, "203.0.113.7")).toBe(false);
+  });
+
+  it("allows only the addresses and ranges named, IPv4 and IPv6", () => {
+    const { settings, problems } = sipSettingsFromEnv({
+      SIP_LISTEN: "udp:0.0.0.0:5060",
+      SIP_ALLOWED_SOURCES: "203.0.113.0/24, 198.51.100.9, 2001:db8::/32, nonsense, 10.0.0.0/33, 1.2.3.4/8/1"
+    });
+    expect(problems).toHaveLength(3);
+    expect(settings!.allowedSourceCount).toBe(3);
+    expect(sourceAllowed(settings!, "203.0.113.200")).toBe(true);
+    expect(sourceAllowed(settings!, "::ffff:203.0.113.5")).toBe(true);
+    expect(sourceAllowed(settings!, "198.51.100.9")).toBe(true);
+    expect(sourceAllowed(settings!, "198.51.100.10")).toBe(false);
+    expect(sourceAllowed(settings!, "2001:db8::1")).toBe(true);
+    expect(sourceAllowed(settings!, "2001:db9::1")).toBe(false);
+    expect(sourceAllowed(settings!, "not an address")).toBe(false);
+  });
+
+  it("reads the RTP ports, codecs, public address, secret and call limit", () => {
+    const { settings, problems, warnings } = sipSettingsFromEnv({
+      SIP_LISTEN: "udp:0.0.0.0:5060",
+      SIP_ALLOWED_SOURCES: "203.0.113.7",
+      SIP_RTP_PORTS: "20001-20100",
+      SIP_CODECS: "PCMA, g729, pcmu, pcma",
+      SIP_PUBLIC_ADDRESS: "203.0.113.5",
+      SIP_INBOUND_SECRET: "short",
+      TELEPHONY_MAX_CALLS: "5"
+    });
+    expect(settings).toMatchObject({
+      rtpPorts: { min: 20_002, max: 20_100 },
+      codecs: ["pcma", "pcmu"],
+      publicAddress: "203.0.113.5",
+      inboundSecret: "short",
+      maxCalls: 5
+    });
+    expect(problems).toEqual(["SIP_CODECS: g729 is not one of opus, pcmu, pcma"]);
+    expect(warnings[0]).toContain("SIP_INBOUND_SECRET is short");
+  });
+
+  it("refuses RTP ports below 1024, a backwards range, and a host name as the public address", () => {
+    for (const ports of ["80-90", "20000-10000", "lots"]) {
+      const { settings, problems } = sipSettingsFromEnv({ SIP_LISTEN: "udp:0.0.0.0:5060", SIP_RTP_PORTS: ports });
+      expect(settings!.rtpPorts, ports).toEqual({ min: 10_000, max: 10_199 });
+      expect(problems[0], ports).toContain("SIP_RTP_PORTS");
+    }
+    const { settings, problems } = sipSettingsFromEnv({
+      SIP_LISTEN: "udp:0.0.0.0:5060",
+      SIP_PUBLIC_ADDRESS: "voice.example.com"
+    });
+    expect(settings!.publicAddress).toBeUndefined();
+    expect(problems[0]).toContain("SIP_PUBLIC_ADDRESS");
+  });
+
+  it("tells public addresses from private ones", () => {
+    for (const address of ["203.0.113.5", "8.8.8.8", "2001:db8::1"])
+      expect(isPublicAddress(address), address).toBe(true);
+    for (const address of [
+      "10.1.2.3",
+      "192.168.1.1",
+      "172.20.0.1",
+      "127.0.0.1",
+      "100.64.1.1",
+      "::1",
+      "fd00::1",
+      "fe80::1"
+    ])
+      expect(isPublicAddress(address), address).toBe(false);
+  });
+});

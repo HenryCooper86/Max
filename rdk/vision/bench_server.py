@@ -18,7 +18,6 @@ import hmac
 import ipaddress
 import json
 import os
-import re
 import shutil
 import time
 from datetime import datetime
@@ -477,12 +476,9 @@ def serve(
                 # A .mjpeg is concatenated JPEG; no browser plays it inline, so
                 # offering it as a download beats rendering a broken tile.
                 self.send_header("Content-Type", "application/octet-stream")
-                # The name goes into a header: no line breaks, quotes or other
-                # control characters, whatever a file on the board is called.
-                download = re.sub(r'[\x00-\x1f\x7f"\\]', "_", target.name)
-                self.send_header(
-                    "Content-Disposition", f'attachment; filename="{download}"'
-                )
+                # No filename: the browser takes it from the address, which ends
+                # with it, so nothing from the request is written into a header.
+                self.send_header("Content-Disposition", "attachment")
             self.send_header("Content-Length", str(target.stat().st_size))
             self.end_headers()
             # Streamed, not read whole: a clip on the board reached 835 MB, and

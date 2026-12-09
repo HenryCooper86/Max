@@ -312,6 +312,20 @@ describe("formats", () => {
     expect(index.search("ignored")).toEqual([]);
   });
 
+  it("drops comments and scripts, one never closed, and never joins pieces into a tag", () => {
+    const html = `<p>Visible text</p>
+      <scr<script>x</script>ipt>var hidden1 = "walrus";</script>
+      <!-- a comment about narwhals --><SCRIPT type="module">var hidden2 = "okapi";</SCRIPT >
+      <scripted>shown on purpose</scripted>
+      <p>More visible text</p><style>.tail{}`;
+    const index = buildKnowledgeIndex([{ source: "n.html", text: html, format: "html" }]);
+    expect(index.search("visible").length).toBeGreaterThan(0);
+    expect(index.search("purpose").length).toBe(1);
+    for (const hidden of ["narwhals", "okapi", "tail"]) expect(index.search(hidden), hidden).toEqual([]);
+    // The pieces around the inner script do not join into a script tag: what is left is text, with no tag in it.
+    expect(index.search("walrus")[0]!.text).not.toMatch(/<\/?script/i);
+  });
+
   it("turns each object of a JSON array into a passage", () => {
     const json = JSON.stringify([
       { sku: "A-1", name: "Kettle", price: 25, tags: ["kitchen"] },

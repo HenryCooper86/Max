@@ -49,6 +49,7 @@ final class CrashCheckInReachabilityTests: XCTestCase {
     }
 
     private func accessibilityElement(labelPrefix: Substring, in root: NSObject) -> NSObject? {
+        AccessibilityTree.enable()
         if let label = root.accessibilityLabel, label.hasPrefix(labelPrefix) { return root }
         if let elements = root.accessibilityElements as? [NSObject] {
             for element in elements {

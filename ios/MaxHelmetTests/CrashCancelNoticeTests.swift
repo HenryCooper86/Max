@@ -46,6 +46,7 @@ final class CrashCancelNoticeTests: XCTestCase {
 
     /// Every object in the accessibility tree, depth first.
     private func elements(in root: NSObject) -> [NSObject] {
+        AccessibilityTree.enable()
         var all = [root]
         if let explicit = root.accessibilityElements as? [NSObject] { all += explicit.flatMap { elements(in: $0) } }
         let count = root.accessibilityElementCount()

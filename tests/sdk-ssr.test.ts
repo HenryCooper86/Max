@@ -11,8 +11,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const out = path.join(root, "node_modules/.cache/sdk-ssr-test");
 
 /** Runs `source` in a fresh Node process: no DOM, no vitest globals. */
-function node(source: string): string {
-  return execFileSync(process.execPath, ["--input-type=module", "-e", source], { encoding: "utf8", cwd: out });
+/** Runs `source` as a module; `args` reach it as process.argv[1] onwards. */
+function node(source: string, ...args: string[]): string {
+  return execFileSync(process.execPath, ["--input-type=module", "-e", source, ...args], { encoding: "utf8", cwd: out });
 }
 
 beforeAll(async () => {
@@ -58,7 +59,8 @@ describe("server rendering", () => {
   it("runs the script-tag build in plain Node without throwing", () => {
     const file = path.join(out, "voice-agent.iife.js");
     const result = node(
-      `import { readFileSync } from "node:fs"; new Function(readFileSync(${JSON.stringify(file)}, "utf8"))(); console.log("ok")`
+      `import { readFileSync } from "node:fs"; new Function(readFileSync(process.argv[1], "utf8"))(); console.log("ok")`,
+      file
     );
     expect(result).toBe("ok\n");
   });

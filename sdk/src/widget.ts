@@ -711,7 +711,7 @@ export class VoiceAgentElement extends ElementBase {
     line.dataset.picture = "";
     const shown =
       typeof source === "string"
-        ? source
+        ? pictureUrl(source)
         : source instanceof Blob && typeof URL.createObjectURL === "function"
           ? URL.createObjectURL(source)
           : undefined;
@@ -729,6 +729,21 @@ export class VoiceAgentElement extends ElementBase {
 }
 
 /** Registers `<voice-agent>` if it is not defined yet. */
+/**
+ * A picture's address as the page may show it: http(s), a blob, or an image as data. Anything else (a
+ * `javascript:` address, a data URL that is not an image) is not shown.
+ */
+function pictureUrl(value: string): string | undefined {
+  try {
+    const url = new URL(value, document.baseURI);
+    if (url.protocol === "http:" || url.protocol === "https:" || url.protocol === "blob:") return url.href;
+    if (url.protocol === "data:" && /^data:image\/[a-z0-9.+-]+[;,]/i.test(value)) return value;
+  } catch {
+    /* not an address */
+  }
+  return undefined;
+}
+
 export function defineVoiceAgentElement(): void {
   if (typeof customElements !== "undefined" && !customElements.get("voice-agent")) {
     customElements.define("voice-agent", VoiceAgentElement);

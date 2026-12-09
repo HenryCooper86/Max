@@ -1093,4 +1093,33 @@ describe("relay process integration", () => {
     expect(approval.status).toBe(409);
     await expect(approval.json()).resolves.toMatchObject({ blockers: { unresolvedReviews: 1 } });
   }, 30_000);
+
+  it("limits how many HTTP requests one address may make a minute", async () => {
+    const port = await reservePort();
+    const baseUrl = `http://127.0.0.1:${port}`;
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "max-relay-rate-limit-"));
+    await startRelay(baseUrl, {
+      ...process.env,
+      STUDIO_DIR: tempDir,
+      PORT: String(port),
+      VOICE_PROVIDER: "mock",
+      USER_MEMORY_FILE: "off",
+      TESTING_DATABASE: "off",
+      TESTING_HISTORY_DIR: "off",
+      RELAY_RATE_LIMIT_PER_MINUTE: "20"
+    });
+    // Waiting for the relay to start has used some of the minute already.
+    const statuses: number[] = [];
+    let refused: Response | undefined;
+    for (let i = 0; i < 25; i += 1) {
+      const response = await fetch(`${baseUrl}/health`, { headers: { Connection: "close" } });
+      statuses.push(response.status);
+      if (response.status === 429) refused ??= response;
+      else await response.arrayBuffer();
+    }
+    expect(statuses.filter((status) => status === 200).length).toBeLessThanOrEqual(20);
+    expect(refused).toBeDefined();
+    expect(await refused!.json()).toEqual({ ok: false, error: "Too many requests. Try again in a minute." });
+    expect(refused!.headers.get("ratelimit-policy")).toContain("20");
+  }, 30_000);
 });

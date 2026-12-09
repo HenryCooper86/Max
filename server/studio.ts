@@ -492,7 +492,7 @@ const UNSAFE_SVG =
 
 /** Returns the file extension for an acceptable logo, or throws. Exported for tests. */
 export function checkLogoUpload(body: Buffer): "svg" | "png" {
-  if (!Buffer.isBuffer(body) || body.length === 0) throw new Error("The logo file is empty.");
+  if (!(body instanceof Buffer) || body.length === 0) throw new Error("The logo file is empty.");
   if (body.length > MAX_LOGO_BYTES) throw new Error("The logo must be 512 KB or smaller.");
   if (body.subarray(0, 8).equals(PNG_MAGIC)) return "png";
   const text = body.toString("utf8");

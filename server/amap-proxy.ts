@@ -27,6 +27,8 @@ import { checkAuthRateLimit, clientAddress } from "./auth";
 const SERVICE_PREFIX = "/_AMapService"; // no trailing slash: reused as the slice point below
 const STYLES_PREFIX = SERVICE_PREFIX + "/v4/map/styles";
 const VECTORMAP_PREFIX = SERVICE_PREFIX + "/v3/vectormap";
+/** The only hosts the proxy forwards to. */
+const AMAP_HOSTS = new Set(["webapi.amap.com", "fmap01.amap.com", "restapi.amap.com"]);
 
 /** The most that is read of one upstream answer. A tile, a style or a search result is a few hundred KB: more than this is not the map asking. */
 const MAX_UPSTREAM_BYTES = 8 * 1024 * 1024;
@@ -57,7 +59,14 @@ export function amapProxyTarget(path: string, search: string, jscode: string): s
   }
 
   const separator = search ? "&" : "?";
-  return `${upstreamBase}${search}${separator}jscode=${encodeURIComponent(jscode)}`;
+  const target = `${upstreamBase}${search}${separator}jscode=${encodeURIComponent(jscode)}`;
+  // The host is fixed above; parsing the result proves nothing in the path or query moved it.
+  try {
+    const parsed = new URL(target);
+    return parsed.protocol === "https:" && AMAP_HOSTS.has(parsed.host) ? parsed.href : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

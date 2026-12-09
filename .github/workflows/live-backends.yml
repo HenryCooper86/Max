@@ -75,11 +75,12 @@ jobs:
             config: ""
             typed: false
     steps:
-      # The key itself reaches only the step that starts the relay: not `npm ci`, whose packages run install scripts.
+      # Each secret is named, not looked up by `secrets[matrix.key]`: a looked-up secret makes GitHub hand the runner
+      # every secret the repository has. The key itself reaches only the step that starts the relay: not `npm ci`, whose packages run install scripts.
       - name: Decide whether to run
         id: gate
         env:
-          HAS_KEY: ${{ secrets[matrix.key] != '' }}
+          HAS_KEY: ${{ ((matrix.key == 'OPENAI_API_KEY' && secrets.OPENAI_API_KEY) || (matrix.key == 'GEMINI_API_KEY' && secrets.GEMINI_API_KEY) || (matrix.key == 'XAI_API_KEY' && secrets.XAI_API_KEY) || (matrix.key == 'DOUBAO_API_KEY' && secrets.DOUBAO_API_KEY) || '') != '' }}
           SELECTED: ${{ github.event.inputs.backends || '' }}
         run: |
           if [ -n "$SELECTED" ] && [[ ",${SELECTED// /}," != *",${{ matrix.backend }},"* ]]; then
@@ -111,7 +112,7 @@ jobs:
         name: Start the example shop and the relay
         id: relay
         env:
-          PROVIDER_KEY: ${{ secrets[matrix.key] }}
+          PROVIDER_KEY: ${{ (matrix.key == 'OPENAI_API_KEY' && secrets.OPENAI_API_KEY) || (matrix.key == 'GEMINI_API_KEY' && secrets.GEMINI_API_KEY) || (matrix.key == 'XAI_API_KEY' && secrets.XAI_API_KEY) || (matrix.key == 'DOUBAO_API_KEY' && secrets.DOUBAO_API_KEY) || '' }}
           BACKEND: ${{ matrix.backend }}
           KEY_NAME: ${{ matrix.key }}
           CONFIG: ${{ matrix.config }}
@@ -160,7 +161,7 @@ jobs:
       - if: "!cancelled() && steps.gate.outputs.run == 'true' && steps.relay.outcome == 'success' && matrix.typed"
         name: Each template's conversations
         env:
-          PROVIDER_KEY: ${{ secrets[matrix.key] }}
+          PROVIDER_KEY: ${{ (matrix.key == 'OPENAI_API_KEY' && secrets.OPENAI_API_KEY) || (matrix.key == 'GEMINI_API_KEY' && secrets.GEMINI_API_KEY) || (matrix.key == 'XAI_API_KEY' && secrets.XAI_API_KEY) || (matrix.key == 'DOUBAO_API_KEY' && secrets.DOUBAO_API_KEY) || '' }}
           BACKEND: ${{ matrix.backend }}
           KEY_NAME: ${{ matrix.key }}
         run: |

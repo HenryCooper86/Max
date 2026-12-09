@@ -105,7 +105,7 @@ const ms = (value: number | undefined) => (value === undefined ? "–" : `${valu
 
 /** One Markdown table row for a run. */
 export function summaryRow(label: string, result: VoiceCheckResult, problems: string[]): string {
-  const cell = (text: string) => text.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim() || "–";
+  const cell = (text: string) => text.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\s+/g, " ").trim() || "–";
   return `| ${cell(label)} | ${problems.length ? "❌" : "✅"} | ${cell(result.heard)} | ${cell(result.replied).slice(0, 120)} | ${result.audioSeconds.toFixed(1)} s | ${ms(result.firstAudioMs)} | ${ms(result.relayLatencyMs)} | ${cell(problems.join("; "))} |`;
 }
 

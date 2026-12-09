@@ -147,9 +147,12 @@ export function createStudioVoicesRouter({
     } else if (init.form) {
       body = init.form;
     }
+    // Ids in `path` are checked against their patterns and encoded; the request must still stay on the speech server.
+    const url = new URL(path, base);
+    if (url.origin !== new URL(base).origin) throw unavailable("That is not a Max Speech address.");
     let response: Response;
     try {
-      response = await request(new URL(path, base), {
+      response = await request(url, {
         method: init.method ?? "GET",
         headers,
         ...(body !== undefined ? { body } : {}),
@@ -351,7 +354,7 @@ export function createStudioVoicesRouter({
       if (typeof body.transcript === "string") patch.transcript = text(body, "transcript", 1000) ?? "";
       if (Object.keys(patch).length === 0) throw bad("Nothing to change.");
       const id = req.params.id as string;
-      const voice = await json(await call(`/v1/voices/${id}`, { method: "PATCH", json: patch }));
+      const voice = await json(await call(`/v1/voices/${encodeURIComponent(id)}`, { method: "PATCH", json: patch }));
       if (patch.name !== undefined) log.info("custom voice renamed from studio", { by: admin.username, voice: id });
       res.json(voice);
     })
@@ -361,7 +364,7 @@ export function createStudioVoicesRouter({
     "/voices/:id",
     ...route({ ids: ["id"] }, async ({ call, admin, req, res }) => {
       const id = req.params.id as string;
-      await call(`/v1/voices/${id}`, { method: "DELETE" });
+      await call(`/v1/voices/${encodeURIComponent(id)}`, { method: "DELETE" });
       log.info("custom voice deleted from studio", { by: admin.username, voice: id });
       try {
         if (clearAssistantVoice?.(id)) {
@@ -379,7 +382,7 @@ export function createStudioVoicesRouter({
   router.get(
     "/voices/:id/reference",
     ...route({ ids: ["id"] }, async ({ call, req, res }) => {
-      await sendAudio(res, await call(`/v1/voices/${req.params.id as string}/reference`));
+      await sendAudio(res, await call(`/v1/voices/${encodeURIComponent(req.params.id as string)}/reference`));
     })
   );
 
@@ -401,7 +404,7 @@ export function createStudioVoicesRouter({
         );
         return;
       }
-      const upstream = await call(`/v1/voices/${id}/preview`, {
+      const upstream = await call(`/v1/voices/${encodeURIComponent(id)}/preview`, {
         method: "POST",
         json: sample ? { text: sample } : {},
         timeoutMs: SLOW_TIMEOUT_MS
@@ -445,7 +448,7 @@ export function createStudioVoicesRouter({
   router.get(
     "/voices/design/:cid/audio",
     ...route({ ids: ["cid"] }, async ({ call, req, res }) => {
-      await sendAudio(res, await call(`/v1/voices/design/${req.params.cid as string}/audio`));
+      await sendAudio(res, await call(`/v1/voices/design/${encodeURIComponent(req.params.cid as string)}/audio`));
     })
   );
 
@@ -463,7 +466,7 @@ export function createStudioVoicesRouter({
       if (voiceLanguages) payload.languages = voiceLanguages;
       const saved = record(
         await json(
-          await call(`/v1/voices/design/${req.params.cid as string}/save`, {
+          await call(`/v1/voices/design/${encodeURIComponent(req.params.cid as string)}/save`, {
             method: "POST",
             json: payload,
             timeoutMs: SLOW_TIMEOUT_MS

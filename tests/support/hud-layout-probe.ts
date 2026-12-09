@@ -195,12 +195,12 @@ export function probeHudLayout(options: ProbeOptions): ProbeResult {
       `headless Chrome returned no measurements (status ${chrome.status}): ${chrome.stderr?.slice(0, 400) ?? ""}`
     );
   }
-  // --dump-dom escapes the JSON's quotes into entities.
+  // --dump-dom escapes the JSON's quotes into entities. `&amp;` goes last, so "&amp;lt;" stays "&lt;".
   const json = match[1]!
     .replace(/&quot;/g, '"')
-    .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">");
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
   return JSON.parse(json) as ProbeResult;
 }
 

@@ -135,7 +135,9 @@ function start() {
       }
       json(res, 404, { error: "not found" });
     } catch (error) {
-      json(res, 502, { error: error instanceof Error ? error.message : String(error) });
+      // The details stay in this terminal: they can name hosts and paths a visitor should not see.
+      console.error("the try page could not answer:", error instanceof Error ? error.message : error);
+      json(res, 502, { error: "Something went wrong (is the relay running?). See the terminal for why." });
     }
   });
   server.listen(PORT, "127.0.0.1", () =>

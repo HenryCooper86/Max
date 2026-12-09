@@ -105,7 +105,10 @@ export const config = {
   // Requests a client address may send through that proxy per minute. A map
   // draws dozens of tiles a minute, so this sits far above the login limit:
   // it bounds what one address can spend of the operator's Amap quota.
-  amapProxyPerMinute: resolveBoundedInt(process.env.AMAP_PROXY_PER_MINUTE, 600, 1, 10_000)
+  amapProxyPerMinute: resolveBoundedInt(process.env.AMAP_PROXY_PER_MINUTE, 600, 1, 10_000),
+  // HTTP requests one client address may make a minute, across every route; `off` (or 0) for none. A backstop
+  // under the per-route limits (sign-in, tokens, the map proxy), generous enough for a browser loading the app.
+  requestsPerMinute: requestsPerMinuteFrom(process.env.RELAY_RATE_LIMIT_PER_MINUTE)
 };
 
 function resolveBoundedInt(raw: string | undefined, fallback: number, min: number, max: number): number {
@@ -138,4 +141,11 @@ export function contactEmailFrom(value: string | undefined): string | undefined 
   const email = value?.trim() ?? "";
   const part = "[^\\s@<>\"'()?#&%,;]+";
   return email.length <= 254 && new RegExp(`^${part}@${part}\\.${part}$`).test(email) ? email : undefined;
+}
+
+/** RELAY_RATE_LIMIT_PER_MINUTE: 1 to 100000, 1200 when unset or unreadable, 0 for `off`. */
+export function requestsPerMinuteFrom(raw: string | undefined): number {
+  const value = raw?.trim().toLowerCase();
+  if (value === "off" || value === "0") return 0;
+  return resolveBoundedInt(raw, 1200, 1, 100_000);
 }

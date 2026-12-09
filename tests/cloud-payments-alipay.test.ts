@@ -179,7 +179,7 @@ describe("Alipay precreate", () => {
 
   it("accepts a signature made over slash-escaped text, as the docs suggest", async () => {
     const raw = '{"code":"10000","msg":"Success","qr_code":"https://qr.alipay.com/bax1"}';
-    const server = gateway(() => ({ raw, signedRaw: raw.replace(/\//g, "\\/") }));
+    const server = gateway(() => ({ raw, signedRaw: raw.replace(/\\/g, "\\\\").replace(/\//g, "\\/") }));
     expect(await provider(server.request).createQrOrder(order)).toEqual({ qrCode: "https://qr.alipay.com/bax1" });
   });
 

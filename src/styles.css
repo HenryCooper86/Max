@@ -11671,6 +11671,30 @@ button.opsCard:disabled {
     }
   }
 
+  /* The preview swings in from an angle and settles flat, as the landing
+     page's screens do. */
+  .buildLayout > .buildPreview {
+    animation: buildSwing 900ms var(--ease-out) 280ms both;
+  }
+
+  @keyframes buildSwing {
+    from {
+      opacity: 0;
+      transform: perspective(1200px) rotateY(-12deg) rotateX(4deg) scale(0.95);
+    }
+  }
+
+  /* The files on the last step arrive as they are scrolled to, and again when
+     they are scrolled back to, so they leave the step's own arrival alone. */
+  [data-reveal-ready] .buildStepBody .buildFinish > [data-reveal] {
+    animation: none;
+  }
+
+  /* The way on glows slowly until it is pointed at. */
+  .buildNav .siteButton:not(.secondary):not(:hover) {
+    animation: siteBeckon 2.6s ease-in-out infinite;
+  }
+
   /* A slow light behind the page, as on the landing page's sections. */
   .buildPage {
     position: relative;

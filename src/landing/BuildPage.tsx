@@ -30,6 +30,7 @@ import { localized } from "../lib/i18n";
 import { APP_PATH } from "../lib/routes";
 import { STUDIO_LOGO_MAX_BYTES } from "../lib/studio-api";
 import { CopyButton } from "./LandingPage";
+import { useScrollReveal } from "./motion";
 
 type StepId = "device" | "identity" | "look" | "sound" | "backend" | "finish";
 const STEPS: readonly StepId[] = ["device", "identity", "look", "sound", "backend", "finish"];
@@ -81,6 +82,10 @@ export function BuildPage() {
   const [visited, setVisited] = useState<ReadonlySet<number>>(
     () => new Set(Array.from({ length: step }, (_, index) => index))
   );
+
+  // The files on the last step run past the screen: they arrive as they are
+  // scrolled to. Each step brings new elements, so they are looked for again.
+  useScrollReveal(stepId);
 
   useEffect(() => saveBuildDraft(progress), [progress]);
   useEffect(() => () => (logoUrl ? URL.revokeObjectURL(logoUrl) : undefined), [logoUrl]);
@@ -244,7 +249,7 @@ export function BuildPage() {
                     </ul>
                   </div>
                 ) : null}
-                <div className="outputBlock">
+                <div className="outputBlock" data-reveal="">
                   <div className="outputHead">
                     <h3>assistant.config.json</h3>
                     <span className="outputActions">
@@ -270,7 +275,7 @@ export function BuildPage() {
                     <code>{configText}</code>
                   </pre>
                 </div>
-                <div className="outputBlock">
+                <div className="outputBlock" data-reveal="">
                   <div className="outputHead">
                     <h3>.env</h3>
                     <CopyButton text={envText} label={say("复制", "Copy")} />
@@ -287,7 +292,7 @@ export function BuildPage() {
                     <code>{envText}</code>
                   </pre>
                 </div>
-                <div className="outputBlock">
+                <div className="outputBlock" data-reveal="">
                   <div className="outputHead">
                     <h3>{say("然后运行", "Then run")}</h3>
                     <CopyButton text={SETUP_COMMANDS.join("\n")} label={say("复制", "Copy")} />

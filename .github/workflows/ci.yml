@@ -272,9 +272,9 @@ jobs:
         with:
           # Install only what is needed (v4 defaults to platform-tools). Match AGP's SDK selection, and the NDK and
           # CMake of the WebRTC audio device (app/build.gradle.kts).
-          packages: "platform-tools platforms;android-37.2 build-tools;36.0.0 ndk;28.2.13676358 cmake;3.22.1"
+          packages: "platform-tools platforms;android-37.2 build-tools;36.0.0 ndk;29.0.14206865 cmake;3.31.5"
       # The WebRTC audio device still fits the WebRTC library: its declarations, and each ABI's virtual tables.
-      - run: python3 android/scripts/check-webrtc-abi.py --binaries "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
+      - run: python3 android/scripts/check-webrtc-abi.py --binaries "$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
       # MainLaunchTest's Robolectric runtime (about 200 MB) is fetched into ~/.m2, which `cache: gradle` leaves out.
       - uses: actions/cache@v6
         with:
@@ -305,7 +305,7 @@ jobs:
           cache: gradle
       - uses: android-actions/setup-android@v4
         with:
-          packages: "platform-tools platforms;android-37.2 build-tools;36.0.0 ndk;28.2.13676358 cmake;3.22.1"
+          packages: "platform-tools platforms;android-37.2 build-tools;36.0.0 ndk;29.0.14206865 cmake;3.31.5"
       - name: Let the emulator use KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

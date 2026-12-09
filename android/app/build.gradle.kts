@@ -143,12 +143,13 @@ android {
             }
         }
     }
-    // WebRTC's audio device for the relay's WebRTC transport (src/main/cpp, agent/RelayAudioDevice.kt).
-    ndkVersion = "28.2.13676358"
+    // WebRTC's audio device for the relay's WebRTC transport (src/main/cpp, agent/RelayAudioDevice.kt). The NDK and
+    // CMake are versions GitHub's Ubuntu runners have installed, so CI and code scanning's own build need not fetch them.
+    ndkVersion = "29.0.14206865"
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
+            version = "3.31.5"
         }
     }
     // Reuse the canonical safety clips directly; no duplicated binary source files.

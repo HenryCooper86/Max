@@ -188,13 +188,14 @@ The most used ones. `.env.example` documents all of them, including each backend
 
 ### Security and access
 
-| Variable                | Default | What it does                                                                                               |
-| ----------------------- | ------- | ---------------------------------------------------------------------------------------------------------- |
-| `RELAY_AUTH_TOKEN`      | none    | The relay's secret. Once set, `/agent` needs it, a [session token](security.md#session-tokens) or a login. |
-| `RELAY_ALLOWED_ORIGINS` | any     | Comma-separated origins allowed to open `/agent` from a browser, such as `https://www.example.com`.        |
-| `RELAY_CONN_PER_MINUTE` | `30`    | `/agent` connection attempts per minute per client address.                                                |
-| `RELAY_TRUST_PROXY`     | `off`   | `on` behind a reverse proxy, so rate limits see the real client address (`RELAY_TRUSTED_PROXY_HOPS` hops). |
-| `AUTH_REGISTRATION`     | `on`    | Whether people may create accounts on the relay's own web app. The first account is the admin.             |
+| Variable                | Default | What it does                                                                                                                                                                                |
+| ----------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RELAY_AUTH_TOKEN`      | none    | The relay's secret. Once set, `/agent` needs it, a [session token](security.md#session-tokens) or a login.                                                                                  |
+| `RELAY_ALLOWED_ORIGINS` | any     | Comma-separated origins allowed to open `/agent` from a browser, such as `https://www.example.com`.                                                                                         |
+| `RELAY_CONN_PER_MINUTE` | `30`    | `/agent` connection attempts per minute per client address.                                                                                                                                 |
+| `RELAY_TRUST_PROXY`     | `off`   | `on` behind a reverse proxy, so rate limits see the real client address (`RELAY_TRUSTED_PROXY_HOPS` hops).                                                                                  |
+| `AUTH_REGISTRATION`     | `on`    | Whether people may create accounts on the relay's own web app. The first account is the admin.                                                                                              |
+| `CONTACT_EMAIL`         | none    | Where your users write for an account, an invitation or help: shown on the sign-in page, in the console and on the pricing page, and reported in `/health`. Without it no address is shown. |
 
 Behind Caddy, nginx or any other proxy, `RELAY_TRUST_PROXY=on` is required: with it off, every visitor shares the proxy's
 address and one of them can use up the login and connection limits for everyone. See

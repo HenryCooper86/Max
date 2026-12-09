@@ -30,6 +30,9 @@ export const config = {
   // Off pins every session to the assistant profile's default equaliser.
   voiceEqualizerAdjustable: process.env.VOICE_EQUALIZER_ADJUSTABLE?.trim().toLowerCase() !== "off",
   defaultWeatherLocation: resolveDefaultWeatherLocation(),
+  // Where this relay's users write for an account or help, shown by the web app (sign-in, console, pricing).
+  // Empty shows no address anywhere. A value that is not an email address is ignored; validateConfig() says so.
+  contactEmail: contactEmailFrom(process.env.CONTACT_EMAIL),
   // When on, the live agent only replies when the rider addresses it by name
   // ("Max"); set AGENT_WAKE_WORD=off to make it answer every utterance again.
   wakeWord: process.env.AGENT_WAKE_WORD?.trim().toLowerCase() !== "off",
@@ -125,4 +128,14 @@ function resolveDefaultWeatherLocation(): WeatherLocation {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return DEMO_WEATHER_LOCATION;
   if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return DEMO_WEATHER_LOCATION;
   return { lat, lon, source: "configured" };
+}
+
+/**
+ * A plain email address, or undefined. Characters that would change a mailto link (`?`, `#`, `&`, `%`, `,`, `;`) or
+ * need quoting on a page are refused, along with spaces.
+ */
+export function contactEmailFrom(value: string | undefined): string | undefined {
+  const email = value?.trim() ?? "";
+  const part = "[^\\s@<>\"'()?#&%,;]+";
+  return email.length <= 254 && new RegExp(`^${part}@${part}\\.${part}$`).test(email) ? email : undefined;
 }

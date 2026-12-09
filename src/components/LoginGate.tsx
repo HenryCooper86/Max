@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import type { AuthUser } from "../lib/auth";
 import { deviceAssistantCopy, localized } from "../lib/i18n";
-import { CONTACT_EMAIL, contactUrl } from "../lib/pricing";
+import { contactUrl, useContactEmail } from "../lib/contact";
 import { AccountForm, type AccountFormActivity } from "./AccountBar";
 import { useAssistant } from "./AssistantContext";
 import { LanguageToggle, useLanguage } from "./LanguageToggle";
@@ -94,6 +94,7 @@ const ERROR_HOLD_MS = 1800;
 export function LoginGate({ authEnabled, registrationOpen, onSignedIn }: Props) {
   const { language, t } = useLanguage();
   const assistant = useAssistant();
+  const contact = useContactEmail();
   const inviteCode = useMemo(readInviteCode, []);
   const shell = useRef<HTMLElement | null>(null);
 
@@ -200,10 +201,12 @@ export function LoginGate({ authEnabled, registrationOpen, onSignedIn }: Props) 
             />
           </div>
           {assistant.developer ? <p className="loginFootnote">{assistant.developer}</p> : null}
-          <p className="loginFootnote loginContact">
-            {localized(language, "需要账号或帮助？", "Need an account or help? ")}
-            <a href={contactUrl("Max account")}>{CONTACT_EMAIL}</a>
-          </p>
+          {contact ? (
+            <p className="loginFootnote loginContact">
+              {localized(language, "需要账号或帮助？", "Need an account or help? ")}
+              <a href={contactUrl(contact, "Max account")}>{contact}</a>
+            </p>
+          ) : null}
         </section>
       </div>
     </main>

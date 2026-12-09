@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The contact address is a setting.** `CONTACT_EMAIL` sets where users write for an account, an invitation or
+  help: the sign-in page, the console (its footer, the sign-up's invitation link and adding balance) and the pricing
+  page show it, and `/health` reports it. Without it they show no address, and the pricing page's buttons for Max
+  Cloud and Enterprise link to the project's issues. Before, every relay showed the maker's address, built into the
+  web app.
 - **Admin → Studio is now Admin → Assistant settings** (管理 → 助手设置), and so is its row in the app's settings
   sheet. Only the name changed: it edits the running relay's assistant, as before, and `#/admin/studio` links still
   open it. "Studio" now means only the Max Cloud project editor in the console.

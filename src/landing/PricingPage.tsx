@@ -1,10 +1,11 @@
 import { useLanguage } from "../components/LanguageToggle";
 import { Mascot } from "../components/Mascot";
 import { localized } from "../lib/i18n";
-import { BILLING_GUIDE_URL, PLANS, PRICING_FAQ, type Plan } from "../lib/pricing";
+import { useContactEmail } from "../lib/contact";
+import { answerText, BILLING_GUIDE_URL, planHref, PLANS, PRICING_FAQ, type Plan } from "../lib/pricing";
 import { useScrollReveal } from "./motion";
 
-function PlanCard({ plan }: { plan: Plan }) {
+function PlanCard({ plan, contact }: { plan: Plan; contact: string | undefined }) {
   const { language } = useLanguage();
   const say = (text: { zh: string; en: string }) => localized(language, text.zh, text.en);
   const headingId = `plan-${plan.id}`;
@@ -26,7 +27,11 @@ function PlanCard({ plan }: { plan: Plan }) {
           <li key={feature.en}>{say(feature)}</li>
         ))}
       </ul>
-      <a className={`siteButton${plan.featured ? "" : " secondary"}`} href={plan.cta.href} rel="noreferrer noopener">
+      <a
+        className={`siteButton${plan.featured ? "" : " secondary"}`}
+        href={planHref(plan, contact)}
+        rel="noreferrer noopener"
+      >
         {say(plan.cta.label)}
       </a>
     </article>
@@ -37,6 +42,7 @@ function PlanCard({ plan }: { plan: Plan }) {
 export function PricingPage() {
   const { language } = useLanguage();
   const say = (zh: string, en: string) => localized(language, zh, en);
+  const contact = useContactEmail();
   // The plans and the questions arrive as they are scrolled to, as the
   // landing page's sections do.
   useScrollReveal();
@@ -54,7 +60,7 @@ export function PricingPage() {
 
       <div className="planGrid revealStagger" data-reveal="">
         {PLANS.map((plan) => (
-          <PlanCard key={plan.id} plan={plan} />
+          <PlanCard key={plan.id} plan={plan} contact={contact} />
         ))}
       </div>
 
@@ -66,7 +72,7 @@ export function PricingPage() {
           {PRICING_FAQ.map((item) => (
             <div key={item.question.en}>
               <dt>{localized(language, item.question.zh, item.question.en)}</dt>
-              <dd>{localized(language, item.answer.zh, item.answer.en)}</dd>
+              <dd>{localized(language, answerText(item, contact).zh, answerText(item, contact).en)}</dd>
             </div>
           ))}
         </dl>

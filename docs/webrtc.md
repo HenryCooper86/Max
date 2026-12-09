@@ -102,8 +102,34 @@ A page that asks for `transport: "webrtc"` uses the WebSocket instead, and emits
 - the browser has no `RTCPeerConnection`;
 - the peer connection does not open within 8 seconds, which is what a blocked UDP path looks like.
 
-The fallback happens before the session starts, so nothing is lost, and it lasts until the next `start()`. A refused
-token or origin is not a reason to fall back: it fails the same way on both transports.
+The fallback happens before the session starts, so nothing is lost. Later in the same session, a reconnect after a
+dropped connection tries WebRTC again once a minute or more has passed, so a moment of bad network as the session
+started does not keep it off WebRTC for good. A relay that answered that it has WebRTC off is not asked again until
+the next `start()`. On a network that blocks UDP, that costs a reconnect the 8 seconds of waiting at most once a
+minute. A refused token or origin is not a reason to fall back: it fails the same way on both transports.
+
+## Watching it
+
+With `METRICS_TOKEN` set ([metrics](deployment.md#metrics)), `GET /metrics` says how often clients got WebRTC and why
+they did not:
+
+| Counter                                        | Counts                                                                        |
+| ---------------------------------------------- | ----------------------------------------------------------------------------- |
+| `max_webrtc_offers_total`                      | Offers received.                                                              |
+| `max_webrtc_offers_answered_total`             | Offers answered.                                                              |
+| `max_webrtc_peers_connected_total`             | Answered peers that connected: sessions over WebRTC.                          |
+| `max_webrtc_peers_never_connected_total`       | Answered peers that never connected. Mostly networks that let no UDP through. |
+| `max_webrtc_offers_refused_full_total`         | Refused: `WEBRTC_MAX_SESSIONS` reached.                                       |
+| `max_webrtc_offers_refused_no_port_total`      | Refused: no port of `WEBRTC_UDP_PORTS` free.                                  |
+| `max_webrtc_offers_refused_address_busy_total` | Refused: too many connections being set up from one address.                  |
+| `max_webrtc_offers_refused_bad_offer_total`    | Refused: an offer the relay could not answer.                                 |
+| `max_webrtc_offers_refused_unavailable_total`  | Refused: the WebRTC libraries could not be loaded. See the log.               |
+| `max_webrtc_offers_while_off_total`            | Offers to a relay with WebRTC off: clients that would have used it.           |
+
+Every refused or never-connected offer is a client that went on over the WebSocket. A rising share of
+`never_connected` against `answered` means the UDP ports are closed somewhere, or users are on networks that block
+UDP (see [what the network needs](#what-the-network-needs)). Two client-side cases never reach the relay and are not
+counted: a browser without WebRTC, and an offer whose signalling request does not get through.
 
 A WebRTC session that drops later reconnects like a WebSocket one, and carries the conversation on where the relay
 supports [resuming](conversations.md#carrying-a-conversation-across-a-dropped-connection).
@@ -152,8 +178,9 @@ server. Tell us what you find.
 
 In the app's connection settings, **WebRTC voice (beta)** (WebRTC 语音（测试版）) sends the session over WebRTC when the
 relay offers it. It is off by default. With it on, the app asks for WebRTC at every start, and wherever it cannot be
-used (the relay has it off or full, or no UDP gets through) the session goes on over the WebSocket at once, until the
-next start. While hands-free runs, the settings show which of the two is in use.
+used (the relay has it off or full, or no UDP gets through) the session goes on over the WebSocket at once. It tries
+WebRTC again as the web SDK does ([when it cannot be used](#when-it-cannot-be-used)). While hands-free runs, the
+settings show which of the two is in use.
 
 The app keeps its own audio engine: the microphone, echo cancellation, playback volume and the siren are those of the
 WebSocket. WebRTC only carries the audio, as Opus, and its own echo cancellation, gain control and noise suppression

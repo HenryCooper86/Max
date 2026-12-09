@@ -19,6 +19,15 @@ import { UNAUTHORIZED_CLOSE_CODE } from "./protocol.js";
  */
 export const WEBRTC_UNAVAILABLE_CODE = 4990;
 
+/** The close reason when the relay answered that it has WebRTC off: that does not change while a session runs. */
+export const WEBRTC_OFF_REASON = "webrtc refused (404)";
+
+/**
+ * After WebRTC could not be used, how long the client keeps to the WebSocket before a reconnect tries WebRTC again.
+ * Long enough that a network which blocks UDP costs a reconnect the connect timeout at most once a minute.
+ */
+export const WEBRTC_RETRY_AFTER_MS = 60_000;
+
 /** How long the peer connection may take to open before the WebSocket is used instead. */
 const CONNECT_TIMEOUT_MS = 8000;
 /** Candidates are sent with the offer; gathering is not waited for longer than this. */

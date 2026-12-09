@@ -1,9 +1,9 @@
 // A stand-in for a voice backend that speaks the OpenAI Realtime protocol (the relay's local-realtime backend), for
-// test-webrtc-relay.sh: every reply the relay asks for is one second of a 440 Hz tone, and once a second of loud
+// scripts/webrtc-test/relays.sh: every reply the relay asks for is one second of a 440 Hz tone, and once a second of loud
 // microphone audio has come in it says it heard the user, so both directions can be checked end to end without
 // credentials or models.
 //
-//   node ios/scripts/fake-realtime-server.mjs <port>
+//   node scripts/webrtc-test/fake-realtime-server.mjs <port>
 
 import { WebSocketServer } from "ws";
 

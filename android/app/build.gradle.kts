@@ -99,6 +99,7 @@ android {
         versionName = maxVersionName
         buildConfigField("String", "GIT_COMMIT", "\"$maxGitCommit\"")
         buildConfigField("String", "MAX_RELAY_HOST", "\"$maxRelayHost\"")
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "AMAP_ANDROID_KEY", "\"${amapAndroidKey.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     }
 
@@ -142,6 +143,14 @@ android {
             }
         }
     }
+    // WebRTC's audio device for the relay's WebRTC transport (src/main/cpp, agent/RelayAudioDevice.kt).
+    ndkVersion = "28.2.13676358"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
     // Reuse the canonical safety clips directly; no duplicated binary source files.
     sourceSets.getByName("main").assets.srcDir(rootProject.file("../public/audio"))
 }
@@ -164,8 +173,15 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.okhttp)
+    // Google's WebRTC, built by webrtc-sdk (LiveKit): the relay's WebRTC transport. The app's audio device
+    // (src/main/cpp/webrtc_audio_device_abi.h) is declared for exactly this version: see
+    // android/scripts/check-webrtc-abi.py before changing it.
+    implementation(libs.webrtc)
     implementation(libs.kotlinx.coroutines.android)
     testImplementation(libs.junit)
+    // On an emulator: the WebRTC transport against relays on the host (android/scripts/test-webrtc-relay.sh).
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     // JVM-run app start path (MainActivity + MainViewModel under Robolectric, no emulator).
     testImplementation(libs.robolectric)

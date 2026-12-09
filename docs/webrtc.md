@@ -12,13 +12,13 @@ packets back in order, and a microphone packet that is lost is left out: the rel
 The protocol does not change. A WebRTC session is the same `/agent` session with a different transport, so tokens,
 usage limits, tools, handoff, resume and every voice backend work as before.
 
-| What                  | WebSocket                      | WebRTC                                                        |
-| --------------------- | ------------------------------ | ------------------------------------------------------------- |
-| Works through         | Any HTTPS proxy                | Needs UDP from the client to the relay                        |
-| Audio on the wire     | PCM16: 384 kbit/s down, 256 up | Opus: about 24 kbit/s down, the browser's choice up           |
-| A lost packet         | Stalls the stream              | Agent's voice: concealed or repaired. Microphone: skipped.    |
-| Relay CPU per session | Almost none                    | Opus encode and decode, in the relay process                  |
-| Clients               | Web, iOS, Android, device      | Web SDK, and the iOS app (beta). Android keeps the WebSocket. |
+| What                  | WebSocket                      | WebRTC                                                     |
+| --------------------- | ------------------------------ | ---------------------------------------------------------- |
+| Works through         | Any HTTPS proxy                | Needs UDP from the client to the relay                     |
+| Audio on the wire     | PCM16: 384 kbit/s down, 256 up | Opus: about 24 kbit/s down, the browser's choice up        |
+| A lost packet         | Stalls the stream              | Agent's voice: concealed or repaired. Microphone: skipped. |
+| Relay CPU per session | Almost none                    | Opus encode and decode, in the relay process               |
+| Clients               | Web, iOS, Android, device      | Web SDK, and the iOS and Android apps (beta).              |
 
 Use WebRTC when your users are on phones or other networks you do not control. Keep the WebSocket when the relay sits
 behind a proxy you cannot open UDP ports on. You do not have to choose once: a page that asks for WebRTC falls back to
@@ -148,7 +148,7 @@ relay under that load for hours, or on a small cloud server.
 Not tested yet: Safari, spoken turns and `interrupt()` in Firefox and WebKit, a real lossy mobile network, and a TURN
 server. Tell us what you find.
 
-## In the iOS app
+## In the iOS and Android apps
 
 In the app's connection settings, **WebRTC voice (beta)** (WebRTC 语音（测试版）) sends the session over WebRTC when the
 relay offers it. It is off by default. With it on, the app asks for WebRTC at every start, and wherever it cannot be
@@ -157,16 +157,24 @@ next start. While hands-free runs, the settings show which of the two is in use.
 
 The app keeps its own audio engine: the microphone, echo cancellation, playback volume and the siren are those of the
 WebSocket. WebRTC only carries the audio, as Opus, and its own echo cancellation, gain control and noise suppression
-are off. It uses Google's WebRTC library (the `WebRTC-lib` pod, about 12 MB on a device).
+are off. Both apps use Google's WebRTC library, about 12 MB on a device: the `WebRTC-lib` pod on iOS, and
+`io.github.webrtc-sdk:android` on Android.
 
-`ios/scripts/test-webrtc-relay.sh` runs the app's WebRTC tests on a simulator against two local relays, one with
-WebRTC on and one with it off. The relay's voice backend is a stand-in that answers every turn with a tone, so the test
-checks both directions of audio, the events, closing, a refused token and the fallback, with no credentials.
+WebRTC's Android library, unlike its iOS one, has no audio device an app can write in Java or Kotlin. The Android app's
+is a little C++ (`android/app/src/main/cpp`) compiled against WebRTC's own declarations of the classes involved, at the
+exact version the app uses. `android/scripts/check-webrtc-abi.py` checks that they still match; run it after changing
+the version, and CI runs it on every change.
+
+`ios/scripts/test-webrtc-relay.sh` and `android/scripts/test-webrtc-relay.sh` run each app's WebRTC tests on a simulator
+or emulator against two local relays (`scripts/webrtc-test`), one with WebRTC on and one with it off. The relays' voice
+backend is a stand-in that answers every turn with a tone, so the tests check both directions of audio, a reply cut
+short, closing, sessions one after another, a refused token and the fallback, with no credentials. CI runs both.
 
 ## For client authors
 
 You only need this if you are writing your own WebRTC client. The browser SDK does all of it, and
-`ios/MaxHelmet/Agent/WebRTCRelaySocket.swift` is a native example.
+`ios/MaxHelmet/Agent/WebRTCRelaySocket.swift` and `android/app/src/main/java/io/github/henrycooper86/max/agent/WebRtcRelaySocket.kt`
+are native examples.
 
 1. Create a peer connection with one audio transceiver (`sendrecv`, Opus) and one data channel named `events`,
    bundled on one transport (`a=group:BUNDLE`, which browsers do by default). An offer with any other media section is

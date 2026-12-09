@@ -169,6 +169,11 @@ internal fun SettingsPanel(
     SettingsGroup(tr(Str.CONNECTION)) {
         if (state.handsFree) {
             SettingsRow(tr(Str.CURRENT_SERVER), supporting = viewModel.relayUrl, supportingColor = c.textSecondary)
+            SettingsRow(
+                tr(Str.WEBRTC),
+                supporting = tr(if (state.overWebRtc) Str.WEBRTC_USING else Str.WEBRTC_NOT_USING),
+                supportingColor = c.textSecondary
+            )
             SettingsBlock {
                 Text(tr(Str.SERVER_LOCKED), color = c.textTertiary, style = VisorType.caption)
             }
@@ -181,6 +186,7 @@ internal fun SettingsPanel(
                 // Optional shared relay secret, sent in the Authorization header.
                 VisorTextField(viewModel.authToken, viewModel::updateAuthToken, tr(Str.TOKEN_FIELD), secret = true)
             }
+            SettingsSwitchRow(tr(Str.WEBRTC), viewModel.preferWebRtc, viewModel::updatePreferWebRtc, supporting = tr(Str.WEBRTC_HINT))
             if (BuildConfig.DEBUG) {
                 SettingsSwitchRow(tr(Str.TRUST_SELF), viewModel.allowSelfSigned, viewModel::updateAllowSelfSigned)
             }

@@ -14,7 +14,7 @@
     "rdk/agent/src/main.ts",
     "scripts/sip-interop/transfer.ts",
     "scripts/sip-interop/place.ts",
-    "ios/scripts/fake-realtime-server.mjs",
+    "scripts/webrtc-test/fake-realtime-server.mjs",
     "templates/*/agent-tools.ts"
   ],
   "ignore": ["public/wav-capture-worklet.js"],

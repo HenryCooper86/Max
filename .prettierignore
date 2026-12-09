@@ -5,3 +5,5 @@ shared/generated
 __pycache__
 .pytest_cache
 .superpowers
+# CMake's build directories for the Android app's native code (android/.gitignore ignores them too)
+.cxx

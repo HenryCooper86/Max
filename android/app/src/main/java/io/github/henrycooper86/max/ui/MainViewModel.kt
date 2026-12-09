@@ -69,6 +69,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private const val KEY_AUTH_DISPLAY_NAME = "auth_display_name"
         private const val KEY_AUTH_ROLE = "auth_role"
         private const val KEY_ALLOW_SELF_SIGNED = "allow_self_signed"
+        private const val KEY_WEBRTC = "relay_webrtc"
         private const val KEY_DEV_MODE = "dev_mode"
         private const val KEY_TESTING_CAMPAIGN_ID = "testing_campaign_id"
         private const val KEY_TESTING_TEST_CASE_ID = "testing_test_case_id"
@@ -175,6 +176,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var allowSelfSigned by mutableStateOf(BuildConfig.DEBUG && prefs.getBoolean(KEY_ALLOW_SELF_SIGNED, false))
         private set
 
+    /** Send the voice over WebRTC when the relay offers it (docs/webrtc.md): it copes better with a poor mobile
+     * network. The WebSocket is used wherever it cannot be. */
+    var preferWebRtc by mutableStateOf(prefs.getBoolean(KEY_WEBRTC, false))
+        private set
+
     var testingCampaignId by mutableStateOf(prefs.getString(KEY_TESTING_CAMPAIGN_ID, "release-readiness") ?: "release-readiness")
         private set
     var testingTestCaseId by mutableStateOf(prefs.getString(KEY_TESTING_TEST_CASE_ID, "baseline-live-session") ?: "baseline-live-session")
@@ -201,6 +207,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (token != authToken) session.acknowledgeAuthRequired()
         authToken = token
         secureTokens.write(KEY_AUTH_TOKEN, token)
+    }
+
+    fun updatePreferWebRtc(prefer: Boolean) {
+        preferWebRtc = prefer
+        prefs.edit().putBoolean(KEY_WEBRTC, prefer).apply()
     }
 
     fun updateAllowSelfSigned(allow: Boolean) {
@@ -688,7 +699,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 testingCampaignId = testingCampaignId,
                 testingTestCaseId = testingTestCaseId,
                 testingRunId = testingRunId,
-                testingAssignmentId = testingAssignmentId
+                testingAssignmentId = testingAssignmentId,
+                preferWebRtc = preferWebRtc
             )
         }
     }

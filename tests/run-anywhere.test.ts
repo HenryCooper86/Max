@@ -85,12 +85,13 @@ describe("run anywhere: catalogue", () => {
       "offline",
       "token"
     ]);
-    for (const item of [...SCENARIOS, ...ENGINES, ...GLOSSARY]) {
-      const texts = "blurb" in item ? [item.title, item.blurb] : [item.term, (item as { plain: never }).plain];
-      for (const text of texts as { zh: string; en: string }[]) {
-        expect(text.zh.length).toBeGreaterThan(0);
-        expect(text.en.length).toBeGreaterThan(0);
-      }
+    const texts = [
+      ...[...SCENARIOS, ...ENGINES].flatMap((item) => [item.title, item.blurb]),
+      ...GLOSSARY.flatMap((entry) => [entry.term, entry.plain])
+    ];
+    for (const text of texts) {
+      expect(text.zh.length).toBeGreaterThan(0);
+      expect(text.en.length).toBeGreaterThan(0);
     }
   });
 });

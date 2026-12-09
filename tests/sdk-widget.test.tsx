@@ -404,6 +404,31 @@ describe("showing a picture", () => {
     expect(q<HTMLInputElement>(el, ".file").value).toBe("");
   });
 
+  it("shows a picture sent by address only from an address a picture can come from", async () => {
+    const el = mount({ relay: "https://r.example.com", "image-input": "" });
+    await openSeeing(el);
+    const sources = [
+      "https://cdn.example.com/photo.jpg",
+      "data:image/png;base64,iVBORw0KGgo=",
+      "javascript:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "vbscript:msgbox(1)"
+    ];
+    for (const source of sources) await el.sendImage(source);
+    await flush();
+    const lines = [...el.shadowRoot!.querySelectorAll<HTMLLIElement>(".lines li[data-picture]")];
+    expect(lines).toHaveLength(sources.length);
+    expect(lines.map((line) => line.querySelector("img")?.getAttribute("src") ?? null)).toEqual([
+      "https://cdn.example.com/photo.jpg",
+      "data:image/png;base64,iVBORw0KGgo=",
+      null,
+      null,
+      null
+    ]);
+    // Words stand in for a picture that is not shown.
+    expect(lines[2]!.textContent).toBe("A picture you sent");
+  });
+
   it("sends what is typed in the text box with the picture, and clears the box", async () => {
     const el = mount({ relay: "https://r.example.com", "image-input": "", "text-input": "" });
     const agent = await openSeeing(el);

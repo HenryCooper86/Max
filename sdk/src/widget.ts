@@ -734,14 +734,14 @@ export class VoiceAgentElement extends ElementBase {
  * `javascript:` address, a data URL that is not an image) is not shown.
  */
 function pictureUrl(value: string): string | undefined {
+  let href: string;
   try {
-    const url = new URL(value, document.baseURI);
-    if (url.protocol === "http:" || url.protocol === "https:" || url.protocol === "blob:") return url.href;
-    if (url.protocol === "data:" && /^data:image\/[a-z0-9.+-]+[;,]/i.test(value)) return value;
+    href = new URL(value, document.baseURI).href;
   } catch {
-    /* not an address */
+    return undefined;
   }
-  return undefined;
+  // Only an address a picture can come from: never javascript: or another scheme that runs or embeds something.
+  return /^(?:https?:\/\/|blob:|data:image\/[a-z0-9.+-]+[;,])/i.test(href) ? href : undefined;
 }
 
 export function defineVoiceAgentElement(): void {

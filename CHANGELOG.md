@@ -6,8 +6,10 @@
   Set `SIP_LISTEN` and `SIP_ALLOWED_SOURCES`: see [direct SIP](docs/telephony.md#direct-sip-beta). Calls are answered
   with G.711 or Opus audio, keypad digits, barge-in, hold and digest authentication. With `SIP_TRUNK` the relay also
   places calls through the trunk, for `POST /v1/calls` and campaigns with `"carrier": "sip"`, and with
-  `SIP_REGISTER=on` it registers with the trunk or PBX. Transfers and encryption come next. CI phones the relay from
-  Asterisk and SIPp, and has the relay register with Asterisk and place a call through it.
+  `SIP_REGISTER=on` it registers with the trunk or PBX. `transfer_call` works on SIP calls (blind transfers with
+  `REFER`), session timers keep calls whose other end vanished from holding a line, and the other side may change codec
+  mid-call. Encryption comes next. CI phones the relay from Asterisk and SIPp, has the relay register with Asterisk and
+  place a call through it, has Asterisk carry out a transfer, and keeps a call going past two session refreshes.
 - **Security fixes from code scanning.**
   - Every HTTP route is rate-limited per client address, 1,200 requests a minute by default
     (`RELAY_RATE_LIMIT_PER_MINUTE`, `off` to turn it off), under the routes' own limits.

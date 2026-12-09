@@ -12,6 +12,7 @@
     "tests/fixtures/mcp-stdio-server.mjs",
     "examples/web-embed/agent-tools.ts",
     "rdk/agent/src/main.ts",
+    "scripts/sip-interop/transfer.ts",
     "templates/*/agent-tools.ts"
   ],
   "ignore": ["public/wav-capture-worklet.js"],

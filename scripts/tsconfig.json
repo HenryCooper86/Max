@@ -6,6 +6,8 @@
     "./agent-test/**/*.ts",
     "./audio-bench/**/*.ts",
     "./voice-check/**/*.ts",
+    "./sip-interop/**/*.ts",
+    "../server/webrtc/opusscript-native.d.ts",
     "./synthetic-qa/android/**/*.ts"
   ]
 }

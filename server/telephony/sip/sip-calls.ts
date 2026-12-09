@@ -3,7 +3,8 @@
  * calls through the trunk, carries the audio over RTP, and runs each call
  * through the same call core as Twilio and Telnyx calls (`connectCall`).
  *
- * REFER transfers come later; until then a SIP call has no `transfer_call` tool.
+ * Transfers go by REFER, and session timers (RFC 4028) keep a call whose
+ * other end vanished from holding a line.
  */
 
 import dns from "node:dns/promises";
@@ -11,7 +12,14 @@ import net from "node:net";
 import os from "node:os";
 import type { Logger } from "../../logger";
 import type { OpusFactory } from "../../webrtc/opus";
-import { connectCall, type CallInfo, type CallLeg, type ConnectedCall, type OpenSession } from "../call-core";
+import {
+  connectCall,
+  type CallInfo,
+  type CallLeg,
+  type ConnectedCall,
+  type OpenSession,
+  type TransferOutcome
+} from "../call-core";
 import { E164, readCallRequest, type CallProgress, type PlacesCalls } from "../twilio-calls";
 import { createCodec, type MediaCodec } from "./codecs";
 import {
@@ -41,11 +49,21 @@ import {
 import { startRegistration, type Registration } from "./register";
 import { createRtpPortPool, RtpSession } from "./rtp";
 import { answerOffer, createOffer, parseSdp, readAnswer, type AudioPlan, type Codec } from "./sdp";
+import {
+  allows,
+  DEFAULT_SESSION_EXPIRES,
+  expireAfterMs,
+  MIN_SESSION_EXPIRES,
+  readMinSe,
+  readSessionExpires,
+  refreshAfterMs,
+  supports
+} from "./session-timer";
 import { isPublicAddress, sourceAllowed, type SipSettings } from "./settings";
 import type { Timers } from "./transactions";
 import { createTransport, type ListenOn, type Peer, type TransportName } from "./transport";
 
-const ALLOW = "INVITE, ACK, CANCEL, BYE, OPTIONS, INFO, UPDATE";
+const ALLOW = "INVITE, ACK, CANCEL, BYE, OPTIONS, INFO, UPDATE, NOTIFY";
 /** The caller's audio, re-framed for the call core: 20 ms of PCM16 at 16 kHz. */
 const FRAME_BYTES = 640;
 /** Requests one address may send a second, and in a burst, before the rest are ignored. */
@@ -63,6 +81,13 @@ const TRUNK_LOOKUP_MS = 10 * 60_000;
 const MAX_CHALLENGES = 2;
 /** How long shutdown waits for the far ends to confirm the calls it hung up. */
 const BYE_WAIT_MS = 2_000;
+/**
+ * How long, after the far end accepted a REFER, the relay waits for the NOTIFY that says how the transfer went. A
+ * blind transfer goes on without the relay either way, so silence counts as done.
+ */
+const TRANSFER_NOTIFY_WAIT_MS = 30_000;
+/** The longest session interval the relay goes along with when the far end asks for more (two hours). */
+const MAX_SESSION_EXPIRES = 7_200;
 
 export type SipCalls = PlacesCalls & {
   /** What the relay listens on, with the ports the system chose for port 0. */
@@ -104,6 +129,16 @@ type SipCall = {
   digits: number;
   /** The host of the far end's Contact, which may send in-dialog requests from its own address. */
   remoteHost: string | undefined;
+  /** The far end's Allow lists UPDATE, so a refresh need not be a re-INVITE. */
+  remoteAllowsUpdate: boolean;
+  /** RFC 4028: the session's interval, and whether the relay is the one that refreshes it. */
+  sessionTimer: { seconds: number; local: boolean; handle?: NodeJS.Timeout } | undefined;
+  /** A re-INVITE the relay sent is under way: one from the far end meanwhile gets 491. */
+  reinviting: boolean;
+  /** A REFER was sent: NOTIFYs about it are taken. */
+  referred: boolean;
+  /** A transfer asked with REFER, until the far end says how it went. */
+  transfer: { accepted: boolean; settle(outcome: TransferOutcome): void } | undefined;
 };
 
 /** The first address of this machine that is not loopback, for SDP when SIP_PUBLIC_ADDRESS is unset. */
@@ -150,8 +185,11 @@ export async function startSipCalls(options: {
   timers?: Timers;
   /** How long a placed call rings before the relay cancels it. Tests shorten it. */
   ringTimeoutMs?: number;
+  /** The shortest session interval accepted, in seconds; RFC 4028 says 90. Tests shorten it. */
+  minSessionExpires?: number;
 }): Promise<SipCalls> {
   const { settings, log } = options;
+  const minSe = options.minSessionExpires ?? MIN_SESSION_EXPIRES;
   let opus: OpusFactory | undefined;
   let codecs: Codec[] = settings.codecs;
   if (codecs.includes("opus")) {
@@ -285,6 +323,10 @@ export async function startSipCalls(options: {
   const release = (call: SipCall): void => {
     if (call.released) return;
     call.released = true;
+    if (call.sessionTimer?.handle) clearTimeout(call.sessionTimer.handle);
+    acks.delete(call.callId);
+    // The far end hung up after it took the REFER: it has the call now, which is what a transfer is.
+    if (call.transfer?.accepted) call.transfer.settle({ ok: true, status: 202 });
     if (call.answered) {
       log.info("SIP call ended", {
         callSid: call.callId.slice(0, MAX_ID_CHARS),
@@ -327,7 +369,10 @@ export async function startSipCalls(options: {
     sdp: SipCall["sdp"];
     info: CallInfo;
     answered: boolean;
-    ended(why: string): void;
+    remoteAllowsUpdate: boolean;
+    sessionTimer: { seconds: number; local: boolean } | undefined;
+    ended(why: string, transferPending: boolean): void;
+    outcome?(reason: "transfer" | "caller"): void;
   }): SipCall => {
     const { info, plan } = parts;
     let call: SipCall | undefined = undefined;
@@ -376,7 +421,12 @@ export async function startSipCalls(options: {
       released: false,
       carry: Buffer.alloc(0),
       digits: 0,
-      remoteHost: remoteHost && net.isIP(remoteHost) ? remoteHost : undefined
+      remoteHost: remoteHost && net.isIP(remoteHost) ? remoteHost : undefined,
+      remoteAllowsUpdate: parts.remoteAllowsUpdate,
+      sessionTimer: parts.sessionTimer ? { ...parts.sessionTimer } : undefined,
+      reinviting: false,
+      referred: false,
+      transfer: undefined
     };
     const live = call;
     calls.set(live.key, live);
@@ -386,8 +436,7 @@ export async function startSipCalls(options: {
       play: (pcm24k) => live.rtp.play(pcm24k),
       clear: () => live.rtp.clear(),
       drain: (name) => live.rtp.mark(name),
-      // REFER transfers come in a later version; no transfer tool is offered until then.
-      transfer: () => Promise.resolve({ ok: false, status: 501 })
+      transfer: (target) => transferCall(live, target.destination)
     };
     live.connected = connectCall({
       call: info,
@@ -395,13 +444,189 @@ export async function startSipCalls(options: {
       log,
       openSession: options.openSession,
       ...(options.language ? { language: options.language } : {}),
+      // Blind transfers only: the trunk or PBX carries out the REFER, and nobody is briefed first.
+      ...(settings.transferTargets.size > 0 ? { transfers: { targets: settings.transferTargets, warm: false } } : {}),
       hooks: {
         release: () => release(live),
-        ended: (why) => parts.ended(why),
-        outcome: () => {}
+        ended: (why, transferPending) => parts.ended(why, transferPending),
+        outcome: (reason) => parts.outcome?.(reason)
       }
     });
+    armSessionTimer(live);
     return live;
+  };
+
+  /** Hands the call to `destination` with REFER (RFC 3515), and hears how it went from the NOTIFYs that follow. */
+  const transferCall = (call: SipCall, destination: string): Promise<TransferOutcome> => {
+    if (!endpoint || call.released || call.transfer) return Promise.resolve({ ok: false, status: 0 });
+    // A number goes where the call's own requests go: the trunk, or the PBX the call came from.
+    const referTo = E164.test(destination)
+      ? trunk
+        ? `sip:${destination}@${trunkDomain}${trunkUriParams}`
+        : `sip:${destination}@${hostPart(call.peer.address)}:${call.peer.port}${call.peer.transport === "tcp" ? ";transport=tcp" : ""}`
+      : destination;
+    call.referred = true;
+    return new Promise<TransferOutcome>((resolve) => {
+      let wait: NodeJS.Timeout | undefined;
+      const pending: NonNullable<SipCall["transfer"]> = {
+        accepted: false,
+        settle(outcome) {
+          if (call.transfer !== pending) return;
+          call.transfer = undefined;
+          clearTimeout(wait);
+          resolve(outcome);
+        }
+      };
+      call.transfer = pending;
+      const send = async (challenges: number, authorization?: [string, string]): Promise<void> => {
+        const refer = dialogRequest(call.dialog, "REFER", {
+          via: viaFor(call.peer),
+          contact: contactFor(call.peer.transport),
+          headers: [
+            ["refer-to", `<${referTo}>`],
+            ["referred-by", `<${call.dialog.localUri}>`],
+            ...(authorization ? [authorization] : [])
+          ]
+        });
+        const response = await endpoint!.request(refer, call.peer);
+        if (response && (response.status === 401 || response.status === 407) && challenges < MAX_CHALLENGES) {
+          const answer = answerChallenge(response, "REFER", refer.uri, new Map());
+          if (answer) return send(challenges + 1, answer);
+        }
+        if (!response || response.status >= 300) {
+          pending.settle({ ok: false, status: response?.status ?? 0 });
+          return;
+        }
+        pending.accepted = true;
+        // The far end ended the call while it was asked: it has taken the call away, which is the transfer.
+        if (call.released) {
+          pending.settle({ ok: true, status: response.status });
+          return;
+        }
+        wait = setTimeout(() => pending.settle({ ok: true, status: response.status }), TRANSFER_NOTIFY_WAIT_MS);
+        wait.unref();
+      };
+      send(0).catch(() => pending.settle({ ok: false, status: 0 }));
+    });
+  };
+
+  /** A NOTIFY about the relay's REFER: its body is the status line of the transfer's call (message/sipfrag). */
+  const referNotify = (incoming: Incoming, call: SipCall): void => {
+    const { request } = incoming;
+    const event = (header(request, "event") ?? "").split(";")[0]!.trim().toLowerCase();
+    if (event !== "refer") {
+      incoming.respond(489, { headers: [["allow-events", "refer"]] });
+      return;
+    }
+    if (!call.referred) {
+      incoming.respond(481);
+      return;
+    }
+    incoming.respond(200);
+    const status = Number(/^\s*SIP\/2\.0\s+(\d{3})\b/.exec(request.body.toString("utf8"))?.[1]);
+    if (!call.transfer || !Number.isInteger(status) || status < 200) return;
+    log.info("SIP transfer answered", { callSid: call.callId.slice(0, MAX_ID_CHARS), status });
+    call.transfer.settle({ ok: status < 300, status });
+  };
+
+  /** Sets the call's session timer going again: a refresh is due, or the session runs out. */
+  const armSessionTimer = (call: SipCall): void => {
+    const timer = call.sessionTimer;
+    if (!timer || call.released) return;
+    if (timer.handle) clearTimeout(timer.handle);
+    timer.handle = setTimeout(
+      () => {
+        if (timer.local) void refreshSession(call);
+        else {
+          log.warn("SIP session expired without a refresh; hanging up", {
+            callSid: call.callId.slice(0, MAX_ID_CHARS)
+          });
+          call.connected?.end("network");
+        }
+      },
+      timer.local ? refreshAfterMs(timer.seconds) : expireAfterMs(timer.seconds)
+    );
+    timer.handle.unref();
+  };
+
+  /** The relay refreshes the session: an UPDATE when the far end takes one, else a re-INVITE with the same SDP. */
+  const refreshSession = async (call: SipCall): Promise<void> => {
+    const timer = call.sessionTimer;
+    if (!timer || call.released || !endpoint) return;
+    const retry = (ms: number): void => {
+      if (timer.handle) clearTimeout(timer.handle);
+      timer.handle = setTimeout(() => void refreshSession(call), ms);
+      timer.handle.unref();
+    };
+    // A re-INVITE of the far end's is under way, or one of ours: try again shortly.
+    if (call.reinviting) return retry(2_000);
+    const method = call.remoteAllowsUpdate ? "UPDATE" : "INVITE";
+    const request = dialogRequest(call.dialog, method, {
+      via: viaFor(call.peer),
+      contact: contactFor(call.peer.transport),
+      headers: [
+        ["session-expires", `${timer.seconds};refresher=uac`],
+        ["min-se", String(minSe)],
+        ["supported", "timer"],
+        ...(method === "INVITE"
+          ? ([
+              ["allow", ALLOW],
+              ["content-type", "application/sdp"]
+            ] as SipHeaders)
+          : [])
+      ],
+      ...(method === "INVITE" ? { body: Buffer.from(call.sdp.answer) } : {})
+    });
+    const seq = parseCSeq(header(request, "cseq") ?? "")?.seq ?? 0;
+    call.reinviting = method === "INVITE";
+    const response = await endpoint.request(
+      request,
+      call.peer,
+      method === "INVITE"
+        ? {
+            onSuccess: (ok) => {
+              const ack = dialogRequest(call.dialog, "ACK", {
+                via: viaFor(call.peer),
+                contact: contactFor(call.peer.transport),
+                seq
+              });
+              endpoint?.sendStateless(ack, call.peer);
+              acks.set(call.callId, { ack, peer: call.peer });
+              refreshTarget(call.dialog, ok);
+            }
+          }
+        : {}
+    );
+    call.reinviting = false;
+    if (call.released || call.sessionTimer !== timer) return;
+    if (!response || response.status === 481 || response.status === 408) {
+      log.warn("SIP session refresh failed; hanging up", {
+        callSid: call.callId.slice(0, MAX_ID_CHARS),
+        status: response?.status ?? 0
+      });
+      call.connected?.end("network");
+      return;
+    }
+    if (response.status === 422) {
+      // Session Interval Too Small: ask again with what the far end wants, within reason.
+      const least = readMinSe(response);
+      if (least && least > timer.seconds && least <= MAX_SESSION_EXPIRES) timer.seconds = least;
+      return retry(1_000);
+    }
+    if (response.status === 491) return retry(2_000 + Math.floor(Math.random() * 2_000));
+    if (response.status >= 200 && response.status < 300) {
+      const granted = readSessionExpires(response);
+      if (!granted) {
+        // The far end dropped the timer: nothing to refresh, and nothing to expire.
+        call.sessionTimer = undefined;
+        return;
+      }
+      timer.seconds = granted.seconds;
+      // The relay sent this request, so it is the UAC here.
+      timer.local = (granted.refresher ?? "uac") === "uac";
+    }
+    // Any other refusal leaves the session as it was: the next try comes at the next half interval.
+    armSessionTimer(call);
   };
 
   /** The INVITE that starts a call. */
@@ -422,8 +647,14 @@ export async function startSipCalls(options: {
       }
     }
     const required = headerValues(request, "require").map((option) => option.trim().toLowerCase());
-    if (required.length > 0) {
-      incoming.respond(420, { toTag: newTag(), headers: [["unsupported", required.join(", ")]] });
+    const unsupported = required.filter((option) => option !== "timer");
+    if (unsupported.length > 0) {
+      incoming.respond(420, { toTag: newTag(), headers: [["unsupported", unsupported.join(", ")]] });
+      return;
+    }
+    const askedTimer = readSessionExpires(request);
+    if (askedTimer && askedTimer.seconds < minSe) {
+      incoming.respond(422, { toTag: newTag(), headers: [["min-se", String(minSe)]] });
       return;
     }
     const contentType = (header(request, "content-type") ?? "").toLowerCase();
@@ -511,6 +742,15 @@ export async function startSipCalls(options: {
       })()
     };
 
+    // A caller that supports timers refreshes when it asks to, or by default; one that does not cannot, so the relay does.
+    const callerTimers = supports(request, "timer");
+    const refresher = callerTimers ? (askedTimer?.refresher ?? "uac") : "uas";
+    const timerHeaders: SipHeaders = askedTimer
+      ? [
+          ["session-expires", `${askedTimer.seconds};refresher=${refresher}`],
+          ...(callerTimers ? ([["require", "timer"]] as SipHeaders) : [])
+        ]
+      : [];
     let refusal: string | undefined;
     const live = begin({
       callId,
@@ -523,6 +763,8 @@ export async function startSipCalls(options: {
       sdp: { ...sdpSession, answer: answered.answer },
       info,
       answered: false,
+      remoteAllowsUpdate: allows(request, "UPDATE"),
+      sessionTimer: askedTimer ? { seconds: askedTimer.seconds, local: refresher === "uas" } : undefined,
       ended: (why) => {
         refusal = why;
       }
@@ -538,53 +780,112 @@ export async function startSipCalls(options: {
     live.answered = true;
     incoming.respond(200, {
       toTag,
-      headers: sdpHeaders(peer.transport),
+      headers: [...sdpHeaders(peer.transport), ...timerHeaders],
       body: Buffer.from(answered.answer)
     });
     log.info("SIP call answered", { callSid: info.callSid, codec: plan.codec, ptime: plan.ptime });
   };
 
-  /** A re-INVITE or UPDATE: the other end moved, put the call on hold, or refreshed the session. */
+  /**
+   * A re-INVITE or UPDATE: the other end moved, put the call on hold, changed codec, or refreshed the session. Any of
+   * them refreshes the session timer.
+   */
   const renegotiate = (incoming: Incoming, call: SipCall): void => {
     const { request } = incoming;
+    // Both sides sent a re-INVITE at once: the relay's goes on, and the far end tries again (RFC 3261 section 14.2).
+    if (request.method === "INVITE" && call.reinviting) {
+      incoming.respond(491);
+      return;
+    }
+    const asked = readSessionExpires(request);
+    if (asked && asked.seconds < minSe) {
+      incoming.respond(422, { headers: [["min-se", String(minSe)]] });
+      return;
+    }
     refreshTarget(call.dialog, request);
+    if (headerValues(request, "allow").length > 0) call.remoteAllowsUpdate = allows(request, "UPDATE");
+    if (asked) {
+      // The far end sent this request, so it is the UAC: it refreshes unless it hands that to the relay.
+      const refresher = supports(request, "timer") ? (asked.refresher ?? "uac") : "uas";
+      call.sessionTimer = { seconds: asked.seconds, local: refresher === "uas", handle: call.sessionTimer?.handle };
+    }
+    armSessionTimer(call);
+    const timerHeaders = (): SipHeaders =>
+      call.sessionTimer
+        ? [
+            ["session-expires", `${call.sessionTimer.seconds};refresher=${call.sessionTimer.local ? "uas" : "uac"}`],
+            ...(supports(request, "timer") ? ([["require", "timer"]] as SipHeaders) : [])
+          ]
+        : [];
     const respondWithSdp = (): void => {
       call.sdp.version += 1;
       const answer = call.sdp.answer.replace(/^(o=\S+ \S+ )\d+/m, `$1${call.sdp.version}`);
       call.sdp.answer = answer;
-      incoming.respond(200, { headers: sdpHeaders(call.peer.transport), body: Buffer.from(answer) });
+      incoming.respond(200, {
+        headers: [...sdpHeaders(call.peer.transport), ...timerHeaders()],
+        body: Buffer.from(answer)
+      });
     };
     if (request.body.length === 0) {
       // No offer: a refresh. A re-INVITE without one asks for the relay's offer, which is what it last sent.
       if (request.method === "INVITE") respondWithSdp();
-      else incoming.respond(200, { headers: [["contact", contactFor(call.peer.transport)]] });
+      else incoming.respond(200, { headers: [["contact", contactFor(call.peer.transport)], ...timerHeaders()] });
       return;
     }
     const offer = parseSdp(request.body.toString("utf8"));
     const port = Number(/^m=audio (\d+)/m.exec(call.sdp.answer)?.[1]);
+    // The codec in use is kept when it is still offered; another one the relay takes is switched to.
     const answered = offer
       ? answerOffer({
           offer,
-          codecs: [call.plan.codec],
+          codecs: [call.plan.codec, ...codecs.filter((codec) => codec !== call.plan.codec)],
           local: { address: localAddress, port },
           session: { id: call.sdp.id, version: call.sdp.version + 1 }
         })
       : { refused: "The SDP could not be read" };
-    // Changing codec mid-call is not supported yet: keep the call as it is and refuse the change.
-    if ("refused" in answered || answered.plan.payloadType !== call.plan.payloadType) {
-      incoming.respond(488, {
-        headers: [["warning", `399 max "${quotable("refused" in answered ? answered.refused : "codec change")}"`]]
-      });
+    if ("refused" in answered) {
+      incoming.respond(488, { headers: [["warning", `399 max "${quotable(answered.refused)}"`]] });
       return;
+    }
+    const { plan } = answered;
+    const changed =
+      plan.codec !== call.plan.codec ||
+      plan.payloadType !== call.plan.payloadType ||
+      plan.dtmfPayloadType !== call.plan.dtmfPayloadType ||
+      plan.ptime !== call.plan.ptime;
+    let media: Parameters<RtpSession["update"]>[0]["media"];
+    if (changed) {
+      try {
+        media = {
+          payloadType: plan.payloadType,
+          ...(plan.dtmfPayloadType !== undefined ? { dtmfPayloadType: plan.dtmfPayloadType } : {}),
+          codec: createCodec(plan.codec, Math.min(60, Math.max(10, Math.round(plan.ptime / 10) * 10)), opus),
+          ptime: plan.ptime
+        };
+      } catch (error) {
+        incoming.respond(488, {
+          headers: [["warning", `399 max "${quotable(error instanceof Error ? error.message : "codec")}"`]]
+        });
+        return;
+      }
+      log.info("SIP call changed codec", {
+        callSid: call.callId.slice(0, MAX_ID_CHARS),
+        codec: plan.codec,
+        ptime: plan.ptime
+      });
     }
     call.sdp.version += 1;
     call.sdp.answer = answered.answer;
-    call.plan = answered.plan;
+    call.plan = plan;
     call.rtp.update({
-      remote: answered.plan.remote,
-      held: answered.plan.direction === "recvonly" || answered.plan.direction === "inactive"
+      remote: plan.remote,
+      held: plan.direction === "recvonly" || plan.direction === "inactive",
+      ...(media ? { media } : {})
     });
-    incoming.respond(200, { headers: sdpHeaders(call.peer.transport), body: Buffer.from(answered.answer) });
+    incoming.respond(200, {
+      headers: [...sdpHeaders(call.peer.transport), ...timerHeaders()],
+      body: Buffer.from(answered.answer)
+    });
   };
 
   /** INFO carrying a keypad digit (application/dtmf-relay or application/dtmf). */
@@ -661,6 +962,9 @@ export async function startSipCalls(options: {
         return;
       case "INFO":
         info(incoming, call);
+        return;
+      case "NOTIFY":
+        referNotify(incoming, call);
         return;
       default:
         incoming.respond(405, { headers: [["allow", ALLOW]] });
@@ -761,6 +1065,7 @@ export async function startSipCalls(options: {
     const sdpSession = { id: String(Math.floor(Math.random() * 1e12)), version: 1 };
     const offer = createOffer({ codecs, local: { address: localAddress, port: port.port }, session: sdpSession });
     let seq = 0;
+    let sessionSeconds = DEFAULT_SESSION_EXPIRES;
     const buildInvite = (authorization?: [string, string]): SipRequest => {
       seq += 1;
       return {
@@ -777,6 +1082,8 @@ export async function startSipCalls(options: {
           ["contact", contactFor(peer.transport)],
           ["allow", ALLOW],
           ["supported", "replaces, timer"],
+          ["session-expires", String(sessionSeconds)],
+          ["min-se", String(minSe)],
           ["content-type", "application/sdp"],
           ...(authorization ? [authorization] : [])
         ],
@@ -896,6 +1203,8 @@ export async function startSipCalls(options: {
         ...(request.userId ? { userId: request.userId } : {})
       };
       notify({ type: "answered", callSid });
+      const finished = (why: string): void =>
+        conclude({ type: "ended", callSid, reason: why, durationMs: Math.max(0, Date.now() - answeredAt) });
       log.info("SIP call answered", { callSid, codec: plan.codec, ptime: plan.ptime });
       begin({
         callId,
@@ -908,16 +1217,24 @@ export async function startSipCalls(options: {
         sdp: { ...sdpSession, answer: offer },
         info,
         answered: true,
-        ended: (why) => {
-          acks.delete(callId);
-          conclude({ type: "ended", callSid, reason: why, durationMs: Math.max(0, Date.now() - answeredAt) });
-        }
+        remoteAllowsUpdate: allows(response, "UPDATE"),
+        sessionTimer: ((): { seconds: number; local: boolean } | undefined => {
+          const granted = readSessionExpires(response);
+          // The relay sent the INVITE, so it is the UAC: it refreshes unless the trunk took that on.
+          return granted ? { seconds: granted.seconds, local: (granted.refresher ?? "uac") === "uac" } : undefined;
+        })(),
+        ended: (why, transferPending) => {
+          // During a transfer, how the call really ended comes through outcome.
+          if (!transferPending) finished(why);
+        },
+        outcome: (reason) => finished(reason)
       });
     };
 
     void (async () => {
       const counts = new Map<string, number>();
       let response: SipResponse | undefined;
+      let lastAuthorization: [string, string] | undefined;
       for (let challenges = 0; ; challenges += 1) {
         response = await endpoint.request(entry.invite, peer, {
           onProvisional: (provisional) => {
@@ -929,16 +1246,19 @@ export async function startSipCalls(options: {
           },
           onSuccess: success
         });
-        if (
-          !response ||
-          (response.status !== 401 && response.status !== 407) ||
-          challenges >= MAX_CHALLENGES ||
-          entry.provisional ||
-          entry.giveUp
-        )
-          break;
+        if (!response || challenges >= MAX_CHALLENGES || entry.provisional || entry.giveUp) break;
+        if (response.status === 422) {
+          // Session Interval Too Small: ask again for what the trunk wants, within reason.
+          const least = readMinSe(response);
+          if (!least || least <= sessionSeconds || least > MAX_SESSION_EXPIRES) break;
+          sessionSeconds = least;
+          entry.invite = buildInvite(lastAuthorization);
+          continue;
+        }
+        if (response.status !== 401 && response.status !== 407) break;
         const authorization = answerChallenge(response, "INVITE", target, counts);
         if (!authorization) break;
+        lastAuthorization = authorization;
         entry.invite = buildInvite(authorization);
       }
       if (response && response.status >= 200 && response.status < 300) return;

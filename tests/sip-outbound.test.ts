@@ -18,6 +18,7 @@ import { parseSdp } from "../server/telephony/sip/sdp";
 import { sipSettingsFromEnv } from "../server/telephony/sip/settings";
 import { startSipCalls, type SipCalls } from "../server/telephony/sip/sip-calls";
 import type { CallProgress } from "../server/telephony/twilio-calls";
+import type { ToolDefinition } from "../server/tools";
 
 // The relay places calls through a small fake trunk on loopback, with a fake assistant session behind it.
 
@@ -36,7 +37,13 @@ const until = async (check: () => boolean, ms = 3000): Promise<void> => {
   }
 };
 
-type Session = { call: CallInfo; client: CallClient; trustedContext: string; closed: (string | undefined)[] };
+type Session = {
+  call: CallInfo;
+  client: CallClient;
+  trustedContext: string;
+  tools: ToolDefinition[];
+  closed: (string | undefined)[];
+};
 
 /** A trunk: a SIP socket that answers the relay as a test tells it to, and an RTP socket. */
 async function fakeTrunk() {
@@ -129,7 +136,13 @@ async function start(env: Record<string, string>, options: { ringTimeoutMs?: num
     log: quiet,
     ...(options.ringTimeoutMs ? { ringTimeoutMs: options.ringTimeoutMs } : {}),
     openSession(client, call, extras) {
-      const session: Session = { call, client, trustedContext: extras.trustedContext, closed: [] };
+      const session: Session = {
+        call,
+        client,
+        trustedContext: extras.trustedContext,
+        tools: extras.sessionTools,
+        closed: []
+      };
       sessions.push(session);
       return { handleMessage: async () => {}, close: (reason) => session.closed.push(reason) };
     }
@@ -420,6 +433,77 @@ describe("placing calls through a SIP trunk", () => {
       status: 429,
       error: "Every line is busy."
     });
+  });
+
+  it("asks again with the trunk's Min-SE, and refreshes a session the trunk leaves to it", async () => {
+    const trunk = await fakeTrunk();
+    trunk.onRequest = (request) => {
+      if (request.method === "INVITE" && header(request, "session-expires") === "1800") {
+        trunk.send(responseTo(request, 422, { toTag: "small", headers: [["min-se", "1900"]] }));
+      } else if (request.method === "INVITE") {
+        trunk.send(
+          responseTo(request, 200, {
+            toTag: "far",
+            headers: [
+              ["contact", `<sip:far@127.0.0.1:${trunk.port}>`],
+              ["content-type", "application/sdp"],
+              ["allow", "INVITE, ACK, BYE, UPDATE"],
+              // A trunk may grant less than asked; the relay, which sent the INVITE, refreshes.
+              ["session-expires", "2;refresher=uac"]
+            ],
+            body: Buffer.from(trunk.answerSdp())
+          })
+        );
+      } else if (request.method !== "ACK") trunk.send(responseTo(request, 200));
+    };
+    const { sip, sessions } = await start({ SIP_TRUNK: `sip:127.0.0.1:${trunk.port}` });
+    expect(await sip.placeCall({ to: "+14155550100" }, "")).toMatchObject({ ok: true });
+    await until(() => sessions.length === 1);
+    expect(trunk.requests("INVITE").map((invite) => header(invite, "session-expires"))).toEqual(["1800", "1900"]);
+    expect(header(trunk.requests("INVITE")[0]!, "min-se")).toBe("90");
+    await until(() => trunk.requests("UPDATE").length === 1, 3000);
+    expect(header(trunk.requests("UPDATE")[0]!, "session-expires")).toBe("2;refresher=uac");
+    expect(trunk.requests("UPDATE")[0]!.uri).toBe(`sip:far@127.0.0.1:${trunk.port}`);
+  });
+
+  it("transfers a placed call through the trunk, and its watcher hears it ended with transfer", async () => {
+    const trunk = await fakeTrunk();
+    let invite: SipRequest | undefined;
+    trunk.onRequest = (request) => {
+      if (request.method === "INVITE") {
+        invite = request;
+        trunk.send(
+          responseTo(request, 200, {
+            toTag: "far",
+            headers: [
+              ["contact", `<sip:far@127.0.0.1:${trunk.port}>`],
+              ["content-type", "application/sdp"]
+            ],
+            body: Buffer.from(trunk.answerSdp())
+          })
+        );
+      } else if (request.method === "REFER") {
+        trunk.send(responseTo(request, 202));
+        // The trunk takes the caller away: it hangs up on the relay.
+        setTimeout(() => trunk.send(trunk.inDialog("BYE", invite!, responseTo(invite!, 200, { toTag: "far" }), 1)), 10);
+      } else if (request.method !== "ACK") trunk.send(responseTo(request, 200));
+    };
+    const { sip, sessions } = await start({
+      SIP_TRUNK: `sip:127.0.0.1:${trunk.port}`,
+      TELEPHONY_TRANSFER_NUMBERS: "desk=+14155550123"
+    });
+    const progress: CallProgress[] = [];
+    expect(await sip.placeCall({ to: "+14155550100" }, "", (item) => progress.push(item))).toMatchObject({ ok: true });
+    await until(() => sessions.length === 1);
+    const session = sessions[0]!;
+    await session.tools.find((tool) => tool.name === "transfer_call")!.handler({ destination: "desk" }, {} as never);
+    session.client.send(JSON.stringify({ type: "status", state: "speaking" }));
+    session.client.send(JSON.stringify({ type: "status", state: "listening" }));
+    await until(() => trunk.requests("REFER").length === 1);
+    expect(header(trunk.requests("REFER")[0]!, "refer-to")).toBe(`<sip:+14155550123@127.0.0.1:${trunk.port}>`);
+    await until(() => progress.length === 2);
+    expect(progress[1]).toMatchObject({ type: "ended", reason: "transfer" });
+    expect(session.closed).toEqual(["transfer"]);
   });
 
   it("cannot place calls without a trunk", async () => {

@@ -266,9 +266,11 @@ final class WebRTCRelaySocket: NSObject, RelaySocket {
     /// Runs `then` once the candidates are gathered, or after `gatherTimeout`.
     private func whenGathered(_ then: @escaping () -> Void) {
         var ran = false
-        let once = {
+        let once = { [weak self] in
             guard !ran else { return }
             ran = true
+            // Whichever comes first, the wait is over: nothing holds on to `then`, nor to this socket through it.
+            self?.gatherDone = nil
             then()
         }
         if peer?.iceGatheringState == .complete { return once() }
@@ -491,6 +493,8 @@ final class RelayAudioDevice: NSObject, RTCAudioDevice {
     static let primeBytes = Int(outputRate * 0.06) * 2
     /// Samples this quiet are silence.
     static let silenceLevel: Int16 = 8
+    /// Silence this long ends a reply; a shorter pause is part of it, and is handed over as it is.
+    static let replyEndPieces = 15
 
     private let onPlayout: (Data) -> Void
     private let lock = NSLock()
@@ -510,6 +514,8 @@ final class RelayAudioDevice: NSObject, RTCAudioDevice {
     /// The start of a reply, held until it reaches `primeBytes`.
     private var held = Data()
     private var primed = false
+    /// Silent pieces in a row since the voice was last heard.
+    private var quietPieces = 0
     /// The user silenced the agent: what is still in flight is dropped until the voice goes quiet.
     private var droppingStale = false
     private var staleQuietTicks = 0
@@ -565,6 +571,7 @@ final class RelayAudioDevice: NSObject, RTCAudioDevice {
         chunkTicks = 0
         held.removeAll()
         primed = false
+        quietPieces = 0
         droppingStale = true
         staleQuietTicks = 0
         staleUntil = Date().addingTimeInterval(1)
@@ -616,7 +623,14 @@ final class RelayAudioDevice: NSObject, RTCAudioDevice {
     func stopPlayout() -> Bool {
         lock.lock()
         playing = false
+        // What was held back is never followed by more: it goes now, and the agent is not taken to be speaking.
+        let rest = held
+        held = Data()
+        primed = false
+        playoutChunk.removeAll()
+        chunkTicks = 0
         lock.unlock()
+        if !rest.isEmpty, locked({ delivering && !droppingStale }) { onPlayout(rest) }
         stopThreadIfIdle()
         return true
     }
@@ -694,7 +708,13 @@ final class RelayAudioDevice: NSObject, RTCAudioDevice {
         let outputFrames = UInt32(Self.outputRate * Self.tick)
         var output = [Int16](repeating: 0, count: Int(outputFrames))
         while mayRun(generation) {
-            guard let delegate else { break }
+            guard let delegate else {
+                // WebRTC let go of the device: a later start runs the clock again.
+                lock.lock()
+                if self.generation == generation { running = false }
+                lock.unlock()
+                break
+            }
             recordTick(delegate: delegate, bytes: inputBytes)
             if isPlaying { playoutTick(delegate: delegate, frames: outputFrames, into: &output) }
             next = next.addingTimeInterval(Self.tick)
@@ -777,14 +797,21 @@ final class RelayAudioDevice: NSObject, RTCAudioDevice {
         let silent = piece.withUnsafeBytes { Self.isSilent($0.bindMemory(to: Int16.self)) }
         var ready: Data?
         if silent {
-            // Silence between replies is not handed over: the player would take it for speech. A reply shorter
-            // than the held moment goes out now.
-            if !held.isEmpty {
-                ready = held
-                held = Data()
+            quietPieces += 1
+            if primed && quietPieces <= Self.replyEndPieces {
+                // A pause inside a reply keeps its length.
+                ready = piece
+            } else {
+                // Silence between replies is not handed over: the player would take it for speech. A reply shorter
+                // than the held moment goes out now.
+                if !held.isEmpty {
+                    ready = held
+                    held = Data()
+                }
+                primed = false
             }
-            primed = false
         } else {
+            quietPieces = 0
             lastVoiceAt = now
             if primed {
                 ready = piece

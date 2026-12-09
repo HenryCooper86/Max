@@ -311,6 +311,11 @@ See [phone calls](telephony.md).
 | `SIP_RTP_PORTS`              | `10000-10199`    | UDP ports for call audio. Each call takes two, so the default holds 100 calls.                                                   |
 | `SIP_CODECS`                 | `opus,pcmu,pcma` | The codecs accepted, in order of preference.                                                                                     |
 | `SIP_INBOUND_SECRET`         | none             | A password callers must also answer a digest challenge with, on top of the address check.                                        |
+| `SIP_TRUNK`                  | none             | Where placed calls go, such as `sip:trunk.example.com;transport=tcp`. Its addresses may also send SIP.                           |
+| `SIP_USERNAME`               | none             | The trunk's digest user name, for calls it challenges and for registering.                                                       |
+| `SIP_PASSWORD`               | none             | The trunk's digest password.                                                                                                     |
+| `SIP_REGISTER`               | `off`            | `on`: register with the trunk or PBX as `SIP_USERNAME`, and keep the registration fresh.                                         |
+| `SIP_CALLER_ID`              | none             | The number placed calls come from, in E.164 form (or a user name the PBX knows).                                                 |
 
 ### Noise suppression
 

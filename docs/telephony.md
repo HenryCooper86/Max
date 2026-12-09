@@ -210,7 +210,7 @@ curl -X POST https://voice.example.com/v1/calls \
 | `context`          | no       | Up to 2000 characters about what the call is for. The assistant treats it as facts from you, so put your own text here and never text from a user. |
 | `userId`           | no       | Up to 128 characters. The user the call is counted under for [usage](usage-and-billing.md), and the `userId` your tools see.                       |
 | `voicemailMessage` | no       | Up to 500 characters, spoken if a machine answers. Twilio only.                                                                                    |
-| `carrier`          | no       | `twilio` or `telnyx`. Only matters with both set up: Twilio places the call unless you name Telnyx.                                                |
+| `carrier`          | no       | `twilio`, `telnyx` or `sip`. Only matters with several set up: Twilio, then Telnyx, then a SIP trunk.                                              |
 
 The assistant is told that it placed the call, that the person did not expect it, and to say who it is and why it is
 calling, followed by your `context`.
@@ -262,7 +262,7 @@ The answer is `201` with `{ "ok": true, "campaign": { "id": "...", "status": "ru
 | `calls`                       | yes      | 1 to 5,000 items. Each has `to` (E.164) and may have `context`, `userId` and `voicemailMessage`. A number may appear only once.                                             |
 | `name`                        | no       | Up to 120 characters.                                                                                                                                                       |
 | `context`, `voicemailMessage` | no       | Defaults for every call. A call's own value replaces them. The same length limits as `POST /v1/calls`.                                                                      |
-| `carrier`                     | no       | `twilio` or `telnyx`, as for `POST /v1/calls`.                                                                                                                              |
+| `carrier`                     | no       | `twilio`, `telnyx` or `sip`, as for `POST /v1/calls`.                                                                                                                       |
 | `concurrency`                 | no       | Calls at once in this campaign, 1 to 50. Default 1.                                                                                                                         |
 | `attempts`                    | no       | Tries for a number that is busy or does not answer, 1 to 5. Default 1.                                                                                                      |
 | `retryAfterMinutes`           | no       | How long to wait before trying again, 1 to 1440. Default 30.                                                                                                                |
@@ -493,12 +493,15 @@ Use it only to find out why signed streams are being refused, and not on a relay
 The relay can also be a SIP endpoint itself: a SIP trunk or a phone system (PBX) such as Asterisk sends its calls
 straight to the relay, with no carrier in between. This is a beta.
 
-- **What works:** answering calls, audio in G.711 (μ-law and A-law) and Opus, keypad digits (RFC 4733 events and SIP
-  `INFO`), barge-in, hang-up from either side, hold and the other side moving (re-`INVITE` and `UPDATE`), and digest
-  authentication with `SIP_INBOUND_SECRET`.
-- **Not yet:** placing calls, transfers (`transfer_call` is not offered on SIP calls), registering with a trunk, and
-  encryption (TLS and SRTP).
-- **Tested against** Asterisk and SIPp in CI. Other trunks and PBXs should work, but no real trunk has been tried yet.
+- **What works:** answering calls, placing calls through a trunk (`POST /v1/calls` and campaigns), registering with a
+  trunk or PBX, audio in G.711 (μ-law and A-law) and Opus, keypad digits (RFC 4733 events and SIP `INFO`), barge-in,
+  hang-up from either side, hold and the other side moving (re-`INVITE` and `UPDATE`), and digest authentication both
+  ways: the relay answers the trunk's challenges, and challenges callers with `SIP_INBOUND_SECRET`.
+- **Not yet:** transfers (`transfer_call` is not offered on SIP calls), a voicemail message on placed calls (there is
+  no answering-machine detection), and encryption (TLS and SRTP).
+- **Tested against** Asterisk and SIPp in CI: Asterisk calls the relay, the relay registers with Asterisk and places a
+  call through it, and Asterisk calls the relay at its registered address. Other trunks and PBXs should work, but no
+  real trunk has been tried yet.
 
 Set it up:
 
@@ -512,6 +515,41 @@ SIP_RTP_PORTS=10000-10199            # open these UDP ports too
 Then point the trunk or PBX at `sip:<number>@203.0.113.5:5060`. A call's record has the channel `phone` and the SIP
 `Call-ID` as its call id. The caller's number comes from `P-Asserted-Identity`, or else `From`, and the number dialled
 from the request URI.
+
+### Placing calls and registering
+
+To place calls, name the trunk. The relay sends each call to `sip:<number>@<trunk>` and answers the trunk's digest
+challenge with the user name and password:
+
+```bash
+SIP_TRUNK=sip:trunk.example.com              # add :port and ;transport=tcp when the trunk needs them
+SIP_USERNAME=your-trunk-user
+SIP_PASSWORD=your-trunk-password
+SIP_CALLER_ID=+14155550100                   # the number calls come from
+SIP_REGISTER=on                              # only if the trunk or PBX expects the relay to register
+```
+
+Then place a call with `"carrier": "sip"`, or leave `carrier` out when neither Twilio nor Telnyx is set up:
+
+```bash
+curl -X POST https://relay.example.com/v1/calls \
+  -H "Authorization: Bearer $RELAY_AUTH_TOKEN" -H "Content-Type: application/json" \
+  -d '{"carrier":"sip","to":"+14155550123","context":"Remind them about tomorrow'"'"'s delivery."}'
+```
+
+The answer comes once the trunk says the call is ringing (or answered), with the SIP `Call-ID` as `callSid`. A call
+that rings for 60 seconds is cancelled. What becomes of a call reaches campaigns as it does on the other carriers:
+`486`, `600` and `603` are `busy`, `408`, `480` and a call that rang out are `no-answer`, and other refusals are
+`failed`. A trunk that refuses the call before it rings (a wrong password, or `403`) is an error from `/v1/calls`.
+
+With `SIP_REGISTER=on` the relay registers as `SIP_USERNAME`, renews the registration before it runs out, tries again
+with a growing wait when it fails, and unregisters when it shuts down. That is what a PBX needs to have the relay as an
+extension, and what a trunk that registers its customers needs to send it calls.
+
+The trunk's addresses may send requests without being listed in `SIP_ALLOWED_SOURCES`: the relay looks its host name up
+at startup and every 10 minutes. A trunk whose calls come from other addresses than its host name needs those listed.
+The host is looked up by its address records only, not SRV: give the port when it is not 5060. Behind NAT, set
+`SIP_PUBLIC_ADDRESS`, since the registered address and the audio address are what the trunk uses to reach the relay.
 
 **Security.** Without TLS and SRTP, the call's audio and signalling cross the network unencrypted, and the relay warns
 at startup when SIP is on a public address. Until encryption comes, use direct SIP on a private network, over a VPN, or
@@ -540,8 +578,8 @@ A free tunnel's address usually changes every time you start it, so update both 
 
 ## Limits
 
-- **Twilio and Telnyx, and direct SIP in beta.** Direct SIP answers calls but does not place or transfer them yet: see
-  [direct SIP](#direct-sip-beta). Telnyx has not been run on a real call: see [Telnyx](#telnyx).
+- **Twilio and Telnyx, and direct SIP in beta.** Direct SIP answers and places calls but does not transfer them yet:
+  see [direct SIP](#direct-sip-beta). Telnyx has not been run on a real call: see [Telnyx](#telnyx).
 - **Calls are not recorded unless you ask.** With `CONVERSATION_RECORDING=phone` the relay writes each call's audio
   to a file: see [recording the audio](conversations.md#recording-the-audio), and check what the law and your callers'
   consent require where you operate. Otherwise audio is never stored, and the

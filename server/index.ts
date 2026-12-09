@@ -58,6 +58,7 @@ import {
 import {
   createTelephony,
   telephonySettingsFromEnv,
+  type PlacesCalls,
   type Telephony,
   type TelephonyDeps
 } from "./telephony/twilio-calls";
@@ -692,17 +693,25 @@ for (const kind of ["alert", "cancel"] as const) {
   );
 }
 
-// With both carriers set up, Twilio places the call unless the request names Telnyx.
-function telephonyFor(wanted: "twilio" | "telnyx" | undefined): Telephony | undefined {
-  return wanted === "telnyx" ? telnyx : wanted === "twilio" ? telephony : (telephony ?? telnyx);
+type CallCarrier = "twilio" | "telnyx" | "sip";
+
+// With several carriers set up, Twilio places the call unless the request names another, then Telnyx, then a SIP
+// trunk.
+function telephonyFor(wanted: CallCarrier | undefined): PlacesCalls | undefined {
+  if (wanted === "telnyx") return telnyx;
+  if (wanted === "twilio") return telephony;
+  if (wanted === "sip") return sip;
+  return telephony ?? telnyx ?? (sip?.placeProblem() === undefined ? sip : undefined);
 }
 
-function telephonyMissing(wanted: "twilio" | "telnyx" | undefined): string {
+function telephonyMissing(wanted: CallCarrier | undefined): string {
   return wanted === "telnyx"
     ? "Telnyx is not configured. Set TELNYX_WEBHOOK_SECRET."
     : wanted === "twilio"
       ? "Twilio is not configured. Set TWILIO_AUTH_TOKEN."
-      : "Telephony is not configured. Set TWILIO_AUTH_TOKEN or TELNYX_WEBHOOK_SECRET.";
+      : wanted === "sip"
+        ? "SIP is not configured. Set SIP_LISTEN and SIP_TRUNK."
+        : "Telephony is not configured. Set TWILIO_AUTH_TOKEN, TELNYX_WEBHOOK_SECRET or SIP_TRUNK.";
 }
 
 // Places a phone call for the assistant to hold. Owner-only, and never open:
@@ -718,8 +727,8 @@ app.post("/v1/calls", async (req, res) => {
     return;
   }
   const { carrier: wanted, ...input } = (req.body ?? {}) as Record<string, unknown>;
-  if (wanted !== undefined && wanted !== "twilio" && wanted !== "telnyx") {
-    res.status(400).json({ ok: false, error: "carrier must be twilio or telnyx." });
+  if (wanted !== undefined && wanted !== "twilio" && wanted !== "telnyx" && wanted !== "sip") {
+    res.status(400).json({ ok: false, error: "carrier must be twilio, telnyx or sip." });
     return;
   }
   const calls = telephonyFor(wanted);
@@ -2077,7 +2086,11 @@ if (sipConfig.settings) {
         codecs: settings.codecs,
         rtpPorts: `${settings.rtpPorts.min}-${settings.rtpPorts.max}`,
         allowedSources: settings.allowedSourceCount,
-        digest: Boolean(settings.inboundSecret)
+        digest: Boolean(settings.inboundSecret),
+        // Where calls are placed; the host only, never the credentials.
+        ...(settings.trunk
+          ? { trunk: settings.trunk.host, transport: settings.trunk.transport, register: settings.trunk.register }
+          : {})
       });
     },
     (error: unknown) => {

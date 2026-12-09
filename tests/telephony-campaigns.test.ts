@@ -156,7 +156,8 @@ describe("validating a campaign", () => {
 
   it("checks the carrier and the start time", () => {
     const base = { calls: [{ to: "+14155550123" }] };
-    expect(problem({ ...base, carrier: "vonage" })).toContain("carrier");
+    expect(problem({ ...base, carrier: "vonage" })).toBe("carrier must be twilio, telnyx or sip.");
+    expect(setup().campaigns.create({ ...base, carrier: "sip" }).ok).toBe(true);
     for (const startAt of ["tomorrow", 5, "2026-06-01", "2026-07-02T10:00:01Z"]) {
       expect(problem({ ...base, startAt })).toContain("startAt");
     }

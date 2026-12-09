@@ -472,6 +472,9 @@ final class CrashDeliveryParitySessionTests: XCTestCase {
         XCTAssertEqual(session.debugSpeechLog.last, "speak:" + lines.cancelUnconfirmed)
         session.suspendAudio()                  // a call cuts it
         session.stop()                          // the rider ends hands-free during the call
+        // Stopped means silent: the simulator's real synthesizer can take a moment to say so,
+        // and a line said while it still claims to speak is logged as cutting it.
+        session.debugSynthesizerSpeaking = false
         session.debugSpeechLog = []
         session.debugAudioCameBack()            // even were the audio to come back
         XCTAssertEqual(session.debugSpeechLog, ["speak:" + lines.cancelUnconfirmed])

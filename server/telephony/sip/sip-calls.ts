@@ -14,13 +14,22 @@ import type { Logger } from "../../logger";
 import type { OpusFactory } from "../../webrtc/opus";
 import {
   connectCall,
+  type Briefing,
   type CallInfo,
   type CallLeg,
   type ConnectedCall,
   type OpenSession,
-  type TransferOutcome
+  type TransferOutcome,
+  type TransferTarget
 } from "../call-core";
-import { E164, readCallRequest, type CallProgress, type PlacesCalls } from "../twilio-calls";
+import {
+  DEFAULT_TRANSFER_PROMPT,
+  E164,
+  readCallRequest,
+  TRANSFER_FAILURES,
+  type CallProgress,
+  type PlacesCalls
+} from "../twilio-calls";
 import { createCodec, type MediaCodec } from "./codecs";
 import {
   acceptRemoteSeq,
@@ -100,6 +109,12 @@ const BYE_WAIT_MS = 2_000;
 const TRANSFER_NOTIFY_WAIT_MS = 30_000;
 /** The longest session interval the relay goes along with when the far end asks for more (two hours). */
 const MAX_SESSION_EXPIRES = 7_200;
+/** How long a warm transfer rings before the caller goes back to the assistant, as on Twilio. */
+const WARM_RING_MS = 25_000;
+/** With TELEPHONY_WARM_TRANSFER=confirm: how long the person who picked up has to press a key, once briefed. */
+const CONFIRM_MS = 8_000;
+/** The ringing a caller hears while a warm transfer rings: one cadence, two seconds on and four off. */
+const RINGBACK_MS = 6_000;
 
 export type SipCalls = PlacesCalls & {
   /** What the relay listens on, with the ports the system chose for port 0. */
@@ -110,6 +125,45 @@ export type SipCalls = PlacesCalls & {
 };
 
 type RtpPort = { socket: import("node:dgram").Socket; port: number; release(): void };
+
+/** Where a call's audio, keys and end go: the assistant's session, or a transfer that has the call for now. */
+type CallControl = Pick<ConnectedCall, "audio" | "digit" | "played" | "end">;
+
+/** One ringback cadence at 24 kHz: 440 and 480 Hz together for two seconds, then four of silence (North America). */
+function ringbackTone(): Buffer {
+  const rate = 24_000;
+  const tone = Buffer.alloc((RINGBACK_MS / 1000) * rate * 2);
+  for (let index = 0; index < 2 * rate; index += 1) {
+    const t = index / rate;
+    const sample = 3_000 * (Math.sin(2 * Math.PI * 440 * t) + Math.sin(2 * Math.PI * 480 * t));
+    tone.writeInt16LE(Math.round(sample), index * 2);
+  }
+  return tone;
+}
+
+/** Caller audio as the other leg of a joined call plays it: PCM16 from 16 kHz to 24 kHz, by linear interpolation. */
+class Upsampler16to24 {
+  private previous = 0;
+
+  process(pcm16k: Buffer): Buffer {
+    const samples = Math.floor(pcm16k.length / 2);
+    // Each two samples in give three out: at 0, 2/3 and 4/3 of the way from the sample before.
+    const out = Buffer.alloc(Math.floor(samples / 2) * 6);
+    let previous = this.previous;
+    let at = 0;
+    for (let index = 0; index + 1 < samples; index += 2) {
+      const first = pcm16k.readInt16LE(index * 2);
+      const second = pcm16k.readInt16LE(index * 2 + 2);
+      out.writeInt16LE(Math.round(previous + ((first - previous) * 2) / 3), at);
+      out.writeInt16LE(Math.round(first + (second - first) / 3), at + 2);
+      out.writeInt16LE(second, at + 4);
+      at += 6;
+      previous = second;
+    }
+    this.previous = previous;
+    return out;
+  }
+}
 
 /** What becomes of a placed call that was not answered, by the trunk's final response (design: "How a call flows"). */
 function unansweredStatus(status: number): "busy" | "no-answer" | "canceled" | "failed" {
@@ -131,6 +185,14 @@ type SipCall = {
   crypto: RtpCrypto | undefined;
   releasePort(): void;
   connected: ConnectedCall | undefined;
+  /** A warm transfer has the call's audio, keys and end for now, in place of `connected`. */
+  route: CallControl | undefined;
+  /** Where the assistant's voice goes in place of this call's own audio: the person a warm transfer reached, or nowhere. */
+  voice: RtpSession | null | undefined;
+  /** A warm transfer of this call is under way: it stops when the call does. */
+  warm: { abort(): void } | undefined;
+  /** Joined to another call by a warm transfer: the join, not the assistant, ends it. */
+  bridged: boolean;
   /** The SDP the relay last sent, and its o= version. */
   sdp: { id: string; version: number; answer: string };
   /** The far end hung up: no BYE goes back. */
@@ -201,6 +263,8 @@ export async function startSipCalls(options: {
   ringTimeoutMs?: number;
   /** The shortest session interval accepted, in seconds; RFC 4028 says 90. Tests shorten it. */
   minSessionExpires?: number;
+  /** How long a warm transfer waits for the key press that takes the call. Tests shorten it. */
+  confirmTimeoutMs?: number;
 }): Promise<SipCalls> {
   const { settings, log } = options;
   const minSe = options.minSessionExpires ?? MIN_SESSION_EXPIRES;
@@ -355,10 +419,13 @@ export async function startSipCalls(options: {
     void sent.finally(() => byes.delete(sent));
   };
 
+  const control = (call: SipCall): CallControl | undefined => call.route ?? call.connected;
+
   /** Frees what the call holds. Sends BYE when the relay ends a call that was answered. */
   const release = (call: SipCall): void => {
     if (call.released) return;
     call.released = true;
+    call.warm?.abort();
     if (call.sessionTimer?.handle) clearTimeout(call.sessionTimer.handle);
     acks.delete(call.callId);
     // The far end hung up after it took the REFER: it has the call now, which is what a transfer is.
@@ -408,7 +475,9 @@ export async function startSipCalls(options: {
     remoteAllowsUpdate: boolean;
     sessionTimer: { seconds: number; local: boolean } | undefined;
     ended(why: string, transferPending: boolean): void;
-    outcome?(reason: "transfer" | "caller"): void;
+    outcome?(reason: string): void;
+    /** False for the call a warm transfer places: it has no session of its own. */
+    session?: false;
   }): SipCall => {
     const { info, plan } = parts;
     let call: SipCall | undefined = undefined;
@@ -423,10 +492,11 @@ export async function startSipCalls(options: {
       codec: parts.codec,
       ptime: plan.ptime,
       onAudio: (pcm) => {
-        if (!call?.connected) return;
+        const to = call && control(call);
+        if (!call || !to) return;
         let pending = call.carry.length > 0 ? Buffer.concat([call.carry, pcm]) : pcm;
         while (pending.length >= FRAME_BYTES) {
-          call.connected.audio(Buffer.from(pending.subarray(0, FRAME_BYTES)));
+          to.audio(Buffer.from(pending.subarray(0, FRAME_BYTES)));
           pending = pending.subarray(FRAME_BYTES);
         }
         call.carry = Buffer.from(pending);
@@ -434,12 +504,14 @@ export async function startSipCalls(options: {
       onDigit: (digit) => {
         if (!call) return;
         call.digits += 1;
-        call.connected?.digit(digit);
+        control(call)?.digit(digit);
       },
-      onPlayed: (name) => call?.connected?.played(name),
+      onPlayed: (name) => {
+        if (call) control(call)?.played(name);
+      },
       onSilence: () => {
         log.info("SIP call silent; hanging up", { callSid: info.callSid });
-        call?.connected?.end("silence");
+        if (call) control(call)?.end("silence");
       }
     });
     if (plan.direction === "recvonly" || plan.direction === "inactive") rtp.update({ held: true });
@@ -454,6 +526,10 @@ export async function startSipCalls(options: {
       crypto,
       releasePort: () => parts.port.release(),
       connected: undefined,
+      route: undefined,
+      voice: undefined,
+      warm: undefined,
+      bridged: false,
       sdp: parts.sdp,
       remoteEnded: false,
       answered: parts.answered,
@@ -470,12 +546,23 @@ export async function startSipCalls(options: {
     const live = call;
     calls.set(live.key, live);
     byCallId.set(live.callId, live);
+    if (parts.session === false) {
+      armSessionTimer(live);
+      return live;
+    }
 
+    /** Where the assistant is heard: the caller, or during a warm transfer the person it reached, or nobody. */
+    const voice = (): RtpSession | null => (live.voice === undefined ? live.rtp : live.voice);
     const leg: CallLeg = {
-      play: (pcm24k) => live.rtp.play(pcm24k),
-      clear: () => live.rtp.clear(),
-      drain: (name) => live.rtp.mark(name),
-      transfer: (target) => transferCall(live, target.destination)
+      play: (pcm24k) => voice()?.play(pcm24k),
+      clear: () => voice()?.clear(),
+      drain: (name) => {
+        const to = voice();
+        if (to) to.mark(name);
+        else queueMicrotask(() => live.connected?.played(name));
+      },
+      transfer: (target, _resume, briefing) =>
+        briefing ? warmTransfer(live, target, briefing) : transferCall(live, target.destination)
     };
     live.connected = connectCall({
       call: info,
@@ -483,10 +570,16 @@ export async function startSipCalls(options: {
       log,
       openSession: options.openSession,
       ...(options.language ? { language: options.language } : {}),
-      // Blind transfers only: the trunk or PBX carries out the REFER, and nobody is briefed first.
-      ...(settings.transferTargets.size > 0 ? { transfers: { targets: settings.transferTargets, warm: false } } : {}),
+      // Warm transfers are joined by the relay; others are REFERs the trunk or PBX carries out.
+      ...(settings.transferTargets.size > 0
+        ? { transfers: { targets: settings.transferTargets, warm: Boolean(settings.warmTransfer && trunk) } }
+        : {}),
       hooks: {
-        release: () => release(live),
+        // A call joined to another by a warm transfer outlives its session: the join ends it.
+        release: () => {
+          if (live.bridged) live.connected = undefined;
+          else release(live);
+        },
         ended: (why, transferPending) => parts.ended(why, transferPending),
         outcome: (reason) => parts.outcome?.(reason)
       }
@@ -549,6 +642,164 @@ export async function startSipCalls(options: {
     });
   };
 
+  /**
+   * Joins two calls: what each side says is played to the other. The
+   * relay stays on the audio path until either hangs up, then ends the other.
+   */
+  const join = (caller: SipCall, taker: SipCall): void => {
+    let over = false;
+    const finish = (reason?: string): void => {
+      if (over) return;
+      over = true;
+      caller.route = undefined;
+      taker.route = undefined;
+      log.info("SIP transferred call ended", {
+        callSid: caller.callId.slice(0, MAX_ID_CHARS),
+        reason: reason ?? "caller"
+      });
+      release(caller);
+      release(taker);
+    };
+    const side = (to: SipCall): CallControl => {
+      const upsampler = new Upsampler16to24();
+      return {
+        audio: (frame) => to.rtp.play(upsampler.process(frame)),
+        digit: () => undefined,
+        played: () => undefined,
+        end: finish
+      };
+    };
+    caller.bridged = true;
+    taker.bridged = true;
+    caller.voice = null;
+    caller.rtp.clear();
+    taker.rtp.clear();
+    caller.route = side(taker);
+    taker.route = side(caller);
+  };
+
+  /**
+   * A warm transfer: the relay calls the destination through the trunk while
+   * the caller hears ringing, the assistant briefs whoever picks up, and the
+   * two calls are joined. When nobody takes it, the caller is still with the
+   * assistant, which is told why.
+   */
+  const warmTransfer = (call: SipCall, target: TransferTarget, briefing: Briefing): Promise<TransferOutcome> => {
+    if (!endpoint || call.released || call.transfer || call.warm) return Promise.resolve({ ok: false, status: 0 });
+    const callSid = call.callId.slice(0, MAX_ID_CHARS);
+    const confirm = settings.warmTransfer === "confirm";
+    const session = call.connected;
+    const stop = new AbortController();
+    let taker: SipCall | undefined;
+    let state: "ringing" | "briefing" | "waiting" | "done" = "ringing";
+    let confirmTimer: NodeJS.Timeout | undefined;
+    const tone = ringbackTone();
+    const ring = (): void => call.rtp.play(tone);
+    ring();
+    const ringback = setInterval(ring, RINGBACK_MS);
+    ringback.unref();
+    // The caller waits: the assistant hears silence from them meanwhile, and their keys are not its business.
+    const silence = Buffer.alloc(FRAME_BYTES);
+    /** Why the caller's side ended, when it did during the transfer. */
+    let endedFor: string | undefined;
+    call.route = {
+      audio: () => session?.audio(silence),
+      digit: () => undefined,
+      played: (name) => session?.played(name),
+      end: (reason) => {
+        endedFor = reason;
+        if (session) session.end(reason);
+        else release(call);
+      }
+    };
+    // Nobody hears the assistant until someone picks up.
+    call.voice = null;
+
+    return new Promise<TransferOutcome>((resolve) => {
+      const settle = (outcome: TransferOutcome): void => {
+        state = "done";
+        clearTimeout(confirmTimer);
+        clearInterval(ringback);
+        call.warm = undefined;
+        resolve(outcome);
+      };
+      const fail = (why: string, status = 0): void => {
+        if (state === "done") return;
+        stop.abort();
+        if (taker && !taker.released) {
+          // What the assistant was still saying to them is dropped, and the briefing hears that it is over.
+          taker.rtp.clear();
+          release(taker);
+        }
+        if (!call.released) {
+          call.route = undefined;
+          call.voice = undefined;
+          call.rtp.clear();
+        }
+        log.info("SIP warm transfer not taken", { callSid, why });
+        settle({ ok: false, status, why });
+      };
+      const accept = (): void => {
+        if (state === "done" || !taker || taker.released || call.released) return;
+        log.info("SIP transfer answered", { callSid, status: 200, warm: true });
+        settle({ ok: true, status: 200 });
+        join(call, taker);
+      };
+      call.warm = {
+        abort: () => fail(!endedFor || endedFor === "caller" ? "the caller hung up" : `the call ended (${endedFor})`)
+      };
+
+      const answered = (placed: SipCall): void => {
+        if (state !== "ringing") {
+          release(placed);
+          return;
+        }
+        taker = placed;
+        state = "briefing";
+        placed.route = {
+          // What they say before they take the call is not for the assistant: an answering machine would talk to it.
+          audio: () => undefined,
+          digit: () => {
+            if (confirm) accept();
+          },
+          played: (name) => session?.played(name),
+          end: () => fail("the person who answered hung up before taking the call")
+        };
+        call.voice = placed.rtp;
+        void briefing
+          .brief(confirm ? { askForKey: settings.transferPrompt ?? DEFAULT_TRANSFER_PROMPT } : {})
+          .then((spoke) => {
+            if (state !== "briefing") return;
+            if (!confirm) return accept();
+            // Nobody asked them for the key press, so none is waited for.
+            if (!spoke) return fail("the person who answered could not be asked to take the call");
+            state = "waiting";
+            confirmTimer = setTimeout(
+              () => fail("nobody pressed a key to take the call"),
+              options.confirmTimeoutMs ?? CONFIRM_MS
+            );
+            confirmTimer.unref();
+          });
+      };
+
+      dial(
+        { to: target.destination },
+        (progress) => {
+          if (progress.type === "unanswered") fail(TRANSFER_FAILURES[progress.status] ?? "nobody took the call");
+        },
+        { signal: stop.signal, answered }
+      )
+        .then((placed) => {
+          if (placed.ok) return;
+          fail(
+            placed.status === 429 ? "every line of the relay is busy" : (TRANSFER_FAILURES.failed ?? "the call failed"),
+            "carrierStatus" in placed ? (placed.carrierStatus ?? 0) : 0
+          );
+        })
+        .catch(() => fail(TRANSFER_FAILURES.failed ?? "the call failed"));
+    });
+  };
+
   /** A NOTIFY about the relay's REFER: its body is the status line of the transfer's call (message/sipfrag). */
   const referNotify = (incoming: Incoming, call: SipCall): void => {
     const { request } = incoming;
@@ -580,7 +831,7 @@ export async function startSipCalls(options: {
           log.warn("SIP session expired without a refresh; hanging up", {
             callSid: call.callId.slice(0, MAX_ID_CHARS)
           });
-          call.connected?.end("network");
+          control(call)?.end("network");
         }
       },
       timer.local ? refreshAfterMs(timer.seconds) : expireAfterMs(timer.seconds)
@@ -670,7 +921,7 @@ export async function startSipCalls(options: {
         callSid: call.callId.slice(0, MAX_ID_CHARS),
         status: response?.status ?? 0
       });
-      call.connected?.end("network");
+      control(call)?.end("network");
       return;
     }
     if (response.status === 422) {
@@ -1015,7 +1266,7 @@ export async function startSipCalls(options: {
     }
     if (digit) {
       call.digits += 1;
-      call.connected?.digit(digit.toUpperCase());
+      control(call)?.digit(digit.toUpperCase());
     }
     incoming.respond(200);
   };
@@ -1067,7 +1318,7 @@ export async function startSipCalls(options: {
       case "BYE":
         call.remoteEnded = true;
         incoming.respond(200);
-        call.connected?.end("caller");
+        control(call)?.end("caller");
         return;
       case "INVITE":
       case "UPDATE":
@@ -1143,7 +1394,24 @@ export async function startSipCalls(options: {
     if (notReady || !trunk || !endpoint) return { ok: false, status: 503, error: notReady ?? "SIP is not running." };
     const read = readCallRequest(input, voicemailProblem);
     if (!read.ok) return read;
-    const request = read.request;
+    return dial(read.request, watch);
+  };
+
+  /** The call a warm transfer places: it rings for less, has no session, and is handed over once answered. */
+  type TransferLeg = {
+    /** The transfer is off: a call still ringing is cancelled, one that answers is hung up. */
+    signal: AbortSignal;
+    answered(call: SipCall): void;
+  };
+
+  /** Places a call through the trunk to `request.to`: a number, or a `sip:` address the trunk routes. */
+  const dial = async (
+    request: { to: string; context?: string; userId?: string },
+    watch: Parameters<PlacesCalls["placeCall"]>[2],
+    transferLeg?: TransferLeg
+  ): ReturnType<PlacesCalls["placeCall"]> => {
+    const notReady = placeProblem();
+    if (notReady || !trunk || !endpoint) return { ok: false, status: 503, error: notReady ?? "SIP is not running." };
     if (closing) return { ok: false, status: 503, error: "The relay is shutting down." };
     if (lines >= settings.maxCalls) return { ok: false, status: 429, error: "Every line is busy." };
     // Taken now, before anything is awaited: a call placed at the same moment sees this one.
@@ -1154,8 +1422,9 @@ export async function startSipCalls(options: {
     } catch {
       peer = undefined;
     }
-    if (!peer) {
+    if (!peer || transferLeg?.signal.aborted) {
       lines -= 1;
+      if (peer) return { ok: false, status: 503, error: "The transfer was given up." };
       log.warn("SIP: the trunk's address could not be found", { host: trunk.host });
       return { ok: false, status: 502, carrierStatus: 0, error: "The SIP trunk could not be reached." };
     }
@@ -1174,12 +1443,17 @@ export async function startSipCalls(options: {
       port.release();
       lines -= 1;
     };
+    if (transferLeg?.signal.aborted) {
+      giveBack();
+      return { ok: false, status: 503, error: "The transfer was given up." };
+    }
 
     const callId = newCallId();
     const callSid = callId.slice(0, MAX_ID_CHARS);
     const fromTag = newTag();
     const fromUser = settings.callerId ?? trunk.username ?? contactUser;
-    const target = `sip:${request.to}@${trunkDomain}${trunkUriParams}`;
+    const named = request.to.startsWith("sip:");
+    const target = named ? request.to : `sip:${request.to}@${trunkDomain}${trunkUriParams}`;
     const sdpSession = { id: String(Math.floor(Math.random() * 1e12)), version: 1 };
     const policy = srtpPolicy(peer.transport);
     /** The keys the INVITE offers; dropped when the trunk refuses encrypted audio and it is optional. */
@@ -1204,7 +1478,7 @@ export async function startSipCalls(options: {
           ["via", endpoint!.via(peer)],
           ["max-forwards", "70"],
           ["from", `<sip:${fromUser}@${trunkDomain}>;tag=${fromTag}`],
-          ["to", `<sip:${request.to}@${trunkDomain}>`],
+          ["to", named ? `<${request.to}>` : `<sip:${request.to}@${trunkDomain}>`],
           ["call-id", callId],
           ["cseq", `${seq} INVITE`],
           ["contact", contactFor(peer.transport)],
@@ -1236,11 +1510,20 @@ export async function startSipCalls(options: {
     };
     const entry: Ringing = { invite: buildInvite(), peer, provisional: false, cancelSent: false };
     ringing.set(callId, entry);
-    const ringTimer = setTimeout(() => {
+    const ringFor = options.ringTimeoutMs ?? RING_TIMEOUT_MS;
+    const ringTimer = setTimeout(
+      () => {
+        entry.giveUp ??= "no-answer";
+        cancel(entry);
+      },
+      transferLeg ? Math.min(ringFor, WARM_RING_MS) : ringFor
+    );
+    ringTimer.unref();
+    transferLeg?.signal.addEventListener("abort", () => {
+      if (!ringing.has(callId)) return;
       entry.giveUp ??= "no-answer";
       cancel(entry);
-    }, options.ringTimeoutMs ?? RING_TIMEOUT_MS);
-    ringTimer.unref();
+    });
     let answeredTag: string | undefined;
     let answeredAt = 0;
     /** Settles the API call: the trunk has said something about the call. */
@@ -1340,7 +1623,8 @@ export async function startSipCalls(options: {
         transport: peer.transport,
         encrypted: plan.srtp !== undefined
       });
-      begin({
+      const placed = begin({
+        ...(transferLeg ? { session: false as const } : {}),
         callId,
         key: dialogKey(callId, fromTag, dialog.remoteTag),
         dialog,
@@ -1375,6 +1659,7 @@ export async function startSipCalls(options: {
         },
         outcome: (reason) => finished(reason)
       });
+      transferLeg?.answered(placed);
     };
 
     void (async () => {
@@ -1499,7 +1784,7 @@ export async function startSipCalls(options: {
         const call = byCallId.get(header(invite, "call-id") ?? "");
         if (!call) return;
         log.warn("SIP call never acknowledged; hanging up", { callSid: call.callId.slice(0, MAX_ID_CHARS) });
-        call.connected?.end("network");
+        control(call)?.end("network");
       }
     },
     log,
@@ -1551,7 +1836,7 @@ export async function startSipCalls(options: {
         entry.giveUp ??= "shutdown";
         cancel(entry);
       }
-      for (const call of [...calls.values()]) call.connected?.end("shutdown");
+      for (const call of [...calls.values()]) control(call)?.end("shutdown");
       // The far ends hear the relay hang up before its socket closes, and are not waited on for long.
       if (byes.size > 0) {
         await Promise.race([

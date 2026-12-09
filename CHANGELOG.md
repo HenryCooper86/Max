@@ -15,6 +15,10 @@
   cover connecting Twilio Elastic SIP Trunking, Telnyx and Asterisk, the ports and certificate renewal in
   [deployment](docs/deployment.md#direct-sip), a checklist for the first real call, and what to do when a call does
   not work.
+- **Warm transfers over direct SIP.** With `TELEPHONY_WARM_TRANSFER` and a `SIP_TRUNK`, the relay calls the
+  destination itself while the caller hears ringing, the assistant tells whoever picks up who is calling and why (and
+  with `confirm` waits for a key press), and the relay joins the two calls. When nobody takes it, the caller is still
+  with the assistant, which is told why. See [warm transfers over SIP](docs/telephony.md#warm-transfers-over-sip).
 - **Security fixes from code scanning.**
   - Every HTTP route is rate-limited per client address, 1,200 requests a minute by default
     (`RELAY_RATE_LIMIT_PER_MINUTE`, `off` to turn it off), under the routes' own limits.

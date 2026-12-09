@@ -49,7 +49,7 @@ it is not built; see [not built yet](#not-built-yet).
 | Capability                                  | Max    | Notes                                                                                                                                                                                                         |
 | ------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Inbound and outbound calls                  | Yes    | Through Twilio or Telnyx, or straight from a SIP trunk or phone system. See [phone calls](telephony.md).                                                                                                      |
-| Transfer to a person, keypad input, hang up | Yes    | To numbers you list. On Twilio a transfer can be warm: a summary for whoever picks up, and back to the assistant when nobody does.                                                                            |
+| Transfer to a person, keypad input, hang up | Yes    | To numbers you list. On Twilio and direct SIP a transfer can be warm: whoever picks up is told what the call is about, and the caller is back with the assistant when nobody takes it.                        |
 | Answering-machine detection                 | Yes    | Twilio's; a voicemail message can be left. Not on Telnyx yet.                                                                                                                                                 |
 | A second carrier                            | Yes    | Telnyx, written to its documentation; not run on a real call.                                                                                                                                                 |
 | Direct SIP trunks and phone systems         | Partly | Beta: answers, places and transfers calls, registers, and encrypts them (TLS and SRTP). Tested against Asterisk and SIPp in CI, not yet through a real trunk. See [direct SIP](telephony.md#direct-sip-beta). |
@@ -133,9 +133,9 @@ In rough order of how much they would matter to most users:
    from the user or saved from a tool's answer. On OpenAI Realtime, Gemini Live and Grok a sentence said on a
    handover is spoken by the vendor's model, which is told the words; the sentence at the start of a conversation is
    said by the relay on every backend.
-7. **Warm transfers in which the assistant talks to the person first, and warm transfers on Telnyx.** On Twilio the
-   person who picks up hears a summary the assistant wrote, and the caller comes back when nobody takes the call. The
-   assistant does not hold a conversation with that person before connecting the two.
+7. **Warm transfers on Telnyx, and a conversation with the person first.** On Twilio the person who picks up hears a
+   summary the assistant wrote; on direct SIP the assistant tells them itself. Either way the caller comes back when
+   nobody takes the call, but the assistant does not answer that person's questions before connecting the two.
 8. **WebRTC in the native iOS and Android clients.** The web SDK has it; the native clients use the WebSocket.
 9. **Avatars.**
 

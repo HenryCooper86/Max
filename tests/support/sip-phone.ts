@@ -50,6 +50,8 @@ export type Session = {
   events: Record<string, unknown>[];
   /** Audio frames the relay sent the session. */
   audioFrames: number;
+  /** Of those, the frames that are not silence. */
+  loudFrames: number;
   closed: (string | undefined)[];
 };
 
@@ -105,7 +107,7 @@ export type Logged = { level: string; message: string; fields?: Record<string, u
 
 export async function startRelay(
   env: Record<string, string> = {},
-  options: { minSessionExpires?: number; ringTimeoutMs?: number } = {},
+  options: { minSessionExpires?: number; ringTimeoutMs?: number; confirmTimeoutMs?: number } = {},
   /** The settings problems the test means to cause. */
   expected: { problems?: string[] } = {}
 ) {
@@ -129,12 +131,22 @@ export async function startRelay(
     log: { debug: keep("debug"), info: keep("info"), warn: keep("warn"), error: keep("error") },
     ...options,
     openSession(client, call, extras) {
-      const session: Session = { call, client, tools: extras.sessionTools, events: [], audioFrames: 0, closed: [] };
+      const session: Session = {
+        call,
+        client,
+        tools: extras.sessionTools,
+        events: [],
+        audioFrames: 0,
+        loudFrames: 0,
+        closed: []
+      };
       sessions.push(session);
       return {
         handleMessage: async (data, isBinary) => {
-          if (isBinary) session.audioFrames += 1;
-          else session.events.push(JSON.parse(data.toString()) as Record<string, unknown>);
+          if (isBinary) {
+            session.audioFrames += 1;
+            if (data.some((byte) => byte !== 0)) session.loudFrames += 1;
+          } else session.events.push(JSON.parse(data.toString()) as Record<string, unknown>);
         },
         close: (reason) => session.closed.push(reason)
       };

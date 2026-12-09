@@ -8,7 +8,7 @@ import { X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import net from "node:net";
 import tls from "node:tls";
-import { parseTransferTargets } from "../twilio-calls";
+import { MAX_TRANSFER_PROMPT_CHARS, parseTransferTargets } from "../twilio-calls";
 import type { Codec } from "./sdp";
 import type { ListenOn, TransportName } from "./transport";
 
@@ -30,6 +30,14 @@ export type SipSettings = {
   callerId?: string;
   /** TELEPHONY_TRANSFER_NUMBERS: where `transfer_call` may send a call, by name. */
   transferTargets: Map<string, string>;
+  /**
+   * TELEPHONY_WARM_TRANSFER: the relay calls the destination through the
+   * trunk, the assistant briefs whoever picks up, and the two calls are joined.
+   * `confirm` also waits for a key press. Absent: transfers are REFERs.
+   */
+  warmTransfer?: "on" | "confirm";
+  /** TELEPHONY_TRANSFER_PROMPT: what the assistant asks for with `confirm`. */
+  transferPrompt?: string;
   /** SIP_TLS_*: the relay's certificate and key, and a CA to trust besides the ones Node.js ships with. */
   tls?: { cert?: Buffer; key?: Buffer; ca?: Buffer };
   /** Encrypted audio (SDES keys, only over TLS): `required` refuses plain audio, `off` refuses encrypted audio. */
@@ -311,6 +319,22 @@ export function sipSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): {
     );
   }
 
+  let warmTransfer: "on" | "confirm" | undefined;
+  const warm = env.TELEPHONY_WARM_TRANSFER?.trim().toLowerCase();
+  if (warm && warm !== "off" && transfers.targets.size > 0) {
+    if (warm !== "on" && warm !== "confirm") problems.push("TELEPHONY_WARM_TRANSFER must be on, confirm or off");
+    else if (!trunk) {
+      warnings.push(
+        "TELEPHONY_WARM_TRANSFER needs SIP_TRUNK on direct SIP: the relay calls the destination through it. Until then SIP calls are transferred without it."
+      );
+    } else if (srtp === "required" && trunk.transport !== "tls") {
+      warnings.push(
+        "TELEPHONY_WARM_TRANSFER needs a TLS trunk with SIP_SRTP=required: the relay places no calls through a plain one. Until then SIP calls are transferred without it."
+      );
+    } else warmTransfer = warm;
+  }
+  const transferPrompt = env.TELEPHONY_TRANSFER_PROMPT?.trim().slice(0, MAX_TRANSFER_PROMPT_CHARS);
+
   const maxCalls = Number(env.TELEPHONY_MAX_CALLS);
   return {
     settings: {
@@ -325,6 +349,8 @@ export function sipSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): {
       ...(trunk ? { trunk } : {}),
       ...(callerId ? { callerId } : {}),
       transferTargets: transfers.targets,
+      ...(warmTransfer ? { warmTransfer } : {}),
+      ...(warmTransfer && transferPrompt ? { transferPrompt } : {}),
       ...(tlsFiles ? { tls: tlsFiles } : {}),
       srtp
     },

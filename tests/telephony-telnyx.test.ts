@@ -222,7 +222,7 @@ describe("telnyxSettingsFromEnv", () => {
       TELEPHONY_WARM_TRANSFER: "on"
     });
     expect(problems).toEqual([
-      "TELEPHONY_WARM_TRANSFER: calls through Telnyx are transferred without it. The relay does warm transfers on Twilio."
+      "TELEPHONY_WARM_TRANSFER: calls through Telnyx are transferred without it. The relay does warm transfers on Twilio and on direct SIP."
     ]);
     expect(settings).not.toHaveProperty("warmTransfer");
   });

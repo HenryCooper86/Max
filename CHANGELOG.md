@@ -11,7 +11,10 @@
   mid-call. Calls can be encrypted: SIP over TLS (`tls:` addresses with `SIP_TLS_CERT` and `SIP_TLS_KEY`, and
   `sips:` trunks whose certificate is checked), and SRTP audio with SDES keys (`SIP_SRTP`). CI phones the relay from
   Asterisk (over UDP, TCP, and TLS with SRTP) and SIPp, has the relay register with Asterisk and place calls through
-  it (one encrypted), has Asterisk carry out a transfer, and keeps a call going past two session refreshes.
+  it (one encrypted), has Asterisk carry out a transfer, and keeps a call going past two session refreshes. The docs
+  cover connecting Twilio Elastic SIP Trunking, Telnyx and Asterisk, the ports and certificate renewal in
+  [deployment](docs/deployment.md#direct-sip), a checklist for the first real call, and what to do when a call does
+  not work.
 - **Security fixes from code scanning.**
   - Every HTTP route is rate-limited per client address, 1,200 requests a minute by default
     (`RELAY_RATE_LIMIT_PER_MINUTE`, `off` to turn it off), under the routes' own limits.

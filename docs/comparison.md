@@ -46,16 +46,16 @@ it is not built; see [not built yet](#not-built-yet).
 
 ### Phone calls
 
-| Capability                                  | Max | Notes                                                                                                                                               |
-| ------------------------------------------- | --- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Inbound and outbound calls                  | Yes | Through Twilio or Telnyx. See [phone calls](telephony.md).                                                                                          |
-| Transfer to a person, keypad input, hang up | Yes | To numbers you list. On Twilio a transfer can be warm: a summary for whoever picks up, and back to the assistant when nobody does.                  |
-| Answering-machine detection                 | Yes | Twilio's; a voicemail message can be left. Not on Telnyx yet.                                                                                       |
-| A second carrier                            | Yes | Telnyx, written to its documentation; not run on a real call.                                                                                       |
-| Direct SIP trunks, further carriers         | No  |                                                                                                                                                     |
-| Call recording                              | Yes | Stereo WAV, user and assistant on separate channels, off by default. See [recording](conversations.md#recording-the-audio).                         |
-| Batch outbound campaigns                    | Yes | A list of numbers, retries and calling hours. Tested against stand-ins, not on real calls. See [campaigns](telephony.md#calling-a-list-of-numbers). |
-| Buying numbers                              | No  | Numbers stay in your carrier account.                                                                                                               |
+| Capability                                  | Max    | Notes                                                                                                                                                                                                         |
+| ------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Inbound and outbound calls                  | Yes    | Through Twilio or Telnyx, or straight from a SIP trunk or phone system. See [phone calls](telephony.md).                                                                                                      |
+| Transfer to a person, keypad input, hang up | Yes    | To numbers you list. On Twilio a transfer can be warm: a summary for whoever picks up, and back to the assistant when nobody does.                                                                            |
+| Answering-machine detection                 | Yes    | Twilio's; a voicemail message can be left. Not on Telnyx yet.                                                                                                                                                 |
+| A second carrier                            | Yes    | Telnyx, written to its documentation; not run on a real call.                                                                                                                                                 |
+| Direct SIP trunks and phone systems         | Partly | Beta: answers, places and transfers calls, registers, and encrypts them (TLS and SRTP). Tested against Asterisk and SIPp in CI, not yet through a real trunk. See [direct SIP](telephony.md#direct-sip-beta). |
+| Call recording                              | Yes    | Stereo WAV, user and assistant on separate channels, off by default. See [recording](conversations.md#recording-the-audio).                                                                                   |
+| Batch outbound campaigns                    | Yes    | A list of numbers, retries and calling hours. Tested against stand-ins, not on real calls. See [campaigns](telephony.md#calling-a-list-of-numbers).                                                           |
+| Buying numbers                              | No     | Numbers stay in your carrier account.                                                                                                                                                                         |
 
 ### Operating it
 
@@ -107,7 +107,9 @@ In rough order of how much they would matter to most users:
    silicon Mac or a GPU); without one, each backend uses its own detection. Doubao always uses its own. What is sent
    to the three vendors for it was built to their documentation and not run against their servers. Noise
    suppression is steady-noise removal: it does not separate the user from other people talking nearby.
-2. **Direct SIP, and carriers other than Twilio and Telnyx.** Telnyx still needs a run on a real call.
+2. **Direct SIP through a real trunk, and Telnyx on a real call.** [Direct SIP](telephony.md#direct-sip-beta) is
+   built, encrypted and tested against Asterisk in CI, but no call has gone through a real trunk yet, so it is a beta.
+   Telnyx was written to its documentation and has not been run on a real call either.
 3. **A vector database for very large knowledge bases.** The built-in knowledge base holds its index in memory and
    compares a question with every passage: measured at 100,000 passages, not beyond. For a larger collection, call
    your own search from a tool or an MCP server.

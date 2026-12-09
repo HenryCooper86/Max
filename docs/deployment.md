@@ -108,6 +108,7 @@ Notes:
   A `toolsModule` or `logo` path in that file is resolved relative to the config file, so mount those files beside it
   inside the container too.
 
+- With [direct SIP](#direct-sip), publish the SIP and RTP ports too, or use host networking: see below.
 - With `WEBRTC=on`, also publish the UDP range and set `WEBRTC_PUBLIC_IP`: see
   [WebRTC transport](webrtc.md#what-the-network-needs). The audio goes to those ports directly, not through your
   reverse proxy.
@@ -190,6 +191,55 @@ server {
 Query strings carry tokens, so do not write them to access logs. Prefer logging `$uri` rather than `$request_uri` or
 `$request`, and keep session tokens short-lived.
 
+## Direct SIP
+
+[Direct SIP](telephony.md#direct-sip-beta) takes calls from a trunk or phone system on the relay's own ports. They do
+not go through the reverse proxy: the trunk reaches the relay directly. So it runs on a VM or a server of your own,
+not on Render or Railway, which carry HTTP only.
+
+**Ports.** Open these to the trunk's addresses (or to everyone, since the relay ignores the rest) in the host's
+firewall and in the cloud provider's (a Lightsail instance's networking tab, an EC2 security group):
+
+| Port                                | For                                               |
+| ----------------------------------- | ------------------------------------------------- |
+| TCP 5061                            | SIP over TLS (`tls:0.0.0.0:5061`), the one to use |
+| UDP 5060, TCP 5060                  | Plain SIP, only on a private network or a VPN     |
+| UDP `SIP_RTP_PORTS` (`10000-10199`) | Call audio, two ports a call                      |
+
+**Docker.** Publishing a range of UDP ports one by one is slow, and the audio must come from the addresses in the SDP.
+On Linux, run the container with host networking:
+
+```bash
+docker run -d --name relay --network host --env-file .env -v relay-data:/data voice-agent-kit
+```
+
+Or publish the ports, and set `SIP_PUBLIC_ADDRESS` to the host's public address:
+
+```bash
+docker run -d --name relay -p 8787:8787 -p 5061:5061/tcp -p 10000-10199:10000-10199/udp \
+  --env-file .env -v relay-data:/data voice-agent-kit
+```
+
+**A certificate.** Over TLS the relay needs a certificate for the name the trunk uses to reach it. A Let's Encrypt
+certificate for that name works, the same kind as the web relay's. The relay reads the files at startup, and the
+user it runs as must be able to read them; certbot's own copies are readable by root only. A renewal hook can copy
+them and restart the relay:
+
+```bash
+# /etc/letsencrypt/renewal-hooks/deploy/max-sip.sh (executable)
+set -e
+install -m 0640 -g max "$RENEWED_LINEAGE/fullchain.pem" /etc/max/sip-cert.pem
+install -m 0640 -g max "$RENEWED_LINEAGE/privkey.pem" /etc/max/sip-key.pem
+systemctl restart max   # or however the relay runs: pm2 restart max, docker restart relay
+```
+
+Here `max` is the group of the user the relay runs as. Then set `SIP_TLS_CERT=/etc/max/sip-cert.pem` and
+`SIP_TLS_KEY=/etc/max/sip-key.pem`. A restart ends the calls under way, so renewals are best at a quiet hour: certbot
+renews 30 days before expiry, at whatever time its timer runs.
+
+**Behind NAT** (most clouds give the VM a private address), set `SIP_PUBLIC_ADDRESS` to the public one: it goes in
+`Contact` and in the SDP, which is where the trunk sends its requests and its audio.
+
 ## Environment checklist
 
 Before going live:
@@ -210,6 +260,7 @@ Before going live:
 | Data directory             | A persistent volume or disk for `STUDIO_DIR` / `HOME`. See below.                                      |
 | Spend limit                | A budget alert or hard limit with your model vendor.                                                   |
 | Monitoring                 | `METRICS_TOKEN` set if you scrape `/metrics`; `LOG_FORMAT=json` if a log collector parses the lines.   |
+| Direct SIP                 | `SIP_ALLOWED_SOURCES` or `SIP_TRUNK` set, and `tls:` with `SIP_SRTP=required` on a public address.     |
 
 All variables are described in `.env.example`. The values for sessions are in [security](security.md#rate-limits).
 Note that `RELAY_MAX_PAYLOAD_BYTES` is clamped to 320 KiB–1 MiB; the default is 384 KiB.

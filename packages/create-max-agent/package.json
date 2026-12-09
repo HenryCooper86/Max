@@ -1,0 +1,29 @@
+{
+  "name": "create-max-agent",
+  "version": "0.1.0",
+  "description": "Make a realtime voice agent from a template and talk to it in a minute: npm create max-agent.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "create-max-agent": "./index.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "lib.mjs",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HenryCooper86/Max.git",
+    "directory": "packages/create-max-agent"
+  },
+  "keywords": [
+    "voice",
+    "agent",
+    "realtime",
+    "create"
+  ]
+}

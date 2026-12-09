@@ -5,6 +5,45 @@ API, the browser SDK (`/sdk/*`) and the built web app, all on one port (8787 by 
 
 You need Node 22.13 or newer (the relay uses `node:sqlite`), or Docker.
 
+## One click on Render
+
+The **Deploy to Render** button in the README makes a web service from [`render.yaml`](../render.yaml): the relay's
+Docker image, running a starter template, with a 1 GB disk for accounts and settings. Render asks for
+`OPENAI_API_KEY` when you deploy and generates `RELAY_AUTH_TOKEN` and `TOOL_WEBHOOK_SECRET` itself. The instance is a
+paid one (Render's smallest; see Render's pricing), because a free instance has no disk
+and would forget every account whenever it sleeps.
+
+After the first deploy:
+
+1. Open `https://<your-service>.onrender.com/app` and register. The first account is the administrator.
+2. Talk to the agent there, and change it under Admin → Assistant settings. What you save there wins over the template.
+3. Set `AUTH_REGISTRATION=off` under the service's Environment once your team has registered, so strangers cannot sign
+   up and spend your voice minutes.
+4. To change the template, set `MAX_TEMPLATE` to `receptionist`, `store-support` or `smart-home`. For Gemini or Grok,
+   set `VOICE_PROVIDER` to `gemini` or `grok` and add `GEMINI_API_KEY` or `XAI_API_KEY`.
+5. Open `/ready`. If it lists `proxy-headers-untrusted`, or your users are rate limited together, the number of
+   proxies in front of the service differs from the `RELAY_TRUSTED_PROXY_HOPS=1` in `render.yaml`; see
+   [reverse proxy](#reverse-proxy-with-tls).
+
+To put the agent on your own site, add the widget with one script tag pointing at the service, and mint session tokens
+from your backend with the `RELAY_AUTH_TOKEN` Render generated ([add the agent to your app](../README.md#add-the-agent-to-your-app)).
+The template's tools still use sample data: change `templates/<name>/agent-tools.ts` in your fork to call your own
+systems, and Render deploys each push.
+
+## Railway
+
+Railway builds the same Dockerfile. In a new project, choose **Deploy from GitHub repo** and pick your fork, then:
+
+- under **Variables**, add `MAX_TEMPLATE` (such as `store-support`), `VOICE_PROVIDER` and its key, and
+  `RELAY_AUTH_TOKEN` and `TOOL_WEBHOOK_SECRET` as long random values (`openssl rand -hex 32`);
+- attach a **volume** mounted at `/data`, for accounts and settings;
+- under **Settings**, set the health check path to `/health`, and generate a public domain for port 8787;
+- then follow steps 1 to 5 above, with your Railway domain.
+
+A **Deploy on Railway** button needs a template made in your Railway workspace (Workspace settings → Templates → New
+Template, with the variables and volume above, the secrets as `${{secret(64, "abcdef0123456789")}}`). The button then
+links to `https://railway.com/new/template/<code>`.
+
 ## Build
 
 ```bash

@@ -62,6 +62,46 @@ jobs:
             test-results/
           retention-days: 7
 
+  # The starter templates as a user meets them: each one's demo conversations through a real relay, then a project
+  # made by create-max-agent from this commit, installed and talked to.
+  templates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Each template's demo conversations, through a relay
+        run: |
+          port=8801
+          for template in receptionist store-support smart-home; do
+            home=$(mktemp -d)
+            RELAY_AUTH_TOKEN=ci-template-token PORT=$port VOICE_PROVIDER=mock \
+              ASSISTANT_CONFIG=templates/$template/assistant.config.json HOME=$home STUDIO_DIR=$home \
+              TESTING_DATABASE=off TESTING_HISTORY_DIR=off node_modules/.bin/tsx server/index.ts > "relay-$template.log" 2>&1 &
+            curl -fsS --retry 60 --retry-connrefused --retry-delay 1 "http://localhost:$port/health" > /dev/null
+            RELAY_AUTH_TOKEN=ci-template-token npm run --silent agent:test -- --relay "ws://localhost:$port" \
+              "templates/$template/agent-tests/demo.json"
+            port=$((port + 1))
+          done
+      - name: create-max-agent makes a project that installs and answers
+        run: |
+          git archive --format=tar.gz --prefix=Max/ HEAD > "$RUNNER_TEMP/kit.tar.gz"
+          node packages/create-max-agent/index.mjs "$RUNNER_TEMP/my-agent" --yes --template smart-home \
+            --source "$RUNNER_TEMP/kit.tar.gz" --no-start
+          cd "$RUNNER_TEMP/my-agent"
+          grep -q 'from "./server/tools/index"' agent-tools.ts
+          test -f dist/sdk/voice-agent.iife.js
+          set -a; . ./.env; set +a
+          PORT=8810 TESTING_DATABASE=off TESTING_HISTORY_DIR=off node_modules/.bin/tsx server/index.ts > relay.log 2>&1 &
+          curl -fsS --retry 60 --retry-connrefused --retry-delay 1 http://localhost:8810/health > /dev/null
+          npm run --silent agent:test -- --relay ws://localhost:8810 agent-tests/demo.json
+      - if: failure()
+        run: tail -n 100 relay-*.log "$RUNNER_TEMP"/my-agent/relay.log 2>/dev/null || true
+
   rdk-vision:
     runs-on: ubuntu-latest
     timeout-minutes: 15

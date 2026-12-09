@@ -1,0 +1,11 @@
+{
+  "id": "smart-home",
+  "title": "Smart home",
+  "description": "A voice for a home: lights and heating by room, and what is on. The same assistant runs on a board or a speaker you build.",
+  "try": [
+    "Turn on the kitchen lights.",
+    "Dim the living room to thirty percent.",
+    "Set the heating to 21 degrees.",
+    "What's on right now?"
+  ]
+}

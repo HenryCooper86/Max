@@ -15,6 +15,19 @@
 - **The reference device client takes `--token-url`** (`MAX_TOKEN_URL`) to fetch a fresh session token before every
   connect, so a board can use a Max Cloud project, and `--token-url-key` and `--device-id` for the endpoint that
   hands them out.
+- **A working agent in a minute: `npm create max-agent`.** It asks what you are building and which voice backend to
+  use, downloads the kit, puts the template's assistant, tools and test conversations at the project's root, writes
+  `.env` with fresh secrets, installs, and opens a page to talk to the agent (`npm run try`). Three templates, each
+  with three tools on sample data: a receptionist that books appointments, store support for orders, stock and
+  returns, and a smart home for lights and heating. In a checkout, `npm run template` applies one in place. CI runs
+  every template's conversations through a relay, and makes, installs and talks to a project made from the commit.
+  See [templates](templates/README.md).
+- **Deploy a template in one click.** A Deploy to Render button (`render.yaml`) runs a starter template on the relay's
+  Docker image with a disk for accounts; Railway's steps are in [deployment](docs/deployment.md#railway).
+  `MAX_TEMPLATE` names the template to run when there is no `assistant.config.json` of your own, and the image now
+  carries `templates/`.
+- **The nightly live check runs the templates too**: each template's `agent-tests/live.json`, on every backend that
+  takes typed turns, so the model has to pick each template's tools by itself.
 - **Every live voice backend is checked every night.** `npm run voice:check` speaks a recorded question to a running
   relay as microphone audio and checks that the backend heard it, answered and answered out loud, with the time to the
   first sound. A nightly workflow runs it against OpenAI Realtime, Gemini Live, Grok Voice, the OpenAI pipeline and

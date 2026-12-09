@@ -1,0 +1,24 @@
+[
+  {
+    "name": "store support: order status comes from the tool",
+    "turns": [
+      {
+        "user": "Where is my order J-2001?",
+        "expect": {
+          "toolCalled": "get_order_status",
+          "toolNotCalled": ["start_return"],
+          "replyMatches": "shipped|UPS|on (its|the) way"
+        }
+      }
+    ]
+  },
+  {
+    "name": "store support: a return outside the window is refused",
+    "turns": [
+      {
+        "user": "I want to return order J-1990, I changed my mind.",
+        "expect": { "toolCalled": "start_return", "replyNotContains": ["R-5"] }
+      }
+    ]
+  }
+]

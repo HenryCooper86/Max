@@ -1,0 +1,24 @@
+[
+  {
+    "name": "receptionist: opening hours come from the tool",
+    "turns": [
+      {
+        "user": "When are you open on Saturday?",
+        "expect": { "toolCalled": "business_info", "replyMatches": "9|nine" }
+      }
+    ]
+  },
+  {
+    "name": "receptionist: books a cleaning",
+    "turns": [
+      {
+        "user": "I'd like a cleaning on Tuesday. What times do you have?",
+        "expect": { "toolCalled": "find_appointment_slots", "toolNotCalled": ["book_appointment"] }
+      },
+      {
+        "user": "The 11:30 please. I'm Sam Lee, my number is 555 0142.",
+        "expect": { "toolCalled": "book_appointment", "replyMatches": "BK-?\\s?\\d+|confirm" }
+      }
+    ]
+  }
+]

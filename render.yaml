@@ -1,0 +1,33 @@
+# The "Deploy to Render" button in the README reads this file: one web service that builds the relay's Docker image
+# and runs a starter template. Render asks for the key when you deploy; everything else can be changed afterwards under
+# the service's Environment. See docs/deployment.md#one-click-on-render.
+services:
+  - type: web
+    name: max-voice-agent
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    # A paid instance, because accounts and settings live on the disk below; a free instance has no disk and would
+    # forget them whenever it sleeps.
+    disk:
+      name: data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      # receptionist, store-support or smart-home (templates/).
+      - key: MAX_TEMPLATE
+        value: store-support
+      # openai, gemini or grok; set the matching key below, and remove the others' if you like.
+      - key: VOICE_PROVIDER
+        value: openai
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: RELAY_AUTH_TOKEN
+        generateValue: true
+      - key: TOOL_WEBHOOK_SECRET
+        generateValue: true
+      # Render's proxy is the only way in, so the client's address is the last one it adds.
+      - key: RELAY_TRUST_PROXY
+        value: "on"
+      - key: RELAY_TRUSTED_PROXY_HOPS
+        value: "1"

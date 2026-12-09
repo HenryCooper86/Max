@@ -2572,6 +2572,14 @@ extension AgentSession: VoiceResilienceActions {
         engineRebuildPending = false
     }
 
+    /// The relay's socket for `request`: the session's own, or one in memory in a test.
+    private func relaySocket(_ request: URLRequest) -> any RelaySocket {
+        #if DEBUG
+        if let debugSocketFactory { return debugSocketFactory(request) }
+        #endif
+        return urlSession.webSocketTask(with: request)
+    }
+
     #if DEBUG
     var debugAudioSuspended: Bool { audioSuspended }
     /// The siren and the agent's speech, each on its own player, for tests.
@@ -2623,14 +2631,6 @@ extension AgentSession: VoiceResilienceActions {
     /// the call to end.
     var debugWatchingForCallEnd: Bool {
         audioSuspended && MainActor.assumeIsolated { resilience.isActive }
-    }
-
-    /// The relay's socket for `request`: the session's own, or one in memory in a test.
-    private func relaySocket(_ request: URLRequest) -> any RelaySocket {
-        #if DEBUG
-        if let debugSocketFactory { return debugSocketFactory(request) }
-        #endif
-        return urlSession.webSocketTask(with: request)
     }
 
     #if DEBUG

@@ -42,6 +42,7 @@ final class KeyboardAtCheckInTests: XCTestCase {
     }
 
     private func element(labelled label: String, in root: NSObject) -> NSObject? {
+        AccessibilityTree.enable()
         if root.accessibilityLabel == label { return root }
         if let elements = root.accessibilityElements as? [NSObject] {
             for element in elements { if let found = self.element(labelled: label, in: element) { return found } }

@@ -63,7 +63,10 @@ jobs:
           retention-days: 7
 
   rdk-vision:
-    runs-on: ubuntu-latest
+    # Pinned: the board runs Ubuntu 22.04, whose libwebrtc-audio-processing-dev is the 0.3 API that rdk/aec is
+    # written for. 24.04 has the same 0.3.1; ubuntu-latest (26.04) ships 1.3, a different API that max-aec can't build
+    # against.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7

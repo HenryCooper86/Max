@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Direct SIP calls (beta).** A SIP trunk or a phone system can call the relay itself, with no carrier in between.
+  Set `SIP_LISTEN` and `SIP_ALLOWED_SOURCES`: see [direct SIP](docs/telephony.md#direct-sip-beta). Calls are answered
+  with G.711 or Opus audio, keypad digits, barge-in, hold and digest authentication. Placing calls, transfers and
+  encryption come next. CI phones the relay from Asterisk and SIPp.
 - **Security fixes from code scanning.**
   - Every HTTP route is rate-limited per client address, 1,200 requests a minute by default
     (`RELAY_RATE_LIMIT_PER_MINUTE`, `off` to turn it off), under the routes' own limits.

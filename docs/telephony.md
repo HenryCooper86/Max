@@ -488,6 +488,39 @@ Use it only to find out why signed streams are being refused, and not on a relay
   order, waiting for at most three later frames (60 ms at 20 ms a frame) before it gives a missing one up.
 - **Only μ-law at 8 kHz.** The relay asks Telnyx for it, and refuses a stream that announces anything else.
 
+## Direct SIP (beta)
+
+The relay can also be a SIP endpoint itself: a SIP trunk or a phone system (PBX) such as Asterisk sends its calls
+straight to the relay, with no carrier in between. This is a beta.
+
+- **What works:** answering calls, audio in G.711 (μ-law and A-law) and Opus, keypad digits (RFC 4733 events and SIP
+  `INFO`), barge-in, hang-up from either side, hold and the other side moving (re-`INVITE` and `UPDATE`), and digest
+  authentication with `SIP_INBOUND_SECRET`.
+- **Not yet:** placing calls, transfers (`transfer_call` is not offered on SIP calls), registering with a trunk, and
+  encryption (TLS and SRTP).
+- **Tested against** Asterisk and SIPp in CI. Other trunks and PBXs should work, but no real trunk has been tried yet.
+
+Set it up:
+
+```bash
+SIP_LISTEN=udp:0.0.0.0:5060,tcp:0.0.0.0:5060
+SIP_ALLOWED_SOURCES=203.0.113.0/24   # your trunk's or PBX's addresses
+SIP_PUBLIC_ADDRESS=203.0.113.5       # the relay's address as they reach it, behind NAT
+SIP_RTP_PORTS=10000-10199            # open these UDP ports too
+```
+
+Then point the trunk or PBX at `sip:<number>@203.0.113.5:5060`. A call's record has the channel `phone` and the SIP
+`Call-ID` as its call id. The caller's number comes from `P-Asserted-Identity`, or else `From`, and the number dialled
+from the request URI.
+
+**Security.** Without TLS and SRTP, the call's audio and signalling cross the network unencrypted, and the relay warns
+at startup when SIP is on a public address. Until encryption comes, use direct SIP on a private network, over a VPN, or
+with a trunk that only the relay's address can use. Requests from outside `SIP_ALLOWED_SOURCES` get no answer at all,
+each source is rate-limited, and audio is taken only from the address the call set up.
+
+SIP needs UDP ports, so it works on a VM, on Docker with the SIP and RTP ports published, or on Kubernetes with host
+networking, but not on hosts that take HTTP only.
+
 ## Testing on your own machine
 
 Twilio has to reach the relay, so run a tunnel to your local relay and give Twilio and the relay the tunnel's address.
@@ -507,8 +540,8 @@ A free tunnel's address usually changes every time you start it, so update both 
 
 ## Limits
 
-- **Twilio and Telnyx only.** There is no direct SIP trunk and no other carrier yet. A SIP destination is supported
-  only as somewhere to transfer a call to. Telnyx has not been run on a real call: see [Telnyx](#telnyx).
+- **Twilio and Telnyx, and direct SIP in beta.** Direct SIP answers calls but does not place or transfer them yet: see
+  [direct SIP](#direct-sip-beta). Telnyx has not been run on a real call: see [Telnyx](#telnyx).
 - **Calls are not recorded unless you ask.** With `CONVERSATION_RECORDING=phone` the relay writes each call's audio
   to a file: see [recording the audio](conversations.md#recording-the-audio), and check what the law and your callers'
   consent require where you operate. Otherwise audio is never stored, and the

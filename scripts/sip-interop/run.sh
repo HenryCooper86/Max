@@ -1,0 +1,288 @@
+#!/usr/bin/env bash
+# SIP interop: real SIP software (Asterisk and SIPp) phones the relay's SIP endpoint.
+# Needs `asterisk` and `sip-tester` (SIPp) installed, and `npm ci` done. Run from anywhere; works from the repo root.
+# Logs go to $SIP_INTEROP_LOGS (default: a temp dir) so CI can upload them.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/sip-interop.XXXXXX")"
+LOGS="${SIP_INTEROP_LOGS:-$WORK/logs}"
+mkdir -p "$LOGS"
+RELAY_LOG="$LOGS/relay.log"
+AST_LOG="$LOGS/asterisk.log"
+RELAY_HTTP_PORT="${RELAY_HTTP_PORT:-18787}"
+SIP_PORT=5070
+AST_PORT=5080
+PHONE="+14155550100"
+RELAY_PID=""
+AST_PID=""
+FAILED=0
+FAILURES=()
+
+say() { printf '\n== %s\n' "$*"; }
+fail() { FAILED=1; FAILURES+=("$*"); printf 'FAIL: %s\n' "$*"; }
+pass() { printf 'ok:   %s\n' "$*"; }
+
+cleanup() {
+  local status=$?
+  set +e
+  if [ -n "$AST_PID" ]; then
+    asterisk -C "$WORK/asterisk/asterisk.conf" -rx "core stop now" >/dev/null 2>&1
+    sleep 1
+    kill "$AST_PID" 2>/dev/null
+  fi
+  [ -n "$RELAY_PID" ] && kill "$RELAY_PID" 2>/dev/null
+  sleep 0.5
+  [ -n "$RELAY_PID" ] && kill -9 "$RELAY_PID" 2>/dev/null
+  if [ "$status" -ne 0 ] || [ "$FAILED" -ne 0 ]; then
+    echo
+    echo "---- last 80 lines of the relay log ($RELAY_LOG)"
+    tail -n 80 "$RELAY_LOG" 2>/dev/null
+    echo "---- last 80 lines of the Asterisk log ($AST_LOG)"
+    tail -n 80 "$AST_LOG" 2>/dev/null
+    echo "---- logs kept in $LOGS"
+  fi
+  return "$status"
+}
+trap cleanup EXIT
+
+command -v asterisk >/dev/null || { echo "asterisk is not installed"; exit 2; }
+command -v sipp >/dev/null || { echo "sipp is not installed (apt: sip-tester)"; exit 2; }
+
+# ---- the relay
+say "Starting the relay"
+STUDIO_DIR="$WORK/studio"
+mkdir -p "$STUDIO_DIR"
+(
+  cd "$ROOT"
+  exec env \
+    PORT="$RELAY_HTTP_PORT" \
+    VOICE_PROVIDER=mock \
+    STUDIO_DIR="$STUDIO_DIR" \
+    USER_MEMORY_FILE=off \
+    TESTING_DATABASE=off \
+    TESTING_HISTORY_DIR=off \
+    SIP_LISTEN="udp:127.0.0.1:$SIP_PORT,tcp:127.0.0.1:$SIP_PORT" \
+    SIP_ALLOWED_SOURCES=127.0.0.1 \
+    SIP_RTP_PORTS=40000-40199 \
+    SIP_PUBLIC_ADDRESS=127.0.0.1 \
+    node --import tsx server/index.ts
+) >"$RELAY_LOG" 2>&1 &
+RELAY_PID=$!
+for _ in $(seq 1 120); do
+  grep -q "SIP ready" "$RELAY_LOG" && break
+  kill -0 "$RELAY_PID" 2>/dev/null || { echo "the relay exited early"; exit 1; }
+  sleep 0.5
+done
+grep -q "SIP ready" "$RELAY_LOG" || { echo "the relay did not log 'SIP ready' within 60 s"; exit 1; }
+pass "relay is up (SIP ready)"
+
+# ---- Asterisk
+say "Starting Asterisk"
+AST="$WORK/asterisk"
+mkdir -p "$AST"/{run,log,spool,db,etc}
+MODDIR=""
+for d in /usr/lib/asterisk/modules /usr/lib/*/asterisk/modules; do
+  [ -d "$d" ] && MODDIR="$d" && break
+done
+DATADIR=""
+for d in /usr/share/asterisk /var/lib/asterisk; do
+  [ -d "$d" ] && DATADIR="$d" && break
+done
+[ -n "$MODDIR" ] || { echo "cannot find the Asterisk modules directory"; exit 2; }
+DATADIR="${DATADIR:-$AST/db}"
+
+cat >"$AST/asterisk.conf" <<CONF
+[directories]
+astetcdir => $AST
+astmoddir => $MODDIR
+astvarlibdir => $DATADIR
+astdbdir => $AST/db
+astkeydir => $DATADIR
+astdatadir => $DATADIR
+astagidir => $DATADIR/agi-bin
+astspooldir => $AST/spool
+astrundir => $AST/run
+astlogdir => $AST/log
+astsbindir => /usr/sbin
+
+[options]
+runuser =
+rungroup =
+CONF
+
+cat >"$AST/modules.conf" <<'CONF'
+[modules]
+autoload = yes
+noload = chan_sip.so
+noload = chan_dahdi.so
+noload = res_hep.so
+noload = res_hep_pjsip.so
+noload = res_hep_rtcp.so
+noload = chan_alsa.so
+noload = chan_console.so
+noload = res_timing_dahdi.so
+noload = res_snmp.so
+noload = res_http_websocket.so
+noload = res_phoneprov.so
+noload = res_pjsip_phoneprov_provider.so
+noload = res_ari.so
+noload = res_stasis.so
+noload = res_config_mysql.so
+noload = cdr_custom.so
+noload = cel_custom.so
+CONF
+
+cat >"$AST/logger.conf" <<CONF
+[general]
+[logfiles]
+$AST_LOG => notice,warning,error,verbose,debug
+CONF
+
+cat >"$AST/rtp.conf" <<'CONF'
+[general]
+rtpstart=41000
+rtpend=41200
+CONF
+
+cat >"$AST/pjsip.conf" <<CONF
+[transport-udp]
+type=transport
+protocol=udp
+bind=127.0.0.1:$AST_PORT
+
+[transport-tcp]
+type=transport
+protocol=tcp
+bind=127.0.0.1:$AST_PORT
+
+[relay-udp]
+type=endpoint
+transport=transport-udp
+context=to-relay
+disallow=all
+allow=ulaw
+dtmf_mode=rfc4733
+direct_media=no
+rtp_symmetric=yes
+aors=relay-udp
+from_user=asterisk
+
+[relay-udp]
+type=aor
+contact=sip:127.0.0.1:$SIP_PORT
+
+[relay-tcp]
+type=endpoint
+transport=transport-tcp
+context=to-relay
+disallow=all
+allow=ulaw
+dtmf_mode=rfc4733
+direct_media=no
+rtp_symmetric=yes
+aors=relay-tcp
+from_user=asterisk
+
+[relay-tcp]
+type=aor
+contact=sip:127.0.0.1:$SIP_PORT;transport=tcp
+CONF
+
+cat >"$AST/extensions.conf" <<'CONF'
+[general]
+[globals]
+
+[to-relay]
+exten => s,1,NoOp(The relay answered)
+ same => n,Wait(1)
+ same => n,SendDTMF(12#)
+ same => n,Playtones(440/500,0/500)
+ same => n,Wait(3)
+ same => n,StopPlaytones()
+ same => n,Hangup()
+CONF
+
+# Asterisk reads the same file for modules it needs but we do not configure.
+asterisk -C "$AST/asterisk.conf" -f -c >"$LOGS/asterisk-console.log" 2>&1 </dev/null &
+AST_PID=$!
+ast() { asterisk -C "$AST/asterisk.conf" -rx "$1"; }
+for _ in $(seq 1 60); do
+  ast "core waitfullybooted" >/dev/null 2>&1 && break
+  kill -0 "$AST_PID" 2>/dev/null || { echo "asterisk exited early"; cat "$LOGS/asterisk-console.log"; exit 1; }
+  sleep 1
+done
+ast "core waitfullybooted" >/dev/null 2>&1 || { echo "asterisk did not finish booting"; exit 1; }
+ast "pjsip show endpoints" | grep -E "Endpoint:" || true
+pass "asterisk is up"
+
+# ---- Asterisk calls the relay
+wait_for_no_channels() {
+  for _ in $(seq 1 60); do
+    # grep reads all its input (no -q): with pipefail, -q could end the pipe early and fail the writer.
+    ast "core show channels count" 2>/dev/null | grep "^0 active channels" >/dev/null && return 0
+    sleep 0.5
+  done
+  return 1
+}
+
+check_call() { # name, log offset (lines before the call)
+  local name="$1" from="$2" seg line pin digits
+  seg="$(tail -n +"$((from + 1))" "$RELAY_LOG")"
+  if grep -q "call connected" <<<"$seg"; then pass "$name: relay logged call connected"; else fail "$name: no 'call connected'"; fi
+  line="$(grep "SIP call ended" <<<"$seg" | tail -n 1 || true)"
+  if [ -z "$line" ]; then fail "$name: no 'SIP call ended' line"; return; fi
+  echo "      $line"
+  pin="$(sed -n 's/.*"packetsIn":\([0-9]*\).*/\1/p' <<<"$line")"
+  digits="$(sed -n 's/.*"digits":\([0-9]*\).*/\1/p' <<<"$line")"
+  if [ "${pin:-0}" -gt 50 ]; then pass "$name: packetsIn=$pin (> 50)"; else fail "$name: packetsIn=${pin:-?} (need > 50)"; fi
+  if [ "${digits:-0}" -ge 2 ]; then pass "$name: digits=$digits (>= 2)"; else fail "$name: digits=${digits:-?} (need >= 2)"; fi
+  if grep -q 'call ended.*"reason":"caller"' <<<"$seg"; then pass "$name: call ended with reason caller"; else fail "$name: no 'reason\":\"caller\"' on call ended"; fi
+}
+
+for transport in udp tcp; do
+  say "Asterisk calls the relay over $transport"
+  before="$(wc -l <"$RELAY_LOG")"
+  ast "channel originate PJSIP/$PHONE@relay-$transport extension s@to-relay"
+  sleep 1
+  if wait_for_no_channels; then pass "$transport: the call ended"; else fail "$transport: the call did not end within 30 s"; fi
+  sleep 1
+  check_call "asterisk-$transport" "$before"
+done
+
+# ---- SIPp
+SIPP_COMMON=(-sn uac "127.0.0.1:$SIP_PORT" -s "$PHONE" -m 1 -d 2000 -timeout 20s -trace_err -error_file "$LOGS/sipp-error.log")
+
+say "SIPp built-in UAC scenario over UDP"
+before="$(wc -l <"$RELAY_LOG")"
+if (cd "$LOGS" && sipp "${SIPP_COMMON[@]}" -i 127.0.0.1 -p 5090 -nostdin) >"$LOGS/sipp-uac.log" 2>&1; then
+  pass "sipp uac exited 0"
+else
+  fail "sipp uac exited $? (see sipp-uac.log)"
+  tail -n 30 "$LOGS/sipp-uac.log"
+fi
+sleep 1
+tail -n +"$((before + 1))" "$RELAY_LOG" | grep -E "call connected|call ended" | sed 's/^/      /' || true
+if tail -n +"$((before + 1))" "$RELAY_LOG" | grep "call connected" >/dev/null; then
+  pass "sipp: relay logged call connected"
+else
+  fail "sipp: no 'call connected'"
+fi
+
+say "A disallowed source (127.0.0.2) is ignored"
+before="$(wc -l <"$RELAY_LOG")"
+set +e
+(cd "$LOGS" && sipp -sn uac "127.0.0.1:$SIP_PORT" -s "$PHONE" -m 1 -d 2000 -timeout 8s -nostdin \
+  -i 127.0.0.2 -p 5091 -trace_err -error_file "$LOGS/sipp-denied-error.log") >"$LOGS/sipp-denied.log" 2>&1
+code=$?
+set -e
+if [ "$code" -ne 0 ]; then pass "sipp from 127.0.0.2 failed as expected (exit $code)"; else fail "sipp from 127.0.0.2 succeeded; the relay answered a disallowed source"; fi
+if tail -n +"$((before + 1))" "$RELAY_LOG" | grep "call connected" >/dev/null; then fail "relay connected a call from 127.0.0.2"; else pass "no call connected from 127.0.0.2"; fi
+
+say "Summary"
+if [ "$FAILED" -ne 0 ]; then
+  printf '%s\n' "${FAILURES[@]}"
+  echo "SIP interop: FAILED (${#FAILURES[@]})"
+  exit 1
+fi
+echo "SIP interop: all checks passed"

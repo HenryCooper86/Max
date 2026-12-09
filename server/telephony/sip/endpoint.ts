@@ -87,6 +87,11 @@ export function createEndpoint(options: {
   /** The address and port this endpoint puts in its Via headers, per transport (its sent-by). */
   sentBy: Partial<Record<TransportName, string>>;
   handlers: EndpointHandlers;
+  /**
+   * Whether to take a request from `peer` at all. One refused gets no answer, not even 100 Trying, so a scanner
+   * cannot tell a SIP endpoint is there. Responses are matched to the relay's own requests and not checked here.
+   */
+  allowed?(peer: Peer): boolean;
   log: Logger;
   timers?: Timers;
 }): Promise<Endpoint> {
@@ -278,8 +283,10 @@ export function createEndpoint(options: {
 
   const onMessage = (message: SipMessage, peer: Peer): void => {
     try {
-      if (message.type === "request") onRequest(message, peer);
-      else onResponse(message, peer);
+      if (message.type === "request") {
+        if (options.allowed && !options.allowed(peer)) return;
+        onRequest(message, peer);
+      } else onResponse(message, peer);
     } catch (error) {
       log.warn("SIP message dropped", { message: error instanceof Error ? error.message : String(error) });
     }

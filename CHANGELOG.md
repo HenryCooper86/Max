@@ -19,6 +19,10 @@
   destination itself while the caller hears ringing, the assistant tells whoever picks up who is calling and why (and
   with `confirm` waits for a key press), and the relay joins the two calls. When nobody takes it, the caller is still
   with the assistant, which is told why. See [warm transfers over SIP](docs/telephony.md#warm-transfers-over-sip).
+- **WebRTC in the iOS app (beta).** The **WebRTC voice** setting sends the app's session over
+  [WebRTC](docs/webrtc.md#in-the-ios-app) when the relay offers it, and falls back to the WebSocket wherever it
+  cannot. The app keeps its own audio engine and echo cancellation. `ios/scripts/test-webrtc-relay.sh` tests it on a
+  simulator against local relays.
 - **Security fixes from code scanning.**
   - Every HTTP route is rate-limited per client address, 1,200 requests a minute by default
     (`RELAY_RATE_LIMIT_PER_MINUTE`, `off` to turn it off), under the routes' own limits.

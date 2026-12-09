@@ -1,0 +1,224 @@
+import XCTest
+@testable import MaxHelmet
+
+/// The WebRTC transport: its pure parts always, and a whole session against a
+/// real relay when one is named (scripts/ios-webrtc-relay.sh runs these):
+///
+/// - `MAX_WEBRTC_RELAY`: a relay with WEBRTC=on whose voice backend answers
+///   each turn with audio, as a `ws://` URL, for example `ws://127.0.0.1:18790/agent`.
+/// - `MAX_WEBSOCKET_ONLY_RELAY`: a relay with WEBRTC off, for the fallback.
+/// - `MAX_RELAY_TOKEN`: the relays' RELAY_AUTH_TOKEN.
+///
+/// xcodebuild passes them through as `TEST_RUNNER_MAX_WEBRTC_RELAY` and so on.
+final class WebRTCRelaySocketTests: XCTestCase {
+
+    func testSignallingAddressFollowsTheRelayURL() {
+        XCTAssertEqual(
+            WebRTCRelaySocket.signallingURL(for: URL(string: "wss://relay.example.com/agent")!)?.absoluteString,
+            "https://relay.example.com/agent/webrtc"
+        )
+        XCTAssertEqual(
+            WebRTCRelaySocket.signallingURL(for: URL(string: "ws://127.0.0.1:8787/agent/?x=1")!)?.absoluteString,
+            "http://127.0.0.1:8787/agent/webrtc"
+        )
+        XCTAssertEqual(
+            WebRTCRelaySocket.signallingURL(for: URL(string: "wss://relay.example.com")!)?.absoluteString,
+            "https://relay.example.com/agent/webrtc"
+        )
+        XCTAssertNil(WebRTCRelaySocket.signallingURL(for: URL(string: "ftp://relay.example.com/agent")!))
+    }
+
+    func testReadsTheRelaysCloseMessage() {
+        let close = WebRTCRelaySocket.relayClose(in: #"{"type":"transport.close","code":4001,"reason":"agent"}"#)
+        XCTAssertEqual(close?.code, 4001)
+        XCTAssertEqual(close?.reason, "agent")
+        XCTAssertEqual(WebRTCRelaySocket.relayClose(in: #"{"type":"transport.close"}"#)?.code, 1000)
+        XCTAssertNil(WebRTCRelaySocket.relayClose(in: #"{"type":"transcript","text":"transport.close"}"#))
+    }
+
+    // MARK: against a relay
+
+    private func environment(_ name: String) -> String? {
+        let value = ProcessInfo.processInfo.environment[name]?.trimmingCharacters(in: .whitespaces)
+        return value?.isEmpty == false ? value : nil
+    }
+
+    private func request(_ url: String) -> URLRequest {
+        var request = URLRequest(url: URL(string: url)!)
+        if let token = environment("MAX_RELAY_TOKEN") {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        return request
+    }
+
+    /// Collects what the socket delivers, the way the session's receive loop reads it.
+    private final class Reader: @unchecked Sendable {
+        private let lock = NSLock()
+        private var texts: [String] = []
+        private var audioBytes = 0
+        private var loudBytes = 0
+        private(set) var failed = false
+
+        func start(on socket: WebRTCRelaySocket) {
+            socket.receive { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success(.string(let text)):
+                    self.lock.lock(); self.texts.append(text); self.lock.unlock()
+                    self.start(on: socket)
+                case .success(.data(let data)):
+                    let loud = data.withUnsafeBytes { raw in
+                        raw.bindMemory(to: Int16.self).contains { abs(Int32($0)) > 200 }
+                    }
+                    self.lock.lock()
+                    self.audioBytes += data.count
+                    if loud { self.loudBytes += data.count }
+                    self.lock.unlock()
+                    self.start(on: socket)
+                case .success:
+                    self.start(on: socket)
+                case .failure:
+                    self.lock.lock(); self.failed = true; self.lock.unlock()
+                }
+            }
+        }
+
+        func heard(_ words: String) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            return texts.contains { $0.contains(words) }
+        }
+
+        func saw(_ type: String) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            return texts.contains { $0.contains("\"type\":\"\(type)\"") }
+        }
+
+        var loud: Int {
+            lock.lock(); defer { lock.unlock() }
+            return loudBytes
+        }
+    }
+
+    private func waitFor(_ what: String, timeout: TimeInterval = 10, _ check: () -> Bool) {
+        let end = Date().addingTimeInterval(timeout)
+        while !check() {
+            if Date() > end { return XCTFail("timed out waiting for \(what)") }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+    }
+
+    /// 20 ms of a 440 Hz tone, PCM16 mono at 16 kHz: one microphone frame as the session sends it.
+    private func micFrame(_ index: Int) -> Data {
+        var samples = [Int16](repeating: 0, count: 320)
+        for sample in 0..<320 {
+            let t = Double(index * 320 + sample) / 16_000
+            samples[sample] = Int16(6_000 * sin(2 * .pi * 440 * t))
+        }
+        return samples.withUnsafeBytes { Data($0) }
+    }
+
+    func testASessionOverWebRTC() throws {
+        guard let relay = environment("MAX_WEBRTC_RELAY") else {
+            throw XCTSkip("Set MAX_WEBRTC_RELAY to a relay with WEBRTC=on to run this.")
+        }
+        let socket = WebRTCRelaySocket(request: request(relay), urlSession: URLSession(configuration: .ephemeral))
+        var opened = false
+        let openLock = NSLock()
+        socket.onOpen = { openLock.lock(); opened = true; openLock.unlock() }
+        let reader = Reader()
+        reader.start(on: socket)
+        socket.resume()
+        waitFor("the events channel to open") { openLock.lock(); defer { openLock.unlock() }; return opened }
+        XCTAssertFalse(socket.unavailable)
+
+        socket.send(.string(#"{"type":"session.start","sampleRate":16000,"channels":1}"#)) { _ in }
+        waitFor("session.started") { reader.saw("session.started") }
+
+        // The microphone: frames sent as binary messages go out on the track, and the relay hears them.
+        socket.send(.string(#"{"type":"audio.start"}"#)) { _ in }
+        for index in 0..<150 {
+            socket.send(.data(micFrame(index))) { _ in }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        waitFor("the backend to hear the microphone") { reader.heard("microphone heard") }
+        socket.send(.string(#"{"type":"audio.stop"}"#)) { _ in }
+
+        // The agent's voice comes back as PCM, through WebRTC's jitter buffer. Each reply is a second of tone.
+        socket.send(.string(#"{"type":"text.input","text":"hello"}"#)) { _ in }
+        waitFor("the agent's voice", timeout: 15) { reader.loud > 24_000 }
+        XCTAssertTrue(socket.agentSpeaking)
+
+        // Cut short a moment in: the rest of that second never arrives, and the next reply is heard in full.
+        waitFor("the first reply to end", timeout: 5) { !socket.agentSpeaking }
+        let beforeSecond = reader.loud
+        socket.send(.string(#"{"type":"text.input","text":"again"}"#)) { _ in }
+        waitFor("the second reply's voice", timeout: 15) { reader.loud > beforeSecond + 4_800 }
+        socket.clearSpeech()
+        let atCut = reader.loud
+        RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+        XCTAssertLessThan(reader.loud - atCut, 9_600, "more than 200 ms of the cut reply played on")
+        XCTAssertFalse(socket.agentSpeaking)
+        let beforeThird = reader.loud
+        socket.send(.string(#"{"type":"text.input","text":"once more"}"#)) { _ in }
+        waitFor("the next reply after a cut", timeout: 15) { reader.loud > beforeThird + 38_400 }
+
+        socket.cancel(with: .normalClosure, reason: nil)
+        waitFor("the socket to close") { reader.failed }
+        XCTAssertEqual(socket.closeCode, .normalClosure)
+    }
+
+    /// The audio device's clock thread is stopped and waited for on every close: connecting and closing again and
+    /// again leaves nothing running and nothing freed under it.
+    func testSessionsOneAfterAnother() throws {
+        guard let relay = environment("MAX_WEBRTC_RELAY") else {
+            throw XCTSkip("Set MAX_WEBRTC_RELAY to a relay with WEBRTC=on to run this.")
+        }
+        for _ in 0..<5 {
+            let socket = WebRTCRelaySocket(request: request(relay), urlSession: URLSession(configuration: .ephemeral))
+            let opened = DispatchSemaphore(value: 0)
+            socket.onOpen = { opened.signal() }
+            let reader = Reader()
+            reader.start(on: socket)
+            socket.resume()
+            waitFor("the events channel to open") { opened.wait(timeout: .now()) == .success }
+            socket.send(.string(#"{"type":"session.start","sampleRate":16000,"channels":1}"#)) { _ in }
+            waitFor("session.started") { reader.saw("session.started") }
+            // Closed while the agent is speaking, with the clock thread inside WebRTC's callbacks.
+            socket.send(.string(#"{"type":"text.input","text":"hello"}"#)) { _ in }
+            waitFor("the agent's voice", timeout: 15) { reader.loud > 0 }
+            socket.cancel(with: .normalClosure, reason: nil)
+            waitFor("the socket to close") { reader.failed }
+            XCTAssertEqual(socket.closeCode, .normalClosure)
+        }
+    }
+
+    func testARelayWithoutWebRTCMakesTheSocketUnavailable() throws {
+        guard let relay = environment("MAX_WEBSOCKET_ONLY_RELAY") else {
+            throw XCTSkip("Set MAX_WEBSOCKET_ONLY_RELAY to a relay with WEBRTC off to run this.")
+        }
+        let socket = WebRTCRelaySocket(request: request(relay), urlSession: URLSession(configuration: .ephemeral))
+        let reader = Reader()
+        reader.start(on: socket)
+        socket.resume()
+        waitFor("the socket to give up") { reader.failed }
+        XCTAssertTrue(socket.unavailable)
+        XCTAssertEqual(socket.closeCode.rawValue, WebRTCRelaySocket.unavailableCode)
+    }
+
+    func testARefusedTokenIsAnswerNotAFallback() throws {
+        guard let relay = environment("MAX_WEBRTC_RELAY"), environment("MAX_RELAY_TOKEN") != nil else {
+            throw XCTSkip("Set MAX_WEBRTC_RELAY and MAX_RELAY_TOKEN to run this.")
+        }
+        var refused = URLRequest(url: URL(string: relay)!)
+        refused.setValue("Bearer not-the-token", forHTTPHeaderField: "Authorization")
+        let socket = WebRTCRelaySocket(request: refused, urlSession: URLSession(configuration: .ephemeral))
+        let reader = Reader()
+        reader.start(on: socket)
+        socket.resume()
+        waitFor("the refusal") { reader.failed }
+        XCTAssertFalse(socket.unavailable)
+        // As a refused upgrade: no close code, and the answer to read the status from.
+        XCTAssertEqual(socket.closeCode, .invalid)
+        XCTAssertEqual((socket.response as? HTTPURLResponse)?.statusCode, 401)
+    }
+}

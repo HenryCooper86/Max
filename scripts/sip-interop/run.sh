@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SIP interop: real SIP software (Asterisk and SIPp) phones the relay's SIP endpoint, and Asterisk plays the trunk the
 # relay registers with and places a call through. Asterisk also refreshes a long call's session timer, carries out
-# a transfer the relay asks for with REFER, and calls and is called over TLS with encrypted audio (SDES and SRTP).
+# a transfer the relay asks for with REFER, a warm transfer the relay joins itself, and calls and is called over TLS with encrypted audio (SDES and SRTP).
 # Needs `asterisk` and `sip-tester` (SIPp) installed, and `npm ci` done. Run from anywhere; works from the repo root.
 # Logs go to $SIP_INTEROP_LOGS (default: a temp dir) so CI can upload them.
 set -euo pipefail
@@ -18,6 +18,7 @@ SIP_TLS_PORT=5071
 XFER_PORT=5072
 PLACE_TLS_PORT=5073
 TRANSFER_TARGET="+15550002"
+WARM_TARGET="+15550003"
 AST_PORT=5080
 AST_TLS_PORT=5081
 SECURE_CALLER="tlsrelay"
@@ -335,6 +336,17 @@ exten => _+X.,1,Answer()
 
 ; The number the relay dials through the trunk: answer, press keys, play tones, hang up.
 [from-relay]
+; The warm transfer's destination: it takes the call with a key press once the assistant has had a moment to brief it,
+; talks a little, notes how many packets the relay sent it, and hangs up, which must end the caller's side too.
+; (This file is written as it is, without expansion: the number is $WARM_TARGET.)
+exten => +15550003,1,Answer()
+ same => n,Wait(2)
+ same => n,SendDTMF(5)
+ same => n,Playtones(440/500,0/500)
+ same => n,Wait(3)
+ same => n,Set(GLOBAL(WARM_RX)=${CHANNEL(rtcp,rxcount)})
+ same => n,StopPlaytones()
+ same => n,Hangup()
 exten => _+X.,1,Answer()
  same => n,Wait(1)
  same => n,SendDTMF(34#)
@@ -575,6 +587,52 @@ else
 fi
 if grep "SIP session expired" "$RELAY_LOG" >/dev/null; then fail "the relay let a session expire"; else pass "no session expired"; fi
 check_call "session-timer" "$timer_before"
+
+say "A warm transfer: the relay calls through Asterisk, briefs whoever answers, and joins the two calls"
+WARM_LOG="$LOGS/warm-transfer.log"
+(
+  cd "$ROOT"
+  exec env \
+    SIP_LISTEN="udp:127.0.0.1:$XFER_PORT" \
+    SIP_ALLOWED_SOURCES=127.0.0.1 \
+    SIP_RTP_PORTS=40400-40499 \
+    SIP_PUBLIC_ADDRESS=127.0.0.1 \
+    SIP_CODECS=pcmu \
+    SIP_TRUNK="sip:127.0.0.1:$AST_PORT" \
+    SIP_USERNAME="$TRUNK_USER" \
+    SIP_PASSWORD="$TRUNK_PASSWORD" \
+    TELEPHONY_TRANSFER_NUMBERS="desk=$WARM_TARGET" \
+    TELEPHONY_WARM_TRANSFER=confirm \
+    TRANSFER_TO=desk \
+    node --import tsx scripts/sip-interop/transfer.ts
+) >"$WARM_LOG" 2>&1 &
+WARM_PID=$!
+for _ in $(seq 1 60); do
+  grep "transfer: SIP ready" "$WARM_LOG" >/dev/null && break
+  sleep 0.5
+done
+ast "channel originate Local/s@call-xfer application Wait 40"
+set +e
+wait "$WARM_PID"
+warm_code=$?
+set -e
+sed 's/^/      /' "$WARM_LOG" | grep -E "transfer:|transfer answered|warm transfer|transferred call|call ended" || true
+if [ "$warm_code" -eq 0 ]; then
+  pass "the warm transfer joined the calls, and the destination hanging up ended both"
+else
+  fail "the warm transfer did not complete (exit $warm_code; see warm-transfer.log)"
+fi
+if grep "SIP transfer answered" "$WARM_LOG" | grep '"warm":true' >/dev/null; then
+  pass "Asterisk's key press took the call"
+else
+  fail "the warm transfer was never taken"
+fi
+warm_rx="$(ast "dialplan show globals" 2>/dev/null | sed -n 's/.*WARM_RX=\([0-9]*\).*/\1/p' | head -n 1)"
+if [ "${warm_rx:-0}" -gt 0 ]; then
+  pass "Asterisk got $warm_rx audio packets from the relay (the briefing)"
+else
+  fail "Asterisk got no audio from the relay during the warm transfer"
+fi
 
 # ---- SIPp
 SIPP_COMMON=(-sn uac "127.0.0.1:$SIP_PORT" -s "$PHONE" -m 1 -d 2000 -timeout 20s -trace_err -error_file "$LOGS/sipp-error.log")

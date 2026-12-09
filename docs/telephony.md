@@ -133,7 +133,7 @@ conversation record ends with the reason `transfer`.
 ### Warm transfers
 
 Transferred like this, the person who picks up knows nothing about the call, and a caller whose transfer nobody answers
-hears the carrier give up. `TELEPHONY_WARM_TRANSFER` changes both, on Twilio:
+hears the carrier give up. `TELEPHONY_WARM_TRANSFER` changes both, on Twilio and on [direct SIP](#warm-transfers-over-sip):
 
 ```bash
 TELEPHONY_WARM_TRANSFER=on        # or: confirm
@@ -494,12 +494,11 @@ The relay can also be a SIP endpoint itself: a SIP trunk or a phone system (PBX)
 straight to the relay, with no carrier in between. This is a beta.
 
 - **What works:** answering calls, placing calls through a trunk (`POST /v1/calls` and campaigns), registering with a
-  trunk or PBX, transfers (`REFER`), audio in G.711 (μ-law and A-law) and Opus, keypad digits (RFC 4733 events and SIP
+  trunk or PBX, transfers (`REFER`, or [warm](#warm-transfers-over-sip) through the trunk), audio in G.711 (μ-law and A-law) and Opus, keypad digits (RFC 4733 events and SIP
   `INFO`), barge-in, hang-up from either side, hold, the other side moving or changing codec (re-`INVITE` and
   `UPDATE`), session timers, encryption (SIP over TLS, and SRTP audio with SDES keys), and digest authentication both
   ways: the relay answers the trunk's challenges, and challenges callers with `SIP_INBOUND_SECRET`.
-- **Not yet:** warm transfers (the person who picks up is not told what the call is about), a voicemail message on
-  placed calls (there is no answering-machine detection), and DTLS-SRTP or ZRTP keys.
+- **Not yet:** a voicemail message on placed calls (there is no answering-machine detection), and DTLS-SRTP or ZRTP keys.
 - **Tested against** Asterisk and SIPp in CI: Asterisk calls the relay over UDP, TCP and TLS (with SRTP), the relay
   registers with Asterisk and places calls through it (one over TLS with SRTP), Asterisk calls the relay at its
   registered address, carries out a transfer the relay asks for, and keeps a call with a 90-second session timer going
@@ -557,7 +556,44 @@ With `TELEPHONY_TRANSFER_NUMBERS` set, SIP calls get the `transfer_call` tool to
 the trunk or PBX carries it out: a phone number goes as `sip:<number>@<trunk>`, or to the PBX the call came from when
 there is no `SIP_TRUNK`, and a `sip:` destination goes as it is. A `NOTIFY` saying `200` means the transfer worked, and
 the relay hangs up; one saying otherwise, or a refused `REFER`, brings the assistant back to apologise. These are blind
-transfers: `TELEPHONY_WARM_TRANSFER` is for Twilio.
+transfers, unless `TELEPHONY_WARM_TRANSFER` is set and there is a trunk.
+
+#### Warm transfers over SIP
+
+With `TELEPHONY_WARM_TRANSFER` (`on` or `confirm`) and a `SIP_TRUNK`, the relay does not send `REFER`. It carries out
+the transfer itself:
+
+1. It calls the destination through the trunk, as it [places calls](#placing-calls-and-registering). The caller hears
+   ringing meanwhile, and the assistant hears nothing from them.
+2. When someone picks up, **the assistant itself tells them** who is calling and what they need, in its own voice,
+   from the summary it wrote. The caller does not hear it. With `confirm` it then asks them to press a key
+   (`TELEPHONY_TRANSFER_PROMPT`), and they have 8 seconds to press one.
+3. The relay joins the two calls and stays on the audio between them until either side hangs up, then ends the
+   other. The assistant's session ends with the reason `transfer`.
+
+When the destination is busy, does not answer within 25 seconds, cannot be reached, hangs up before taking the call
+or presses no key, the relay hangs up on it, and the caller is still with the assistant: the same session, told why,
+which offers to help, try again or take a message. Nothing has to come back, so there is no new session and no second
+conversation record, unlike on Twilio.
+
+What to know:
+
+- The second call uses a line of `TELEPHONY_MAX_CALLS` and two RTP ports for as long as the two are joined. When every
+  line is taken, the transfer does not go through, and the assistant says so.
+- A number is dialled as `sip:<number>@<trunk>`; a `sip:` destination is sent to the trunk as it is, for the trunk or
+  PBX to route. The call shows `SIP_CALLER_ID`.
+- What the person who picked up says before they take the call is not sent to the assistant, so an answering machine
+  cannot talk to it. With `on`, an answering machine that picks up does take the call: use `confirm` where the
+  destination has voicemail.
+- If the person hangs up while the assistant is briefing them, the rest of what it was saying is dropped, so the caller
+  does not hear words meant for someone else. With `confirm`, if the assistant could not brief them at all (its session
+  had ended), the relay does not wait for a key press nobody asked for.
+- Without `SIP_TRUNK` the relay has no way to place the second call, says so at startup, and transfers with `REFER`.
+  The same goes for a plain trunk with `SIP_SRTP=required`, through which the relay places no calls.
+- Tested against Asterisk in CI: the relay places the second call through it, Asterisk takes it with a key press
+  after the briefing, and its hanging up ends the caller's side. Not yet run through a real trunk.
+- The relay decodes and re-encodes the audio between the two calls, so each side can use its own codec and its own
+  encryption. A restart of the relay ends the joined calls.
 
 Session timers (RFC 4028) clear calls whose other end vanished without a `BYE`. When the other side asks for one, the
 relay agrees to its interval (90 seconds at least), answers its refreshes, and hangs up when they stop. When the relay

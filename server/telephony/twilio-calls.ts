@@ -90,10 +90,10 @@ const TRANSFER_MEMORY_MS = 5 * 60_000;
 const TRANSFER_SETTLE_MS = 90_000;
 /** How long after the first time the summary is given to a carrier that asks again. */
 const WHISPER_REPEAT_MS = 30_000;
-const MAX_TRANSFER_PROMPT_CHARS = 200;
-const DEFAULT_TRANSFER_PROMPT = "Press any key to take the call.";
+export const MAX_TRANSFER_PROMPT_CHARS = 200;
+export const DEFAULT_TRANSFER_PROMPT = "Press any key to take the call.";
 /** Why a transfer did not go through, as the assistant is told it. */
-const TRANSFER_FAILURES: Record<string, string> = {
+export const TRANSFER_FAILURES: Record<string, string> = {
   busy: "the line was busy",
   "no-answer": "nobody answered",
   failed: "the call could not be placed",
@@ -143,7 +143,7 @@ export function callSettingsFromEnv(
       problems.push("TELEPHONY_WARM_TRANSFER must be on, confirm or off");
     } else if (!carrier.warmTransfers) {
       problems.push(
-        `TELEPHONY_WARM_TRANSFER: calls through ${carrier.label ?? "this carrier"} are transferred without it. The relay does warm transfers on Twilio.`
+        `TELEPHONY_WARM_TRANSFER: calls through ${carrier.label ?? "this carrier"} are transferred without it. The relay does warm transfers on Twilio and on direct SIP.`
       );
     } else if (!carrier.canTransfer) {
       problems.push(`TELEPHONY_WARM_TRANSFER needs ${carrier.needs}`);
@@ -865,7 +865,7 @@ export function createTelephony(
     };
 
     /** How a call that ended while the carrier was asked to transfer it really ended. */
-    const outcome = (reason: "transfer" | "caller"): void => {
+    const outcome = (reason: string): void => {
       if (!call) return;
       if (reason === "transfer") {
         transferred(call.callSid);
@@ -876,7 +876,7 @@ export function createTelephony(
         conclude(entry, {
           type: "ended",
           callSid: call.callSid,
-          reason: "caller",
+          reason,
           durationMs: Math.max(0, now() - (entry.answeredAt ?? now()))
         });
       }

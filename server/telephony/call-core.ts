@@ -29,6 +29,10 @@ const TRANSFER_ANSWER_WAIT_MS = 11_000;
 /** How long after a transfer is made the line is closed, if the carrier has not closed it itself. */
 const TRANSFER_CLOSE_MS = 3_000;
 const MAX_SUMMARY_CHARS = 400;
+/** A briefing the assistant has not started within this long is taken as done: the caller is not kept waiting on it. */
+const BRIEFING_START_MS = 10_000;
+/** And one that runs on is cut short. */
+const BRIEFING_MAX_MS = 45_000;
 
 export type CallInfo = {
   callSid: string;
@@ -64,7 +68,7 @@ export type OpenSession = (
 ) => CallSession | { refused: string };
 
 /** Where a transfer goes: one of the owner's destinations, by name. */
-type TransferTarget = {
+export type TransferTarget = {
   name: string;
   /** A phone number in E.164 form or a `sip:` address. */
   destination: string;
@@ -79,6 +83,21 @@ export type TransferOutcome = {
   status: number;
   /** The caller may come back to the assistant when nobody takes the transfer. */
   returnable?: boolean;
+  /** Why it did not go through, as the assistant is told it: "nobody answered". */
+  why?: string;
+};
+
+/**
+ * For a carrier that connects a warm transfer itself: the assistant speaks to
+ * the person who picked up. Its voice goes where the carrier sends `play`
+ * meanwhile, and the caller hears none of it.
+ */
+export type Briefing = {
+  /**
+   * Has the assistant tell them who is calling, then `askForKey` if given.
+   * Settles once it has been heard, with whether the assistant said anything.
+   */
+  brief(options: { askForKey?: string }): Promise<boolean>;
 };
 
 /** One live call's audio and call control, as its carrier provides them. */
@@ -89,8 +108,12 @@ export type CallLeg = {
   clear(): void;
   /** Asks to be told, through `played(name)`, once everything played so far has been heard. */
   drain(name: string): void;
-  /** Hands the call to `target`. `resume` continues the conversation if the caller comes back. */
-  transfer(target: TransferTarget, resume: string | undefined): Promise<TransferOutcome>;
+  /**
+   * Hands the call to `target`. `resume` continues the conversation if the
+   * caller comes back. `briefing`, on a warm transfer: the assistant can brief
+   * the person who picks up.
+   */
+  transfer(target: TransferTarget, resume: string | undefined, briefing?: Briefing): Promise<TransferOutcome>;
 };
 
 /** What the carrier's code does when the call is over, and hears about how it ended. */
@@ -104,7 +127,7 @@ type CallHooks = {
    */
   ended(why: string, transferPending: boolean): void;
   /** How a call that ended while a transfer was asked really ended, once the carrier has answered. */
-  outcome(reason: "transfer" | "caller"): void;
+  outcome(reason: string): void;
 };
 
 export type CallOptions = {
@@ -193,6 +216,17 @@ export function connectCall(options: CallOptions): ConnectedCall {
   let transferring = false;
   /** The carrier has been asked to transfer the call and has not answered yet. */
   let transferAsked = false;
+  /** The assistant is briefing the person a warm transfer reached: done when it has spoken and been heard. */
+  let briefing: { spoke: boolean; done(): void } | undefined;
+  /** What the assistant is doing, by its last status. */
+  let speaking = false;
+  /**
+   * A briefing that was cut short: what is left of it was meant for the
+   * person who picked up, so it is dropped until the assistant stops.
+   */
+  let quiet: { started: boolean; timers: NodeJS.Timeout[] } | undefined;
+  /** Why the line closed, as the carrier said. */
+  let closeReason: string | undefined;
   /** Ends the session of a call that stopped while the carrier was being asked, once it is known why. */
   let endSession: ((transferred: boolean) => void) | undefined;
   let chain: Promise<void> = Promise.resolve();
@@ -212,8 +246,10 @@ export function connectCall(options: CallOptions): ConnectedCall {
   const end = (reason?: string): void => {
     if (closed) return;
     closed = true;
+    closeReason = reason;
     if (drainTimer) clearTimeout(drainTimer);
     if (transferTimer) clearTimeout(transferTimer);
+    briefing?.done();
     dtmf.close();
     client.readyState = 3;
     hooks.release();
@@ -267,41 +303,102 @@ export function connectCall(options: CallOptions): ConnectedCall {
     const callSid = call.callSid;
     afterPlayback("transfer", () => {
       transferAsked = true;
-      void leg.transfer(target, resumeId).then((result) => {
-        transferAsked = false;
-        if (result.ok) {
-          log.info("call transferred", { callSid, to: target.name });
-          endReason = "transfer";
-          // A transfer that cannot come back is over once it is made. If the line ended before the
-          // carrier answered, the last word on the call waited for this.
-          endSession?.(true);
-          if (closed && !result.returnable) hooks.outcome("transfer");
-          // The carrier now closes the line itself; do not wait for it forever.
-          setTimeout(() => end("transfer"), TRANSFER_CLOSE_MS).unref?.();
-          return;
-        }
-        log.warn("call transfer failed", { callSid, to: target.name, status: result.status });
-        if (closed) {
-          // The line ended while the carrier was asked, and not for a transfer: the caller hung up.
-          endSession?.(false);
-          hooks.outcome("caller");
-          return;
-        }
-        transferTo = undefined;
-        transferring = false;
-        transferSpoken = false;
-        if (sessionDone !== undefined) {
-          // Nobody is left to apologise: do not leave the caller on a silent line.
-          hangUp(sessionDone);
-          return;
-        }
-        sendEvent({
-          type: "text.input",
-          text: "(system) The transfer did not go through. Apologise, and offer to help yourself or to try again."
+      void leg
+        .transfer(target, resumeId, options.transfers?.warm ? { brief: (asked) => brief(target, asked) } : undefined)
+        .then((result) => {
+          transferAsked = false;
+          if (result.ok) {
+            log.info("call transferred", { callSid, to: target.name });
+            endReason = "transfer";
+            // A transfer that cannot come back is over once it is made. If the line ended before the
+            // carrier answered, the last word on the call waited for this.
+            endSession?.(true);
+            if (closed && !result.returnable) hooks.outcome("transfer");
+            // The carrier now closes the line itself; do not wait for it forever.
+            setTimeout(() => end("transfer"), TRANSFER_CLOSE_MS).unref?.();
+            return;
+          }
+          log.warn("call transfer failed", { callSid, to: target.name, status: result.status });
+          if (closed) {
+            // The line ended while the carrier was asked, and not for a transfer: usually the caller hung up.
+            endSession?.(false);
+            hooks.outcome(closeReason ?? "caller");
+            return;
+          }
+          transferTo = undefined;
+          transferring = false;
+          transferSpoken = false;
+          const unfinished = briefing;
+          if (unfinished) {
+            unfinished.done();
+            if (speaking || !unfinished.spoke) silenceBriefing(speaking);
+          }
+          if (sessionDone !== undefined) {
+            // Nobody is left to apologise: do not leave the caller on a silent line.
+            hangUp(sessionDone);
+            return;
+          }
+          sendEvent({
+            type: "text.input",
+            text: result.why
+              ? `(system) The transfer to ${target.name} did not go through: ${result.why}. Tell the caller, and offer to help yourself, to try again or to take a message.`
+              : "(system) The transfer did not go through. Apologise, and offer to help yourself or to try again."
+          });
         });
-      });
     });
   };
+
+  /** Drops the assistant's audio until it has finished what it was saying, or never starts. */
+  const silenceBriefing = (started: boolean): void => {
+    const current = {
+      started,
+      timers: [
+        setTimeout(() => {
+          if (quiet === current && !current.started) quiet = undefined;
+        }, BRIEFING_START_MS),
+        setTimeout(() => {
+          if (quiet === current) quiet = undefined;
+        }, BRIEFING_MAX_MS)
+      ]
+    };
+    for (const timer of current.timers) timer.unref?.();
+    quiet = current;
+  };
+
+  /** The assistant tells the person a warm transfer reached what the call is about. */
+  const brief = (target: TransferTarget, asked: { askForKey?: string }): Promise<boolean> =>
+    new Promise<boolean>((resolve) => {
+      if (closed || !session || sessionDone !== undefined) return resolve(false);
+      let start: NodeJS.Timeout | undefined = undefined;
+      let limit: NodeJS.Timeout | undefined = undefined;
+      const current = {
+        spoke: false,
+        done() {
+          if (briefing !== current) return;
+          briefing = undefined;
+          clearTimeout(start);
+          clearTimeout(limit);
+          resolve(current.spoke);
+        }
+      };
+      briefing = current;
+      start = setTimeout(() => {
+        if (!current.spoke) current.done();
+      }, BRIEFING_START_MS);
+      limit = setTimeout(() => current.done(), BRIEFING_MAX_MS);
+      start.unref?.();
+      limit.unref?.();
+      sendEvent({
+        type: "text.input",
+        text: [
+          `(system) ${target.name} has picked up. You are speaking to them now, and the caller cannot hear you.`,
+          `In one or two short sentences, tell them who is calling and what they need${target.summary ? `: ${target.summary}` : ""}.`,
+          ...(options.language ? [`Speak the language "${options.language}".`] : []),
+          ...(asked.askForKey ? [`Then say exactly: "${spokenLine(asked.askForKey)}"`] : []),
+          "Say nothing else, and do not greet the caller."
+        ].join(" ")
+      });
+    });
 
   const transferTool = (): ToolDefinition[] => {
     const transfers = options.transfers;
@@ -321,7 +418,7 @@ export function connectCall(options: CallOptions): ConnectedCall {
               ? {
                   summary: {
                     type: "string",
-                    description: `One or two short sentences for the person who takes the call: who is calling and what they need. It is read to them before they are connected${
+                    description: `One or two short sentences for the person who takes the call: who is calling and what they need. It is told to them before they are connected${
                       options.language
                         ? `, by a voice for the language "${options.language}": write it in that language`
                         : ""
@@ -362,6 +459,7 @@ export function connectCall(options: CallOptions): ConnectedCall {
       if (closed) return;
       if (typeof data !== "string") {
         if (hangingUp && pendingMark) return;
+        if (quiet) return;
         leg.play(data);
         return;
       }
@@ -374,6 +472,22 @@ export function connectCall(options: CallOptions): ConnectedCall {
       if (event.type === "status") {
         // The caller spoke over the assistant: drop what the carrier still holds.
         if (event.state === "hearing") leg.clear();
+        if (event.state === "speaking") speaking = true;
+        else if (event.state === "listening" || event.state === "ready") speaking = false;
+        if (quiet) {
+          if (event.state === "speaking") quiet.started = true;
+          else if (quiet.started && !speaking) {
+            for (const timer of quiet.timers) clearTimeout(timer);
+            quiet = undefined;
+          }
+        }
+        if (briefing) {
+          const current = briefing;
+          if (event.state === "speaking") current.spoke = true;
+          else if (current.spoke && (event.state === "listening" || event.state === "ready")) {
+            afterPlayback("briefed", () => current.done());
+          }
+        }
         if (transferTo && !transferring) {
           if (event.state === "speaking") transferSpoken = true;
           else if (transferSpoken && (event.state === "listening" || event.state === "ready")) completeTransfer();
@@ -389,6 +503,7 @@ export function connectCall(options: CallOptions): ConnectedCall {
     close(_code, reason) {
       if (closed) return;
       sessionDone = reason || "ended";
+      briefing?.done();
       // The session is done. A transfer in progress ends the line itself,
       // and one that was only waiting for its announcement goes through now.
       if (transferring) return;

@@ -196,7 +196,7 @@ export class RtpSession {
   private readonly options: RtpSessionOptions;
   private readonly jitterPackets: number;
   private readonly silenceMs: number;
-  private readonly maxQueued: number;
+  private maxQueued: number;
   private remote: RtpAddress;
   private held = false;
   private closed = false;
@@ -258,10 +258,27 @@ export class RtpSession {
     this.queue.push({ mark: name });
   }
 
-  /** A re-INVITE moved the other side or changed hold. */
-  update(change: { remote?: RtpAddress; held?: boolean }): void {
+  /** A re-INVITE moved the other side, changed hold, or changed the codec. */
+  update(change: {
+    remote?: RtpAddress;
+    held?: boolean;
+    /** A new codec: what is queued in the old one is dropped, and the old codec is closed. */
+    media?: { payloadType: number; dtmfPayloadType?: number; codec: MediaCodec; ptime: number };
+  }): void {
     if (this.closed) return;
-    const { remote } = change;
+    const { remote, media } = change;
+    if (media) {
+      const old = this.options.codec;
+      this.clear();
+      this.options.codec = media.codec;
+      this.options.payloadType = media.payloadType;
+      this.options.dtmfPayloadType = media.dtmfPayloadType;
+      this.options.ptime = media.ptime;
+      this.maxQueued = Math.floor(MAX_QUEUE_MS / media.ptime);
+      if (old !== media.codec) old.close();
+      // Packets in flight in the old format are not waited for.
+      this.resetIncoming();
+    }
     if (remote && (remote.address !== this.remote.address || remote.port !== this.remote.port)) {
       this.remote = remote;
       // The new source must be accepted afresh, as at the start of the call.

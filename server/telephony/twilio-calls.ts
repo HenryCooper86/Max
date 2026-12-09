@@ -131,21 +131,8 @@ export function callSettingsFromEnv(
       problems.push("TELEPHONY_PUBLIC_URL must be the relay's public address, like https://voice.example.com");
     }
   }
-  const transferTargets = new Map<string, string>();
-  for (const entry of (env.TELEPHONY_TRANSFER_NUMBERS ?? "").split(",")) {
-    const item = entry.trim();
-    if (!item) continue;
-    const at = item.indexOf("=");
-    const name = at > 0 ? item.slice(0, at).trim() : "";
-    const destination = at > 0 ? item.slice(at + 1).trim() : "";
-    if (!TARGET_NAME.test(name) || !(E164.test(destination) || SIP_URI.test(destination))) {
-      problems.push(
-        `TELEPHONY_TRANSFER_NUMBERS: ${JSON.stringify(item.slice(0, 40))} must look like support=+14155550100 or sales=sip:sales@example.com`
-      );
-      continue;
-    }
-    transferTargets.set(name, destination);
-  }
+  const { targets: transferTargets, problems: transferProblems } = parseTransferTargets(env.TELEPHONY_TRANSFER_NUMBERS);
+  problems.push(...transferProblems);
   if (transferTargets.size > 0 && !carrier.canTransfer) {
     problems.push(`TELEPHONY_TRANSFER_NUMBERS needs ${carrier.needs}`);
   }
@@ -387,6 +374,27 @@ type Watched = {
   expiresAt: number;
   timer?: NodeJS.Timeout;
 };
+
+/** TELEPHONY_TRANSFER_NUMBERS: `support=+14155550100,sales=sip:sales@example.com`, by name. */
+export function parseTransferTargets(raw: string | undefined): { targets: Map<string, string>; problems: string[] } {
+  const targets = new Map<string, string>();
+  const problems: string[] = [];
+  for (const entry of (raw ?? "").split(",")) {
+    const item = entry.trim();
+    if (!item) continue;
+    const at = item.indexOf("=");
+    const name = at > 0 ? item.slice(0, at).trim() : "";
+    const destination = at > 0 ? item.slice(at + 1).trim() : "";
+    if (!TARGET_NAME.test(name) || !(E164.test(destination) || SIP_URI.test(destination))) {
+      problems.push(
+        `TELEPHONY_TRANSFER_NUMBERS: ${JSON.stringify(item.slice(0, 40))} must look like support=+14155550100 or sales=sip:sales@example.com`
+      );
+      continue;
+    }
+    targets.set(name, destination);
+  }
+  return { targets, problems };
+}
 
 export type PlaceCallInput = { to?: unknown; context?: unknown; userId?: unknown; voicemailMessage?: unknown };
 

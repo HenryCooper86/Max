@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SIP interop: real SIP software (Asterisk and SIPp) phones the relay's SIP endpoint, and Asterisk plays the trunk the
-# relay registers with and places a call through.
+# relay registers with and places a call through. Asterisk also refreshes a long call's session timer, and carries out
+# a transfer the relay asks for with REFER.
 # Needs `asterisk` and `sip-tester` (SIPp) installed, and `npm ci` done. Run from anywhere; works from the repo root.
 # Logs go to $SIP_INTEROP_LOGS (default: a temp dir) so CI can upload them.
 set -euo pipefail
@@ -13,6 +14,8 @@ RELAY_LOG="$LOGS/relay.log"
 AST_LOG="$LOGS/asterisk.log"
 RELAY_HTTP_PORT="${RELAY_HTTP_PORT:-18787}"
 SIP_PORT=5070
+XFER_PORT=5072
+TRANSFER_TARGET="+15550002"
 AST_PORT=5080
 PHONE="+14155550100"
 DIALLED="+14155550123"
@@ -189,6 +192,42 @@ type=aor
 max_contacts=1
 remove_existing=yes
 
+; Calls to the transfer script (scripts/sip-interop/transfer.ts). Its REFER sends the other side of the call to the
+; number in Refer-To, in this endpoint's context.
+[relay-xfer]
+type=endpoint
+transport=transport-udp
+context=xfer-target
+disallow=all
+allow=ulaw
+dtmf_mode=rfc4733
+direct_media=no
+rtp_symmetric=yes
+aors=relay-xfer
+
+[relay-xfer]
+type=aor
+contact=sip:127.0.0.1:$XFER_PORT
+
+; Calls with a 90-second session timer that Asterisk refreshes (RFC 4028): the relay must answer each refresh.
+[relay-timer]
+type=endpoint
+transport=transport-udp
+context=to-relay
+disallow=all
+allow=ulaw
+dtmf_mode=rfc4733
+direct_media=no
+rtp_symmetric=yes
+aors=relay-timer
+timers=always
+timers_min_se=90
+timers_sess_expires=90
+
+[relay-timer]
+type=aor
+contact=sip:127.0.0.1:$SIP_PORT
+
 ; Requests from the relay's address are the relay's: its INVITEs come From its caller ID, not its user name.
 [relay-identify]
 type=identify
@@ -199,6 +238,34 @@ CONF
 cat >"$AST/extensions.conf" <<'CONF'
 [general]
 [globals]
+
+; A call that lasts past two session refreshes, and says so when it reached the end.
+[long-call]
+exten => s,1,NoOp(The relay answered a long call)
+ same => n,Wait(1)
+ same => n,SendDTMF(12#)
+ same => n,Playtones(440/500,0/500)
+ same => n,Wait(100)
+ same => n,Set(GLOBAL(LONGCALL)=done)
+ same => n,StopPlaytones()
+ same => n,Hangup()
+
+; The call the transfer script gets: a dial, so there is someone on the other side to transfer.
+[call-xfer]
+exten => s,1,Dial(PJSIP/+14155550100@relay-xfer,30)
+ same => n,Hangup()
+
+; Where the transfer lands: it notes the number it was sent to, and rings someone who answers. Asterisk's NOTIFY
+; says 200 once the caller is bridged with them (a target that only answers itself would end in 503).
+[xfer-target]
+exten => _+X.,1,Set(GLOBAL(TRANSFERRED)=${EXTEN})
+ same => n,Dial(Local/s@xfer-answer,10)
+ same => n,Hangup()
+
+[xfer-answer]
+exten => s,1,Answer()
+ same => n,Wait(3)
+ same => n,Hangup()
 
 ; The number the relay dials through the trunk: answer, press keys, play tones, hang up.
 [from-relay]
@@ -335,6 +402,61 @@ sleep 1
 if wait_for_no_channels; then pass "registered: the call ended"; else fail "registered: the call did not end within 30 s"; fi
 sleep 1
 check_call "registered-contact" "$before"
+
+# ---- session timers and REFER
+say "A 100-second call with a 90-second session timer that Asterisk refreshes"
+timer_before="$(wc -l <"$RELAY_LOG")"
+ast "channel originate PJSIP/$PHONE@relay-timer extension s@long-call"
+
+say "A transfer with REFER, carried out by Asterisk (meanwhile)"
+TRANSFER_LOG="$LOGS/transfer.log"
+(
+  cd "$ROOT"
+  exec env \
+    SIP_LISTEN="udp:127.0.0.1:$XFER_PORT" \
+    SIP_ALLOWED_SOURCES=127.0.0.1 \
+    SIP_RTP_PORTS=40400-40499 \
+    SIP_PUBLIC_ADDRESS=127.0.0.1 \
+    SIP_CODECS=pcmu \
+    TELEPHONY_TRANSFER_NUMBERS="desk=$TRANSFER_TARGET" \
+    TRANSFER_TO=desk \
+    node --import tsx scripts/sip-interop/transfer.ts
+) >"$TRANSFER_LOG" 2>&1 &
+TRANSFER_PID=$!
+for _ in $(seq 1 60); do
+  grep "transfer: SIP ready" "$TRANSFER_LOG" >/dev/null && break
+  sleep 0.5
+done
+ast "channel originate Local/s@call-xfer application Wait 40"
+set +e
+wait "$TRANSFER_PID"
+transfer_code=$?
+set -e
+sed 's/^/      /' "$TRANSFER_LOG" | grep -E "transfer:|REFER|transfer answered|call transferred|call ended" || true
+if [ "$transfer_code" -eq 0 ]; then pass "the transfer script saw the call end in a transfer"; else fail "the transfer did not complete (exit $transfer_code; see transfer.log)"; fi
+if grep "SIP transfer answered" "$TRANSFER_LOG" | grep '"status":200' >/dev/null; then
+  pass "Asterisk's NOTIFY said 200"
+else
+  fail "no NOTIFY with 200 from Asterisk"
+fi
+if ast "dialplan show globals" 2>/dev/null | grep "TRANSFERRED=$TRANSFER_TARGET" >/dev/null; then
+  pass "Asterisk sent the caller to $TRANSFER_TARGET"
+else
+  fail "the transfer never reached $TRANSFER_TARGET"
+fi
+
+say "The long call reaches its end"
+for _ in $(seq 1 150); do
+  ast "core show channels count" 2>/dev/null | grep "^0 active channels" >/dev/null && break
+  sleep 1
+done
+if ast "dialplan show globals" 2>/dev/null | grep "LONGCALL=done" >/dev/null; then
+  pass "the long call lasted past two session refreshes"
+else
+  fail "the long call ended early: a session refresh may have failed"
+fi
+if grep "SIP session expired" "$RELAY_LOG" >/dev/null; then fail "the relay let a session expire"; else pass "no session expired"; fi
+check_call "session-timer" "$timer_before"
 
 # ---- SIPp
 SIPP_COMMON=(-sn uac "127.0.0.1:$SIP_PORT" -s "$PHONE" -m 1 -d 2000 -timeout 20s -trace_err -error_file "$LOGS/sipp-error.log")

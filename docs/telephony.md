@@ -494,14 +494,16 @@ The relay can also be a SIP endpoint itself: a SIP trunk or a phone system (PBX)
 straight to the relay, with no carrier in between. This is a beta.
 
 - **What works:** answering calls, placing calls through a trunk (`POST /v1/calls` and campaigns), registering with a
-  trunk or PBX, audio in G.711 (μ-law and A-law) and Opus, keypad digits (RFC 4733 events and SIP `INFO`), barge-in,
-  hang-up from either side, hold and the other side moving (re-`INVITE` and `UPDATE`), and digest authentication both
-  ways: the relay answers the trunk's challenges, and challenges callers with `SIP_INBOUND_SECRET`.
-- **Not yet:** transfers (`transfer_call` is not offered on SIP calls), a voicemail message on placed calls (there is
-  no answering-machine detection), and encryption (TLS and SRTP).
+  trunk or PBX, transfers (`REFER`), audio in G.711 (μ-law and A-law) and Opus, keypad digits (RFC 4733 events and SIP
+  `INFO`), barge-in, hang-up from either side, hold, the other side moving or changing codec (re-`INVITE` and
+  `UPDATE`), session timers, and digest authentication both ways: the relay answers the trunk's challenges, and
+  challenges callers with `SIP_INBOUND_SECRET`.
+- **Not yet:** warm transfers (the person who picks up is not told what the call is about), a voicemail message on
+  placed calls (there is no answering-machine detection), and encryption (TLS and SRTP).
 - **Tested against** Asterisk and SIPp in CI: Asterisk calls the relay, the relay registers with Asterisk and places a
-  call through it, and Asterisk calls the relay at its registered address. Other trunks and PBXs should work, but no
-  real trunk has been tried yet.
+  call through it, Asterisk calls the relay at its registered address, carries out a transfer the relay asks for, and
+  keeps a call with a 90-second session timer going past two refreshes. Other trunks and PBXs should work, but no real
+  trunk has been tried yet.
 
 Set it up:
 
@@ -515,6 +517,20 @@ SIP_RTP_PORTS=10000-10199            # open these UDP ports too
 Then point the trunk or PBX at `sip:<number>@203.0.113.5:5060`. A call's record has the channel `phone` and the SIP
 `Call-ID` as its call id. The caller's number comes from `P-Asserted-Identity`, or else `From`, and the number dialled
 from the request URI.
+
+### Transfers and session timers
+
+With `TELEPHONY_TRANSFER_NUMBERS` set, SIP calls get the `transfer_call` tool too (see
+[transferring](#transferring-to-a-person)). Once the assistant has announced the transfer, the relay sends `REFER` and
+the trunk or PBX carries it out: a phone number goes as `sip:<number>@<trunk>`, or to the PBX the call came from when
+there is no `SIP_TRUNK`, and a `sip:` destination goes as it is. A `NOTIFY` saying `200` means the transfer worked, and
+the relay hangs up; one saying otherwise, or a refused `REFER`, brings the assistant back to apologise. These are blind
+transfers: `TELEPHONY_WARM_TRANSFER` is for Twilio.
+
+Session timers (RFC 4028) clear calls whose other end vanished without a `BYE`. When the other side asks for one, the
+relay agrees to its interval (90 seconds at least), answers its refreshes, and hangs up when they stop. When the relay
+is the refresher, it sends an `UPDATE` (or a re-`INVITE` if the other side does not take `UPDATE`) every half interval.
+Calls the relay places ask for 30 minutes.
 
 ### Placing calls and registering
 
@@ -578,8 +594,8 @@ A free tunnel's address usually changes every time you start it, so update both 
 
 ## Limits
 
-- **Twilio and Telnyx, and direct SIP in beta.** Direct SIP answers and places calls but does not transfer them yet:
-  see [direct SIP](#direct-sip-beta). Telnyx has not been run on a real call: see [Telnyx](#telnyx).
+- **Twilio and Telnyx, and direct SIP in beta.** Direct SIP answers, places and transfers calls, without encryption
+  yet: see [direct SIP](#direct-sip-beta). Telnyx has not been run on a real call: see [Telnyx](#telnyx).
 - **Calls are not recorded unless you ask.** With `CONVERSATION_RECORDING=phone` the relay writes each call's audio
   to a file: see [recording the audio](conversations.md#recording-the-audio), and check what the law and your callers'
   consent require where you operate. Otherwise audio is never stored, and the

@@ -5,6 +5,7 @@
  */
 
 import net from "node:net";
+import { parseTransferTargets } from "../twilio-calls";
 import type { Codec } from "./sdp";
 import type { ListenOn, TransportName } from "./transport";
 
@@ -24,6 +25,8 @@ export type SipSettings = {
   trunk?: SipTrunk;
   /** The number outbound calls come from. */
   callerId?: string;
+  /** TELEPHONY_TRANSFER_NUMBERS: where `transfer_call` may send a call, by name. */
+  transferTargets: Map<string, string>;
 };
 
 type SipTrunk = {
@@ -229,6 +232,9 @@ export function sipSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): {
     warnings.push(`SIP_INBOUND_SECRET is short: use at least ${MIN_SECRET_CHARS} random characters`);
   }
 
+  const transfers = parseTransferTargets(env.TELEPHONY_TRANSFER_NUMBERS);
+  problems.push(...transfers.problems);
+
   const maxCalls = Number(env.TELEPHONY_MAX_CALLS);
   return {
     settings: {
@@ -241,7 +247,8 @@ export function sipSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): {
       ...(inboundSecret ? { inboundSecret } : {}),
       maxCalls: Number.isInteger(maxCalls) && maxCalls > 0 ? Math.min(maxCalls, 1_000) : 20,
       ...(trunk ? { trunk } : {}),
-      ...(callerId ? { callerId } : {})
+      ...(callerId ? { callerId } : {}),
+      transferTargets: transfers.targets
     },
     problems,
     warnings

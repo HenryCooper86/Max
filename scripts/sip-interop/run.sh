@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SIP interop: real SIP software (Asterisk and SIPp) phones the relay's SIP endpoint, and Asterisk plays the trunk the
-# relay registers with and places a call through. Asterisk also refreshes a long call's session timer, and carries out
-# a transfer the relay asks for with REFER.
+# relay registers with and places a call through. Asterisk also refreshes a long call's session timer, carries out
+# a transfer the relay asks for with REFER, and calls and is called over TLS with encrypted audio (SDES and SRTP).
 # Needs `asterisk` and `sip-tester` (SIPp) installed, and `npm ci` done. Run from anywhere; works from the repo root.
 # Logs go to $SIP_INTEROP_LOGS (default: a temp dir) so CI can upload them.
 set -euo pipefail
@@ -14,9 +14,13 @@ RELAY_LOG="$LOGS/relay.log"
 AST_LOG="$LOGS/asterisk.log"
 RELAY_HTTP_PORT="${RELAY_HTTP_PORT:-18787}"
 SIP_PORT=5070
+SIP_TLS_PORT=5071
 XFER_PORT=5072
+PLACE_TLS_PORT=5073
 TRANSFER_TARGET="+15550002"
 AST_PORT=5080
+AST_TLS_PORT=5081
+SECURE_CALLER="tlsrelay"
 PHONE="+14155550100"
 DIALLED="+14155550123"
 TRUNK_USER="relay"
@@ -56,6 +60,13 @@ trap cleanup EXIT
 
 command -v asterisk >/dev/null || { echo "asterisk is not installed"; exit 2; }
 command -v sipp >/dev/null || { echo "sipp is not installed (apt: sip-tester)"; exit 2; }
+command -v openssl >/dev/null || { echo "openssl is not installed"; exit 2; }
+
+# ---- a certificate for 127.0.0.1, which Asterisk and the relay both serve, and the relay trusts
+TLS="$WORK/tls"
+mkdir -p "$TLS"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj "/CN=127.0.0.1" \
+  -addext "subjectAltName=IP:127.0.0.1" -keyout "$TLS/key.pem" -out "$TLS/cert.pem" 2>/dev/null
 
 # ---- Asterisk
 say "Starting Asterisk"
@@ -135,6 +146,49 @@ bind=127.0.0.1:$AST_PORT
 type=transport
 protocol=tcp
 bind=127.0.0.1:$AST_PORT
+
+[transport-tls]
+type=transport
+protocol=tls
+bind=127.0.0.1:$AST_TLS_PORT
+cert_file=$TLS/cert.pem
+priv_key_file=$TLS/key.pem
+method=tlsv1_2
+
+[global]
+type=global
+; Calls from the relay's address are the trunk customer's (relay), except those From $SECURE_CALLER.
+endpoint_identifier_order=username,ip,anonymous
+
+; Asterisk calls the relay over TLS, with SDES keys for SRTP.
+[relay-tls]
+type=endpoint
+transport=transport-tls
+context=to-relay
+disallow=all
+allow=ulaw
+dtmf_mode=rfc4733
+direct_media=no
+rtp_symmetric=yes
+media_encryption=sdes
+aors=relay-tls
+from_user=asterisk
+
+[relay-tls]
+type=aor
+contact=sip:127.0.0.1:$SIP_TLS_PORT;transport=tls
+
+; The placing script (scripts/sip-interop/place.ts) calls through Asterisk over TLS as $SECURE_CALLER, with SRTP.
+[$SECURE_CALLER]
+type=endpoint
+transport=transport-tls
+context=from-secure-relay
+disallow=all
+allow=ulaw
+dtmf_mode=rfc4733
+direct_media=no
+rtp_symmetric=yes
+media_encryption=sdes
 
 [relay-udp]
 type=endpoint
@@ -267,6 +321,18 @@ exten => s,1,Answer()
  same => n,Wait(3)
  same => n,Hangup()
 
+; An encrypted call the placing script makes: as from-relay, and it notes how many packets it could decrypt.
+[from-secure-relay]
+exten => _+X.,1,Answer()
+ same => n,Wait(1)
+ same => n,SendDTMF(34#)
+ same => n,Playtones(440/500,0/500)
+ same => n,Wait(3)
+ same => n,Set(GLOBAL(SECURE_RX)=${CHANNEL(rtcp,rxcount)})
+ same => n,Set(GLOBAL(SECURE_MEDIA)=${CHANNEL(rtp,secure)})
+ same => n,StopPlaytones()
+ same => n,Hangup()
+
 ; The number the relay dials through the trunk: answer, press keys, play tones, hang up.
 [from-relay]
 exten => _+X.,1,Answer()
@@ -313,7 +379,9 @@ mkdir -p "$STUDIO_DIR"
     USER_MEMORY_FILE=off \
     TESTING_DATABASE=off \
     TESTING_HISTORY_DIR=off \
-    SIP_LISTEN="udp:127.0.0.1:$SIP_PORT,tcp:127.0.0.1:$SIP_PORT" \
+    SIP_LISTEN="udp:127.0.0.1:$SIP_PORT,tcp:127.0.0.1:$SIP_PORT,tls:127.0.0.1:$SIP_TLS_PORT" \
+    SIP_TLS_CERT="$TLS/cert.pem" \
+    SIP_TLS_KEY="$TLS/key.pem" \
     SIP_ALLOWED_SOURCES=127.0.0.1 \
     SIP_RTP_PORTS=40000-40199 \
     SIP_PUBLIC_ADDRESS=127.0.0.1 \
@@ -359,7 +427,7 @@ check_call() { # name, log offset (lines before the call)
   if grep -q 'call ended.*"reason":"caller"' <<<"$seg"; then pass "$name: call ended with reason caller"; else fail "$name: no 'reason\":\"caller\"' on call ended"; fi
 }
 
-for transport in udp tcp; do
+for transport in udp tcp tls; do
   say "Asterisk calls the relay over $transport"
   before="$(wc -l <"$RELAY_LOG")"
   ast "channel originate PJSIP/$PHONE@relay-$transport extension s@to-relay"
@@ -368,6 +436,56 @@ for transport in udp tcp; do
   sleep 1
   check_call "asterisk-$transport" "$before"
 done
+if tail -n +"$((before + 1))" "$RELAY_LOG" | grep "SIP call answered" | grep '"transport":"tls","encrypted":true' >/dev/null; then
+  pass "tls: the relay answered with encrypted audio"
+else
+  fail "tls: the relay did not log an encrypted call"
+fi
+
+say "The relay places an encrypted call through Asterisk over TLS"
+PLACE_LOG="$LOGS/place.log"
+set +e
+(
+  cd "$ROOT"
+  exec env \
+    SIP_LISTEN="tls:127.0.0.1:$PLACE_TLS_PORT" \
+    SIP_TLS_CERT="$TLS/cert.pem" \
+    SIP_TLS_KEY="$TLS/key.pem" \
+    SIP_TLS_CA="$TLS/cert.pem" \
+    SIP_SRTP=required \
+    SIP_TRUNK="sips:127.0.0.1:$AST_TLS_PORT" \
+    SIP_CALLER_ID="$SECURE_CALLER" \
+    SIP_RTP_PORTS=40600-40699 \
+    SIP_PUBLIC_ADDRESS=127.0.0.1 \
+    SIP_CODECS=pcmu \
+    CALL_TO="$DIALLED" \
+    node --import tsx scripts/sip-interop/place.ts
+) >"$PLACE_LOG" 2>&1
+place_code=$?
+set -e
+if [ "$place_code" -eq 0 ]; then pass "place: the call ended with Asterisk hanging up"; else fail "place: exit $place_code (see place.log)"; fi
+if grep "SIP call answered" "$PLACE_LOG" | grep '"transport":"tls","encrypted":true' >/dev/null; then
+  pass "place: the call's audio was encrypted"
+else
+  fail "place: no encrypted call in place.log"
+fi
+line="$(grep "SIP call ended" "$PLACE_LOG" | tail -n 1 || true)"
+echo "      $line"
+pin="$(sed -n 's/.*"packetsIn":\([0-9]*\).*/\1/p' <<<"$line")"
+digits="$(sed -n 's/.*"digits":\([0-9]*\).*/\1/p' <<<"$line")"
+if [ "${pin:-0}" -gt 50 ]; then pass "place: the relay decrypted packetsIn=$pin (> 50)"; else fail "place: packetsIn=${pin:-?} (need > 50)"; fi
+if [ "${digits:-0}" -ge 2 ]; then pass "place: digits=$digits (>= 2)"; else fail "place: digits=${digits:-?} (need >= 2)"; fi
+secure_rx="$(ast "dialplan show globals" 2>/dev/null | sed -n 's/.*SECURE_RX=\([0-9]*\).*/\1/p')"
+if ast "dialplan show globals" 2>/dev/null | grep "SECURE_MEDIA=1" >/dev/null; then
+  pass "place: Asterisk saw the stream as encrypted"
+else
+  fail "place: Asterisk did not see the stream as encrypted"
+fi
+if [ "${secure_rx:-0}" -gt 50 ]; then
+  pass "place: Asterisk decrypted ${secure_rx} of the relay's packets (> 50)"
+else
+  fail "place: Asterisk decrypted ${secure_rx:-no} packets of the relay's (need > 50)"
+fi
 
 # ---- the relay as Asterisk's customer: registration, a placed call, and a call to the registered Contact
 say "The relay registers with Asterisk"

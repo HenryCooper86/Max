@@ -1,9 +1,12 @@
 /**
  * SDP offer and answer (RFC 3264) for a phone call with one audio stream.
  * Pure functions: text in, text or a plan out, nothing thrown on bad input,
- * because the text comes straight off the network. Only plain RTP/AVP is
- * handled; secure media is refused until SRTP exists.
+ * because the text comes straight off the network. Audio is RTP/AVP, or
+ * RTP/SAVP with keys in `a=crypto` lines (SDES, RFC 4568) when the call may be
+ * encrypted.
  */
+
+import { KEY_MATERIAL_BYTES, newKeyMaterial, SRTP_SUITES, type SrtpSuite } from "./srtp";
 
 export type Codec = "opus" | "pcmu" | "pcma";
 type Direction = "sendrecv" | "sendonly" | "recvonly" | "inactive";
@@ -21,6 +24,23 @@ export type AudioPlan = {
   direction: Direction;
   /** Packet time in ms (20 unless the remote asked otherwise via a=ptime; clamped to 10..60). */
   ptime: number;
+  /** Encrypted audio (RTP/SAVP): the suite, and each side's master key and salt. */
+  srtp?: SrtpKeys;
+};
+
+export type SrtpKeys = { suite: SrtpSuite; local: Buffer; remote: Buffer };
+
+/** A key the relay offers: an `a=crypto` line of its own offer. */
+export type OfferedKey = { tag: number; suite: SrtpSuite; material: Buffer };
+
+/** What a call may do about encryption. */
+export type SrtpPolicy = {
+  /** RTP/SAVP may be accepted. */
+  allowed: boolean;
+  /** Only RTP/SAVP is accepted. */
+  required: boolean;
+  /** The relay's key in the call so far: kept when the suite stays the same. */
+  current?: Pick<SrtpKeys, "suite" | "local">;
 };
 
 type Attribute = { name: string; value?: string };
@@ -190,9 +210,35 @@ function flip(direction: Direction): Direction {
   return direction;
 }
 
+/**
+ * The `a=crypto` lines of an m-line the relay can use, in the line's order: a known suite and one 30-byte key, with
+ * no MKI and no session parameters. A lifetime is allowed: no call lasts 2^31 packets.
+ */
+function cryptoLines(section: MediaSection): { tag: number; suite: SrtpSuite; material: Buffer }[] {
+  const usable: { tag: number; suite: SrtpSuite; material: Buffer }[] = [];
+  for (const attribute of section.attributes) {
+    if (attribute.name !== "crypto") continue;
+    const match = /^(\d{1,9})\s+([A-Z0-9_]+)\s+inline:([A-Za-z0-9+/]+={0,2})(?:\|(?:2\^)?\d{1,2}|\|\d{1,12})?\s*$/.exec(
+      attribute.value ?? ""
+    );
+    if (!match) continue;
+    const suite = match[2] as SrtpSuite;
+    if (!SRTP_SUITES.includes(suite)) continue;
+    const material = Buffer.from(match[3]!, "base64");
+    if (material.length !== KEY_MATERIAL_BYTES) continue;
+    usable.push({ tag: Number(match[1]), suite, material });
+  }
+  return usable;
+}
+
+function cryptoLine(tag: number, suite: SrtpSuite, material: Buffer): string {
+  return `a=crypto:${tag} ${suite} inline:${material.toString("base64")}`;
+}
+
 /** Checks the audio m-line can carry RTP to us, and says where. */
 function remoteOf(description: SessionDescription, section: MediaSection): { address: string; port: number } | string {
-  if (section.protocol !== "RTP/AVP") return `unsupported media protocol ${section.protocol.slice(0, 32)}`;
+  if (section.protocol !== "RTP/AVP" && section.protocol !== "RTP/SAVP")
+    return `unsupported media protocol ${section.protocol.slice(0, 32)}`;
   if (section.port === 0) return "audio stream rejected (port 0)";
   const address = section.connection ?? description.connection;
   if (!address) return "no connection address";
@@ -231,6 +277,8 @@ export function answerOffer(input: {
   local: { address: string; port: number };
   /** o= session id and version, so a re-INVITE answer can bump the version. */
   session: { id: string; version: number };
+  /** Absent: plain RTP only. */
+  srtp?: SrtpPolicy;
 }): { answer: string; plan: AudioPlan } | { refused: string } {
   const { offer, codecs, local, session } = input;
   let chosen: { section: MediaSection; codec: Codec; payloadType: number } | undefined;
@@ -248,6 +296,21 @@ export function answerOffer(input: {
   const remote = remoteOf(offer, section);
   if (typeof remote === "string") return { refused: remote };
 
+  let srtp: SrtpKeys | undefined;
+  let crypto: string | undefined;
+  if (section.protocol === "RTP/SAVP") {
+    if (!input.srtp?.allowed) return { refused: "encrypted audio (RTP/SAVP) is not allowed on this call" };
+    const theirs = cryptoLines(section)[0];
+    if (!theirs) return { refused: "no usable a=crypto line" };
+    const current = input.srtp.current;
+    if (current?.local.equals(theirs.material)) return { refused: "the offer reuses the relay's key" };
+    const mine = current && current.suite === theirs.suite ? current.local : newKeyMaterial();
+    srtp = { suite: theirs.suite, local: mine, remote: theirs.material };
+    crypto = cryptoLine(theirs.tag, theirs.suite, mine);
+  } else if (input.srtp?.required) {
+    return { refused: "plain audio (RTP/AVP) is not allowed on this call" };
+  }
+
   const held = isHoldAddress(remote.address);
   const direction = held ? "inactive" : flip(declaredDirection(offer, section));
   const ptime = packetTime(section);
@@ -261,16 +324,30 @@ export function answerOffer(input: {
       continue;
     }
     const formats = dtmf ? [payloadType, dtmf.payloadType] : [payloadType];
-    lines.push(`m=audio ${local.port} RTP/AVP ${formats.join(" ")}`, rtpmapLine(codec, payloadType));
+    lines.push(`m=audio ${local.port} ${section.protocol} ${formats.join(" ")}`, rtpmapLine(codec, payloadType));
     if (codec === "opus") lines.push(`a=fmtp:${payloadType} useinbandfec=1`);
     if (dtmf)
       lines.push(`a=rtpmap:${dtmf.payloadType} telephone-event/8000`, `a=fmtp:${dtmf.payloadType} ${dtmf.fmtp}`);
     lines.push(`a=ptime:${ptime}`, `a=${direction}`);
+    if (crypto) lines.push(crypto);
   }
   return {
     answer: `${lines.join("\r\n")}\r\n`,
-    plan: { codec, payloadType, dtmfPayloadType: dtmf?.payloadType, remote, direction, ptime }
+    plan: {
+      codec,
+      payloadType,
+      dtmfPayloadType: dtmf?.payloadType,
+      remote,
+      direction,
+      ptime,
+      ...(srtp ? { srtp } : {})
+    }
   };
+}
+
+/** Keys for an encrypted offer: one per suite, each its own, the stronger tag first. */
+export function offerKeys(): OfferedKey[] {
+  return SRTP_SUITES.map((suite, index) => ({ tag: index + 1, suite, material: newKeyMaterial() }));
 }
 
 /** An offer for a call the relay places: every codec in order, digits, 20 ms, sendrecv. */
@@ -278,12 +355,15 @@ export function createOffer(input: {
   codecs: Codec[];
   local: { address: string; port: number };
   session: { id: string; version: number };
+  /** Encrypted audio (RTP/SAVP) with these keys. */
+  srtp?: OfferedKey[];
 }): string {
   const codecs = [...new Set(input.codecs)];
   const payloadTypeOf = (codec: Codec) => (codec === "opus" ? OPUS_PAYLOAD_TYPE : STATIC_PAYLOAD_TYPES[codec]);
   const formats = [...codecs.map(payloadTypeOf), DTMF_PAYLOAD_TYPE];
   const lines = header(input.local.address, input.session);
-  lines.push(`m=audio ${input.local.port} RTP/AVP ${formats.join(" ")}`);
+  const protocol = input.srtp?.length ? "RTP/SAVP" : "RTP/AVP";
+  lines.push(`m=audio ${input.local.port} ${protocol} ${formats.join(" ")}`);
   for (const codec of codecs) {
     lines.push(rtpmapLine(codec, payloadTypeOf(codec)));
     if (codec === "opus") lines.push(`a=fmtp:${OPUS_PAYLOAD_TYPE} useinbandfec=1`);
@@ -294,6 +374,7 @@ export function createOffer(input: {
     "a=ptime:20",
     "a=sendrecv"
   );
+  for (const key of input.srtp ?? []) lines.push(cryptoLine(key.tag, key.suite, key.material));
   return `${lines.join("\r\n")}\r\n`;
 }
 
@@ -301,12 +382,28 @@ export function createOffer(input: {
 export function readAnswer(input: {
   answer: SessionDescription;
   codecs: Codec[];
+  /** The keys the offer carried, when it was encrypted. */
+  srtp?: OfferedKey[];
 }): { plan: AudioPlan } | { refused: string } {
   const { answer, codecs } = input;
   const section = answer.media.find((m) => m.type === "audio");
   if (!section) return { refused: "no audio stream in the answer" };
   const remote = remoteOf(answer, section);
   if (typeof remote === "string") return { refused: remote };
+  let srtp: SrtpKeys | undefined;
+  if (input.srtp?.length) {
+    if (section.protocol !== "RTP/SAVP") return { refused: "the answer to an encrypted offer is not encrypted" };
+    const offered = input.srtp;
+    const theirs = cryptoLines(section).find((line) =>
+      offered.some((key) => key.tag === line.tag && key.suite === line.suite)
+    );
+    if (!theirs) return { refused: "no a=crypto line in the answer matches the offer" };
+    const mine = offered.find((key) => key.tag === theirs.tag)!;
+    // A key sent back as the other side's own would leave both directions under one key.
+    if (offered.some((key) => key.material.equals(theirs.material)))
+      return { refused: "the answer reuses the relay's key" };
+    srtp = { suite: theirs.suite, local: mine.material, remote: theirs.material };
+  } else if (section.protocol !== "RTP/AVP") return { refused: "the answer to a plain offer is encrypted" };
   // The answer's own order decides here, since it is the remote's choice among what we offered.
   for (const format of section.formats) {
     if (!/^\d{1,3}$/.test(format) || Number(format) > 127) continue;
@@ -321,7 +418,8 @@ export function readAnswer(input: {
         dtmfPayloadType: dtmfOf(section)?.payloadType,
         remote,
         direction,
-        ptime: packetTime(section)
+        ptime: packetTime(section),
+        ...(srtp ? { srtp } : {})
       }
     };
   }

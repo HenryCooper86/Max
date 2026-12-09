@@ -4,7 +4,10 @@
  * opens more than was meant.
  */
 
+import { X509Certificate } from "node:crypto";
+import { readFileSync } from "node:fs";
 import net from "node:net";
+import tls from "node:tls";
 import { parseTransferTargets } from "../twilio-calls";
 import type { Codec } from "./sdp";
 import type { ListenOn, TransportName } from "./transport";
@@ -27,12 +30,18 @@ export type SipSettings = {
   callerId?: string;
   /** TELEPHONY_TRANSFER_NUMBERS: where `transfer_call` may send a call, by name. */
   transferTargets: Map<string, string>;
+  /** SIP_TLS_*: the relay's certificate and key, and a CA to trust besides the ones Node.js ships with. */
+  tls?: { cert?: Buffer; key?: Buffer; ca?: Buffer };
+  /** Encrypted audio (SDES keys, only over TLS): `required` refuses plain audio, `off` refuses encrypted audio. */
+  srtp: SrtpMode;
 };
+
+type SrtpMode = "required" | "optional" | "off";
 
 type SipTrunk = {
   /** A host name or an IP address. */
   host: string;
-  /** Absent: 5060. */
+  /** Absent: 5060, or 5061 for TLS. */
   port?: number;
   transport: TransportName;
   /** The trunk's digest credentials, for calls it challenges and for registering. */
@@ -53,12 +62,11 @@ const CALLER_ID = /^(?:\+[1-9]\d{6,14}|[A-Za-z0-9_.-]{1,64})$/;
 /** A digest user name: what goes in a SIP URI's user part without escaping. */
 const USER_NAME = /^[A-Za-z0-9_.!~*'()&=+$,;?/-]{1,64}$/;
 
-/** `sip:trunk.example.com`, `sip:203.0.113.7:5080;transport=tcp`. */
+/** `sip:trunk.example.com`, `sip:203.0.113.7:5080;transport=tcp`, `sips:trunk.example.com` (TLS). */
 function parseTrunk(raw: string, listen: ListenOn[]): Omit<SipTrunk, "username" | "password" | "register"> | string {
   const match = /^sips?:(\[[0-9a-fA-F:.]+\]|[^:;\s[\]]+)(?::(\d{1,5}))?((?:;[a-z]+=[a-z0-9]+)*)$/i.exec(raw);
   if (!match)
     return `SIP_TRUNK: ${JSON.stringify(raw.slice(0, 60))} must look like sip:trunk.example.com;transport=udp`;
-  if (raw.toLowerCase().startsWith("sips:")) return "SIP_TRUNK: sips: comes with TLS in a later version";
   const host = match[1]!.replace(/^\[|\]$/g, "");
   if (!net.isIP(host) && !HOST_NAME.test(host)) return `SIP_TRUNK: ${JSON.stringify(host.slice(0, 60))} is not a host`;
   const port = match[2] === undefined ? undefined : Number(match[2]);
@@ -69,20 +77,22 @@ function parseTrunk(raw: string, listen: ListenOn[]): Omit<SipTrunk, "username" 
       .filter(Boolean)
       .map((pair) => pair.toLowerCase().split("=") as [string, string])
   );
-  const transport = params.get("transport") ?? "udp";
-  if (transport !== "udp" && transport !== "tcp") return `SIP_TRUNK: transport=${transport} must be udp or tcp`;
+  const secure = raw.toLowerCase().startsWith("sips:");
+  const transport = params.get("transport") ?? (secure ? "tls" : "udp");
+  if (transport !== "udp" && transport !== "tcp" && transport !== "tls")
+    return `SIP_TRUNK: transport=${transport} must be udp, tcp or tls`;
+  if (secure && transport !== "tls") return `SIP_TRUNK: a sips: address goes over TLS, not ${transport}`;
   if (!listen.some((where) => where.transport === transport)) {
     return `SIP_TRUNK: the trunk uses ${transport}, but SIP_LISTEN has no ${transport} address`;
   }
   return { host, ...(port !== undefined ? { port } : {}), transport };
 }
 
-/** `udp:0.0.0.0:5060`, `tcp:[::]:5060`. */
+/** `udp:0.0.0.0:5060`, `tcp:[::]:5060`, `tls:0.0.0.0:5061`. */
 function parseListen(entry: string): ListenOn | string {
   const match = /^(udp|tcp|tls):(\[[0-9a-fA-F:.]+\]|[0-9.]+):(\d{1,5})$/i.exec(entry);
   if (!match) return `SIP_LISTEN: ${JSON.stringify(entry.slice(0, 40))} must look like udp:0.0.0.0:5060`;
   const transport = match[1]!.toLowerCase();
-  if (transport === "tls") return "SIP_LISTEN: tls comes in a later version; use udp or tcp for now";
   const host = match[2]!.replace(/^\[|\]$/g, "");
   const port = Number(match[3]);
   if (!net.isIP(host)) return `SIP_LISTEN: ${host} is not an IP address`;
@@ -120,6 +130,52 @@ function parseSources(raw: string): { list: net.BlockList; count: number; proble
   return { list, count, problems };
 }
 
+/** A PEM setting: the PEM itself, or the path of a file that holds it. */
+function readPem(name: string, raw: string | undefined, problems: string[]): Buffer | undefined {
+  const value = raw?.trim();
+  if (!value) return undefined;
+  if (value.startsWith("-----BEGIN")) return Buffer.from(value.replace(/\\n/g, "\n"));
+  try {
+    return readFileSync(value);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? "unreadable";
+    problems.push(`${name}: ${JSON.stringify(value.slice(0, 80))} could not be read (${code})`);
+    return undefined;
+  }
+}
+
+/** SIP_TLS_CERT, SIP_TLS_KEY and SIP_TLS_CA, checked as Node will use them. */
+function readTls(env: NodeJS.ProcessEnv, problems: string[]): SipSettings["tls"] {
+  const cert = readPem("SIP_TLS_CERT", env.SIP_TLS_CERT, problems);
+  const key = readPem("SIP_TLS_KEY", env.SIP_TLS_KEY, problems);
+  const ca = readPem("SIP_TLS_CA", env.SIP_TLS_CA, problems);
+  let pair: { cert: Buffer; key: Buffer } | undefined;
+  if (cert && key) {
+    try {
+      tls.createSecureContext({ cert, key });
+      pair = { cert, key };
+    } catch (error) {
+      problems.push(
+        `SIP_TLS_CERT and SIP_TLS_KEY cannot be used together: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+  } else if (cert || key) {
+    problems.push(`${cert ? "SIP_TLS_CERT is set without SIP_TLS_KEY" : "SIP_TLS_KEY is set without SIP_TLS_CERT"}`);
+  }
+  if (ca) {
+    // Node passes over a CA it cannot read without a word, so each certificate in the bundle is read here.
+    const blocks = ca.toString("utf8").match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) ?? [];
+    try {
+      if (blocks.length === 0) throw new Error("no certificate");
+      for (const block of blocks) new X509Certificate(block);
+    } catch {
+      problems.push("SIP_TLS_CA is not a PEM certificate");
+      return pair;
+    }
+  }
+  return pair || ca ? { ...pair, ...(ca ? { ca } : {}) } : undefined;
+}
+
 /** Whether `address` may send requests. IPv4-mapped IPv6 addresses are checked as IPv4. */
 export function sourceAllowed(settings: Pick<SipSettings, "allowedSources">, address: string): boolean {
   const plain = address.startsWith("::ffff:") && address.includes(".") ? address.slice(7) : address;
@@ -139,13 +195,16 @@ export function sipSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): {
   const problems: string[] = [];
   const warnings: string[] = [];
 
+  const tlsFiles = readTls(env, problems);
   const listen: ListenOn[] = [];
   for (const entry of rawListen.split(",")) {
     const item = entry.trim();
     if (!item) continue;
     const parsed = parseListen(item);
     if (typeof parsed === "string") problems.push(parsed);
-    else listen.push(parsed);
+    else if (parsed.transport === "tls" && !tlsFiles?.cert) {
+      problems.push(`SIP_LISTEN: ${item} needs SIP_TLS_CERT and SIP_TLS_KEY, so it is left off`);
+    } else listen.push(parsed);
   }
   if (listen.length === 0) {
     problems.push("SIP_LISTEN has no address the relay can listen on, so SIP is off");
@@ -235,6 +294,23 @@ export function sipSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): {
   const transfers = parseTransferTargets(env.TELEPHONY_TRANSFER_NUMBERS);
   problems.push(...transfers.problems);
 
+  let srtp: SrtpMode = "optional";
+  const rawSrtp = env.SIP_SRTP?.trim().toLowerCase();
+  if (rawSrtp === "required" || rawSrtp === "optional" || rawSrtp === "off") srtp = rawSrtp;
+  else if (rawSrtp) {
+    // Left at its strictest, so a typo for "required" does not let plain audio through.
+    srtp = "required";
+    problems.push("SIP_SRTP must be required, optional or off; it is treated as required");
+  }
+  if (srtp === "required" && !listen.some((where) => where.transport === "tls")) {
+    problems.push("SIP_SRTP=required needs a tls: address in SIP_LISTEN: SDES keys go only over TLS");
+  }
+  if (srtp === "required" && trunk && trunk.transport !== "tls") {
+    problems.push(
+      "SIP_SRTP=required needs a TLS trunk (sips: or ;transport=tls): calls are not placed until it has one"
+    );
+  }
+
   const maxCalls = Number(env.TELEPHONY_MAX_CALLS);
   return {
     settings: {
@@ -248,7 +324,9 @@ export function sipSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): {
       maxCalls: Number.isInteger(maxCalls) && maxCalls > 0 ? Math.min(maxCalls, 1_000) : 20,
       ...(trunk ? { trunk } : {}),
       ...(callerId ? { callerId } : {}),
-      transferTargets: transfers.targets
+      transferTargets: transfers.targets,
+      ...(tlsFiles ? { tls: tlsFiles } : {}),
+      srtp
     },
     problems,
     warnings

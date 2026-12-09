@@ -287,35 +287,38 @@ Set `TWILIO_AUTH_TOKEN` to turn phone calls on through Twilio, or `TELNYX_WEBHOO
 Telnyx. Both carriers can be set. `SIP_LISTEN` turns on [direct SIP](telephony.md#direct-sip-beta) (beta) as well.
 See [phone calls](telephony.md).
 
-| Variable                     | Default          | What it does                                                                                                                     |
-| ---------------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `TWILIO_AUTH_TOKEN`          | none             | Your Twilio auth token. Turns telephony on and checks Twilio's webhook signatures.                                               |
-| `TWILIO_ACCOUNT_SID`         | none             | Needed to transfer calls and place outbound calls.                                                                               |
-| `TWILIO_PHONE_NUMBER`        | none             | The number outbound calls come from, in E.164 form.                                                                              |
-| `TELEPHONY_PUBLIC_URL`       | derived          | The relay's public address as Twilio reaches it. Set it behind a proxy or a tunnel.                                              |
-| `TELEPHONY_TRANSFER_NUMBERS` | none             | Where the assistant may transfer a call: `support=+14155550100,sales=sip:sales@example.com`.                                     |
-| `TELEPHONY_WARM_TRANSFER`    | `off`            | `on` or `confirm`: [warm transfers](telephony.md#warm-transfers) on Twilio.                                                      |
-| `TELEPHONY_TRANSFER_PROMPT`  | English          | With `confirm`: the line that asks the person who picks up to press a key.                                                       |
-| `TELEPHONY_MAX_CALLS`        | `20`             | Simultaneous calls, 1 to 1000, on each carrier.                                                                                  |
-| `CAMPAIGNS_FILE`             | none             | Where [call campaigns](telephony.md#calling-a-list-of-numbers) are kept between restarts. Without it they are lost at a restart. |
-| `TELNYX_WEBHOOK_SECRET`      | none             | The secret in the voice URL you give Telnyx. With the public key, turns Telnyx calls on.                                         |
-| `TELNYX_PUBLIC_KEY`          | none             | Your Telnyx account's public key. Required: it checks Telnyx's signature on every media stream.                                  |
-| `TELNYX_API_KEY`             | none             | With `TELNYX_ACCOUNT_SID`: needed to transfer calls and place outbound calls.                                                    |
-| `TELNYX_ACCOUNT_SID`         | none             | Your Telnyx account id.                                                                                                          |
-| `TELNYX_APPLICATION_SID`     | none             | The TeXML application outbound calls are placed through.                                                                         |
-| `TELNYX_PHONE_NUMBER`        | none             | The Telnyx number outbound calls come from, in E.164 form.                                                                       |
-| `TELNYX_UNSIGNED_STREAMS`    | off              | `allow` runs Telnyx without the public key. See [phone calls](telephony.md#how-the-relay-knows-it-is-telnyx) first.              |
-| `SIP_LISTEN`                 | none             | Beta. Where to listen for SIP, such as `udp:0.0.0.0:5060,tcp:0.0.0.0:5060`. Turns [direct SIP](telephony.md#direct-sip-beta) on. |
-| `SIP_ALLOWED_SOURCES`        | none             | Addresses and ranges (`203.0.113.0/24`) that may send SIP. Without it every request is ignored.                                  |
-| `SIP_PUBLIC_ADDRESS`         | derived          | The IP address the trunk or PBX reaches the relay at, for `Contact` and SDP. Set it behind NAT.                                  |
-| `SIP_RTP_PORTS`              | `10000-10199`    | UDP ports for call audio. Each call takes two, so the default holds 100 calls.                                                   |
-| `SIP_CODECS`                 | `opus,pcmu,pcma` | The codecs accepted, in order of preference.                                                                                     |
-| `SIP_INBOUND_SECRET`         | none             | A password callers must also answer a digest challenge with, on top of the address check.                                        |
-| `SIP_TRUNK`                  | none             | Where placed calls go, such as `sip:trunk.example.com;transport=tcp`. Its addresses may also send SIP.                           |
-| `SIP_USERNAME`               | none             | The trunk's digest user name, for calls it challenges and for registering.                                                       |
-| `SIP_PASSWORD`               | none             | The trunk's digest password.                                                                                                     |
-| `SIP_REGISTER`               | `off`            | `on`: register with the trunk or PBX as `SIP_USERNAME`, and keep the registration fresh.                                         |
-| `SIP_CALLER_ID`              | none             | The number placed calls come from, in E.164 form (or a user name the PBX knows).                                                 |
+| Variable                      | Default          | What it does                                                                                                                        |
+| ----------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `TWILIO_AUTH_TOKEN`           | none             | Your Twilio auth token. Turns telephony on and checks Twilio's webhook signatures.                                                  |
+| `TWILIO_ACCOUNT_SID`          | none             | Needed to transfer calls and place outbound calls.                                                                                  |
+| `TWILIO_PHONE_NUMBER`         | none             | The number outbound calls come from, in E.164 form.                                                                                 |
+| `TELEPHONY_PUBLIC_URL`        | derived          | The relay's public address as Twilio reaches it. Set it behind a proxy or a tunnel.                                                 |
+| `TELEPHONY_TRANSFER_NUMBERS`  | none             | Where the assistant may transfer a call: `support=+14155550100,sales=sip:sales@example.com`.                                        |
+| `TELEPHONY_WARM_TRANSFER`     | `off`            | `on` or `confirm`: [warm transfers](telephony.md#warm-transfers) on Twilio.                                                         |
+| `TELEPHONY_TRANSFER_PROMPT`   | English          | With `confirm`: the line that asks the person who picks up to press a key.                                                          |
+| `TELEPHONY_MAX_CALLS`         | `20`             | Simultaneous calls, 1 to 1000, on each carrier.                                                                                     |
+| `CAMPAIGNS_FILE`              | none             | Where [call campaigns](telephony.md#calling-a-list-of-numbers) are kept between restarts. Without it they are lost at a restart.    |
+| `TELNYX_WEBHOOK_SECRET`       | none             | The secret in the voice URL you give Telnyx. With the public key, turns Telnyx calls on.                                            |
+| `TELNYX_PUBLIC_KEY`           | none             | Your Telnyx account's public key. Required: it checks Telnyx's signature on every media stream.                                     |
+| `TELNYX_API_KEY`              | none             | With `TELNYX_ACCOUNT_SID`: needed to transfer calls and place outbound calls.                                                       |
+| `TELNYX_ACCOUNT_SID`          | none             | Your Telnyx account id.                                                                                                             |
+| `TELNYX_APPLICATION_SID`      | none             | The TeXML application outbound calls are placed through.                                                                            |
+| `TELNYX_PHONE_NUMBER`         | none             | The Telnyx number outbound calls come from, in E.164 form.                                                                          |
+| `TELNYX_UNSIGNED_STREAMS`     | off              | `allow` runs Telnyx without the public key. See [phone calls](telephony.md#how-the-relay-knows-it-is-telnyx) first.                 |
+| `SIP_LISTEN`                  | none             | Beta. Where to listen for SIP, such as `udp:0.0.0.0:5060,tls:0.0.0.0:5061`. Turns [direct SIP](telephony.md#direct-sip-beta) on.    |
+| `SIP_ALLOWED_SOURCES`         | none             | Addresses and ranges (`203.0.113.0/24`) that may send SIP. Without it every request is ignored.                                     |
+| `SIP_PUBLIC_ADDRESS`          | derived          | The IP address the trunk or PBX reaches the relay at, for `Contact` and SDP. Set it behind NAT.                                     |
+| `SIP_RTP_PORTS`               | `10000-10199`    | UDP ports for call audio. Each call takes two, so the default holds 100 calls.                                                      |
+| `SIP_CODECS`                  | `opus,pcmu,pcma` | The codecs accepted, in order of preference.                                                                                        |
+| `SIP_INBOUND_SECRET`          | none             | A password callers must also answer a digest challenge with, on top of the address check.                                           |
+| `SIP_TRUNK`                   | none             | Where placed calls go, such as `sip:trunk.example.com;transport=tcp` or `sips:trunk.example.com`. Its addresses may also send SIP.  |
+| `SIP_USERNAME`                | none             | The trunk's digest user name, for calls it challenges and for registering.                                                          |
+| `SIP_PASSWORD`                | none             | The trunk's digest password.                                                                                                        |
+| `SIP_REGISTER`                | `off`            | `on`: register with the trunk or PBX as `SIP_USERNAME`, and keep the registration fresh.                                            |
+| `SIP_CALLER_ID`               | none             | The number placed calls come from, in E.164 form (or a user name the PBX knows).                                                    |
+| `SIP_TLS_CERT`, `SIP_TLS_KEY` | none             | The relay's certificate and key for `tls:` addresses, as files or PEM text. See [encryption](telephony.md#encryption-tls-and-srtp). |
+| `SIP_TLS_CA`                  | none             | A CA to trust besides the ones Node.js ships with, for a trunk or PBX with its own.                                                 |
+| `SIP_SRTP`                    | `optional`       | Encrypted audio (SRTP with SDES keys, over TLS only): `required`, `optional` or `off`.                                              |
 
 ### Noise suppression
 

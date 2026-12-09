@@ -12,6 +12,10 @@ import { randomBytes, randomInt } from "node:crypto";
 import dgram from "node:dgram";
 import net from "node:net";
 import type { MediaCodec } from "./codecs";
+import type { SrtpReceiver, SrtpSender } from "./srtp";
+
+/** Encrypted audio: the relay's packets are protected with `sender`, and the other side's checked with `receiver`. */
+export type RtpCrypto = { sender: SrtpSender; receiver: SrtpReceiver };
 
 export type RtpPacket = {
   payloadType: number;
@@ -181,6 +185,8 @@ export type RtpSessionOptions = {
   silenceMs?: number;
   /** Packets the jitter buffer holds while waiting for a missing one (default 3). */
   jitterPackets?: number;
+  /** SRTP: absent for plain RTP. */
+  crypto?: RtpCrypto;
 };
 
 const DEFAULT_SILENCE_MS = 30_000;
@@ -264,9 +270,12 @@ export class RtpSession {
     held?: boolean;
     /** A new codec: what is queued in the old one is dropped, and the old codec is closed. */
     media?: { payloadType: number; dtmfPayloadType?: number; codec: MediaCodec; ptime: number };
+    /** New SRTP keys (either side's): from the next packet on. */
+    crypto?: RtpCrypto;
   }): void {
     if (this.closed) return;
     const { remote, media } = change;
+    if (change.crypto) this.options.crypto = change.crypto;
     if (media) {
       const old = this.options.codec;
       this.clear();
@@ -388,7 +397,8 @@ export class RtpSession {
     this.needMarker = false;
     const to = this.latched ?? this.remote;
     try {
-      this.options.socket.send(packet, to.port, to.address, noop);
+      const crypto = this.options.crypto;
+      this.options.socket.send(crypto ? crypto.sender.protect(packet) : packet, to.port, to.address, noop);
       this.stats.sent += 1;
     } catch {
       // The socket was closed under us: the call is ending.
@@ -420,8 +430,16 @@ export class RtpSession {
     this.lastDigitTimestamp = undefined;
   }
 
-  private readonly onMessage = (data: Buffer, from: dgram.RemoteInfo): void => {
+  private readonly onMessage = (received: Buffer, from: dgram.RemoteInfo): void => {
     if (this.closed) return;
+    // With SRTP nothing is read before the packet is authenticated, so a stranger cannot latch the stream.
+    const crypto = this.options.crypto;
+    const second = received[1] ?? 0;
+    const data = crypto && !(second >= 200 && second <= 204) ? crypto.receiver.unprotect(received) : received;
+    if (!data) {
+      this.stats.dropped += 1;
+      return;
+    }
     const packet = parseRtp(data);
     const { payloadType, dtmfPayloadType } = this.options;
     if (!packet || (packet.payloadType !== payloadType && packet.payloadType !== dtmfPayloadType)) {

@@ -336,10 +336,67 @@ The runner needs Node 22.13 or newer. Keep these in mind:
   have to be the relay's backend.
 - Tests that make tools call real systems should point at a test environment.
 
+## Checking a voice backend by speaking to it
+
+`agent:test` types. `voice:check` speaks: it plays a recorded question into a running relay as microphone audio, the
+way a phone or a board would, and checks that the backend heard it, answered, and answered out loud. Use it to see that
+a backend works end to end after you change keys, models or settings, or that a deployed relay still talks.
+
+```bash
+npm run voice:check -- --relay ws://localhost:8787 --audio public/audio/stage/talk-en-1.mp3 --expect fuel
+```
+
+A run against OpenAI Realtime looks like this (the answer and the timings vary):
+
+```text
+✓ openai
+  heard:    Max, how far is the next fuel stop?
+  answered: I can't see your location, but most highways have a fuel stop every 30 to 50 miles.
+  audio:    3.84 s, first sound 1210 ms after the question
+  relay latency: 760 ms
+```
+
+The question can be any file FFmpeg reads, so FFmpeg must be installed. The repository has two:
+`public/audio/stage/talk-en-1.mp3` ("Max, how far is the next fuel stop?") and `public/audio/stage/talk-zh-1.mp3`
+("Max，下一个加油站还有多远？"). The run waits for the assistant's greeting to finish before it speaks, and sends
+silence after the question, as an open microphone would, so the backend's own turn detection decides when the question
+is over.
+
+It passes when the relay sent a final transcript of the question (containing one of the `--expect` words, when you give
+some), a final transcript of an answer and at least 0.3 seconds of answer audio. "First sound" is measured by the client
+from the end of the question, so it includes the silence the backend waits for before it answers; "relay latency" is
+the relay's own `metric`, from the end of the user's turn. The keyless demo backend sends text only and always fails it.
+
+| Option                   | Default             | What it does                                                                     |
+| ------------------------ | ------------------- | -------------------------------------------------------------------------------- |
+| `--relay URL`            | `$RELAY_URL`        | The relay, without `/agent`.                                                     |
+| `--token T`              | `$RELAY_AUTH_TOKEN` | A relay token or session token. Never printed.                                   |
+| `--audio FILE`           | none                | Required. The question.                                                          |
+| `--expect WORD`          | none                | A word the transcript of the question must contain. Repeat for alternatives.     |
+| `--language TAG`         | none                | Sent as `session.start.language`.                                                |
+| `--min-audio-s N`        | `0.3`               | The least answer audio, in seconds.                                              |
+| `--max-first-audio-ms N` | none                | Fails when the first sound of the answer comes later than this.                  |
+| `--timeout-ms N`         | `45000`             | Gives up when no answer is complete this long after the question.                |
+| `--report FILE`          | none                | Writes the result as JSON, timings included.                                     |
+| `--summary FILE`         | none                | Appends a Markdown table row, with the header the first time (for CI summaries). |
+
+It exits 0 when the check passed, 1 when it failed and 2 when it could not run (bad arguments, an unreadable file).
+
+### The nightly check of every live backend
+
+This repository runs both tools every night against real vendors
+([`.github/workflows/live-backends.yml`](../.github/workflows/live-backends.yml)): for each of `openai`, `gemini`,
+`grok`, `pipeline` and `doubao`, it starts the relay and the [example shop](../examples/web-embed/README.md), speaks the
+question, and on the backends that take typed turns runs the [live shop scenarios](../examples/agent-tests/live/),
+which must call the shop's tools. Each backend's key is a repository secret (`OPENAI_API_KEY`, `GEMINI_API_KEY`,
+`XAI_API_KEY`, `DOUBAO_API_KEY`); a backend without one is skipped. Run it by hand from the Actions tab, optionally for
+some backends only. The run's summary has a row per backend, and the JSON reports are kept for 30 days.
+
 ## Limits
 
 - It drives typed turns, so it tests prompts, tools, conversation settings and handovers, not speech recognition, turn
-  detection, barge-in, accents or audio quality. A model that behaves in text can still mishear a spoken order number.
+  detection, barge-in, accents or audio quality ([`voice:check`](#checking-a-voice-backend-by-speaking-to-it) covers
+  the first two, for one question). A model that behaves in text can still mishear a spoken order number.
 - It cannot test a backend that does not accept typed turns (Doubao and the original helmet demo), and it does not
   exercise [session resume](conversations.md#carrying-a-conversation-across-a-dropped-connection), telephony or the SDK.
 - `toolArgs` only checks client tools.

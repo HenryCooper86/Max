@@ -1,5 +1,11 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": { "types": ["node"] },
-  "include": ["./*.ts", "./agent-test/**/*.ts", "./audio-bench/**/*.ts", "./synthetic-qa/android/**/*.ts"]
+  "include": [
+    "./*.ts",
+    "./agent-test/**/*.ts",
+    "./audio-bench/**/*.ts",
+    "./voice-check/**/*.ts",
+    "./synthetic-qa/android/**/*.ts"
+  ]
 }

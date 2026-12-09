@@ -608,6 +608,161 @@ call set up.
 SIP needs UDP ports, so it works on a VM, on Docker with the SIP and RTP ports published, or on Kubernetes with host
 networking, but not on hosts that take HTTP only.
 
+See [deployment](deployment.md#direct-sip) for the ports to open, Docker, and keeping the certificate renewed.
+
+### Connecting a trunk or phone system
+
+Whatever the trunk or PBX, it needs the same few things. The names differ from one portal to the next:
+
+- **Where to send calls:** `sip:relay.example.com:5061;transport=tls`, with SRTP using SDES keys (often called
+  "SRTP", "SDES" or "SRTP via in-SDP"). Without TLS: `sip:203.0.113.5:5060`. The number dialled goes in the request
+  URI, and the relay answers any number.
+- **How it proves it is the trunk:** its addresses in `SIP_ALLOWED_SOURCES` (or its host in `SIP_TRUNK`). With
+  `SIP_INBOUND_SECRET` it must also answer a digest challenge. Or the relay registers with it (`SIP_REGISTER=on`) and
+  it sends calls to the registered address.
+- **Codecs:** G.711 μ-law or A-law (PCMU, PCMA); Opus where both have it. Keypad digits as RFC 4733 events
+  (`telephone-event`, sometimes called "RFC 2833") or SIP `INFO`.
+- **For calls the relay places:** the trunk's host in `SIP_TRUNK`, with `SIP_USERNAME` and `SIP_PASSWORD` if it
+  challenges, and a `SIP_CALLER_ID` the trunk lets the account use.
+
+#### Twilio Elastic SIP Trunking
+
+Written to [Twilio's SIP trunking docs](https://www.twilio.com/docs/sip-trunking); not yet run with the relay.
+
+- **Calls to the relay (origination):** an origination URI of `sip:relay.example.com:5061;transport=tls`. Twilio
+  takes `;transport=tls` and refuses `sips:`. Turn on **Secure Trunking** for TLS and SRTP: Twilio then rejects
+  unencrypted calls, which suits `SIP_SRTP=required`.
+- **Calls from the relay (termination):** a termination URI `yourname.pstn.twilio.com`, with a credential list (Twilio
+  challenges with `407`, which the relay answers) or an IP access list with the relay's address. Numbers go in E.164
+  form with the `+`. Twilio's docs describe TLS for origination; the example below assumes termination takes
+  `;transport=tls` on port 5061 too, so check it on the first call placed.
+- **Its addresses:** Twilio sends signalling from the ranges on its
+  [IP addresses page](https://www.twilio.com/docs/sip-trunking/ip-addresses). Put them in `SIP_ALLOWED_SOURCES`.
+- **Transfers:** turn on "Call Transfer (SIP REFER)" on the trunk, and "Enable PSTN transfer" to transfer to phone
+  numbers. Twilio does blind transfers only, which is what the relay asks for.
+- **Codecs:** PCMU and PCMA. Opus is on request only.
+- **No registration:** Twilio says not to register with the trunk, so leave `SIP_REGISTER` off.
+
+```bash
+SIP_LISTEN=tls:0.0.0.0:5061
+SIP_TLS_CERT=/etc/max/sip-cert.pem
+SIP_TLS_KEY=/etc/max/sip-key.pem
+SIP_ALLOWED_SOURCES=54.172.60.0/30,54.244.51.0/30   # every range on Twilio's page that you use
+SIP_TRUNK=sip:yourname.pstn.twilio.com;transport=tls
+SIP_USERNAME=your-credential-list-user
+SIP_PASSWORD=your-credential-list-password
+SIP_CALLER_ID=+14155550100                          # a Twilio number on the account
+SIP_CODECS=pcmu,pcma
+SIP_SRTP=required
+```
+
+#### Telnyx
+
+Written to [Telnyx's SIP trunking docs](https://developers.telnyx.com/docs/voice/sip-trunking/quickstart); not yet
+run with the relay. This is a SIP connection, apart from the [TeXML set-up](#telnyx) above.
+
+- **A credentials connection** is the simplest: the relay registers, and Telnyx sends calls to it. Register over TLS
+  to `sip.telnyx.com:5061` (other regions have their own hosts, listed at [sip.telnyx.com](https://sip.telnyx.com/)).
+- **Encryption:** TLS and SRTP are off until you turn them on in the connection's settings. Telnyx offers several
+  SRTP suites, and the relay takes `AES_CM_128_HMAC_SHA1_80`.
+- **Numbers and calls out:** assign the number to the connection, and give the connection an outbound voice profile
+  to place calls.
+- **Its addresses:** Telnyx's signalling and media addresses are listed at [sip.telnyx.com](https://sip.telnyx.com/).
+  Put the signalling ones in `SIP_ALLOWED_SOURCES`, since calls may come from other addresses than `sip.telnyx.com`'s.
+- **Transfers** need REFER handling on the connection. Telnyx describes the conditions in
+  [transfer calls using SIP REFER](https://support.telnyx.com/en/articles/2026120101-transfer-calls-using-sip-refer).
+
+```bash
+SIP_LISTEN=tls:0.0.0.0:5061
+SIP_TLS_CERT=/etc/max/sip-cert.pem
+SIP_TLS_KEY=/etc/max/sip-key.pem
+SIP_ALLOWED_SOURCES=192.0.2.0/24                     # replace with Telnyx's signalling addresses
+SIP_TRUNK=sip:sip.telnyx.com;transport=tls
+SIP_USERNAME=your-connection-user
+SIP_PASSWORD=your-connection-password
+SIP_REGISTER=on
+SIP_CALLER_ID=+14155550100                           # a Telnyx number on the account
+SIP_SRTP=required
+```
+
+#### Asterisk
+
+This is the setup CI runs against, with the relay's address and host name in place of loopback. In `pjsip.conf`:
+
+```ini
+[transport-tls]
+type=transport
+protocol=tls
+bind=0.0.0.0:5061
+cert_file=/etc/asterisk/keys/asterisk.crt
+priv_key_file=/etc/asterisk/keys/asterisk.key
+method=tlsv1_2
+
+[max]
+type=endpoint
+transport=transport-tls
+context=from-max            ; where calls the relay places land in your dialplan
+disallow=all
+allow=ulaw,alaw
+dtmf_mode=rfc4733
+direct_media=no
+rtp_symmetric=yes
+media_encryption=sdes
+aors=max
+
+[max]
+type=aor
+contact=sip:relay.example.com:5061;transport=tls
+
+[max]
+type=identify
+endpoint=max
+match=203.0.113.5           ; the relay's public address
+```
+
+Send a call to the assistant from the dialplan with `Dial(PJSIP/+14155550100@max)`. On the relay:
+
+```bash
+SIP_LISTEN=tls:0.0.0.0:5061
+SIP_ALLOWED_SOURCES=198.51.100.7                 # the PBX
+SIP_TRUNK=sips:pbx.example.com                   # for calls the relay places through the PBX
+SIP_TLS_CA=/etc/max/pbx-ca.pem                   # when the PBX's certificate is from its own CA
+SIP_SRTP=required
+```
+
+To have the relay register as an extension instead, give the endpoint an `auth` and an `aor` with `max_contacts=1`
+and no `contact`, drop the `identify`, and set `SIP_USERNAME`, `SIP_PASSWORD` and `SIP_REGISTER=on`.
+
+**FreePBX** is Asterisk underneath: add a `chan_pjsip` trunk with the relay as its server, port 5061, transport TLS
+and media encryption "SRTP via in-SDP", then an outbound route (or a custom destination) that sends calls to it.
+
+### Trying it on a real trunk
+
+Before relying on it, make one call each way and read the relay's log as you go:
+
+1. **Startup:** `SIP ready` lists `tls:0.0.0.0:5061` (and whatever else you listen on). With `SIP_REGISTER=on`,
+   `SIP registered` follows within a few seconds.
+2. **Call the number.** `call connected`, then `SIP call answered` with `"transport":"tls","encrypted":true`. Talk,
+   talk over the assistant to check barge-in, and press a key or two: the assistant hears `(keypad) 1`.
+3. **Hang up.** `SIP call ended` shows `packetsIn` well above zero, and `digits` counts the keys you pressed.
+4. **Have it call you:** `POST /v1/calls` with `"carrier":"sip"`, as in [placing calls](#placing-calls-and-registering).
+5. **Transfer**, if `TELEPHONY_TRANSFER_NUMBERS` is set: ask for a person, and `SIP transfer answered` should show
+   `"status":200`.
+6. **Stay on for 20 minutes or so**, past the trunk's session refresh: the call should not drop.
+
+### When a call does not work
+
+| What you see                                                 | What it usually is                                                                                                                                                                                            |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Nothing in the log at all                                    | The call did not reach the relay, or came from an address not in `SIP_ALLOWED_SOURCES`: requests from others are ignored without a word. Check the firewall and the trunk's addresses.                        |
+| `SIP: refused a call's audio`                                | Its `why` says what: no codec in common, encrypted audio over UDP or TCP, or plain audio with `SIP_SRTP=required`.                                                                                            |
+| The call connects but nobody hears anything, or one way only | Audio goes to the wrong address: set `SIP_PUBLIC_ADDRESS`, and open the `SIP_RTP_PORTS` range for UDP.                                                                                                        |
+| `SIP call silent; hanging up` after 30 seconds               | No audio reached the relay: the RTP ports are closed, or the trunk sends audio from an address it did not announce.                                                                                           |
+| `SIP registration failed; trying again`                      | Its `reason` says which: the trunk refused `SIP_USERNAME` and `SIP_PASSWORD`, the registrar did not answer (unreachable, or a closed port), or a `status` such as `403` for an account that may not register. |
+| `SIP: the trunk refused a call`                              | Its `status`: `403` is usually a caller ID the account may not use, or the account not allowed to call that number.                                                                                           |
+| A TLS call never arrives                                     | The trunk does not trust the relay's certificate: it must be for the name the trunk dials, with the full chain.                                                                                               |
+| The relay cannot place calls over TLS                        | The trunk's certificate does not match its host in `SIP_TRUNK`, or is from a CA that needs `SIP_TLS_CA`.                                                                                                      |
+
 ## Testing on your own machine
 
 Twilio has to reach the relay, so run a tunnel to your local relay and give Twilio and the relay the tunnel's address.

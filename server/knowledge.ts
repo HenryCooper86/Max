@@ -237,33 +237,102 @@ function decodeEntities(text: string): string {
   });
 }
 
-/** Reduces HTML to Markdown-shaped text (`<h1>`-`<h6>` become `#` headings), which the
- *  Markdown splitter then handles. */
-function htmlToMarkdown(html: string): string {
-  // Comments and whole script-like elements go first, again until nothing changes: removing one can join the
-  // pieces of another ("<scr<script></script>ipt>").
+const HIDDEN_ELEMENTS = ["script", "style", "head", "noscript", "template"];
+
+/**
+ * Cuts out comments and the elements whose text is never shown (scripts, styles, the head), with what they hold.
+ * One that is never closed takes the rest of the page with it. It scans by position rather than by pattern, and
+ * goes again until nothing changes, since cutting one out can join the pieces of another ("<scr<script></script>ipt>").
+ */
+function dropHiddenElements(html: string): string {
   let text = html;
-  for (let previous = ""; previous !== text;) {
-    previous = text;
-    text = text
-      .replace(/<!--[\s\S]*?-->/g, " ")
-      .replace(/<(script|style|head|noscript|template)\b[\s\S]*?<\/\1\s*>/gi, " ");
+  for (;;) {
+    const lower = text.toLowerCase();
+    let out = "";
+    let at = 0;
+    for (;;) {
+      const open = lower.indexOf("<", at);
+      if (open < 0) break;
+      let end: number | undefined;
+      if (lower.startsWith("<!--", open)) {
+        const close = lower.indexOf("-->", open + 4);
+        end = close < 0 ? text.length : close + 3;
+      } else {
+        const name = HIDDEN_ELEMENTS.find(
+          (candidate) =>
+            lower.startsWith(candidate, open + 1) && !/[a-z0-9-]/.test(lower[open + 1 + candidate.length] ?? "")
+        );
+        if (name) {
+          const close = lower.indexOf(`</${name}`, open + 1 + name.length);
+          const closeEnd = close < 0 ? -1 : lower.indexOf(">", close);
+          end = closeEnd < 0 ? text.length : closeEnd + 1;
+        }
+      }
+      if (end === undefined) {
+        out += text.slice(at, open + 1);
+        at = open + 1;
+      } else {
+        out += `${text.slice(at, open)} `;
+        at = end;
+      }
+    }
+    out += text.slice(at);
+    if (out === text) return text;
+    text = out;
   }
-  const stripped = text
-    .replace(/\s+/g, " ")
-    .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1\s*>/gi, (_, level: string, inner: string) => {
-      const title = inner.replace(/<[^>]*>/g, "").trim();
-      return `\n\n${"#".repeat(Number(level))} ${title}\n\n`;
-    })
-    .replace(/<br\b[^>]*>/gi, "\n")
-    .replace(
-      /<\/?(?:p|div|section|article|main|header|footer|aside|nav|ul|ol|table|blockquote|pre|form|figure)\b[^>]*>/gi,
-      "\n\n"
-    )
-    .replace(/<\/?(?:li|tr|dt|dd|caption|hr)\b[^>]*>/gi, "\n")
-    .replace(/<\/?(?:td|th)\b[^>]*>/gi, " ")
-    .replace(/<[^>]*>/g, "");
-  return decodeEntities(stripped)
+}
+
+const BLOCK_ELEMENTS = new Set([
+  "p",
+  "div",
+  "section",
+  "article",
+  "main",
+  "header",
+  "footer",
+  "aside",
+  "nav",
+  "ul",
+  "ol",
+  "table",
+  "blockquote",
+  "pre",
+  "form",
+  "figure"
+]);
+const LINE_ELEMENTS = new Set(["li", "tr", "dt", "dd", "caption", "hr"]);
+const CELL_ELEMENTS = new Set(["td", "th"]);
+
+/**
+ * Reduces HTML to Markdown-shaped text (`<h1>`-`<h6>` become `#` headings), which the Markdown splitter then
+ * handles. It walks the tags by position: every tag is dropped, and a block, line, cell or heading tag leaves
+ * the break it stands for. Text between tags is kept, with entities decoded last, so what comes out has no tags.
+ */
+function htmlToMarkdown(html: string): string {
+  const text = dropHiddenElements(html);
+  let out = "";
+  let at = 0;
+  while (at < text.length) {
+    const open = text.indexOf("<", at);
+    if (open < 0) {
+      out += text.slice(at).replace(/\s+/g, " ");
+      break;
+    }
+    out += text.slice(at, open).replace(/\s+/g, " ");
+    const close = text.indexOf(">", open + 1);
+    // A tag never closed takes the rest with it, as it would in the strip-everything reading.
+    if (close < 0) break;
+    const tag = /^(\/?)([a-z][a-z0-9]*)/i.exec(text.slice(open + 1, close));
+    const name = tag?.[2]?.toLowerCase() ?? "";
+    const heading = /^h([1-6])$/.exec(name);
+    if (heading) out += tag![1] ? "\n\n" : `\n\n${"#".repeat(Number(heading[1]))} `;
+    else if (name === "br") out += "\n";
+    else if (BLOCK_ELEMENTS.has(name)) out += "\n\n";
+    else if (LINE_ELEMENTS.has(name)) out += "\n";
+    else if (CELL_ELEMENTS.has(name)) out += " ";
+    at = close + 1;
+  }
+  return decodeEntities(out)
     .split("\n")
     .map((line) => line.replace(/[ \t]+/g, " ").trim())
     .join("\n");

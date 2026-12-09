@@ -24,8 +24,11 @@ function canObserve(): boolean {
  * off screen, above or below. Elements are only hidden while
  * `data-reveal-ready` is set on <html>, so a page whose script never runs
  * still shows all of its content.
+ *
+ * `rerun` is for a page that swaps its content without leaving: when it
+ * changes, the elements are looked for again.
  */
-export function useScrollReveal(): void {
+export function useScrollReveal(rerun?: unknown): void {
   useEffect(() => {
     if (!canObserve()) return;
     const root = document.documentElement;
@@ -63,7 +66,7 @@ export function useScrollReveal(): void {
       delete root.dataset.revealReady;
       for (const target of targets) target.dataset.reveal = "";
     };
-  }, []);
+  }, [rerun]);
 }
 
 /** Whether an element is on screen. Until the first measurement it reports

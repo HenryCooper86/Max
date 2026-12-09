@@ -1242,8 +1242,14 @@ app.put(
   (req, res) => {
     const admin = requireAdmin(req, res);
     if (!admin) return;
+    // express.raw gives a Buffer; anything else (an array from another parser, nothing at all) is not a picture.
+    const body: unknown = req.body;
+    if (Array.isArray(body) || !Buffer.isBuffer(body)) {
+      res.status(400).json({ ok: false, error: "The logo must be an SVG or PNG image." });
+      return;
+    }
     try {
-      const state = saveStudioLogo(req.body as Buffer);
+      const state = saveStudioLogo(body);
       log.info("assistant logo uploaded from studio", { by: admin.username });
       res.json(state);
     } catch (error) {

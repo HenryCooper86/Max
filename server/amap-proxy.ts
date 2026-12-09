@@ -48,22 +48,23 @@ export function amapProxyTarget(path: string, search: string, jscode: string): s
   // "/_AMapService/..." with a stray suffix on the first segment.
   if (!path.startsWith(SERVICE_PREFIX + "/")) return null;
 
-  const rest = path.slice(SERVICE_PREFIX.length); // leading "/…", e.g. "/v4/map/styles"
+  // Without its leading "/": each base below ends with one, so nothing in the path can reach the host.
+  const rest = path.slice(SERVICE_PREFIX.length + 1); // e.g. "v4/map/styles"
   let upstreamBase: string;
   if (path === STYLES_PREFIX || path.startsWith(STYLES_PREFIX + "/")) {
-    upstreamBase = "https://webapi.amap.com" + rest;
+    upstreamBase = "https://webapi.amap.com/" + rest;
   } else if (path === VECTORMAP_PREFIX || path.startsWith(VECTORMAP_PREFIX + "/")) {
-    upstreamBase = "https://fmap01.amap.com" + rest;
+    upstreamBase = "https://fmap01.amap.com/" + rest;
   } else {
-    upstreamBase = "https://restapi.amap.com" + rest;
+    upstreamBase = "https://restapi.amap.com/" + rest;
   }
 
   const separator = search ? "&" : "?";
   const target = `${upstreamBase}${search}${separator}jscode=${encodeURIComponent(jscode)}`;
-  // The host is fixed above; parsing the result proves nothing in the path or query moved it.
+  // Parsing the result proves nothing in the path or query moved the host.
   try {
     const parsed = new URL(target);
-    return parsed.protocol === "https:" && AMAP_HOSTS.has(parsed.host) ? parsed.href : null;
+    return parsed.protocol === "https:" && AMAP_HOSTS.has(parsed.host) ? target : null;
   } catch {
     return null;
   }

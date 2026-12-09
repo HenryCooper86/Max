@@ -124,6 +124,7 @@ final class MainViewModel: ObservableObject {
         static let authDisplayName = "auth_display_name"
         static let authRole = "auth_role"
         static let allowSelfSigned = "allow_self_signed"
+        static let webRTC = "relay_webrtc"
         static let testingCampaignId = "testing_campaign_id"
         static let testingTestCaseId = "testing_test_case_id"
         static let testingRunId = "testing_run_id"
@@ -259,6 +260,12 @@ final class MainViewModel: ObservableObject {
     /// when non-empty. Empty means the relay requires no token.
     @Published var authToken: String {
         didSet { persistSecret(Keys.authToken, authToken) }
+    }
+
+    /// Send the voice over WebRTC when the relay offers it (docs/webrtc.md): it
+    /// copes better with a poor mobile network. The WebSocket is used wherever it cannot be.
+    @Published var preferWebRTC: Bool {
+        didSet { defaults.set(preferWebRTC, forKey: Keys.webRTC) }
     }
 
     /// Trust the test relay's self-signed certificate for wss:// (prototype only).
@@ -647,6 +654,7 @@ final class MainViewModel: ObservableObject {
         #else
         allowSelfSigned = false
         #endif
+        preferWebRTC = defaults.bool(forKey: Keys.webRTC)
         testingCampaignId = defaults.string(forKey: Keys.testingCampaignId) ?? "release-readiness"
         testingTestCaseId = defaults.string(forKey: Keys.testingTestCaseId) ?? "baseline-live-session"
         testingRunId = defaults.string(forKey: Keys.testingRunId) ?? ""
@@ -1740,7 +1748,8 @@ final class MainViewModel: ObservableObject {
                           testingCampaignId: testingCampaignId,
                           testingTestCaseId: testingTestCaseId,
                           testingRunId: testingRunId,
-                          testingAssignmentId: testingAssignmentId)
+                          testingAssignmentId: testingAssignmentId,
+                          preferWebRTC: preferWebRTC)
         }
     }
 

@@ -3,6 +3,8 @@ project "MaxHelmet.xcodeproj"
 
 target "MaxHelmet" do
   pod "AMap3DMap-NO-IDFA", "~> 11.2"
+  # Google's WebRTC, built by stasel/WebRTC: the relay's WebRTC transport (Agent/WebRTCRelaySocket.swift).
+  pod "WebRTC-lib", "~> 158.0"
 
   target "MaxHelmetTests" do
     inherit! :search_paths

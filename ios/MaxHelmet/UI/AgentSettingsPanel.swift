@@ -385,6 +385,10 @@ struct SettingsPanel: View {
         VisorGroup(title: L("set.connection")) {
             if state.handsFree {
                 VisorRow(title: L("set.server.current"), subtitle: viewModel.relayURL)
+                VisorRow(
+                    title: L("set.webrtc"),
+                    subtitle: L(state.overWebRTC ? "set.webrtc.using" : "set.webrtc.notUsing")
+                )
                 VisorRow(subtitle: L("set.server.locked"), divider: false)
             } else {
                 VisorFieldRow(title: L("set.relay.field")) {
@@ -392,6 +396,7 @@ struct SettingsPanel: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled(true)
                 }
+                VisorToggleRow(title: L("set.webrtc"), subtitle: L("set.webrtc.hint"), isOn: $viewModel.preferWebRTC)
                 #if DEBUG
                 VisorFieldRow(
                     title: L("set.token"),

@@ -284,7 +284,7 @@ jobs:
 
   ios:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
@@ -328,3 +328,14 @@ jobs:
             MAX_GIT_COMMIT="${GITHUB_SHA::12}" \
             MAX_BUILD_NUMBER="${{ github.run_number }}" \
             test
+      # The WebRTC transport against two real relays on the runner, one with WebRTC on and one with it off; the
+      # relay's voice backend is a stand-in that answers with a tone (ios/scripts/fake-realtime-server.mjs).
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: WebRTC against local relays
+        env:
+          MAX_SIMULATOR: ${{ steps.simulator.outputs.id }}
+        run: ios/scripts/test-webrtc-relay.sh

@@ -13,6 +13,8 @@ final class AgentSession: NSObject, ObservableObject {
     struct State: Equatable {
         var handsFree = false
         var connection: ConnectionState = .offline
+        /// The session's audio goes over WebRTC (docs/webrtc.md), not the WebSocket.
+        var overWebRTC = false
         var statusText = L("conn.offline")
         var provider = ""
         var isLive = false
@@ -215,6 +217,10 @@ final class AgentSession: NSObject, ObservableObject {
     private var allowSelfSigned = false
 
     private var webSocket: (any RelaySocket)?
+    /// Connect over WebRTC when the relay offers it (the WebRTC audio setting).
+    private var preferWebRTC = false
+    /// WebRTC could not be used for this session: it runs over the WebSocket until the next start.
+    private var webRTCUnavailable = false
     private var relayURL = ""
     /// Optional relay credential, sent as `Authorization: Bearer …` on the
     /// /agent upgrade and on the crash endpoints.
@@ -776,9 +782,12 @@ final class AgentSession: NSObject, ObservableObject {
         testingCampaignId: String = "release-readiness",
         testingTestCaseId: String = "baseline-live-session",
         testingRunId: String = "",
-        testingAssignmentId: String = ""
+        testingAssignmentId: String = "",
+        preferWebRTC: Bool = false
     ) {
         guard let generation = lifecycle.begin() else { return }
+        self.preferWebRTC = preferWebRTC
+        webRTCUnavailable = false
         // A sign-in still waiting from a refusal is for the old credential.
         if url != relayURL || authToken != self.authToken { signInDeferred = nil }
         relayURL = url
@@ -1325,8 +1334,10 @@ final class AgentSession: NSObject, ObservableObject {
         assert(Thread.isMainThread)
         guard task === webSocket else { return }
         reconnectPolicy.connected()
+        let overWebRTC = task is WebRTCRelaySocket
         update {
             $0.connection = .relay
+            $0.overWebRTC = overWebRTC
             $0.statusText = L("st.ready")
             // Only turns appended from here on belong to this relay session
             // and are eligible for turn.feedback.
@@ -1449,6 +1460,15 @@ final class AgentSession: NSObject, ObservableObject {
         withTransportLock {
             socketOpen = false
             webSocket = nil
+        }
+        if state.overWebRTC { update { $0.overWebRTC = false } }
+        // WebRTC could not be used here (the relay has it off or is full, or
+        // the network lets no UDP through): the session goes on over the
+        // WebSocket at once, as the web SDK does, and keeps it until the next start.
+        if let rtc = task as? WebRTCRelaySocket, rtc.unavailable, !intentionalClose {
+            webRTCUnavailable = true
+            connect()
+            return
         }
         // The socket is gone, so there is no one to tell: the camera goes off.
         MainActor.assumeIsolated { stopLiveVideo() }
@@ -2159,6 +2179,7 @@ final class AgentSession: NSObject, ObservableObject {
         debugReplyAudioCuts += 1
         #endif
         player.stopPlayback()
+        clearRelaySpeech()
         if transmitting {
             update {
                 $0.turnState = .listening
@@ -2207,7 +2228,7 @@ final class AgentSession: NSObject, ObservableObject {
         if !queuedBehindCrashLine { speechOutput.stopAll() }
         speechOutput.speak(utterance)
         // The assistant's reply already queued does not play over a crash line.
-        if crashLine, !queuedBehindCrashLine, player.queuedChunkCount > 0 { stopAgentReplyAudio() }
+        if crashLine, !queuedBehindCrashLine, player.queuedChunkCount > 0 || relaySpeaking { stopAgentReplyAudio() }
         if crashLine {
             // Watched here, so that a finish report that never comes is not
             // waited for for ever.
@@ -2505,6 +2526,7 @@ extension AgentSession: VoiceResilienceActions {
         crashLinesHeldByCall = cut + crashLinesHeldByCall
         silenceSpeech()
         player.stopPlayback()
+        clearRelaySpeech()
         if captureStarted { mic.pauseCapture() }
         let wasTransmitting = transmitting
         withTransportLock { transmitting = false }
@@ -2577,7 +2599,29 @@ extension AgentSession: VoiceResilienceActions {
         #if DEBUG
         if let debugSocketFactory { return debugSocketFactory(request) }
         #endif
+        if preferWebRTC && !webRTCUnavailable {
+            let socket = WebRTCRelaySocket(request: request, urlSession: urlSession)
+            socket.onOpen = { [weak self, weak socket] in
+                DispatchQueue.main.async {
+                    guard let self, let socket else { return }
+                    self.handleSocketOpened(socket)
+                }
+            }
+            return socket
+        }
         return urlSession.webSocketTask(with: request)
+    }
+
+    /// Over WebRTC the relay holds the speech still to come: when the agent is
+    /// cut, it is told to drop it. Over a WebSocket there is nothing to say.
+    private func clearRelaySpeech() {
+        (webSocket as? WebRTCRelaySocket)?.clearSpeech()
+    }
+
+    /// Over WebRTC the player holds only a moment of the reply: the rest is
+    /// still with WebRTC, and this says it is coming.
+    private var relaySpeaking: Bool {
+        (webSocket as? WebRTCRelaySocket)?.agentSpeaking ?? false
     }
 
     #if DEBUG

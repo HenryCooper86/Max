@@ -2,19 +2,23 @@ PODS:
   - AMap3DMap-NO-IDFA (11.3.100):
     - AMapFoundation-NO-IDFA (>= 1.9.0)
   - AMapFoundation-NO-IDFA (1.9.4)
+  - WebRTC-lib (158.0.0)
 
 DEPENDENCIES:
   - AMap3DMap-NO-IDFA (~> 11.2)
+  - WebRTC-lib (~> 158.0)
 
 SPEC REPOS:
   trunk:
     - AMap3DMap-NO-IDFA
     - AMapFoundation-NO-IDFA
+    - WebRTC-lib
 
 SPEC CHECKSUMS:
   AMap3DMap-NO-IDFA: 996f6311bf1f5a55a91716f76260b18169d9a278
   AMapFoundation-NO-IDFA: 239ad28b37ec224c2f32ac9f6bbea61eb1d8d3b9
+  WebRTC-lib: f21eb3d3c948d201f9be50f2afc79225a22328d8
 
-PODFILE CHECKSUM: 3f09c9460312de09bb44d0d3910a66b22305dfef
+PODFILE CHECKSUM: 0f47cafa3e3c7eb24037af296c2b97447c045e2d
 
 COCOAPODS: 1.17.0

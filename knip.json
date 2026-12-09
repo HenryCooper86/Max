@@ -13,8 +13,19 @@
     "examples/web-embed/agent-tools.ts",
     "rdk/agent/src/main.ts",
     "scripts/sip-interop/transfer.ts",
+    "scripts/sip-interop/place.ts",
     "templates/*/agent-tools.ts"
   ],
   "ignore": ["public/wav-capture-worklet.js"],
-  "ignoreBinaries": ["rsvg-convert", "magick", "say", "ffmpeg", "uv", "shellcheck", "amixer", "systemd-notify"]
+  "ignoreBinaries": [
+    "openssl",
+    "rsvg-convert",
+    "magick",
+    "say",
+    "ffmpeg",
+    "uv",
+    "shellcheck",
+    "amixer",
+    "systemd-notify"
+  ]
 }

@@ -496,14 +496,14 @@ straight to the relay, with no carrier in between. This is a beta.
 - **What works:** answering calls, placing calls through a trunk (`POST /v1/calls` and campaigns), registering with a
   trunk or PBX, transfers (`REFER`), audio in G.711 (μ-law and A-law) and Opus, keypad digits (RFC 4733 events and SIP
   `INFO`), barge-in, hang-up from either side, hold, the other side moving or changing codec (re-`INVITE` and
-  `UPDATE`), session timers, and digest authentication both ways: the relay answers the trunk's challenges, and
-  challenges callers with `SIP_INBOUND_SECRET`.
+  `UPDATE`), session timers, encryption (SIP over TLS, and SRTP audio with SDES keys), and digest authentication both
+  ways: the relay answers the trunk's challenges, and challenges callers with `SIP_INBOUND_SECRET`.
 - **Not yet:** warm transfers (the person who picks up is not told what the call is about), a voicemail message on
-  placed calls (there is no answering-machine detection), and encryption (TLS and SRTP).
-- **Tested against** Asterisk and SIPp in CI: Asterisk calls the relay, the relay registers with Asterisk and places a
-  call through it, Asterisk calls the relay at its registered address, carries out a transfer the relay asks for, and
-  keeps a call with a 90-second session timer going past two refreshes. Other trunks and PBXs should work, but no real
-  trunk has been tried yet.
+  placed calls (there is no answering-machine detection), and DTLS-SRTP or ZRTP keys.
+- **Tested against** Asterisk and SIPp in CI: Asterisk calls the relay over UDP, TCP and TLS (with SRTP), the relay
+  registers with Asterisk and places calls through it (one over TLS with SRTP), Asterisk calls the relay at its
+  registered address, carries out a transfer the relay asks for, and keeps a call with a 90-second session timer going
+  past two refreshes. Other trunks and PBXs should work, but no real trunk has been tried yet.
 
 Set it up:
 
@@ -517,6 +517,38 @@ SIP_RTP_PORTS=10000-10199            # open these UDP ports too
 Then point the trunk or PBX at `sip:<number>@203.0.113.5:5060`. A call's record has the channel `phone` and the SIP
 `Call-ID` as its call id. The caller's number comes from `P-Asserted-Identity`, or else `From`, and the number dialled
 from the request URI.
+
+### Encryption: TLS and SRTP
+
+Over the internet, use TLS for the signalling and SRTP for the audio:
+
+```bash
+SIP_LISTEN=tls:0.0.0.0:5061
+SIP_TLS_CERT=/etc/max/sip-cert.pem           # the relay's certificate (chain), for its host name
+SIP_TLS_KEY=/etc/max/sip-key.pem
+SIP_TRUNK=sips:trunk.example.com             # or sip:trunk.example.com;transport=tls; port 5061 unless given
+SIP_SRTP=required                            # optional (the default) also takes plain audio over TLS
+```
+
+Point the trunk or PBX at `sip:<number>@relay.example.com:5061;transport=tls`, with SRTP (SDES) turned on for the
+relay. The certificate and key are files or the PEM text itself, and may be a public CA's or your own. They are read
+at startup: restart the relay after renewing the certificate.
+
+- **The trunk's certificate is checked.** The relay opens TLS connections only to `SIP_TRUNK`, and only when its
+  certificate is valid for the trunk's host name (or the IP address given). A PBX with a certificate of its own CA
+  needs that CA in `SIP_TLS_CA`, which is trusted besides the CAs Node.js ships with (with it set, CAs added through
+  `NODE_EXTRA_CA_CERTS` are not used for SIP). The relay shows its own certificate to a trunk that asks for one.
+- **The audio is SRTP** (RFC 3711) with keys in the SDP (SDES, RFC 4568): `AES_CM_128_HMAC_SHA1_80` or `_32`. Since
+  the keys travel in the signalling, they go only over TLS: an offer of encrypted audio over UDP or TCP is refused,
+  and so is a re-`INVITE` or `UPDATE` with SDP that reaches an encrypted call over UDP or TCP. Every packet is
+  authenticated before the relay reads it, and a replayed one is dropped.
+- **`SIP_SRTP`** is `optional` by default: over TLS the relay takes encrypted or plain audio, offers encrypted audio
+  when it places a call, and calls again with plain audio if the trunk refuses it with `488`. `required` refuses plain
+  audio (and needs a `tls:` address; calls are placed only through a TLS trunk), and `off` refuses encrypted audio.
+- **A call stays as it started.** A re-`INVITE` may bring new keys, either side's, but not drop encryption or add it.
+- **Connections come only from addresses that may send SIP:** `SIP_ALLOWED_SOURCES`, the trunk, and the other ends
+  of calls under way. Any other TCP or TLS connection is closed before the handshake, so a scanner does not even see
+  the certificate.
 
 ### Transfers and session timers
 
@@ -567,10 +599,11 @@ at startup and every 10 minutes. A trunk whose calls come from other addresses t
 The host is looked up by its address records only, not SRV: give the port when it is not 5060. Behind NAT, set
 `SIP_PUBLIC_ADDRESS`, since the registered address and the audio address are what the trunk uses to reach the relay.
 
-**Security.** Without TLS and SRTP, the call's audio and signalling cross the network unencrypted, and the relay warns
-at startup when SIP is on a public address. Until encryption comes, use direct SIP on a private network, over a VPN, or
-with a trunk that only the relay's address can use. Requests from outside `SIP_ALLOWED_SOURCES` get no answer at all,
-each source is rate-limited, and audio is taken only from the address the call set up.
+**Security.** Over UDP and TCP, the call's audio and signalling cross the network unencrypted, and the relay warns at
+startup when it listens on them on a public address. Use [TLS and SRTP](#encryption-tls-and-srtp), or keep plain SIP to
+a private network, a VPN, or a trunk that only the relay's address can use. Requests from outside
+`SIP_ALLOWED_SOURCES` get no answer at all, each source is rate-limited, and audio is taken only from the address the
+call set up.
 
 SIP needs UDP ports, so it works on a VM, on Docker with the SIP and RTP ports published, or on Kubernetes with host
 networking, but not on hosts that take HTTP only.
@@ -594,8 +627,8 @@ A free tunnel's address usually changes every time you start it, so update both 
 
 ## Limits
 
-- **Twilio and Telnyx, and direct SIP in beta.** Direct SIP answers, places and transfers calls, without encryption
-  yet: see [direct SIP](#direct-sip-beta). Telnyx has not been run on a real call: see [Telnyx](#telnyx).
+- **Twilio and Telnyx, and direct SIP in beta.** Direct SIP answers, places and transfers calls, over TLS with
+  encrypted audio too, but has not been run through a real trunk yet: see [direct SIP](#direct-sip-beta). Telnyx has not been run on a real call: see [Telnyx](#telnyx).
 - **Calls are not recorded unless you ask.** With `CONVERSATION_RECORDING=phone` the relay writes each call's audio
   to a file: see [recording the audio](conversations.md#recording-the-audio), and check what the law and your callers'
   consent require where you operate. Otherwise audio is never stored, and the

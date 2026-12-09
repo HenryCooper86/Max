@@ -47,8 +47,19 @@ import {
   type SipResponse
 } from "./message";
 import { startRegistration, type Registration } from "./register";
-import { createRtpPortPool, RtpSession } from "./rtp";
-import { answerOffer, createOffer, parseSdp, readAnswer, type AudioPlan, type Codec } from "./sdp";
+import { createRtpPortPool, RtpSession, type RtpCrypto } from "./rtp";
+import {
+  answerOffer,
+  createOffer,
+  offerKeys,
+  parseSdp,
+  readAnswer,
+  type AudioPlan,
+  type Codec,
+  type OfferedKey,
+  type SrtpKeys,
+  type SrtpPolicy
+} from "./sdp";
 import {
   allows,
   DEFAULT_SESSION_EXPIRES,
@@ -61,6 +72,7 @@ import {
 } from "./session-timer";
 import { isPublicAddress, sourceAllowed, type SipSettings } from "./settings";
 import type { Timers } from "./transactions";
+import { SrtpReceiver, SrtpSender } from "./srtp";
 import { createTransport, type ListenOn, type Peer, type TransportName } from "./transport";
 
 const ALLOW = "INVITE, ACK, CANCEL, BYE, OPTIONS, INFO, UPDATE, NOTIFY";
@@ -115,6 +127,8 @@ type SipCall = {
   peer: Peer;
   plan: AudioPlan;
   rtp: RtpSession;
+  /** The SRTP contexts in use, when the audio is encrypted. */
+  crypto: RtpCrypto | undefined;
   releasePort(): void;
   connected: ConnectedCall | undefined;
   /** The SDP the relay last sent, and its o= version. */
@@ -207,11 +221,22 @@ export async function startSipCalls(options: {
 
   const specific = settings.listen.find((where) => where.host !== "0.0.0.0" && where.host !== "::")?.host;
   const localAddress = settings.publicAddress ?? specific ?? interfaceAddress();
-  if (isPublicAddress(localAddress)) {
+  const plainTransports = [
+    ...new Set(settings.listen.filter((where) => where.transport !== "tls").map((where) => where.transport))
+  ];
+  if (isPublicAddress(localAddress) && plainTransports.length > 0) {
     log.warn(
-      "SIP listens on a public address without TLS: call audio and signalling cross the internet unencrypted. Restrict SIP_ALLOWED_SOURCES to your trunk."
+      `SIP listens on a public address over ${plainTransports.join(" and ")}: calls that use it cross the internet unencrypted. Use a tls: address with SIP_SRTP, or restrict SIP_ALLOWED_SOURCES to your trunk.`
     );
   }
+  if (settings.srtp === "off" && settings.listen.some((where) => where.transport === "tls")) {
+    log.warn("SIP_SRTP=off: calls over TLS have their signalling encrypted, but not their audio.");
+  }
+  /** What a call whose signalling came over `transport` may do about encryption: SDES keys go only over TLS. */
+  const srtpPolicy = (transport: TransportName): SrtpPolicy => ({
+    allowed: settings.srtp !== "off" && transport === "tls",
+    required: settings.srtp === "required"
+  });
   const pool = createRtpPortPool({
     host: localAddress.includes(":") ? "::" : "0.0.0.0",
     min: settings.rtpPorts.min,
@@ -225,7 +250,8 @@ export async function startSipCalls(options: {
   /** The user part of the relay's Contact: the registered user name when registering, so the registrar's calls reach it. */
   const contactUser = trunk?.register && trunk.username ? trunk.username : "max";
   const trunkDomain = trunk ? `${hostPart(trunk.host)}${trunk.port ? `:${trunk.port}` : ""}` : "";
-  const trunkUriParams = trunk?.transport === "tcp" ? ";transport=tcp" : "";
+  const trunkUriParams = trunk && trunk.transport !== "udp" ? `;transport=${trunk.transport}` : "";
+  const trunkPort = trunk ? (trunk.port ?? (trunk.transport === "tls" ? 5061 : 5060)) : 5060;
   /** The trunk's addresses, as last looked up: they may send requests as if listed in SIP_ALLOWED_SOURCES. */
   let trunkAddresses = new Set<string>();
   const resolveTrunk = async (): Promise<Peer | undefined> => {
@@ -233,11 +259,16 @@ export async function startSipCalls(options: {
     const addresses = net.isIP(trunk.host)
       ? [trunk.host]
       : (await dns.lookup(trunk.host, { all: true })).map((found) => found.address);
-    if (addresses.length > 0) trunkAddresses = new Set(addresses.slice(0, 32));
+    const kept = addresses.slice(0, 32);
+    if (kept.length > 0) trunkAddresses = new Set(kept);
     const family = localAddress.includes(":") ? 6 : 4;
-    const address = addresses.find((candidate) => net.isIP(candidate) === family) ?? addresses[0];
-    return address ? { transport: trunk.transport, address, port: trunk.port ?? 5060 } : undefined;
+    const address = kept.find((candidate) => net.isIP(candidate) === family) ?? kept[0];
+    return address ? { transport: trunk.transport, address, port: trunkPort } : undefined;
   };
+  const cryptoFor = (keys: SrtpKeys): RtpCrypto => ({
+    sender: new SrtpSender(keys.suite, keys.local),
+    receiver: new SrtpReceiver(keys.suite, keys.remote)
+  });
   const plainAddress = (address: string): string =>
     address.startsWith("::ffff:") && address.includes(".") ? address.slice(7) : address;
 
@@ -248,14 +279,19 @@ export async function startSipCalls(options: {
   /** Set by close(): no new calls are placed. */
   let closing = false;
 
+  /** Whether `address` may send requests at all: an allowed source, the trunk, or the far end of a call. */
+  const mayConnect = (raw: string): boolean => {
+    const address = plainAddress(raw);
+    if (sourceAllowed(settings, address) || trunkAddresses.has(address)) return true;
+    // The far end of a call the relay placed may answer from another address than the trunk's: its BYE must arrive.
+    return [...calls.values()].some(
+      (call) => plainAddress(call.peer.address) === address || call.remoteHost === address
+    );
+  };
   /** A token bucket per source address. */
   const buckets = new Map<string, { tokens: number; at: number }>();
   const allowed = (peer: Peer): boolean => {
-    const address = plainAddress(peer.address);
-    // The far end of a call the relay placed may answer from another address than the trunk's: its BYE must arrive.
-    const inCall = (): boolean =>
-      [...calls.values()].some((call) => call.peer.address === peer.address || call.remoteHost === address);
-    if (!sourceAllowed(settings, peer.address) && !trunkAddresses.has(address) && !inCall()) return false;
+    if (!mayConnect(peer.address)) return false;
     const now = Date.now();
     const bucket = buckets.get(peer.address) ?? { tokens: REQUEST_BURST, at: now };
     bucket.tokens = Math.min(REQUEST_BURST, bucket.tokens + ((now - bucket.at) / 1000) * REQUESTS_PER_SECOND);
@@ -376,7 +412,9 @@ export async function startSipCalls(options: {
   }): SipCall => {
     const { info, plan } = parts;
     let call: SipCall | undefined = undefined;
+    const crypto = plan.srtp ? cryptoFor(plan.srtp) : undefined;
     const rtp = new RtpSession({
+      ...(crypto ? { crypto } : {}),
       socket: parts.port.socket,
       remote: plan.remote,
       signallingAddress: parts.peer.address,
@@ -413,6 +451,7 @@ export async function startSipCalls(options: {
       peer: parts.peer,
       plan,
       rtp,
+      crypto,
       releasePort: () => parts.port.release(),
       connected: undefined,
       sdp: parts.sdp,
@@ -463,7 +502,7 @@ export async function startSipCalls(options: {
     const referTo = E164.test(destination)
       ? trunk
         ? `sip:${destination}@${trunkDomain}${trunkUriParams}`
-        : `sip:${destination}@${hostPart(call.peer.address)}:${call.peer.port}${call.peer.transport === "tcp" ? ";transport=tcp" : ""}`
+        : `sip:${destination}@${hostPart(call.peer.address)}:${call.peer.port}${call.peer.transport === "udp" ? "" : `;transport=${call.peer.transport}`}`
       : destination;
     call.referred = true;
     return new Promise<TransferOutcome>((resolve) => {
@@ -550,6 +589,32 @@ export async function startSipCalls(options: {
   };
 
   /** The relay refreshes the session: an UPDATE when the far end takes one, else a re-INVITE with the same SDP. */
+  /**
+   * The far end's answer to a re-INVITE of the relay's: an encrypted call takes the key it names (RFC 4568 lets either
+   * side change its key), so its audio keeps opening.
+   */
+  const followAnswer = (call: SipCall, body: Buffer): void => {
+    const keys = call.plan.srtp;
+    if (!keys || !call.crypto || body.length === 0) return;
+    const answer = parseSdp(body.toString("utf8"));
+    const tag = Number(/^a=crypto:(\d+) /m.exec(call.sdp.answer)?.[1]);
+    const read = answer
+      ? readAnswer({ answer, codecs, srtp: [{ tag, suite: keys.suite, material: keys.local }] })
+      : { refused: "The SDP could not be read" };
+    if ("refused" in read || !read.plan.srtp) {
+      log.warn("SIP: a re-INVITE's answer did not keep the call's keys", {
+        callSid: call.callId.slice(0, MAX_ID_CHARS),
+        why: "refused" in read ? read.refused : "no keys"
+      });
+      return;
+    }
+    const remote = read.plan.srtp.remote;
+    if (remote.equals(keys.remote)) return;
+    call.crypto = { sender: call.crypto.sender, receiver: new SrtpReceiver(keys.suite, remote) };
+    call.plan = { ...call.plan, srtp: { ...keys, remote } };
+    call.rtp.update({ crypto: call.crypto });
+  };
+
   const refreshSession = async (call: SipCall): Promise<void> => {
     const timer = call.sessionTimer;
     if (!timer || call.released || !endpoint) return;
@@ -593,6 +658,7 @@ export async function startSipCalls(options: {
               endpoint?.sendStateless(ack, call.peer);
               acks.set(call.callId, { ack, peer: call.peer });
               refreshTarget(call.dialog, ok);
+              followAnswer(call, ok.body);
             }
           }
         : {}
@@ -697,9 +763,18 @@ export async function startSipCalls(options: {
       offer,
       codecs,
       local: { address: localAddress, port: port.port },
-      session: sdpSession
+      session: sdpSession,
+      srtp: srtpPolicy(peer.transport)
     });
     if ("refused" in answered) {
+      log.info("SIP: refused a call's audio", {
+        why: answered.refused,
+        transport: peer.transport,
+        srtp: settings.srtp,
+        ...(peer.transport !== "tls" && /SAVP/.test(answered.refused) && settings.srtp !== "off"
+          ? { hint: "encrypted audio needs SIP over TLS (a tls: address in SIP_LISTEN)" }
+          : {})
+      });
       giveBack();
       incoming.respond(488, { toTag: newTag(), headers: [["warning", `399 max "${quotable(answered.refused)}"`]] });
       return;
@@ -783,7 +858,13 @@ export async function startSipCalls(options: {
       headers: [...sdpHeaders(peer.transport), ...timerHeaders],
       body: Buffer.from(answered.answer)
     });
-    log.info("SIP call answered", { callSid: info.callSid, codec: plan.codec, ptime: plan.ptime });
+    log.info("SIP call answered", {
+      callSid: info.callSid,
+      codec: plan.codec,
+      ptime: plan.ptime,
+      transport: peer.transport,
+      encrypted: plan.srtp !== undefined
+    });
   };
 
   /**
@@ -792,6 +873,15 @@ export async function startSipCalls(options: {
    */
   const renegotiate = (incoming: Incoming, call: SipCall): void => {
     const { request } = incoming;
+    // An encrypted call's SDP carries its keys: it is exchanged over TLS only, whatever transport the far end tries.
+    if (
+      call.plan.srtp &&
+      incoming.peer.transport !== "tls" &&
+      (request.method === "INVITE" || request.body.length > 0)
+    ) {
+      incoming.respond(488, { headers: [["warning", '399 max "an encrypted call\'s SDP goes over TLS only"']] });
+      return;
+    }
     // Both sides sent a re-INVITE at once: the relay's goes on, and the far end tries again (RFC 3261 section 14.2).
     if (request.method === "INVITE" && call.reinviting) {
       incoming.respond(491);
@@ -840,7 +930,13 @@ export async function startSipCalls(options: {
           offer,
           codecs: [call.plan.codec, ...codecs.filter((codec) => codec !== call.plan.codec)],
           local: { address: localAddress, port },
-          session: { id: call.sdp.id, version: call.sdp.version + 1 }
+          session: { id: call.sdp.id, version: call.sdp.version + 1 },
+          // The call stays as it started: encrypted audio is not dropped, and plain audio is not changed mid-call.
+          srtp: {
+            allowed: call.plan.srtp !== undefined,
+            required: call.plan.srtp !== undefined,
+            ...(call.plan.srtp ? { current: call.plan.srtp } : {})
+          }
         })
       : { refused: "The SDP could not be read" };
     if ("refused" in answered) {
@@ -874,13 +970,30 @@ export async function startSipCalls(options: {
         ptime: plan.ptime
       });
     }
+    // New keys from either side take over from the next packet; a side whose key stayed keeps its counters.
+    let crypto: RtpCrypto | undefined;
+    const before = call.plan.srtp;
+    if (before && plan.srtp && call.crypto) {
+      const sameSuite = before.suite === plan.srtp.suite;
+      const sender =
+        sameSuite && before.local.equals(plan.srtp.local)
+          ? call.crypto.sender
+          : new SrtpSender(plan.srtp.suite, plan.srtp.local);
+      const receiver =
+        sameSuite && before.remote.equals(plan.srtp.remote)
+          ? call.crypto.receiver
+          : new SrtpReceiver(plan.srtp.suite, plan.srtp.remote);
+      if (sender !== call.crypto.sender || receiver !== call.crypto.receiver) crypto = { sender, receiver };
+    }
     call.sdp.version += 1;
     call.sdp.answer = answered.answer;
     call.plan = plan;
+    if (crypto) call.crypto = crypto;
     call.rtp.update({
       remote: plan.remote,
       held: plan.direction === "recvonly" || plan.direction === "inactive",
-      ...(media ? { media } : {})
+      ...(media ? { media } : {}),
+      ...(crypto ? { crypto } : {})
     });
     incoming.respond(200, {
       headers: [...sdpHeaders(call.peer.transport), ...timerHeaders()],
@@ -1012,8 +1125,13 @@ export async function startSipCalls(options: {
 
   const voicemailProblem = (): string =>
     "voicemailMessage needs answering-machine detection, which the relay does not do on SIP.";
-  const placeProblem = (): string | undefined =>
-    trunk ? undefined : "Set SIP_TRUNK to place calls over SIP (and SIP_USERNAME and SIP_PASSWORD if it asks).";
+  const placeProblem = (): string | undefined => {
+    if (!trunk) return "Set SIP_TRUNK to place calls over SIP (and SIP_USERNAME and SIP_PASSWORD if it asks).";
+    // Encrypted audio needs TLS to carry its keys: with a plain trunk every call would go out unencrypted.
+    if (settings.srtp === "required" && trunk.transport !== "tls")
+      return "SIP_SRTP=required needs a TLS trunk (sips: or ;transport=tls), so no call is placed.";
+    return undefined;
+  };
 
   /**
    * Places a call through the trunk. Settles once the trunk has said anything
@@ -1063,7 +1181,17 @@ export async function startSipCalls(options: {
     const fromUser = settings.callerId ?? trunk.username ?? contactUser;
     const target = `sip:${request.to}@${trunkDomain}${trunkUriParams}`;
     const sdpSession = { id: String(Math.floor(Math.random() * 1e12)), version: 1 };
-    const offer = createOffer({ codecs, local: { address: localAddress, port: port.port }, session: sdpSession });
+    const policy = srtpPolicy(peer.transport);
+    /** The keys the INVITE offers; dropped when the trunk refuses encrypted audio and it is optional. */
+    let offered: OfferedKey[] | undefined = policy.allowed ? offerKeys() : undefined;
+    const offerFor = (keys: OfferedKey[] | undefined): string =>
+      createOffer({
+        codecs,
+        local: { address: localAddress, port: port.port },
+        session: sdpSession,
+        ...(keys ? { srtp: keys } : {})
+      });
+    let offer = offerFor(offered);
     let seq = 0;
     let sessionSeconds = DEFAULT_SESSION_EXPIRES;
     const buildInvite = (authorization?: [string, string]): SipRequest => {
@@ -1183,7 +1311,7 @@ export async function startSipCalls(options: {
       };
       const answer = parseSdp(response.body.toString("utf8"));
       if (!answer) return fail("no SDP answer");
-      const read = readAnswer({ answer, codecs });
+      const read = readAnswer({ answer, codecs, ...(offered ? { srtp: offered } : {}) });
       if ("refused" in read) return fail(read.refused);
       const { plan } = read;
       let codec: MediaCodec;
@@ -1205,7 +1333,13 @@ export async function startSipCalls(options: {
       notify({ type: "answered", callSid });
       const finished = (why: string): void =>
         conclude({ type: "ended", callSid, reason: why, durationMs: Math.max(0, Date.now() - answeredAt) });
-      log.info("SIP call answered", { callSid, codec: plan.codec, ptime: plan.ptime });
+      log.info("SIP call answered", {
+        callSid,
+        codec: plan.codec,
+        ptime: plan.ptime,
+        transport: peer.transport,
+        encrypted: plan.srtp !== undefined
+      });
       begin({
         callId,
         key: dialogKey(callId, fromTag, dialog.remoteTag),
@@ -1214,7 +1348,19 @@ export async function startSipCalls(options: {
         plan,
         port,
         codec,
-        sdp: { ...sdpSession, answer: offer },
+        // A later re-offer names only the key the trunk took, so it cannot pick the other one.
+        sdp: ((): SipCall["sdp"] => {
+          const taken = plan.srtp ? offered?.filter((key) => key.material === plan.srtp!.local) : undefined;
+          if (!taken?.length) return { ...sdpSession, answer: offer };
+          const session = { id: sdpSession.id, version: sdpSession.version + 1 };
+          const answer = createOffer({
+            codecs,
+            local: { address: localAddress, port: port.port },
+            session,
+            srtp: taken
+          });
+          return { ...session, answer };
+        })(),
         info,
         answered: true,
         remoteAllowsUpdate: allows(response, "UPDATE"),
@@ -1247,6 +1393,14 @@ export async function startSipCalls(options: {
           onSuccess: success
         });
         if (!response || challenges >= MAX_CHALLENGES || entry.provisional || entry.giveUp) break;
+        if (response.status === 488 && offered && !policy.required) {
+          // Not Acceptable Here: the trunk takes plain audio only. The signalling stays encrypted.
+          log.info("SIP: the trunk refused encrypted audio; calling with plain audio", { callSid });
+          offered = undefined;
+          offer = offerFor(undefined);
+          entry.invite = buildInvite(lastAuthorization);
+          continue;
+        }
         if (response.status === 422) {
           // Session Interval Too Small: ask again for what the trunk wants, within reason.
           const least = readMinSe(response);
@@ -1316,7 +1470,18 @@ export async function startSipCalls(options: {
   const sentBy: Partial<Record<TransportName, string>> = {};
   endpoint = await createEndpoint({
     transport: async (onMessage) => {
-      const transport = await createTransport({ listen: settings.listen, onMessage, log });
+      const transport = await createTransport({
+        listen: settings.listen,
+        onMessage,
+        log,
+        tls: {
+          ...settings.tls,
+          // The relay opens TLS connections to the trunk only, and checks its certificate against SIP_TRUNK's host.
+          serverName: (peer) => (trunk && trunkAddresses.has(plainAddress(peer.address)) ? trunk.host : undefined)
+        },
+        // Connections come only from where requests may: a stranger's is closed at once, as its UDP is ignored.
+        acceptFrom: (address) => mayConnect(address)
+      });
       transportBound = transport.bound();
       for (const where of transportBound) sentBy[where.transport] ??= `${hostPart(localAddress)}:${where.port}`;
       return transport;

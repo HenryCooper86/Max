@@ -1,5 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isPublicAddress, sipSettingsFromEnv, sourceAllowed } from "../server/telephony/sip/settings";
+import { testCertificates } from "./support/sip-phone";
+
+let certificates: ReturnType<typeof testCertificates>;
+beforeAll(() => {
+  certificates = testCertificates();
+});
+afterAll(() => certificates.dispose());
 
 describe("SIP settings", () => {
   it("leaves SIP off without SIP_LISTEN", () => {
@@ -16,7 +23,7 @@ describe("SIP settings", () => {
       { transport: "tcp", host: "::", port: 5060 }
     ]);
     expect(problems).toHaveLength(3);
-    expect(problems[0]).toContain("tls comes in a later version");
+    expect(problems[0]).toContain("tls:0.0.0.0:5061 needs SIP_TLS_CERT and SIP_TLS_KEY");
   });
 
   it("is off when no listen address can be used", () => {
@@ -124,9 +131,10 @@ describe("SIP settings", () => {
     const problemsOf = (env: Record<string, string>) =>
       sipSettingsFromEnv({ SIP_LISTEN: "udp:0.0.0.0:5060", ...env }).problems;
     expect(problemsOf({ SIP_TRUNK: "trunk.example.com" })[0]).toContain("must look like sip:");
-    expect(problemsOf({ SIP_TRUNK: "sips:trunk.example.com" })[0]).toContain("TLS in a later version");
+    expect(problemsOf({ SIP_TRUNK: "sips:trunk.example.com" })[0]).toContain("SIP_LISTEN has no tls address");
+    expect(problemsOf({ SIP_TRUNK: "sips:trunk.example.com;transport=tcp" })[0]).toContain("goes over TLS, not tcp");
     expect(problemsOf({ SIP_TRUNK: "sip:bad_host!.example" })[0]).toContain("is not a host");
-    expect(problemsOf({ SIP_TRUNK: "sip:trunk.example.com;transport=tls" })[0]).toContain("must be udp or tcp");
+    expect(problemsOf({ SIP_TRUNK: "sip:trunk.example.com;transport=sctp" })[0]).toContain("must be udp, tcp or tls");
     expect(problemsOf({ SIP_TRUNK: "sip:trunk.example.com;transport=tcp" })[0]).toContain("SIP_LISTEN has no tcp");
     expect(problemsOf({ SIP_TRUNK: "sip:t.example.com", SIP_USERNAME: "relay" })).toEqual([
       "SIP_USERNAME is set without SIP_PASSWORD"
@@ -163,5 +171,89 @@ describe("SIP settings", () => {
       "fe80::1"
     ])
       expect(isPublicAddress(address), address).toBe(false);
+  });
+
+  it("listens on TLS with a certificate and key, from files or as PEM", () => {
+    const { loopback } = certificates;
+    const fromFiles = sipSettingsFromEnv({
+      SIP_LISTEN: "udp:0.0.0.0:5060,tls:0.0.0.0:5061",
+      SIP_ALLOWED_SOURCES: "203.0.113.7",
+      SIP_TLS_CERT: loopback.certPath,
+      SIP_TLS_KEY: loopback.keyPath
+    });
+    expect(fromFiles.problems).toEqual([]);
+    expect(fromFiles.settings!.listen.map((where) => where.transport)).toEqual(["udp", "tls"]);
+    expect(fromFiles.settings!.tls).toEqual({ cert: loopback.cert, key: loopback.key });
+    expect(fromFiles.settings!.srtp).toBe("optional");
+
+    // PEM in the variable itself, with its line breaks written as \n as some hosts need.
+    const inline = sipSettingsFromEnv({
+      SIP_LISTEN: "tls:0.0.0.0:5061",
+      SIP_ALLOWED_SOURCES: "203.0.113.7",
+      SIP_TLS_CERT: loopback.cert.toString().replace(/\n/g, "\\n"),
+      SIP_TLS_KEY: loopback.key.toString(),
+      SIP_TLS_CA: loopback.certPath
+    });
+    expect(inline.problems).toEqual([]);
+    expect(inline.settings!.tls?.cert?.toString()).toBe(loopback.cert.toString());
+    expect(inline.settings!.tls?.ca).toEqual(loopback.cert);
+  });
+
+  it("reports TLS files that are missing, unreadable or do not match", () => {
+    const { loopback, other } = certificates;
+    const problemsOf = (env: Record<string, string>) =>
+      sipSettingsFromEnv({ SIP_LISTEN: "udp:0.0.0.0:5060", SIP_ALLOWED_SOURCES: "203.0.113.7", ...env }).problems;
+    expect(problemsOf({ SIP_TLS_CERT: loopback.certPath })).toEqual(["SIP_TLS_CERT is set without SIP_TLS_KEY"]);
+    expect(problemsOf({ SIP_TLS_KEY: loopback.keyPath })).toEqual(["SIP_TLS_KEY is set without SIP_TLS_CERT"]);
+    expect(problemsOf({ SIP_TLS_CERT: "/nowhere/cert.pem", SIP_TLS_KEY: loopback.keyPath })[0]).toContain(
+      "could not be read (ENOENT)"
+    );
+    expect(problemsOf({ SIP_TLS_CERT: loopback.certPath, SIP_TLS_KEY: other.keyPath })[0]).toContain(
+      "SIP_TLS_CERT and SIP_TLS_KEY cannot be used together"
+    );
+    expect(problemsOf({ SIP_TLS_CA: "-----BEGIN CERTIFICATE-----\nnot one\n-----END CERTIFICATE-----" })).toEqual([
+      "SIP_TLS_CA is not a PEM certificate"
+    ]);
+  });
+
+  it("reads SIP_SRTP, and treats a value it does not know as required", () => {
+    const { loopback } = certificates;
+    const srtpOf = (value: string, listen = "tls:0.0.0.0:5061") =>
+      sipSettingsFromEnv({
+        SIP_LISTEN: listen,
+        SIP_ALLOWED_SOURCES: "203.0.113.7",
+        SIP_TLS_CERT: loopback.certPath,
+        SIP_TLS_KEY: loopback.keyPath,
+        SIP_SRTP: value
+      });
+    expect(srtpOf("off").settings!.srtp).toBe("off");
+    expect(srtpOf("Required").settings!.srtp).toBe("required");
+    expect(srtpOf("requird")).toMatchObject({
+      settings: { srtp: "required" },
+      problems: ["SIP_SRTP must be required, optional or off; it is treated as required"]
+    });
+    expect(srtpOf("required", "udp:0.0.0.0:5060").problems).toEqual([
+      "SIP_SRTP=required needs a tls: address in SIP_LISTEN: SDES keys go only over TLS"
+    ]);
+  });
+
+  it("takes a TLS trunk, on port 5061 unless it says otherwise", () => {
+    const { loopback } = certificates;
+    const trunkOf = (trunk: string) =>
+      sipSettingsFromEnv({
+        SIP_LISTEN: "tls:0.0.0.0:5061",
+        SIP_TLS_CERT: loopback.certPath,
+        SIP_TLS_KEY: loopback.keyPath,
+        SIP_TRUNK: trunk
+      });
+    expect(trunkOf("sips:trunk.example.com").settings!.trunk).toEqual({
+      host: "trunk.example.com",
+      transport: "tls",
+      register: false
+    });
+    expect(trunkOf("sip:203.0.113.7:5081;transport=tls").settings!.trunk).toMatchObject({
+      port: 5081,
+      transport: "tls"
+    });
   });
 });

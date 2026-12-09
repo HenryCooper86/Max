@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   answerOffer,
   createOffer,
+  offerKeys,
   parseSdp,
   readAnswer,
   type Codec,
-  type SessionDescription
+  type SessionDescription,
+  type SrtpPolicy
 } from "../server/telephony/sip/sdp";
 
 const local = { address: "203.0.113.9", port: 40000 };
@@ -242,7 +244,9 @@ describe("answerOffer", () => {
   });
 
   it("refuses secure media, unusable codecs, no audio, no address and port 0", () => {
-    expect(answer(asterisk.replace("RTP/AVP", "RTP/SAVP"))).toEqual({ refused: "unsupported media protocol RTP/SAVP" });
+    expect(answer(asterisk.replace("RTP/AVP", "RTP/SAVP"))).toEqual({
+      refused: "encrypted audio (RTP/SAVP) is not allowed on this call"
+    });
     expect(answer(asterisk.replace("RTP/AVP", "UDP/TLS/RTP/SAVPF"))).toHaveProperty("refused");
     const g729 = crlf([
       "v=0",
@@ -496,5 +500,117 @@ describe("hostile input", () => {
   it("does not choke on non-string input", () => {
     expect(parseSdp(undefined as unknown as string)).toBeUndefined();
     expect(parseSdp(null as unknown as string)).toBeUndefined();
+  });
+});
+
+describe("encrypted audio (SDES)", () => {
+  const key = Buffer.alloc(30, 7);
+  const inline = key.toString("base64");
+  const secure = (cryptoLines: string[], protocol = "RTP/SAVP") =>
+    parseSdp(
+      asterisk
+        .replace("RTP/AVP", protocol)
+        .replace("a=sendrecv\r\n", `a=sendrecv\r\n${cryptoLines.length > 0 ? crlf(cryptoLines) : ""}`)
+    )!;
+  const allowed: SrtpPolicy = { allowed: true, required: false };
+  const answer = (offer: SessionDescription, srtp = allowed) =>
+    answerOffer({ offer, codecs: ["pcmu"], local, session, srtp });
+
+  it("answers RTP/SAVP with the offer's first usable suite, its tag, and a key of the relay's own", () => {
+    const result = answer(
+      secure([
+        `a=crypto:1 AES_CM_256_HMAC_SHA1_80 inline:${Buffer.alloc(46).toString("base64")}`,
+        `a=crypto:2 AES_CM_128_HMAC_SHA1_80 inline:${inline}|1:4`,
+        `a=crypto:3 AES_CM_128_HMAC_SHA1_80 inline:${inline} UNENCRYPTED_SRTP`,
+        `a=crypto:4 AES_CM_128_HMAC_SHA1_32 inline:${inline}|2^31`,
+        `a=crypto:5 AES_CM_128_HMAC_SHA1_80 inline:${inline}`
+      ])
+    );
+    if ("refused" in result) throw new Error(result.refused);
+    expect(result.answer).toContain("m=audio 40000 RTP/SAVP 0 101");
+    const line = /^a=crypto:(\d+) (\S+) inline:(\S+)$/m.exec(result.answer)!;
+    expect(line.slice(1, 3)).toEqual(["4", "AES_CM_128_HMAC_SHA1_32"]);
+    const mine = Buffer.from(line[3]!, "base64");
+    expect(mine).toHaveLength(30);
+    expect(mine.equals(key)).toBe(false);
+    expect(result.plan.srtp).toEqual({ suite: "AES_CM_128_HMAC_SHA1_32", local: mine, remote: key });
+  });
+
+  it("keeps the relay's key in a re-INVITE answer while the suite stays", () => {
+    const offer = secure([`a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:${inline}`]);
+    const current = { suite: "AES_CM_128_HMAC_SHA1_80" as const, local: Buffer.alloc(30, 9) };
+    const kept = answer(offer, { ...allowed, current });
+    expect("plan" in kept && kept.plan.srtp?.local).toEqual(current.local);
+    const changed = answer(offer, { ...allowed, current: { ...current, suite: "AES_CM_128_HMAC_SHA1_32" } });
+    expect("plan" in changed && changed.plan.srtp?.local.equals(current.local)).toBe(false);
+  });
+
+  it("refuses what the call does not allow, and offers with no usable key", () => {
+    const offer = secure([`a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:${inline}`]);
+    expect(answer(offer, { allowed: false, required: false })).toEqual({
+      refused: "encrypted audio (RTP/SAVP) is not allowed on this call"
+    });
+    expect(answer(parseSdp(asterisk)!, { allowed: true, required: true })).toEqual({
+      refused: "plain audio (RTP/AVP) is not allowed on this call"
+    });
+    expect(
+      answer(secure([`a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:${Buffer.alloc(16).toString("base64")}`]))
+    ).toEqual({ refused: "no usable a=crypto line" });
+    expect(answer(secure([]))).toEqual({ refused: "no usable a=crypto line" });
+    // Plain audio with no policy at all is what calls had before SRTP.
+    expect(answerOffer({ offer: parseSdp(asterisk)!, codecs: ["pcmu"], local, session })).toHaveProperty("plan");
+  });
+
+  it("offers a key per suite and reads which one the answer took", () => {
+    const keys = offerKeys();
+    expect(keys.map((k) => [k.tag, k.suite])).toEqual([
+      [1, "AES_CM_128_HMAC_SHA1_80"],
+      [2, "AES_CM_128_HMAC_SHA1_32"]
+    ]);
+    const offer = createOffer({ codecs: ["pcmu"], local, session, srtp: keys });
+    expect(offer).toContain("m=audio 40000 RTP/SAVP 0 101");
+    expect(offer).toContain(`a=crypto:2 AES_CM_128_HMAC_SHA1_32 inline:${keys[1]!.material.toString("base64")}`);
+
+    // The far end answers it as the relay would.
+    const answered = answerOffer({ offer: parseSdp(offer)!, codecs: ["pcmu"], local, session, srtp: allowed });
+    if ("refused" in answered) throw new Error(answered.refused);
+    const read = readAnswer({ answer: parseSdp(answered.answer)!, codecs: ["pcmu"], srtp: keys });
+    expect("plan" in read && read.plan.srtp).toEqual({
+      suite: "AES_CM_128_HMAC_SHA1_80",
+      local: keys[0]!.material,
+      remote: answered.plan.srtp!.local
+    });
+  });
+
+  it("refuses an answer that drops encryption, adds it, or names a key it was not offered", () => {
+    const keys = offerKeys();
+    expect(readAnswer({ answer: parseSdp(asterisk)!, codecs: ["pcmu"], srtp: keys })).toEqual({
+      refused: "the answer to an encrypted offer is not encrypted"
+    });
+    expect(
+      readAnswer({
+        answer: secure([`a=crypto:7 AES_CM_128_HMAC_SHA1_80 inline:${inline}`]),
+        codecs: ["pcmu"],
+        srtp: keys
+      })
+    ).toEqual({ refused: "no a=crypto line in the answer matches the offer" });
+    expect(
+      readAnswer({
+        answer: secure([`a=crypto:1 AES_CM_128_HMAC_SHA1_32 inline:${inline}`]),
+        codecs: ["pcmu"],
+        srtp: keys
+      })
+    ).toEqual({ refused: "no a=crypto line in the answer matches the offer" });
+    const reflected = keys[0]!.material.toString("base64");
+    expect(
+      readAnswer({
+        answer: secure([`a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:${reflected}`]),
+        codecs: ["pcmu"],
+        srtp: keys
+      })
+    ).toEqual({ refused: "the answer reuses the relay's key" });
+    expect(
+      readAnswer({ answer: secure([`a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:${inline}`]), codecs: ["pcmu"] })
+    ).toEqual({ refused: "the answer to a plain offer is encrypted" });
   });
 });

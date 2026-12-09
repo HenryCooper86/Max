@@ -1,4 +1,9 @@
+import { execFileSync } from "node:child_process";
 import dgram from "node:dgram";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import tls from "node:tls";
 import { expect } from "vitest";
 import type { CallClient, CallInfo } from "../../server/telephony/call-core";
 import {
@@ -7,20 +12,20 @@ import {
   parseMessage,
   responseTo,
   serialize,
+  StreamFramer,
   type SipHeaders,
   type SipMessage,
   type SipRequest,
   type SipResponse
 } from "../../server/telephony/sip/message";
-import { buildRtp } from "../../server/telephony/sip/rtp";
+import { buildRtp, parseRtp, type RtpPacket } from "../../server/telephony/sip/rtp";
 import { parseSdp } from "../../server/telephony/sip/sdp";
 import { sipSettingsFromEnv } from "../../server/telephony/sip/settings";
 import { startSipCalls, type SipCalls } from "../../server/telephony/sip/sip-calls";
+import { newKeyMaterial, SrtpReceiver, SrtpSender, type SrtpSuite } from "../../server/telephony/sip/srtp";
 import type { ToolDefinition } from "../../server/tools";
 
 // A SIP phone on loopback, and a relay with a fake assistant session behind it, for SIP call tests.
-
-const quiet = { debug() {}, info() {}, warn() {}, error() {} };
 
 /** What a test closes when it is done, newest first. */
 const opened: { close(): unknown }[] = [];
@@ -43,6 +48,8 @@ export type Session = {
   tools: ToolDefinition[];
   /** JSON events the relay sent the session. */
   events: Record<string, unknown>[];
+  /** Audio frames the relay sent the session. */
+  audioFrames: number;
   closed: (string | undefined)[];
 };
 
@@ -50,10 +57,64 @@ export type Session = {
 export const status = (session: Session, state: string) =>
   session.client.send(JSON.stringify({ type: "status", state }));
 
+export type TestCertificate = { cert: Buffer; key: Buffer; certPath: string; keyPath: string };
+
+/**
+ * Self-signed certificates made for the test run with openssl, so no private key lives in the repository:
+ * `loopback` names 127.0.0.1 and localhost, `other` names only other.example.
+ */
+export function testCertificates(): { loopback: TestCertificate; other: TestCertificate; dispose(): void } {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "sip-tls-"));
+  const make = (name: string, subjectAltName: string): TestCertificate => {
+    const certPath = path.join(dir, `${name}.pem`);
+    const keyPath = path.join(dir, `${name}.key`);
+    execFileSync(
+      "openssl",
+      [
+        "req",
+        "-x509",
+        "-newkey",
+        "ec",
+        "-pkeyopt",
+        "ec_paramgen_curve:prime256v1",
+        "-nodes",
+        "-days",
+        "2",
+        "-subj",
+        `/CN=${name}`,
+        "-addext",
+        `subjectAltName=${subjectAltName}`,
+        "-keyout",
+        keyPath,
+        "-out",
+        certPath
+      ],
+      { stdio: "ignore" }
+    );
+    return { cert: readFileSync(certPath), key: readFileSync(keyPath), certPath, keyPath };
+  };
+  return {
+    loopback: make("loopback", "IP:127.0.0.1,DNS:localhost"),
+    other: make("other", "DNS:other.example"),
+    dispose: () => rmSync(dir, { recursive: true, force: true })
+  };
+}
+
+/** Log lines, for tests that read what the relay logged. */
+export type Logged = { level: string; message: string; fields?: Record<string, unknown> }[];
+
 export async function startRelay(
   env: Record<string, string> = {},
-  options: { minSessionExpires?: number; ringTimeoutMs?: number } = {}
+  options: { minSessionExpires?: number; ringTimeoutMs?: number } = {},
+  /** The settings problems the test means to cause. */
+  expected: { problems?: string[] } = {}
 ) {
+  const logged: Logged = [];
+  const keep =
+    (level: string) =>
+    (message: string, fields?: Record<string, unknown>): void => {
+      logged.push({ level, message, ...(fields ? { fields } : {}) });
+    };
   const { settings, problems } = sipSettingsFromEnv({
     SIP_LISTEN: "udp:127.0.0.1:0",
     SIP_ALLOWED_SOURCES: "127.0.0.1",
@@ -61,55 +122,98 @@ export async function startRelay(
     SIP_CODECS: "pcmu,pcma",
     ...env
   });
-  expect(problems).toEqual([]);
+  expect(problems).toEqual(expected.problems ?? []);
   const sessions: Session[] = [];
   const sip: SipCalls = await startSipCalls({
     settings: settings!,
-    log: quiet,
+    log: { debug: keep("debug"), info: keep("info"), warn: keep("warn"), error: keep("error") },
     ...options,
     openSession(client, call, extras) {
-      const session: Session = { call, client, tools: extras.sessionTools, events: [], closed: [] };
+      const session: Session = { call, client, tools: extras.sessionTools, events: [], audioFrames: 0, closed: [] };
       sessions.push(session);
       return {
         handleMessage: async (data, isBinary) => {
-          if (!isBinary) session.events.push(JSON.parse(data.toString()) as Record<string, unknown>);
+          if (isBinary) session.audioFrames += 1;
+          else session.events.push(JSON.parse(data.toString()) as Record<string, unknown>);
         },
         close: (reason) => session.closed.push(reason)
       };
     }
   });
   opened.push(sip);
-  const port = sip.bound().find((where) => where.transport === "udp")!.port;
-  return { sip, sessions, port };
+  const portOf = (transport: string) => sip.bound().find((where) => where.transport === transport)?.port ?? 0;
+  return { sip, sessions, port: portOf("udp"), tlsPort: portOf("tls"), logged };
 }
 
-/** A phone that calls the relay, and answers what the relay sends it as `answer` says (200 by default). */
-export async function phone(relayPort: number) {
-  const sipSocket = dgram.createSocket("udp4");
+/** Something a test opened that must be closed after it. */
+export function closeLater(item: { close(): unknown }): void {
+  opened.push(item);
+}
+
+/** The a=crypto line of an SDP body: its tag, suite and key material. */
+export function cryptoOf(sdp: string): { tag: number; suite: SrtpSuite; material: Buffer } | undefined {
+  const match = /^a=crypto:(\d+) (\S+) inline:(\S+)$/m.exec(sdp);
+  return match
+    ? { tag: Number(match[1]), suite: match[2] as SrtpSuite, material: Buffer.from(match[3]!, "base64") }
+    : undefined;
+}
+
+/**
+ * A phone that calls the relay, and answers what the relay sends it as `answer` says (200 by default). Over UDP, or
+ * over TLS trusting `tls.ca`; with `srtp` it offers encrypted audio, and encrypts what it sends.
+ */
+export async function phone(
+  relayPort: number,
+  options: { tls?: { ca: Buffer }; srtp?: SrtpSuite; protocol?: "RTP/AVP" | "RTP/SAVP" } = {}
+) {
   const rtpSocket = dgram.createSocket("udp4");
-  opened.push(
-    { close: () => new Promise<void>((resolve) => sipSocket.close(() => resolve())) },
-    { close: () => new Promise<void>((resolve) => rtpSocket.close(() => resolve())) }
-  );
-  await new Promise<void>((resolve) => sipSocket.bind(0, "127.0.0.1", resolve));
+  opened.push({ close: () => new Promise<void>((resolve) => rtpSocket.close(() => resolve())) });
   await new Promise<void>((resolve) => rtpSocket.bind(0, "127.0.0.1", resolve));
   const received: SipMessage[] = [];
   const rtp: Buffer[] = [];
-  const sipPort = sipSocket.address().port;
   const rtpPort = rtpSocket.address().port;
-  const send = (message: SipMessage) => sipSocket.send(serialize(message), relayPort, "127.0.0.1");
   /** How the phone answers a request from the relay; undefined sends nothing. ACK is never answered. */
   let answer: (request: SipRequest) => SipResponse | undefined = (request) => responseTo(request, 200);
-  sipSocket.on("message", (data) => {
-    const message = parseMessage(data);
+  const take = (message: SipMessage | undefined): void => {
     if (!message) return;
     received.push(message);
     if (message.type === "request" && message.method !== "ACK") {
       const response = answer(message);
       if (response) send(response);
     }
-  });
+  };
+
+  let send: (message: SipMessage) => void;
+  let sipPort: number;
+  const transportWord = options.tls ? "TLS" : "UDP";
+  const uriParams = options.tls ? ";transport=tls" : "";
+  if (options.tls) {
+    const socket = tls.connect({ host: "127.0.0.1", port: relayPort, ca: options.tls.ca });
+    opened.push({ close: () => socket.destroy() });
+    await new Promise<void>((resolve, reject) => {
+      socket.once("secureConnect", resolve);
+      socket.once("error", reject);
+    });
+    const framer = new StreamFramer();
+    socket.on("data", (chunk: Buffer) => {
+      for (const message of framer.push(chunk).messages) take(message);
+    });
+    socket.on("error", () => {});
+    send = (message) => void socket.write(serialize(message));
+    sipPort = socket.localPort!;
+  } else {
+    const sipSocket = dgram.createSocket("udp4");
+    opened.push({ close: () => new Promise<void>((resolve) => sipSocket.close(() => resolve())) });
+    await new Promise<void>((resolve) => sipSocket.bind(0, "127.0.0.1", resolve));
+    sipSocket.on("message", (data) => take(parseMessage(data)));
+    send = (message) => sipSocket.send(serialize(message), relayPort, "127.0.0.1");
+    sipPort = sipSocket.address().port;
+  }
   rtpSocket.on("message", (data) => rtp.push(data));
+
+  /** The phone's own SRTP key, offered in every INVITE. */
+  const material = newKeyMaterial();
+  const sender = options.srtp ? new SrtpSender(options.srtp, material) : undefined;
   const responses = (method: string) =>
     received.filter(
       (message): message is SipResponse =>
@@ -125,13 +229,14 @@ export async function phone(relayPort: number) {
       "s=-",
       "c=IN IP4 127.0.0.1",
       "t=0 0",
-      `m=audio ${rtpPort} RTP/AVP ${formats}`,
+      `m=audio ${rtpPort} ${options.protocol ?? (options.srtp ? "RTP/SAVP" : "RTP/AVP")} ${formats}`,
       "a=rtpmap:0 PCMU/8000",
       "a=rtpmap:8 PCMA/8000",
       "a=rtpmap:101 telephone-event/8000",
       "a=fmtp:101 0-16",
       "a=ptime:20",
       "a=sendrecv",
+      ...(options.srtp ? [`a=crypto:1 ${options.srtp} inline:${material.toString("base64")}`] : []),
       ""
     ].join("\r\n");
 
@@ -142,13 +247,13 @@ export async function phone(relayPort: number) {
     method: "INVITE",
     uri: "sip:+14155550100@127.0.0.1",
     headers: [
-      ["via", `SIP/2.0/UDP 127.0.0.1:${sipPort};branch=${newBranch()};rport`],
+      ["via", `SIP/2.0/${transportWord} 127.0.0.1:${sipPort};branch=${newBranch()};rport`],
       ["max-forwards", "70"],
       ["from", '"Alice" <sip:+14155550142@127.0.0.1>;tag=phone'],
       ["to", "<sip:+14155550100@127.0.0.1>"],
       ["call-id", callId],
       ["cseq", `${seq++} INVITE`],
-      ["contact", `<sip:alice@127.0.0.1:${sipPort}>`],
+      ["contact", `<sip:alice@127.0.0.1:${sipPort}${uriParams}>`],
       ["content-type", "application/sdp"],
       ...headers
     ],
@@ -161,13 +266,13 @@ export async function phone(relayPort: number) {
       method,
       uri: "sip:max@127.0.0.1",
       headers: [
-        ["via", `SIP/2.0/UDP 127.0.0.1:${sipPort};branch=${newBranch()};rport`],
+        ["via", `SIP/2.0/${transportWord} 127.0.0.1:${sipPort};branch=${newBranch()};rport`],
         ["max-forwards", "70"],
         ["from", '"Alice" <sip:+14155550142@127.0.0.1>;tag=phone'],
         ["to", header(ok, "to")!],
         ["call-id", callId],
         ["cseq", `${method === "ACK" ? 1 : seq++} ${method}`],
-        ["contact", `<sip:alice@127.0.0.1:${sipPort}>`],
+        ["contact", `<sip:alice@127.0.0.1:${sipPort}${uriParams}>`],
         ...(extra.headers ?? [])
       ],
       body: Buffer.from(extra.body ?? "")
@@ -199,13 +304,24 @@ export async function phone(relayPort: number) {
     set answer(handler: (request: SipRequest) => SipResponse | undefined) {
       answer = handler;
     },
-    sendRtp(payloadType: number, payload: Buffer, relayRtpPort: number) {
-      rtpSocket.send(
-        buildRtp({ payloadType, marker: false, sequence: rtpSeq, timestamp: rtpSeq * 160, ssrc: 0x1234, payload }),
-        relayRtpPort,
-        "127.0.0.1"
-      );
+    material,
+    sendRtp(payloadType: number, payload: Buffer, relayRtpPort: number, timestamp = rtpSeq * 160) {
+      const packet = buildRtp({ payloadType, marker: false, sequence: rtpSeq, timestamp, ssrc: 0x1234, payload });
+      rtpSocket.send(sender ? sender.protect(packet) : packet, relayRtpPort, "127.0.0.1");
       rtpSeq += 1;
+    },
+    /** A packet as is, from the phone's RTP port. */
+    sendRaw(packet: Buffer, relayRtpPort: number) {
+      rtpSocket.send(packet, relayRtpPort, "127.0.0.1");
+    },
+    /** The relay's packets, decrypted with the key in its answer `ok` when the call is encrypted. */
+    heard(ok: SipResponse): (RtpPacket | undefined)[] {
+      const key = cryptoOf(ok.body.toString());
+      const receiver = key ? new SrtpReceiver(key.suite, key.material) : undefined;
+      return rtp.map((raw) => {
+        const plain = receiver ? receiver.unprotect(raw) : raw;
+        return plain ? parseRtp(plain) : undefined;
+      });
     }
   };
 }

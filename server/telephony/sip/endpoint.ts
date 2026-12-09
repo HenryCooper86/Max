@@ -79,7 +79,7 @@ export type Endpoint = {
   close(): Promise<void>;
 };
 
-const TRANSPORT_WORD: Record<TransportName, string> = { udp: "UDP", tcp: "TCP" };
+const TRANSPORT_WORD: Record<TransportName, string> = { udp: "UDP", tcp: "TCP", tls: "TLS" };
 
 export function createEndpoint(options: {
   /** Creates the transport, given what to call with each message. Tests pass a fake. */
@@ -338,9 +338,8 @@ export function createEndpoint(options: {
         transport?.send(message, peer).catch(() => {});
       },
       via(peer) {
-        const name = peer.transport === "udp" ? "udp" : "tcp";
-        const sentBy = sentByOf(name) ?? "invalid";
-        return `SIP/2.0/${TRANSPORT_WORD[name]} ${sentBy};branch=${newBranch()};rport`;
+        const sentBy = sentByOf(peer.transport) ?? "invalid";
+        return `SIP/2.0/${TRANSPORT_WORD[peer.transport]} ${sentBy};branch=${newBranch()};rport`;
       },
       async close() {
         for (const transaction of [...servers.values()]) transaction.terminate();

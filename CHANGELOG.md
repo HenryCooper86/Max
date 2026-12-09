@@ -8,8 +8,10 @@
   places calls through the trunk, for `POST /v1/calls` and campaigns with `"carrier": "sip"`, and with
   `SIP_REGISTER=on` it registers with the trunk or PBX. `transfer_call` works on SIP calls (blind transfers with
   `REFER`), session timers keep calls whose other end vanished from holding a line, and the other side may change codec
-  mid-call. Encryption comes next. CI phones the relay from Asterisk and SIPp, has the relay register with Asterisk and
-  place a call through it, has Asterisk carry out a transfer, and keeps a call going past two session refreshes.
+  mid-call. Calls can be encrypted: SIP over TLS (`tls:` addresses with `SIP_TLS_CERT` and `SIP_TLS_KEY`, and
+  `sips:` trunks whose certificate is checked), and SRTP audio with SDES keys (`SIP_SRTP`). CI phones the relay from
+  Asterisk (over UDP, TCP, and TLS with SRTP) and SIPp, has the relay register with Asterisk and place calls through
+  it (one encrypted), has Asterisk carry out a transfer, and keeps a call going past two session refreshes.
 - **Security fixes from code scanning.**
   - Every HTTP route is rate-limited per client address, 1,200 requests a minute by default
     (`RELAY_RATE_LIMIT_PER_MINUTE`, `off` to turn it off), under the routes' own limits.

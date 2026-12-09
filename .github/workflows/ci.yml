@@ -62,8 +62,9 @@ jobs:
             test-results/
           retention-days: 7
 
-  # Real SIP software (Asterisk and SIPp) phones the relay's SIP endpoint over UDP and TCP on loopback: the call is
-  # answered, audio and keypad digits arrive, a hang-up ends the call, and a disallowed source is ignored.
+  # Real SIP software (Asterisk and SIPp) phones the relay's SIP endpoint over UDP, TCP and TLS (with SRTP) on loopback:
+  # the call is answered, audio and keypad digits arrive, a hang-up ends the call, and a disallowed source is ignored.
+  # The relay also registers with Asterisk, places calls through it (one encrypted), transfers one, and refreshes one.
   sip-interop:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

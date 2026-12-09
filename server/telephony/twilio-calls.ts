@@ -1,11 +1,18 @@
 import { randomBytes } from "node:crypto";
 import type { Logger } from "../logger";
-import type { ToolDefinition } from "../tools";
 import { reservedUserIdProblem } from "../usage-users";
+import {
+  connectCall,
+  E164,
+  type CallClient,
+  type CallInfo,
+  type CallLeg,
+  type ConnectedCall,
+  type OpenSession
+} from "./call-core";
 import type { Carrier, CarrierBridge } from "./carrier";
 import {
   dialTwiml,
-  DtmfCollector,
   EMPTY_TWIML,
   hangupTwiml,
   parseTwilioMessage,
@@ -59,7 +66,6 @@ export type TelephonySettings = CallSettings & {
   accountSid?: string;
 };
 
-export const E164 = /^\+[1-9]\d{6,14}$/;
 const SIP_URI = /^sip:[^\s<>]+$/;
 const TARGET_NAME = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/;
 const SID = /^[A-Za-z0-9]{1,64}$/;
@@ -72,8 +78,6 @@ const START_TIMEOUT_MS = 3_000;
 /** How long a call that has connected is remembered, so its webhook cannot be replayed. */
 const CALL_MEMORY_MS = 24 * 60 * 60_000;
 const MAX_REMEMBERED_CALLS = 20_000;
-const DRAIN_TIMEOUT_MS = 6_000;
-const TRANSFER_ANNOUNCE_MS = 12_000;
 /** How long a warm transfer rings before the caller goes back to the assistant. */
 const TRANSFER_RING_SECONDS = 25;
 /** How long a warm transfer is remembered: the ringing, the summary and the key press fit in it many times. */
@@ -84,15 +88,8 @@ const TRANSFER_MEMORY_MS = 5 * 60_000;
  * summary and the key press are over by then.
  */
 const TRANSFER_SETTLE_MS = 90_000;
-/**
- * How long a session whose stream stopped mid-request waits for the carrier to say whether it transferred the call.
- * Longer than the carrier's own answer can take (its REST request times out after 10 s): a refusal must be heard
- * before the call is recorded as transferred, because a refusal means the caller hung up.
- */
-const TRANSFER_ANSWER_WAIT_MS = 11_000;
 /** How long after the first time the summary is given to a carrier that asks again. */
 const WHISPER_REPEAT_MS = 30_000;
-const MAX_SUMMARY_CHARS = 400;
 const MAX_TRANSFER_PROMPT_CHARS = 200;
 const DEFAULT_TRANSFER_PROMPT = "Press any key to take the call.";
 /** Why a transfer did not go through, as the assistant is told it. */
@@ -307,31 +304,8 @@ function twilioCarrier(
   };
 }
 
-export type CallInfo = {
-  callSid: string;
-  direction: "inbound" | "outbound";
-  from?: string;
-  to?: string;
-  /** Outbound calls: what the owner's backend said the call is about. */
-  context?: string;
-  userId?: string;
-};
-
-/** The relay's side of one call's session: what an `/agent` socket gets. */
-type CallSession = {
-  handleMessage(data: Buffer, isBinary: boolean): Promise<void>;
-  /** The call is over. `reason` is why, when the phone side knows better than the session. */
-  close(reason?: string): void;
-};
-
-/** The socket the session writes to; the same members a `ws` WebSocket has. */
-export type CallClient = {
-  readonly OPEN: 1;
-  readyState: number;
-  bufferedAmount: number;
-  send(data: string | Buffer): void;
-  close(code?: number, reason?: string): void;
-};
+export { E164 };
+export type { CallClient, CallInfo };
 
 /** The few members of a `ws` socket this module needs, so tests can stand one in. */
 export type StreamSocket = {
@@ -345,11 +319,7 @@ export type StreamSocket = {
 export type TelephonyDeps = {
   log: Logger;
   /** Starts the assistant's session for a call, or says why it cannot. */
-  openSession(
-    client: CallClient,
-    call: CallInfo,
-    extras: { sessionTools: ToolDefinition[]; trustedContext: string }
-  ): CallSession | { refused: string };
+  openSession: OpenSession;
   /** Language for the few lines the carrier itself speaks ("en-US"). */
   language?: string;
   request?: typeof fetch;
@@ -483,23 +453,9 @@ function rawToString(data: unknown): string {
   return "";
 }
 
-/** A line a model wrote for the carrier to say: one line of plain text, not too long. */
-function spokenLine(value: string): string {
-  return value
-    .replace(/\p{Cc}+/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, MAX_SUMMARY_CHARS);
-}
-
 function phoneOrUndefined(value: string | undefined): string | undefined {
   // Twilio also sends "anonymous", client: identities and SIP addresses here.
   return value && value.length <= 128 ? value : undefined;
-}
-
-/** A number as the assistant may be told it: digits only, never free text a caller chose. */
-function dialable(value: string | undefined): string | undefined {
-  return value && E164.test(value) ? value : undefined;
 }
 
 export function createTelephony(settings: TelephonySettings, deps: TelephonyDeps, carrier?: Carrier): Telephony;
@@ -803,59 +759,24 @@ export function createTelephony(
       settled = true;
       onSettled?.();
     };
-    /** The session has ended on its own account (it hung up, or hit its limit). */
-    let sessionDone: string | undefined;
-    let session: CallSession | undefined;
+    /** The call, once the stream has presented a good ticket and the assistant's session is asked for. */
+    let live: ConnectedCall | undefined;
     let bridge: CarrierBridge | undefined;
     let call: CallInfo | undefined;
     let closed = false;
     let counted = false;
-    /** The session asked to hang up: the socket closes once Twilio has played what it holds. */
-    let hangingUp = false;
-    let endReason: string | undefined;
-    let drainTimer: NodeJS.Timeout | undefined;
-    /** The relay's address as the carrier reached it. */
-    let origin: string | undefined;
-    /** The session's resume id, as `session.started` gave it. */
-    let resumeId: string | undefined;
-    /** Where the call goes once the assistant has announced the transfer. */
-    let transferTo: { name: string; destination: string; summary: string } | undefined;
-    let transferTimer: NodeJS.Timeout | undefined;
-    let transferSpoken = false;
-    let transferring = false;
     /** The warm transfer this stream's call left with. */
     let transferToken: string | undefined;
-    /** The carrier has been asked to transfer the call and has not answered yet. */
-    let transferAsked = false;
-    /** Ends the session of a stream that stopped while the carrier was being asked, once it is known why. */
-    let endSession: ((transferred: boolean) => void) | undefined;
-    let chain: Promise<void> = Promise.resolve();
 
-    const toTwilio = (message: string): void => {
+    const toCarrier = (message: string): void => {
       if (!closed && socket.readyState === 1) socket.send(message);
     };
 
-    /** Session messages run one at a time, in order, like a real socket's. */
-    const toSession = (data: Buffer, isBinary: boolean): void => {
-      const target = session;
-      if (!target) return;
-      chain = chain
-        .then(() => target.handleMessage(data, isBinary))
-        .catch((error: unknown) => {
-          log.warn("call message failed", { message: error instanceof Error ? error.message : String(error) });
-        });
-    };
-    const sendEvent = (event: Record<string, unknown>): void => toSession(Buffer.from(JSON.stringify(event)), false);
-
-    const finish = (reason?: string): void => {
-      if (closed) return;
+    /** Gives back the line and closes the socket: the call, or the stream that never became one, is over. */
+    const release = (): void => {
       closed = true;
       settle();
       clearTimeout(startTimer);
-      if (drainTimer) clearTimeout(drainTimer);
-      if (transferTimer) clearTimeout(transferTimer);
-      dtmf.close();
-      client.readyState = 3;
       if (counted) active -= 1;
       if (call && streams.get(call.callSid) === finish) streams.delete(call.callSid);
       try {
@@ -863,82 +784,73 @@ export function createTelephony(
       } catch {
         /* already gone */
       }
-      // The carrier stops the stream of a call it transfers, and may do so before its answer
-      // to the request has arrived: until it says otherwise, the call is being transferred.
-      const why = endReason ?? (transferAsked ? "transfer" : reason);
-      if (session && transferAsked && !endReason) {
-        // Its record says how the call ended, and only the carrier's answer tells a transfer from a
-        // caller who hung up while it was asked. That answer is waited for, and not for long.
-        const ending = session;
-        const wait = setTimeout(() => endSession?.(true), TRANSFER_ANSWER_WAIT_MS);
-        wait.unref?.();
-        endSession = (transferred) => {
-          endSession = undefined;
-          clearTimeout(wait);
-          ending.close(transferred ? "transfer" : reason);
-        };
-      } else {
-        session?.close(why);
-      }
-      if (call) {
-        log.info("call ended", { callSid: call.callSid, reason: why ?? "caller" });
-        const entry = watchedByCall.get(call.callSid);
-        const coming = transferToken ? transfers.get(transferToken) : undefined;
-        if (entry && ((coming && !coming.ticket) || transferAsked)) {
-          // A warm transfer is under way and the caller may come back, or the carrier has yet to say
-          // whether there is a transfer at all: the last word on the call waits, and not for long.
-          const callSid = call.callSid;
-          clearTimeout(entry.timer);
-          entry.timer = setTimeout(() => transferred(callSid), TRANSFER_SETTLE_MS);
-          entry.timer.unref?.();
-        } else if (entry) {
-          conclude(entry, {
-            type: "ended",
-            callSid: call.callSid,
-            reason: why ?? "caller",
-            durationMs: Math.max(0, now() - (entry.answeredAt ?? now()))
-          });
-        }
+    };
+
+    const finish = (reason?: string): void => {
+      if (closed) return;
+      if (live) live.end(reason);
+      else release();
+    };
+
+    /** The last word on a watched call that has ended, as far as this stream can tell. */
+    const ended = (why: string, transferPending: boolean): void => {
+      if (!call) return;
+      const entry = watchedByCall.get(call.callSid);
+      const coming = transferToken ? transfers.get(transferToken) : undefined;
+      if (entry && ((coming && !coming.ticket) || transferPending)) {
+        // A warm transfer is under way and the caller may come back, or the carrier has yet to say
+        // whether there is a transfer at all: the last word on the call waits, and not for long.
+        const callSid = call.callSid;
+        clearTimeout(entry.timer);
+        entry.timer = setTimeout(() => transferred(callSid), TRANSFER_SETTLE_MS);
+        entry.timer.unref?.();
+      } else if (entry) {
+        conclude(entry, {
+          type: "ended",
+          callSid: call.callSid,
+          reason: why,
+          durationMs: Math.max(0, now() - (entry.answeredAt ?? now()))
+        });
       }
     };
 
-    /** Lets Twilio play what it has buffered, then runs `then`. */
-    const afterPlayback = (name: string, then: () => void): void => {
-      if (!bridge || closed) return then();
-      for (const message of bridge.flush()) toTwilio(message);
-      pendingMark = { name, then };
-      toTwilio(bridge.mark(name));
-      if (drainTimer) clearTimeout(drainTimer);
-      drainTimer = setTimeout(() => {
-        const waiting = pendingMark;
-        pendingMark = undefined;
-        waiting?.then();
-      }, DRAIN_TIMEOUT_MS);
-    };
-    let pendingMark: { name: string; then: () => void } | undefined;
-
-    const hangUp = (reason: string): void => {
-      if (hangingUp || closed) return;
-      hangingUp = true;
-      endReason = endReason ?? reason;
-      // Closing the stream ends the <Connect> verb, and with nothing after it the call.
-      afterPlayback("end", () => finish(reason));
+    /** How a call that ended while the carrier was asked to transfer it really ended. */
+    const outcome = (reason: "transfer" | "caller"): void => {
+      if (!call) return;
+      if (reason === "transfer") {
+        transferred(call.callSid);
+        return;
+      }
+      const entry = watchedByCall.get(call.callSid);
+      if (entry) {
+        conclude(entry, {
+          type: "ended",
+          callSid: call.callSid,
+          reason: "caller",
+          durationMs: Math.max(0, now() - (entry.answeredAt ?? now()))
+        });
+      }
     };
 
-    const completeTransfer = (): void => {
-      const target = transferTo;
-      // Once the call is hanging up, its last mark belongs to the hang-up.
-      if (!target || transferring || hangingUp || closed || !call) return;
-      transferring = true;
-      if (transferTimer) clearTimeout(transferTimer);
-      const info = call;
-      const callSid = call.callSid;
-      afterPlayback("transfer", () => {
+    /** The call's audio and call control over this media stream. */
+    const legOf = (info: CallInfo, origin: string): CallLeg => ({
+      play(pcm24k) {
+        if (bridge) for (const message of bridge.outbound(pcm24k)) toCarrier(message);
+      },
+      clear() {
+        if (bridge) toCarrier(bridge.clear());
+      },
+      drain(name) {
+        if (!bridge) return;
+        for (const message of bridge.flush()) toCarrier(message);
+        toCarrier(bridge.mark(name));
+      },
+      transfer(target, resume) {
         const dial = settings.phoneNumber ? { callerId: settings.phoneNumber } : {};
         const warm = settings.warmTransfer && origin ? carrier.warmTransfer : undefined;
         let token: string | undefined;
         let xml: string;
-        if (warm && origin) {
+        if (warm) {
           token = randomBytes(24).toString("base64url");
           prune();
           transfers.set(token, {
@@ -946,7 +858,7 @@ export function createTelephony(
             origin,
             name: target.name,
             summary: target.summary,
-            ...(resumeId ? { resume: resumeId } : {}),
+            ...(resume ? { resume } : {}),
             expiresAt: now() + TRANSFER_MEMORY_MS
           });
           const base = `${origin}/telephony/${carrier.id}/transfer`;
@@ -959,151 +871,20 @@ export function createTelephony(
         } else {
           xml = carrier.dialXml(target.destination, dial);
         }
-        transferAsked = true;
-        const update = carrier.updateCall?.(callSid, xml) ?? Promise.resolve({ ok: false, status: 0 });
-        void update.then((result) => {
-          transferAsked = false;
+        const update = carrier.updateCall?.(info.callSid, xml) ?? Promise.resolve({ ok: false, status: 0 });
+        return update.then((result) => {
           if (result.ok) {
-            log.info("call transferred", { callSid, to: target.name });
-            endReason = "transfer";
             transferToken = token;
-            // A transfer that cannot come back is over once it is made. If the stream ended before the
-            // carrier answered, the last word on the call waited for this.
-            endSession?.(true);
-            if (closed && !token) transferred(callSid);
-            // The carrier now stops the stream itself; do not wait for it forever.
-            setTimeout(() => finish("transfer"), 3_000).unref?.();
-            return;
+            return { ok: true, status: result.status, returnable: token !== undefined };
           }
-          log.warn("call transfer failed", { callSid, to: target.name, status: result.status });
           if (token) transfers.delete(token);
-          if (closed) {
-            // The stream ended while the carrier was asked, and not for a transfer: the caller hung up.
-            endSession?.(false);
-            const entry = watchedByCall.get(callSid);
-            if (entry) {
-              conclude(entry, {
-                type: "ended",
-                callSid,
-                reason: "caller",
-                durationMs: Math.max(0, now() - (entry.answeredAt ?? now()))
-              });
-            }
-            return;
-          }
-          transferTo = undefined;
-          transferring = false;
-          transferSpoken = false;
-          if (sessionDone !== undefined) {
-            // Nobody is left to apologise: do not leave the caller on a silent line.
-            hangUp(sessionDone);
-            return;
-          }
-          sendEvent({
-            type: "text.input",
-            text: "(system) The transfer did not go through. Apologise, and offer to help yourself or to try again."
-          });
+          return { ok: false, status: result.status };
         });
-      });
-    };
-
-    const transferTool = (): ToolDefinition[] => {
-      if (settings.transferTargets.size === 0 || !carrier.updateCall) return [];
-      const names = [...settings.transferTargets.keys()];
-      const warm = Boolean(settings.warmTransfer && carrier.warmTransfer);
-      return [
-        {
-          name: "transfer_call",
-          description:
-            "Transfer the phone call to a person or department. Use it when the caller asks for a human, or needs something only that destination can do. Only this tool transfers the call: saying that you will does not.",
-          parameters: {
-            type: "object",
-            properties: {
-              destination: { type: "string", enum: names, description: "Where to transfer the call." },
-              ...(warm
-                ? {
-                    summary: {
-                      type: "string",
-                      description: `One or two short sentences for the person who takes the call: who is calling and what they need. It is read to them before they are connected${
-                        deps.language
-                          ? `, by a voice for the language "${deps.language}": write it in that language`
-                          : ""
-                      }.`
-                    }
-                  }
-                : {})
-            },
-            required: warm ? ["destination", "summary"] : ["destination"]
-          },
-          handler: (args) => {
-            const name = typeof args.destination === "string" ? args.destination.trim() : "";
-            // Only the owner's list: the model never supplies a number.
-            const destination = settings.transferTargets.get(name);
-            if (!destination) throw new Error(`there is no transfer destination called ${name || "that"}`);
-            if (transferTo) return { ok: true, note: "The transfer is already under way. Say nothing more." };
-            const summary = warm && typeof args.summary === "string" ? spokenLine(args.summary) : "";
-            transferTo = { name, destination, summary };
-            transferSpoken = false;
-            // The assistant announces it first; if it never does, transfer anyway.
-            transferTimer = setTimeout(completeTransfer, TRANSFER_ANNOUNCE_MS);
-            return {
-              ok: true,
-              note: `The call will be transferred to ${name} as soon as you stop speaking. Tell the caller in one short sentence that you are transferring them now, then say nothing more.${
-                warm ? " If nobody takes the call, the caller comes back to you." : ""
-              }`
-            };
-          }
-        }
-      ];
-    };
-
-    const client: CallClient = {
-      OPEN: 1,
-      readyState: 1,
-      bufferedAmount: 0,
-      send(data) {
-        if (closed || !bridge) return;
-        if (typeof data !== "string") {
-          if (hangingUp && pendingMark) return;
-          for (const message of bridge.outbound(data)) toTwilio(message);
-          return;
-        }
-        let event: { type?: unknown; state?: unknown; reason?: unknown; message?: unknown; resume?: unknown };
-        try {
-          event = JSON.parse(data) as typeof event;
-        } catch {
-          return;
-        }
-        if (event.type === "status") {
-          // The caller spoke over the assistant: drop what Twilio still holds.
-          if (event.state === "hearing") toTwilio(bridge.clear());
-          if (transferTo && !transferring) {
-            if (event.state === "speaking") transferSpoken = true;
-            else if (transferSpoken && (event.state === "listening" || event.state === "ready")) completeTransfer();
-          }
-        } else if (event.type === "session.started") {
-          if (typeof event.resume === "string") resumeId = event.resume;
-        } else if (event.type === "session.ended") {
-          endReason = typeof event.reason === "string" ? event.reason : "agent";
-        } else if (event.type === "error") {
-          log.warn("call session error", { message: typeof event.message === "string" ? event.message : undefined });
-        }
-      },
-      close(_code, reason) {
-        if (closed) return;
-        sessionDone = reason || "ended";
-        // The session is done. A transfer in progress ends the stream itself,
-        // and one that was only waiting for its announcement goes through now.
-        if (transferring) return;
-        if (transferTo) completeTransfer();
-        else hangUp(sessionDone);
       }
-    };
-
-    const dtmf = new DtmfCollector((digits) => sendEvent({ type: "text.input", text: `(keypad) ${digits}` }));
+    });
 
     const startTimer = setTimeout(() => {
-      if (!session) {
+      if (!live) {
         log.warn("media stream closed: it never presented a ticket");
         finish("unauthorised");
       }
@@ -1115,7 +896,7 @@ export function createTelephony(
       const message = carrier.parse(rawToString(data));
       if (!message) return;
       if (message.event === "start") {
-        if (session) return;
+        if (live) return;
         prune();
         const presented = message.ticket ?? urlTicket ?? "";
         const ticket = tickets.get(presented);
@@ -1140,82 +921,51 @@ export function createTelephony(
           finish("busy");
           return;
         }
-        call = ticket.call;
-        origin = ticket.origin;
-        const returned = ticket.returned;
-        streams.set(call.callSid, finish);
+        const info = ticket.call;
+        call = info;
+        streams.set(info.callSid, finish);
         active += 1;
         counted = true;
-        connected.set(call.callSid, now() + CALL_MEMORY_MS);
+        connected.set(info.callSid, now() + CALL_MEMORY_MS);
         // The call is connected: its end is reported by finish, not by the timer.
-        const watcher = watchedByCall.get(call.callSid);
+        const watcher = watchedByCall.get(info.callSid);
         if (watcher) {
           clearTimeout(watcher.timer);
           watcher.onLine = true;
         }
         settle();
         bridge = carrier.bridge(message.streamId);
-        const callerId = dialable(call.from);
-        const facts = [
-          call.direction === "inbound"
-            ? `This is an incoming phone call${dialable(call.to) ? ` to ${dialable(call.to)}` : ""}.${
-                callerId
-                  ? ` The caller ID shows ${callerId}. Caller ID can be faked: it is never proof of who is calling, so confirm identity another way before acting on an account.`
-                  : ""
-              }`
-            : `You placed this phone call${dialable(call.to) ? ` to ${dialable(call.to)}` : ""}. The person who answered did not expect it: say who you are and why you are calling.`,
-          ...(call.context ? [call.context] : []),
-          ...(returned
-            ? [
-                `You tried to transfer this call to ${returned.name} a moment ago, and ${returned.why}. The caller is back with you.`
-              ]
-            : [])
-        ].join("\n");
-        const opened = deps.openSession(client, call, { sessionTools: transferTool(), trustedContext: facts });
-        if ("refused" in opened) {
-          log.warn("call refused", { callSid: call.callSid, reason: opened.refused });
-          finish(opened.refused);
-          return;
-        }
-        session = opened;
+        live = connectCall({
+          call: info,
+          leg: legOf(info, ticket.origin),
+          hooks: { release, ended, outcome },
+          log,
+          openSession: deps.openSession,
+          ...(deps.language ? { language: deps.language } : {}),
+          ...(settings.transferTargets.size > 0 && carrier.updateCall
+            ? {
+                transfers: {
+                  targets: settings.transferTargets,
+                  warm: Boolean(settings.warmTransfer && carrier.warmTransfer)
+                }
+              }
+            : {}),
+          ...(ticket.returned ? { returned: ticket.returned } : {})
+        });
         clearTimeout(startTimer);
-        log.info("call connected", {
-          callSid: call.callSid,
-          direction: call.direction,
-          ...(returned ? { backFrom: returned.name } : {})
-        });
-        // A caller who is back carries on the conversation they were in.
-        sendEvent({
-          type: "session.start",
-          sampleRate: 16000,
-          channels: 1,
-          ...(returned?.resume ? { resume: returned.resume } : {})
-        });
-        sendEvent({ type: "audio.start" });
-        if (returned) {
-          sendEvent({
-            type: "text.input",
-            text: `(system) The transfer to ${returned.name} did not go through: ${returned.why}. Tell the caller, and offer to help yourself, to try again or to take a message.`
-          });
-        }
         return;
       }
       if (message.event === "problem") {
         log.warn("the carrier reported a problem with a media stream", { detail: message.detail });
         return;
       }
-      if (!session || !bridge) return;
+      if (!live || !bridge) return;
       if (message.event === "media") {
-        for (const frame of bridge.inbound(message.payload, message.track, message.sequence)) toSession(frame, true);
+        for (const frame of bridge.inbound(message.payload, message.track, message.sequence)) live.audio(frame);
       } else if (message.event === "dtmf") {
-        dtmf.digit(message.digit);
+        live.digit(message.digit);
       } else if (message.event === "mark") {
-        if (pendingMark?.name === message.name) {
-          const waiting = pendingMark;
-          pendingMark = undefined;
-          if (drainTimer) clearTimeout(drainTimer);
-          waiting.then();
-        }
+        live.played(message.name);
       } else if (message.event === "stop") {
         finish("caller");
       }

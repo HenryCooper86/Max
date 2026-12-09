@@ -25,6 +25,11 @@ final class WebRTCRelaySocket: NSObject, RelaySocket {
     /// Close code for "WebRTC could not be used here": never sent by a relay.
     /// The same as the web SDK's WEBRTC_UNAVAILABLE_CODE.
     static let unavailableCode = 4990
+    /// The close reason when the relay answered that it has WebRTC off, which does not change while a session runs.
+    static let offReason = "webrtc refused (404)"
+    /// After WebRTC could not be used, how long a session keeps to the WebSocket before a reconnect tries WebRTC
+    /// again, as the web SDK does: a network that blocks UDP costs a reconnect the connect timeout at most once a minute.
+    static let retryAfter: TimeInterval = 60
 
     /// How long the connection may take to open before the WebSocket is used instead.
     static let connectTimeout: TimeInterval = 8
@@ -70,6 +75,8 @@ final class WebRTCRelaySocket: NSObject, RelaySocket {
     private(set) var closeReason = ""
     /// It closed before opening because WebRTC cannot be used: the session falls back to the WebSocket.
     var unavailable: Bool { closeCode.rawValue == Self.unavailableCode }
+    /// It was unavailable because the relay has WebRTC off.
+    var relayHasItOff: Bool { unavailable && closeReason == Self.offReason }
 
     /// Called once, off the main thread, when the events channel opens: the session can start.
     var onOpen: (() -> Void)?

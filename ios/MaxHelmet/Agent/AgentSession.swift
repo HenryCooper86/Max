@@ -219,8 +219,19 @@ final class AgentSession: NSObject, ObservableObject {
     private var webSocket: (any RelaySocket)?
     /// Connect over WebRTC when the relay offers it (the WebRTC audio setting).
     private var preferWebRTC = false
-    /// WebRTC could not be used for this session: it runs over the WebSocket until the next start.
-    private var webRTCUnavailable = false
+    /// When WebRTC was last found unusable in this session, on the uptime clock, and whether the relay said it has
+    /// WebRTC off. The WebSocket serves in its place; a reconnect `WebRTCRelaySocket.retryAfter` or more later tries
+    /// WebRTC again, unless the relay has it off. The next start always does.
+    private var webRTCUnavailable: (at: TimeInterval, relayHasItOff: Bool)?
+    private var webRTCClockOffset: TimeInterval = 0
+    private var webRTCNow: TimeInterval { ProcessInfo.processInfo.systemUptime + webRTCClockOffset }
+
+    /// Whether the next connection asks for WebRTC.
+    var wantsWebRTC: Bool {
+        guard preferWebRTC else { return false }
+        guard let unavailable = webRTCUnavailable else { return true }
+        return !unavailable.relayHasItOff && webRTCNow - unavailable.at >= WebRTCRelaySocket.retryAfter
+    }
     private var relayURL = ""
     /// Optional relay credential, sent as `Authorization: Bearer …` on the
     /// /agent upgrade and on the crash endpoints.
@@ -787,7 +798,7 @@ final class AgentSession: NSObject, ObservableObject {
     ) {
         guard let generation = lifecycle.begin() else { return }
         self.preferWebRTC = preferWebRTC
-        webRTCUnavailable = false
+        webRTCUnavailable = nil
         // A sign-in still waiting from a refusal is for the old credential.
         if url != relayURL || authToken != self.authToken { signInDeferred = nil }
         relayURL = url
@@ -1464,9 +1475,10 @@ final class AgentSession: NSObject, ObservableObject {
         if state.overWebRTC { update { $0.overWebRTC = false } }
         // WebRTC could not be used here (the relay has it off or is full, or
         // the network lets no UDP through): the session goes on over the
-        // WebSocket at once, as the web SDK does, and keeps it until the next start.
+        // WebSocket at once, as the web SDK does (see webRTCUnavailable for
+        // when it tries WebRTC again).
         if let rtc = task as? WebRTCRelaySocket, rtc.unavailable, !intentionalClose {
-            webRTCUnavailable = true
+            webRTCUnavailable = (webRTCNow, rtc.relayHasItOff)
             connect()
             return
         }
@@ -2599,7 +2611,7 @@ extension AgentSession: VoiceResilienceActions {
         #if DEBUG
         if let debugSocketFactory { return debugSocketFactory(request) }
         #endif
-        if preferWebRTC && !webRTCUnavailable {
+        if wantsWebRTC {
             let socket = WebRTCRelaySocket(request: request, urlSession: urlSession)
             socket.onOpen = { [weak self, weak socket] in
                 DispatchQueue.main.async {
@@ -2631,6 +2643,10 @@ extension AgentSession: VoiceResilienceActions {
     /// Moves the crash controller's clock on, so a test can walk an incident
     /// through its check-in and alarm windows.
     func debugAdvanceCrashClock(by seconds: TimeInterval) { crashClockOffset += seconds }
+    /// Moves the clock on that says when WebRTC may be tried again.
+    func debugAdvanceWebRTCClock(by seconds: TimeInterval) { webRTCClockOffset += seconds }
+    /// WebRTC found unusable, as a socket that closed for that reason would have it.
+    func debugWebRTCUnavailable(relayHasItOff: Bool) { webRTCUnavailable = (webRTCNow, relayHasItOff) }
     var debugSirenPendingChunks: Int { sirenPlayback.pendingChunkCount }
     var debugSpeechPendingChunks: Int { player.pendingChunkCount }
     func debugQueueSpeech(_ pcm: Data) { player.play(pcm) }

@@ -128,11 +128,28 @@ async function openSession(baseUrl: string) {
   return { peer, events, send, answerSdp: answer.sdp };
 }
 
+const METRICS_TOKEN = "webrtc-metrics-token-for-tests";
+
+/** The relay's WebRTC counts from /metrics, by name. */
+async function webRtcMetrics(baseUrl: string): Promise<Record<string, number>> {
+  const response = await fetch(`${baseUrl}/metrics`, {
+    headers: { Authorization: `Bearer ${METRICS_TOKEN}`, Connection: "close" }
+  });
+  expect(response.status).toBe(200);
+  const counts: Record<string, number> = {};
+  for (const [, name, value] of (await response.text()).matchAll(/^(max_webrtc_\w+) (\d+)$/gm)) {
+    counts[name!] = Number(value);
+  }
+  return counts;
+}
+
 describe("the WebRTC transport on a running relay", () => {
   it("answers 404 when WebRTC is not turned on", async () => {
-    const baseUrl = await startRelay({});
+    const baseUrl = await startRelay({ METRICS_TOKEN });
     const response = await offer(baseUrl, { sdp: "v=0" }, { Authorization: `Bearer ${TOKEN}`, Origin: ORIGIN });
     expect(response.status).toBe(404);
+    // Counted, so an operator can see that clients would use WebRTC if it were on.
+    expect(await webRtcMetrics(baseUrl)).toEqual({ max_webrtc_offers_while_off_total: 1 });
     await expect(response.json()).resolves.toMatchObject({ ok: false });
     // A page on another site must be able to read that answer, to fall back.
     expect(response.headers.get("access-control-allow-origin")).toBe("*");
@@ -179,8 +196,20 @@ describe("the WebRTC transport on a running relay", () => {
   }, 30_000);
 
   it("runs a session over a peer connection, and ends it when the client leaves", async () => {
-    const baseUrl = await startRelay({ WEBRTC: "on", WEBRTC_UDP_PORTS: "52000-52100" });
+    const baseUrl = await startRelay({ WEBRTC: "on", WEBRTC_UDP_PORTS: "52000-52100", METRICS_TOKEN });
     const session = await openSession(baseUrl);
+    expect(await webRtcMetrics(baseUrl)).toMatchObject({
+      max_webrtc_offers_while_off_total: 0,
+      max_webrtc_offers_total: 1,
+      max_webrtc_offers_answered_total: 1,
+      max_webrtc_peers_connected_total: 1,
+      max_webrtc_peers_never_connected_total: 0,
+      max_webrtc_offers_refused_full_total: 0,
+      max_webrtc_offers_refused_address_busy_total: 0,
+      max_webrtc_offers_refused_no_port_total: 0,
+      max_webrtc_offers_refused_bad_offer_total: 0,
+      max_webrtc_offers_refused_unavailable_total: 0
+    });
     expect(session.events.find((event) => event.type === "session.started")).toMatchObject({ provider: "mock" });
     // The relay's candidates use only the ports it was given, and no outside server was asked.
     const candidates = session.answerSdp.split("\r\n").filter((line) => line.startsWith("a=candidate"));

@@ -27,6 +27,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 /** A session that asked for WebRTC and could not have it goes on over the WebSocket at once, without counting it as
  * a dropped connection. */
@@ -42,6 +44,8 @@ class AgentSessionWebRtcTest {
     private val looper get() = shadowOf(Looper.getMainLooper())
     private val opened = mutableListOf<Request>()
     private val statusAtOpen = mutableListOf<String>()
+    /** For each socket opened, whether the session asked for WebRTC. */
+    private val askedWebRtc = mutableListOf<Boolean>()
 
     @Before fun start() {
         installAndroidKeyStoreStandIn()
@@ -52,6 +56,7 @@ class AgentSessionWebRtcTest {
             override fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket {
                 opened += request
                 statusAtOpen += session.state.value.statusText
+                askedWebRtc += session.wantsWebRtc()
                 return relay.newWebSocket(request, listener)
             }
         }
@@ -60,12 +65,28 @@ class AgentSessionWebRtcTest {
 
     private fun waitFor(what: String, check: () -> Boolean) {
         val until = System.nanoTime() + 5_000_000_000L
-        while (!check() && System.nanoTime() < until) { looper.idle(); Thread.sleep(1) }
+        while (!check() && System.nanoTime() < until) { looper.idleFor(Duration.ofMillis(50)); Thread.sleep(1) }
         assertTrue("timed out waiting for $what", check())
     }
 
-    @After fun end() {
-        session.shutDownForTest(); looper.idle(); scope.cancel(); looper.idle()
+    /** Opens a session asking for WebRTC, has it found unusable for [reason], and readies it over the WebSocket. */
+    private fun readyAfterFallback(reason: String) {
+        session.start("ws://relay.test/agent", allowSelfSignedTls = false, preferWebRtc = true)
+        waitFor("the first socket") { relay.current != null }
+        relay.current!!.webRtcUnavailable(reason)
+        waitFor("the session to try again") { opened.size == 2 }
+        ready()
+    }
+
+    /** Readies the session on the socket open now, once the phone has started it there. */
+    private fun ready() {
+        waitFor("session.start") {
+            relay.receivedOn.any { (socket, text) ->
+                socket === relay.current && org.json.JSONObject(text).optString("type") == "session.start"
+            }
+        }
+        relay.current!!.sendText(LoopbackRelay.sessionStarted())
+        waitFor("ready") { session.state.value.connection == ConnectionState.READY }
     }
 
     @Test fun `WebRTC that cannot be used falls back to the WebSocket at once`() {
@@ -80,5 +101,31 @@ class AgentSessionWebRtcTest {
         relay.current!!.sendText(LoopbackRelay.sessionStarted())
         waitFor("ready") { session.state.value.connection == ConnectionState.READY }
         assertFalse(session.state.value.overWebRtc)
+        assertEquals(listOf(true, false), askedWebRtc)
+    }
+
+    @Test fun `a reconnect soon after a fallback stays on the WebSocket, and one a minute later tries WebRTC again`() {
+        readyAfterFallback("webrtc connect timeout")
+        relay.current!!.drop()
+        waitFor("a reconnect") { opened.size == 3 }
+        ready()
+        assertEquals(listOf(true, false, false), askedWebRtc)
+
+        ShadowSystemClock.advanceBy(Duration.ofMillis(WEBRTC_RETRY_AFTER_MS))
+        relay.current!!.drop()
+        waitFor("a reconnect") { opened.size == 4 }
+        assertEquals(listOf(true, false, false, true), askedWebRtc)
+        // Unusable again: straight on to the WebSocket.
+        relay.current!!.webRtcUnavailable()
+        waitFor("the session to try again") { opened.size == 5 }
+        assertEquals(listOf(true, false, false, true, false), askedWebRtc)
+    }
+
+    @Test fun `a relay with WebRTC off is not asked again within a session`() {
+        readyAfterFallback(WebRtcUnavailableException.OFF_REASON)
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(10))
+        relay.current!!.drop()
+        waitFor("a reconnect") { opened.size == 3 }
+        assertEquals(listOf(true, false, false), askedWebRtc)
     }
 }

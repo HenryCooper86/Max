@@ -203,6 +203,8 @@ final class WebRTCRelaySocketTests: XCTestCase {
         waitFor("the socket to give up") { reader.failed }
         XCTAssertTrue(socket.unavailable)
         XCTAssertEqual(socket.closeCode.rawValue, WebRTCRelaySocket.unavailableCode)
+        // The relay said it has WebRTC off: a session does not ask it again until the next start.
+        XCTAssertTrue(socket.relayHasItOff)
     }
 
     func testARefusedTokenIsAnswerNotAFallback() throws {

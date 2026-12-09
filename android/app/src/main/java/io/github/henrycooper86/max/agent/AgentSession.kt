@@ -219,8 +219,21 @@ class AgentSession(
     private var allowSelfSigned = false
     /** Connect over WebRTC when the relay offers it (the WebRTC voice setting). */
     @Volatile private var preferWebRtc = false
-    /** WebRTC could not be used for this session: it runs over the WebSocket until the next start. */
-    @Volatile private var webRtcUnavailable = false
+    /**
+     * When WebRTC was last found unusable in this session, on the elapsed-realtime clock, and whether the relay said
+     * it has WebRTC off. The WebSocket serves in its place; a reconnect [WEBRTC_RETRY_AFTER_MS] or more later tries
+     * WebRTC again, unless the relay has it off. The next start always does.
+     */
+    private class WebRtcUnavailable(val at: Long, val relayHasItOff: Boolean)
+    @Volatile private var webRtcUnavailable: WebRtcUnavailable? = null
+
+    /** Whether the next connection asks for WebRTC. */
+    internal fun wantsWebRtc(): Boolean {
+        if (!preferWebRtc) return false
+        val unavailable = webRtcUnavailable ?: return true
+        return !unavailable.relayHasItOff &&
+            android.os.SystemClock.elapsedRealtime() - unavailable.at >= WEBRTC_RETRY_AFTER_MS
+    }
 
     // @Volatile: read from the mic capture thread (onFrame), written on OkHttp
     // listener threads and coroutine dispatchers.
@@ -616,7 +629,7 @@ class AgentSession(
         val generation = lifecycle.begin() ?: return
         relay = relayEndpoint(url, authToken)
         this.preferWebRtc = preferWebRtc
-        webRtcUnavailable = false
+        webRtcUnavailable = null
         this.testerId = testerId.trim()
         this.testingCampaignId = testingCampaignId.trim().take(80)
         this.testingTestCaseId = testingTestCaseId.trim().take(80)
@@ -1100,7 +1113,7 @@ class AgentSession(
         }
         val superseded = webSocket
         val factory = socketFactoryForTest
-            ?: if (preferWebRtc && !webRtcUnavailable) WebRtcRelaySocket.Factory(httpClient, context) else httpClient
+            ?: if (wantsWebRtc()) WebRtcRelaySocket.Factory(httpClient, context) else httpClient
         webSocket = factory.newWebSocket(request, object : WebSocketListener() {
 
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -1211,7 +1224,7 @@ class AgentSession(
                 // A non-null response means the relay answered but refused the
                 // upgrade (e.g. 401 login required) — surface that instead of
                 // retrying into the same rejection.
-                handleSocketClosed(webSocket, httpStatus = response?.code, webRtcUnavailable = t is WebRtcUnavailableException)
+                handleSocketClosed(webSocket, httpStatus = response?.code, webRtcUnavailable = t as? WebRtcUnavailableException)
             }
         })
         latestSocket = webSocket
@@ -1231,7 +1244,12 @@ class AgentSession(
     @Synchronized
     private fun isStaleTerminalCallback(socket: WebSocket): Boolean = socket !== latestSocket && !intentionalClose
 
-    private fun handleSocketClosed(socket: WebSocket, closeCode: Int = 0, httpStatus: Int? = null, webRtcUnavailable: Boolean = false) {
+    private fun handleSocketClosed(
+        socket: WebSocket,
+        closeCode: Int = 0,
+        httpStatus: Int? = null,
+        webRtcUnavailable: WebRtcUnavailableException? = null,
+    ) {
         // Ignore a socket already superseded by a newer one (e.g. a restart).
         if (webSocket != null && socket !== webSocket) return
         // Process each socket's terminal callback once: onClosing (which completes
@@ -1256,10 +1274,11 @@ class AgentSession(
         val generation = lifecycle.current() ?: return
 
         // WebRTC could not be used here (the relay has it off or is full, or the network lets no UDP through): the
-        // session goes on over the WebSocket at once, as the web SDK does, and keeps it until the next start. It is
-        // not a dropped connection, so it spends nothing of the reconnect budget.
-        if (webRtcUnavailable) {
-            this.webRtcUnavailable = true
+        // session goes on over the WebSocket at once, as the web SDK does (see webRtcUnavailable for when it tries
+        // WebRTC again). It is not a dropped connection, so it spends nothing of the reconnect budget.
+        if (webRtcUnavailable != null) {
+            this.webRtcUnavailable =
+                WebRtcUnavailable(android.os.SystemClock.elapsedRealtime(), webRtcUnavailable.relayHasItOff)
             connect()
             return
         }
@@ -2394,6 +2413,12 @@ internal const val CRASH_LINE_MAX_MS = 60_000L
 
 /** How often the phone's call state is looked at while the crash lines need it. */
 internal const val CALL_WATCH_MS = 500L
+
+/**
+ * After WebRTC could not be used, how long a session keeps to the WebSocket before a reconnect tries WebRTC again (as
+ * the web SDK does): a network that blocks UDP costs a reconnect the WebRTC connect timeout at most once a minute.
+ */
+internal const val WEBRTC_RETRY_AFTER_MS = 60_000L
 
 /** Whether stopping speech stops the phone's voice: a crash line being said is spared when asked to be. */
 internal fun speechStopCutsTts(sparingCrashLines: Boolean, crashLineSpeaking: Boolean): Boolean = !(sparingCrashLines && crashLineSpeaking)

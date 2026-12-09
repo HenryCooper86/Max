@@ -93,7 +93,7 @@ function renderHarness(src: string = page): RenderHarness {
       sockets.push(this);
     }
   }
-  const scripts = [...src.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  const scripts = [...src.matchAll(/<script>([\s\S]*?)<\/script\b[^>]*>/gi)];
   expect(scripts).toHaveLength(1);
   const run = new Function(
     "document",
@@ -555,7 +555,7 @@ describe("RDK HUD sidecar URLs", () => {
 
   function previewSrc(token: string): string {
     const rendered = renderHudPage(source, 8081, token);
-    const script = /<script>([\s\S]*?)<\/script>/.exec(rendered)![1]!;
+    const script = /<script>([\s\S]*?)<\/script\b[^>]*>/i.exec(rendered)![1]!;
     const build = new Function(
       "location",
       `${script.slice(0, script.indexOf('document.getElementById("front")'))} return sidecar("/preview/front");`

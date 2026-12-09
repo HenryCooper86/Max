@@ -240,9 +240,16 @@ function decodeEntities(text: string): string {
 /** Reduces HTML to Markdown-shaped text (`<h1>`-`<h6>` become `#` headings), which the
  *  Markdown splitter then handles. */
 function htmlToMarkdown(html: string): string {
-  const stripped = html
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(script|style|head|noscript|template)\b[\s\S]*?<\/\1\s*>/gi, " ")
+  // Comments and whole script-like elements go first, again until nothing changes: removing one can join the
+  // pieces of another ("<scr<script></script>ipt>").
+  let text = html;
+  for (let previous = ""; previous !== text;) {
+    previous = text;
+    text = text
+      .replace(/<!--[\s\S]*?-->/g, " ")
+      .replace(/<(script|style|head|noscript|template)\b[\s\S]*?<\/\1\s*>/gi, " ");
+  }
+  const stripped = text
     .replace(/\s+/g, " ")
     .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1\s*>/gi, (_, level: string, inner: string) => {
       const title = inner.replace(/<[^>]*>/g, "").trim();

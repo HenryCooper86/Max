@@ -534,7 +534,10 @@ export function createRecordings(
     },
     pathOf(file) {
       if (!RECORDING_NAME.test(file) || writing.has(file)) return undefined;
-      const full = path.join(settings.dir, file);
+      // The name's pattern already rules out separators; the resolved path is checked as well.
+      const folder = path.resolve(settings.dir);
+      const full = path.resolve(folder, file);
+      if (!full.startsWith(folder + path.sep)) return undefined;
       try {
         return fs.lstatSync(full).isFile() ? full : undefined;
       } catch {

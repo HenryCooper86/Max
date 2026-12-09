@@ -754,7 +754,7 @@ describe("createDoubaoProvider — mid-ride location updates", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string) =>
-        String(url).includes("api.open-meteo.com")
+        new URL(String(url)).hostname === "api.open-meteo.com"
           ? new Promise<Response>((resolve) => responses.push(resolve))
           : Promise.resolve(new Response("{}"))
       )
@@ -907,7 +907,8 @@ describe("createDoubaoProvider — mid-ride location updates", () => {
     const fetchMock = stubWeatherFetch();
     const { client } = makeClient();
     const { provider, upstream } = await startLiveSession(client);
-    const weatherCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).includes("api.open-meteo.com"));
+    const weatherCalls = () =>
+      fetchMock.mock.calls.filter(([url]) => new URL(String(url)).hostname === "api.open-meteo.com");
     const initialFetches = weatherCalls().length;
     expect(initialFetches).toBe(1); // session-start weather
 

@@ -96,7 +96,9 @@ const server = http.createServer(async (req, res) => {
 
     json(res, 404, { error: "not found" });
   } catch (error) {
-    json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+    // The details stay in the server log: they can name hosts and paths a visitor should not see.
+    console.error("request failed:", error instanceof Error ? error.message : error);
+    json(res, 500, { error: "Something went wrong. See the server log." });
   }
 });
 

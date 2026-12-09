@@ -54,7 +54,7 @@ function harness() {
     return elements.get(id)!;
   };
   const page = readFileSync(new URL("../rdk/agent/src/hud-cast/index.html", import.meta.url), "utf8");
-  const script = page.match(/<script>([\s\S]*?)<\/script>/)![1]!;
+  const script = page.match(/<script>([\s\S]*?)<\/script\b[^>]*>/i)![1]!;
   const context = createContext({
     Image: class extends Element {
       constructor() {

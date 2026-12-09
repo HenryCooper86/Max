@@ -17,6 +17,8 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import json
+import os
+import re
 import shutil
 import time
 from datetime import datetime
@@ -181,14 +183,15 @@ def safe_path(root, relative: str):
     the *resolved* result, not the spelling, so "..", absolute paths and encoded
     variants are all covered by one rule.
     """
-    root = Path(root).resolve()
     try:
-        candidate = (root / relative).resolve()
+        base = os.path.realpath(root)
+        candidate = os.path.realpath(os.path.join(base, relative))
     except (OSError, ValueError, RuntimeError):
         return None
-    if candidate == root or root not in candidate.parents:
+    # Strictly inside: the root itself is not a file to serve.
+    if not candidate.startswith(base.rstrip(os.sep) + os.sep):
         return None
-    return candidate
+    return Path(candidate)
 
 
 #: Query parameter carrying the bench token.
@@ -474,8 +477,11 @@ def serve(
                 # A .mjpeg is concatenated JPEG; no browser plays it inline, so
                 # offering it as a download beats rendering a broken tile.
                 self.send_header("Content-Type", "application/octet-stream")
+                # The name goes into a header: no line breaks, quotes or other
+                # control characters, whatever a file on the board is called.
+                download = re.sub(r'[\x00-\x1f\x7f"\\]', "_", target.name)
                 self.send_header(
-                    "Content-Disposition", f'attachment; filename="{target.name}"'
+                    "Content-Disposition", f'attachment; filename="{download}"'
                 )
             self.send_header("Content-Length", str(target.stat().st_size))
             self.end_headers()

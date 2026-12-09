@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Security fixes from code scanning.**
+  - Every HTTP route is rate-limited per client address, 1,200 requests a minute by default
+    (`RELAY_RATE_LIMIT_PER_MINUTE`, `off` to turn it off), under the routes' own limits.
+  - The nightly backend check names each API key it uses, so the runner no longer receives every repository
+    secret.
+  - The SDK widget shows a picture only from an http(s), blob or image data address.
+  - The template try-page and the web-embed example no longer send error details to the browser.
+  - The voice-check summary escapes backslashes.
+  - Defence in depth where the code was already safe: recording paths, the map proxy's hosts, Max Speech voice ids,
+    the logo upload check, the knowledge importer's HTML stripping, and the RDK bench server's gallery paths and
+    download name.
 - **The contact address is a setting.** `CONTACT_EMAIL` sets where users write for an account, an invitation or
   help: the sign-in page, the console (its footer, the sign-up's invitation link and adding balance) and the pricing
   page show it, and `/health` reports it. Without it they show no address, and the pricing page's buttons for Max

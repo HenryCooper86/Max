@@ -263,7 +263,7 @@ describe("the public key and the stream signature", () => {
     // A key with something stuck on its end is not quietly cut to size.
     expect(telnyxPublicKey(`${raw.toString("base64")}!!`)).toBeUndefined();
     expect(telnyxPublicKey(`${raw.toString("hex")}00`)).toBeUndefined();
-    const rsa = generateKeyPairSync("rsa", { modulusLength: 1024 }).publicKey;
+    const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 }).publicKey;
     expect(telnyxPublicKey(rsa.export({ format: "pem", type: "spki" }).toString())).toBeUndefined();
   });
 

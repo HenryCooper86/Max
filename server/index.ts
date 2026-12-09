@@ -1,4 +1,5 @@
 import express from "express";
+import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import http from "node:http";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -273,6 +274,24 @@ app.use((req, _res, next) => {
   noteProxyHeaders(req);
   next();
 });
+// One limit on every HTTP route, per client address as the relay's other limits see it (RELAY_TRUST_PROXY).
+// WebSocket sessions are not HTTP requests here and have limits of their own.
+if (config.requestsPerMinute > 0) {
+  app.use(
+    rateLimit({
+      windowMs: 60_000,
+      limit: config.requestsPerMinute,
+      standardHeaders: "draft-7",
+      legacyHeaders: false,
+      keyGenerator: (req) => ipKeyGenerator(clientAddress(req)),
+      // The address comes from clientAddress, which applies the relay's own proxy settings.
+      validate: { trustProxy: false, xForwardedForHeader: false },
+      handler: (_req, res) => {
+        res.status(429).json({ ok: false, error: "Too many requests. Try again in a minute." });
+      }
+    })
+  );
+}
 app.use((req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "DENY");

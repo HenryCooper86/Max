@@ -88,6 +88,67 @@ describe("SIP settings", () => {
     expect(problems[0]).toContain("SIP_PUBLIC_ADDRESS");
   });
 
+  it("reads the trunk, its credentials, registration and the caller ID", () => {
+    const { settings, problems, warnings } = sipSettingsFromEnv({
+      SIP_LISTEN: "udp:0.0.0.0:5060,tcp:0.0.0.0:5060",
+      SIP_TRUNK: "sip:trunk.example.com:5080;transport=tcp",
+      SIP_USERNAME: "relay",
+      SIP_PASSWORD: "p@ss word",
+      SIP_REGISTER: "on",
+      SIP_CALLER_ID: "+14155550199"
+    });
+    expect(problems).toEqual([]);
+    expect(settings).toMatchObject({
+      trunk: {
+        host: "trunk.example.com",
+        port: 5080,
+        transport: "tcp",
+        username: "relay",
+        password: "p@ss word",
+        register: true
+      },
+      callerId: "+14155550199"
+    });
+    // The trunk's own addresses may send requests, so no warning that nobody can.
+    expect(warnings).toEqual([]);
+    expect(
+      sipSettingsFromEnv({ SIP_LISTEN: "udp:0.0.0.0:5060", SIP_TRUNK: "sip:203.0.113.7" }).settings!.trunk
+    ).toEqual({
+      host: "203.0.113.7",
+      transport: "udp",
+      register: false
+    });
+  });
+
+  it("leaves out a trunk, credentials or registration that are wrong", () => {
+    const problemsOf = (env: Record<string, string>) =>
+      sipSettingsFromEnv({ SIP_LISTEN: "udp:0.0.0.0:5060", ...env }).problems;
+    expect(problemsOf({ SIP_TRUNK: "trunk.example.com" })[0]).toContain("must look like sip:");
+    expect(problemsOf({ SIP_TRUNK: "sips:trunk.example.com" })[0]).toContain("TLS in a later version");
+    expect(problemsOf({ SIP_TRUNK: "sip:bad_host!.example" })[0]).toContain("is not a host");
+    expect(problemsOf({ SIP_TRUNK: "sip:trunk.example.com;transport=tls" })[0]).toContain("must be udp or tcp");
+    expect(problemsOf({ SIP_TRUNK: "sip:trunk.example.com;transport=tcp" })[0]).toContain("SIP_LISTEN has no tcp");
+    expect(problemsOf({ SIP_TRUNK: "sip:t.example.com", SIP_USERNAME: "relay" })).toEqual([
+      "SIP_USERNAME is set without SIP_PASSWORD"
+    ]);
+    expect(problemsOf({ SIP_PASSWORD: "secret" })[0]).toContain("without SIP_USERNAME");
+    expect(problemsOf({ SIP_USERNAME: "has space", SIP_PASSWORD: "x" })[0]).toContain("SIP_USERNAME must be");
+    expect(problemsOf({ SIP_REGISTER: "yes" })[0]).toBe("SIP_REGISTER must be on or off");
+    expect(problemsOf({ SIP_REGISTER: "on" })[0]).toContain("needs SIP_TRUNK");
+    expect(problemsOf({ SIP_REGISTER: "on", SIP_TRUNK: "sip:t.example.com" })[0]).toContain(
+      "needs SIP_USERNAME and SIP_PASSWORD"
+    );
+    expect(problemsOf({ SIP_CALLER_ID: "+1 415 555" })[0]).toContain("SIP_CALLER_ID");
+    const { settings } = sipSettingsFromEnv({
+      SIP_LISTEN: "udp:0.0.0.0:5060",
+      SIP_TRUNK: "sip:t.example.com",
+      SIP_REGISTER: "on",
+      SIP_CALLER_ID: "nope nope"
+    });
+    expect(settings!.trunk!.register).toBe(false);
+    expect(settings!.callerId).toBeUndefined();
+  });
+
   it("tells public addresses from private ones", () => {
     for (const address of ["203.0.113.5", "8.8.8.8", "2001:db8::1"])
       expect(isPublicAddress(address), address).toBe(true);

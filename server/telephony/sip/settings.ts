@@ -6,7 +6,7 @@
 
 import net from "node:net";
 import type { Codec } from "./sdp";
-import type { ListenOn } from "./transport";
+import type { ListenOn, TransportName } from "./transport";
 
 export type SipSettings = {
   listen: ListenOn[];
@@ -20,11 +20,59 @@ export type SipSettings = {
   /** A password callers must also answer a digest challenge with. */
   inboundSecret?: string;
   maxCalls: number;
+  /** Where outbound calls go, and the registrar when registering. Its addresses may also send requests. */
+  trunk?: SipTrunk;
+  /** The number outbound calls come from. */
+  callerId?: string;
+};
+
+type SipTrunk = {
+  /** A host name or an IP address. */
+  host: string;
+  /** Absent: 5060. */
+  port?: number;
+  transport: TransportName;
+  /** The trunk's digest credentials, for calls it challenges and for registering. */
+  username?: string;
+  password?: string;
+  /** Register with the trunk as `username`, and keep the registration fresh. */
+  register: boolean;
 };
 
 const CODECS: readonly Codec[] = ["opus", "pcmu", "pcma"];
 const DEFAULT_RTP_PORTS = { min: 10_000, max: 10_199 };
 const MIN_SECRET_CHARS = 16;
+
+/** A host name as DNS has them: labels of letters, digits and hyphens. */
+const HOST_NAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+/** A caller ID: an E.164 number, or a user name a PBX knows the relay by. */
+const CALLER_ID = /^(?:\+[1-9]\d{6,14}|[A-Za-z0-9_.-]{1,64})$/;
+/** A digest user name: what goes in a SIP URI's user part without escaping. */
+const USER_NAME = /^[A-Za-z0-9_.!~*'()&=+$,;?/-]{1,64}$/;
+
+/** `sip:trunk.example.com`, `sip:203.0.113.7:5080;transport=tcp`. */
+function parseTrunk(raw: string, listen: ListenOn[]): Omit<SipTrunk, "username" | "password" | "register"> | string {
+  const match = /^sips?:(\[[0-9a-fA-F:.]+\]|[^:;\s[\]]+)(?::(\d{1,5}))?((?:;[a-z]+=[a-z0-9]+)*)$/i.exec(raw);
+  if (!match)
+    return `SIP_TRUNK: ${JSON.stringify(raw.slice(0, 60))} must look like sip:trunk.example.com;transport=udp`;
+  if (raw.toLowerCase().startsWith("sips:")) return "SIP_TRUNK: sips: comes with TLS in a later version";
+  const host = match[1]!.replace(/^\[|\]$/g, "");
+  if (!net.isIP(host) && !HOST_NAME.test(host)) return `SIP_TRUNK: ${JSON.stringify(host.slice(0, 60))} is not a host`;
+  const port = match[2] === undefined ? undefined : Number(match[2]);
+  if (port !== undefined && (port < 1 || port > 65_535)) return `SIP_TRUNK: ${port} is not a port`;
+  const params = new Map(
+    (match[3] ?? "")
+      .split(";")
+      .filter(Boolean)
+      .map((pair) => pair.toLowerCase().split("=") as [string, string])
+  );
+  const transport = params.get("transport") ?? "udp";
+  if (transport !== "udp" && transport !== "tcp") return `SIP_TRUNK: transport=${transport} must be udp or tcp`;
+  if (!listen.some((where) => where.transport === transport)) {
+    return `SIP_TRUNK: the trunk uses ${transport}, but SIP_LISTEN has no ${transport} address`;
+  }
+  return { host, ...(port !== undefined ? { port } : {}), transport };
+}
 
 /** `udp:0.0.0.0:5060`, `tcp:[::]:5060`. */
 function parseListen(entry: string): ListenOn | string {
@@ -122,9 +170,41 @@ export function sipSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): {
     }
   }
 
+  let trunk: SipTrunk | undefined;
+  const rawTrunk = env.SIP_TRUNK?.trim();
+  const username = env.SIP_USERNAME?.trim() || undefined;
+  const password = env.SIP_PASSWORD || undefined;
+  const rawRegister = env.SIP_REGISTER?.trim().toLowerCase();
+  if (rawTrunk) {
+    const parsed = parseTrunk(rawTrunk, listen);
+    if (typeof parsed === "string") problems.push(parsed);
+    else trunk = { ...parsed, register: false };
+  }
+  if (username !== undefined && !USER_NAME.test(username)) {
+    problems.push("SIP_USERNAME must be at most 64 letters, digits and the characters a SIP user name may hold");
+  } else if (trunk && username) {
+    trunk.username = username;
+    if (password) trunk.password = password;
+    else problems.push("SIP_USERNAME is set without SIP_PASSWORD");
+  }
+  if (password && !username) problems.push("SIP_PASSWORD is set without SIP_USERNAME, so it is not used");
+  if (rawRegister && rawRegister !== "on" && rawRegister !== "off") problems.push("SIP_REGISTER must be on or off");
+  if (rawRegister === "on") {
+    if (!trunk) problems.push("SIP_REGISTER=on needs SIP_TRUNK: the relay registers with the trunk");
+    else if (!trunk.username || !trunk.password) {
+      problems.push("SIP_REGISTER=on needs SIP_USERNAME and SIP_PASSWORD, so the relay does not register");
+    } else trunk.register = true;
+  }
+  let callerId: string | undefined;
+  const rawCallerId = env.SIP_CALLER_ID?.trim();
+  if (rawCallerId) {
+    if (CALLER_ID.test(rawCallerId)) callerId = rawCallerId;
+    else problems.push("SIP_CALLER_ID must be a number in E.164 form, like +14155550100, or a user name");
+  }
+
   const sources = parseSources(env.SIP_ALLOWED_SOURCES ?? "");
   problems.push(...sources.problems);
-  if (sources.count === 0) {
+  if (sources.count === 0 && !trunk) {
     warnings.push(
       "SIP_ALLOWED_SOURCES is not set, so every SIP request is ignored. Set it to your trunk's or PBX's addresses."
     );
@@ -159,7 +239,9 @@ export function sipSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): {
       allowedSourceCount: sources.count,
       codecs,
       ...(inboundSecret ? { inboundSecret } : {}),
-      maxCalls: Number.isInteger(maxCalls) && maxCalls > 0 ? Math.min(maxCalls, 1_000) : 20
+      maxCalls: Number.isInteger(maxCalls) && maxCalls > 0 ? Math.min(maxCalls, 1_000) : 20,
+      ...(trunk ? { trunk } : {}),
+      ...(callerId ? { callerId } : {})
     },
     problems,
     warnings

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# SIP interop: real SIP software (Asterisk and SIPp) phones the relay's SIP endpoint.
+# SIP interop: real SIP software (Asterisk and SIPp) phones the relay's SIP endpoint, and Asterisk plays the trunk the
+# relay registers with and places a call through.
 # Needs `asterisk` and `sip-tester` (SIPp) installed, and `npm ci` done. Run from anywhere; works from the repo root.
 # Logs go to $SIP_INTEROP_LOGS (default: a temp dir) so CI can upload them.
 set -euo pipefail
@@ -14,6 +15,10 @@ RELAY_HTTP_PORT="${RELAY_HTTP_PORT:-18787}"
 SIP_PORT=5070
 AST_PORT=5080
 PHONE="+14155550100"
+DIALLED="+14155550123"
+TRUNK_USER="relay"
+TRUNK_PASSWORD="interop-trunk-password"
+RELAY_TOKEN="interop-relay-token"
 RELAY_PID=""
 AST_PID=""
 FAILED=0
@@ -48,34 +53,6 @@ trap cleanup EXIT
 
 command -v asterisk >/dev/null || { echo "asterisk is not installed"; exit 2; }
 command -v sipp >/dev/null || { echo "sipp is not installed (apt: sip-tester)"; exit 2; }
-
-# ---- the relay
-say "Starting the relay"
-STUDIO_DIR="$WORK/studio"
-mkdir -p "$STUDIO_DIR"
-(
-  cd "$ROOT"
-  exec env \
-    PORT="$RELAY_HTTP_PORT" \
-    VOICE_PROVIDER=mock \
-    STUDIO_DIR="$STUDIO_DIR" \
-    USER_MEMORY_FILE=off \
-    TESTING_DATABASE=off \
-    TESTING_HISTORY_DIR=off \
-    SIP_LISTEN="udp:127.0.0.1:$SIP_PORT,tcp:127.0.0.1:$SIP_PORT" \
-    SIP_ALLOWED_SOURCES=127.0.0.1 \
-    SIP_RTP_PORTS=40000-40199 \
-    SIP_PUBLIC_ADDRESS=127.0.0.1 \
-    node --import tsx server/index.ts
-) >"$RELAY_LOG" 2>&1 &
-RELAY_PID=$!
-for _ in $(seq 1 120); do
-  grep -q "SIP ready" "$RELAY_LOG" && break
-  kill -0 "$RELAY_PID" 2>/dev/null || { echo "the relay exited early"; exit 1; }
-  sleep 0.5
-done
-grep -q "SIP ready" "$RELAY_LOG" || { echo "the relay did not log 'SIP ready' within 60 s"; exit 1; }
-pass "relay is up (SIP ready)"
 
 # ---- Asterisk
 say "Starting Asterisk"
@@ -187,11 +164,51 @@ from_user=asterisk
 [relay-tcp]
 type=aor
 contact=sip:127.0.0.1:$SIP_PORT;transport=tcp
+
+; The relay as a customer of this "trunk": it registers as $TRUNK_USER, and its calls are challenged for the password.
+[relay]
+type=endpoint
+transport=transport-udp
+context=from-relay
+disallow=all
+allow=ulaw
+dtmf_mode=rfc4733
+direct_media=no
+rtp_symmetric=yes
+auth=relay-auth
+aors=$TRUNK_USER
+
+[relay-auth]
+type=auth
+auth_type=userpass
+username=$TRUNK_USER
+password=$TRUNK_PASSWORD
+
+[$TRUNK_USER]
+type=aor
+max_contacts=1
+remove_existing=yes
+
+; Requests from the relay's address are the relay's: its INVITEs come From its caller ID, not its user name.
+[relay-identify]
+type=identify
+endpoint=relay
+match=127.0.0.1
 CONF
 
 cat >"$AST/extensions.conf" <<'CONF'
 [general]
 [globals]
+
+; The number the relay dials through the trunk: answer, press keys, play tones, hang up.
+[from-relay]
+exten => _+X.,1,Answer()
+ same => n,Wait(1)
+ same => n,SendDTMF(34#)
+ same => n,Playtones(440/500,0/500)
+ same => n,Wait(3)
+ same => n,StopPlaytones()
+ same => n,Hangup()
 
 [to-relay]
 exten => s,1,NoOp(The relay answered)
@@ -215,6 +232,41 @@ done
 ast "core waitfullybooted" >/dev/null 2>&1 || { echo "asterisk did not finish booting"; exit 1; }
 ast "pjsip show endpoints" | grep -E "Endpoint:" || true
 pass "asterisk is up"
+
+# ---- the relay
+say "Starting the relay"
+STUDIO_DIR="$WORK/studio"
+mkdir -p "$STUDIO_DIR"
+(
+  cd "$ROOT"
+  exec env \
+    PORT="$RELAY_HTTP_PORT" \
+    VOICE_PROVIDER=mock \
+    STUDIO_DIR="$STUDIO_DIR" \
+    USER_MEMORY_FILE=off \
+    TESTING_DATABASE=off \
+    TESTING_HISTORY_DIR=off \
+    SIP_LISTEN="udp:127.0.0.1:$SIP_PORT,tcp:127.0.0.1:$SIP_PORT" \
+    SIP_ALLOWED_SOURCES=127.0.0.1 \
+    SIP_RTP_PORTS=40000-40199 \
+    SIP_PUBLIC_ADDRESS=127.0.0.1 \
+    SIP_TRUNK="sip:127.0.0.1:$AST_PORT" \
+    SIP_USERNAME="$TRUNK_USER" \
+    SIP_PASSWORD="$TRUNK_PASSWORD" \
+    SIP_REGISTER=on \
+    SIP_CALLER_ID=+14155550199 \
+    RELAY_AUTH_TOKEN="$RELAY_TOKEN" \
+    node --import tsx server/index.ts
+) >"$RELAY_LOG" 2>&1 &
+RELAY_PID=$!
+for _ in $(seq 1 120); do
+  grep -q "SIP ready" "$RELAY_LOG" && break
+  kill -0 "$RELAY_PID" 2>/dev/null || { echo "the relay exited early"; exit 1; }
+  sleep 0.5
+done
+grep -q "SIP ready" "$RELAY_LOG" || { echo "the relay did not log 'SIP ready' within 60 s"; exit 1; }
+pass "relay is up (SIP ready)"
+
 
 # ---- Asterisk calls the relay
 wait_for_no_channels() {
@@ -249,6 +301,40 @@ for transport in udp tcp; do
   sleep 1
   check_call "asterisk-$transport" "$before"
 done
+
+# ---- the relay as Asterisk's customer: registration, a placed call, and a call to the registered Contact
+say "The relay registers with Asterisk"
+for _ in $(seq 1 40); do
+  ast "pjsip show contacts" 2>/dev/null | grep "$TRUNK_USER/sip:$TRUNK_USER@127.0.0.1:$SIP_PORT" >/dev/null && break
+  sleep 0.5
+done
+if ast "pjsip show contacts" 2>/dev/null | grep "$TRUNK_USER/sip:$TRUNK_USER@127.0.0.1:$SIP_PORT" >/dev/null; then
+  pass "Asterisk has the relay's Contact"
+else
+  fail "the relay did not register with Asterisk"
+  ast "pjsip show contacts" || true
+fi
+if grep "SIP registered" "$RELAY_LOG" >/dev/null; then pass "relay logged SIP registered"; else fail "no 'SIP registered' in the relay log"; fi
+
+say "The relay places a call through Asterisk (POST /v1/calls, carrier sip)"
+before="$(wc -l <"$RELAY_LOG")"
+answer="$(curl -sS -X POST "http://127.0.0.1:$RELAY_HTTP_PORT/v1/calls" \
+  -H "Authorization: Bearer $RELAY_TOKEN" -H "Content-Type: application/json" \
+  -d "{\"carrier\":\"sip\",\"to\":\"$DIALLED\",\"context\":\"An interop test call.\"}" || true)"
+echo "      $answer"
+if grep '"ok":true' <<<"$answer" >/dev/null; then pass "POST /v1/calls answered ok"; else fail "POST /v1/calls did not place the call"; fi
+sleep 1
+if wait_for_no_channels; then pass "outbound: the call ended"; else fail "outbound: the call did not end within 30 s"; fi
+sleep 1
+check_call "outbound" "$before"
+
+say "Asterisk calls the relay at its registered Contact"
+before="$(wc -l <"$RELAY_LOG")"
+ast "channel originate PJSIP/$TRUNK_USER extension s@to-relay"
+sleep 1
+if wait_for_no_channels; then pass "registered: the call ended"; else fail "registered: the call did not end within 30 s"; fi
+sleep 1
+check_call "registered-contact" "$before"
 
 # ---- SIPp
 SIPP_COMMON=(-sn uac "127.0.0.1:$SIP_PORT" -s "$PHONE" -m 1 -d 2000 -timeout 20s -trace_err -error_file "$LOGS/sipp-error.log")

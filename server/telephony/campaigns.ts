@@ -16,7 +16,7 @@ import { E164, MAX_CONTEXT_CHARS, MAX_VOICEMAIL_CHARS, type CallProgress } from 
  * comes from the telephony module's progress events (twilio-calls.ts).
  */
 
-type CampaignCarrier = "twilio" | "telnyx";
+type CampaignCarrier = "twilio" | "telnyx" | "sip";
 
 const CALL_STATUSES = [
   "waiting",
@@ -261,7 +261,8 @@ function parseCampaign(body: unknown, at: number): { campaign: Campaign } | { pr
 
   let carrier: CampaignCarrier | undefined;
   if (body.carrier !== undefined && body.carrier !== null) {
-    if (body.carrier !== "twilio" && body.carrier !== "telnyx") return { problem: "carrier must be twilio or telnyx." };
+    if (body.carrier !== "twilio" && body.carrier !== "telnyx" && body.carrier !== "sip")
+      return { problem: "carrier must be twilio, telnyx or sip." };
     carrier = body.carrier;
   }
 

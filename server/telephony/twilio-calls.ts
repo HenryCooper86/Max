@@ -388,9 +388,73 @@ type Watched = {
   timer?: NodeJS.Timeout;
 };
 
-type PlaceCallInput = { to?: unknown; context?: unknown; userId?: unknown; voicemailMessage?: unknown };
+export type PlaceCallInput = { to?: unknown; context?: unknown; userId?: unknown; voicemailMessage?: unknown };
 
-export type Telephony = {
+/** What `/v1/calls` and campaigns need from whatever places a call: Twilio, Telnyx or a SIP trunk. */
+export type PlacesCalls = {
+  /** Why calls cannot be placed this way (what to set up), or nothing when they can. */
+  placeProblem(): string | undefined;
+  /** Why these calls cannot carry a `voicemailMessage`, or nothing when they can. */
+  voicemailProblem(): string | undefined;
+  /** `watch` hears what becomes of the call, and its errors stay out of the call. */
+  placeCall(
+    input: PlaceCallInput,
+    origin: string,
+    watch?: (progress: CallProgress) => void
+  ): Promise<
+    | { ok: true; callSid: string }
+    | {
+        ok: false;
+        status: number;
+        error: string;
+        /** With 502: what the carrier answered. 0 when it could not be reached. */
+        carrierStatus?: number;
+      }
+  >;
+  /** True when a call placed now would have a line: none is taken or spoken for by a call that is ringing. */
+  hasFreeLine(): boolean;
+  activeCalls(): number;
+};
+
+/** A call request, checked the same way whichever carrier places it. */
+export type CallRequest = { to: string; context?: string; userId?: string; voicemailMessage?: string };
+
+/** Reads and checks a call request. `voicemailProblem` says why this carrier cannot leave a voicemail message. */
+export function readCallRequest(
+  input: PlaceCallInput,
+  voicemailProblem: () => string | undefined
+): { ok: true; request: CallRequest } | { ok: false; status: 400; error: string } {
+  const to = typeof input.to === "string" ? input.to.trim() : "";
+  if (!E164.test(to))
+    return { ok: false, status: 400, error: "to must be a phone number in E.164 form, like +14155550100." };
+  const text = (value: unknown, max: number, name: string): string | undefined | Error => {
+    if (value === undefined || value === null) return undefined;
+    if (typeof value !== "string" || value.length > max)
+      return new Error(`${name} must be text of at most ${max} characters.`);
+    return value.trim() || undefined;
+  };
+  const context = text(input.context, MAX_CONTEXT_CHARS, "context");
+  const userId = text(input.userId, 128, "userId");
+  const voicemailMessage = text(input.voicemailMessage, MAX_VOICEMAIL_CHARS, "voicemailMessage");
+  for (const value of [context, userId, voicemailMessage]) {
+    if (value instanceof Error) return { ok: false, status: 400, error: value.message };
+  }
+  const reserved = typeof userId === "string" ? reservedUserIdProblem(userId) : undefined;
+  if (reserved) return { ok: false, status: 400, error: reserved };
+  const noVoicemail = voicemailMessage !== undefined ? voicemailProblem() : undefined;
+  if (noVoicemail) return { ok: false, status: 400, error: noVoicemail };
+  return {
+    ok: true,
+    request: {
+      to,
+      ...(typeof context === "string" ? { context } : {}),
+      ...(typeof userId === "string" ? { userId } : {}),
+      ...(typeof voicemailMessage === "string" ? { voicemailMessage } : {})
+    }
+  };
+}
+
+export type Telephony = PlacesCalls & {
   /** Answers the carrier's voice webhook with XML. `url` is the full URL the carrier requested. */
   voiceWebhook(input: { url: string; params: Record<string, string>; signature: string | undefined }): {
     status: number;
@@ -421,28 +485,6 @@ export type Telephony = {
     kind: string,
     input: { url: string; params: Record<string, string>; signature: string | undefined }
   ): { status: number; body: string };
-  /** Why calls cannot be placed through this carrier (what to set up), or nothing when they can. */
-  placeProblem(): string | undefined;
-  /** Why calls through this carrier cannot carry a `voicemailMessage`, or nothing when they can. */
-  voicemailProblem(): string | undefined;
-  /** `watch` hears what becomes of the call, and its errors stay out of the call. */
-  placeCall(
-    input: PlaceCallInput,
-    origin: string,
-    watch?: (progress: CallProgress) => void
-  ): Promise<
-    | { ok: true; callSid: string }
-    | {
-        ok: false;
-        status: number;
-        error: string;
-        /** With 502: what the carrier answered. 0 when it could not be reached. */
-        carrierStatus?: number;
-      }
-  >;
-  /** True when a call placed now would have a line: none is taken or spoken for by a call that is ringing. */
-  hasFreeLine(): boolean;
-  activeCalls(): number;
 };
 
 function rawToString(data: unknown): string {
@@ -999,25 +1041,9 @@ export function createTelephony(
     if (notReady || !carrier.placeCall || !settings.phoneNumber) {
       return { ok: false, status: 503, error: notReady ?? carrier.placeCallHelp };
     }
-    const to = typeof input.to === "string" ? input.to.trim() : "";
-    if (!E164.test(to))
-      return { ok: false, status: 400, error: "to must be a phone number in E.164 form, like +14155550100." };
-    const text = (value: unknown, max: number, name: string): string | undefined | Error => {
-      if (value === undefined || value === null) return undefined;
-      if (typeof value !== "string" || value.length > max)
-        return new Error(`${name} must be text of at most ${max} characters.`);
-      return value.trim() || undefined;
-    };
-    const context = text(input.context, MAX_CONTEXT_CHARS, "context");
-    const userId = text(input.userId, 128, "userId");
-    const voicemailMessage = text(input.voicemailMessage, MAX_VOICEMAIL_CHARS, "voicemailMessage");
-    for (const value of [context, userId, voicemailMessage]) {
-      if (value instanceof Error) return { ok: false, status: 400, error: value.message };
-    }
-    const reserved = typeof userId === "string" ? reservedUserIdProblem(userId) : undefined;
-    if (reserved) return { ok: false, status: 400, error: reserved };
-    const noVoicemail = voicemailMessage !== undefined ? voicemailProblem() : undefined;
-    if (noVoicemail) return { ok: false, status: 400, error: noVoicemail };
+    const read = readCallRequest(input, voicemailProblem);
+    if (!read.ok) return read;
+    const { to, context, userId, voicemailMessage } = read.request;
     prune();
     // Calls that are ringing will each need a line when they are answered.
     if (active + linesSpokenFor() >= settings.maxCalls) {

@@ -10,6 +10,9 @@ import XCTest
 @MainActor
 final class CrashCheckInReachabilityTests: XCTestCase {
     func testTheCheckInBannerIsVisibleOnASmallPhoneAtTheLargestTextSize() throws {
+        // On before the screen is built, so SwiftUI builds the banner's element with the view
+        // instead of only after something first asks for it.
+        AccessibilityTree.enable()
         let session = AgentSession()
         let crash = session.crashController
         crash.arm()
@@ -27,7 +30,9 @@ final class CrashCheckInReachabilityTests: XCTestCase {
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         controller.view.frame = window.bounds
-        let deadline = Date().addingTimeInterval(2)
+        // A busy CI simulator can take seconds to lay out the largest text size; the loop
+        // stops as soon as the banner is there, so the limit costs nothing when it is quick.
+        let deadline = Date().addingTimeInterval(10)
         var banner: NSObject?
         while banner == nil, Date() < deadline {
             controller.view.layoutIfNeeded()

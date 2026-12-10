@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Navigation starts for the ways people actually ask.** The relay only started guidance for a few fixed phrasings
+  ("导航去X", "navigate to X", "take me to X"). Anything else, such as "Navigate me to the airport", "How do I get to
+  the station?", "导航天安门", "我想去天安门" or "去机场怎么走", went to the model, which isn't allowed to give
+  directions itself and so refused. The relay now recognises those and more in both languages, and "stop navigating",
+  "cancel navigation", "关闭导航" and "不导航了" end guidance. Look-alikes such as "导航怎么用", "我想去睡觉" and "get to
+  the point" still don't start it.
+- **`/ready` warns when navigation would use the demo route.** A production relay without `AMAP_API_KEY` plans every
+  route on the built-in demo route, wherever the rider asked to go. It now lists `navigation-demo-routes` under
+  `warnings`.
+- **The assistant answers only in the language chosen in the app.** With English chosen it answers only in English,
+  and with Chinese chosen only in Chinese. Spoken to in another language, it says, in the chosen one, to change the
+  language in the app's Settings, instead of switching. What the wearer last spoke no longer pulls the session into
+  their language. An app that sends no language keeps the old behaviour.
+
 - **Stronger password hashing, and no claiming a new relay.**
   - Passwords in the relay's accounts and in Max Cloud are hashed with scrypt at N=2^15, r=8, p=3 (32 MiB), one of
     OWASP's recommended settings, instead of Node's defaults. Existing passwords still work, and are hashed again with

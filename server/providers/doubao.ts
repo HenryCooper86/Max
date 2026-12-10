@@ -2829,9 +2829,9 @@ export function createDoubaoProvider(
       const appLanguage = sessionLanguage(event.language, assistant().languages);
       speechLanguage = appLanguage;
       if (appLanguage === "en" && !event.memory?.language) memory = { ...memory, language: "en" };
-      const sessionLanguageRule = appLanguage
-        ? `\n${buildSessionLanguagePrompt(event.language, assistant().languages)}`
-        : "";
+      // The language chosen in the app holds for the whole session, its first language included.
+      const chosenRule = buildSessionLanguagePrompt(event.language, assistant().languages);
+      const sessionLanguageRule = chosenRule ? `\n${chosenRule}` : "";
       const previousConversationPrompt = buildPreviousConversationPrompt(
         [],
         context?.previousConversation?.facts ?? [],
@@ -2874,7 +2874,13 @@ export function createDoubaoProvider(
           `你必须根据模式调整回答长度和安全策略；紧急模式优先生命安全，导航模式只给下一步。\n${buildSafetyPrompt(
             rideContext,
             memory
-          )}\n${buildIntentGuidancePrompt(memory.lastIntent)}\n${speakingStyle}\n[短期记忆] ${buildSessionMemoryPrompt(memory)}。` +
+          )}\n${buildIntentGuidancePrompt(memory.lastIntent)}\n${speakingStyle}\n[短期记忆] ${buildSessionMemoryPrompt(
+            memory,
+            {
+              // What the rider last spoke must not argue with the language chosen in the app.
+              languagePreference: !chosenRule
+            }
+          )}。` +
           (instructions ? `\n\n${instructions}` : "") +
           (previousConversationPrompt ? `\n\n${previousConversationPrompt}` : "");
       } else {

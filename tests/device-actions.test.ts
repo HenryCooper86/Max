@@ -677,6 +677,60 @@ describe("extractDeviceCommand — navigation", () => {
     });
   });
 
+  it.each([
+    ["导航天安门", "天安门"],
+    ["我想去天安门", "天安门"],
+    ["去天安门怎么走？", "天安门"],
+    ["天安门怎么走", "天安门"],
+    ["怎么去机场", "机场"],
+    ["帮我导航一下去机场", "机场"],
+    ["规划一条去机场的路线", "机场"],
+    ["帮我导航到外滩吧", "外滩"],
+    ["Navigate me to the airport please", "the airport"],
+    ["Start navigation to Central Park", "Central Park"],
+    ["How do I get to the station?", "the station"],
+    ["I want to go to the airport", "the airport"],
+    ["I'd like to go to Central Park", "Central Park"],
+    ["guide me to Central Park", "Central Park"],
+    ["show me the way to Central Park", "Central Park"],
+    ["Get me directions to the airport", "the airport"],
+    ["route me to Central Park", "Central Park"]
+  ])("starts guidance for %s", (text, query) => {
+    expect(extractDeviceCommand(text)).toEqual({ action: "navigation.start", args: { query } });
+  });
+
+  it.each([
+    "导航怎么用",
+    "导航开了吗",
+    "导航模式",
+    "打开导航",
+    "我想去睡觉",
+    "我想去吃饭",
+    "这个怎么走",
+    "今天怎么走路",
+    "怎么走",
+    "怎么去掉这个",
+    "I want to go to bed",
+    "how do I get to sleep",
+    "get to the point",
+    "how do I get there"
+  ])("does not read %s as a destination", (text) => {
+    expect(extractDeviceCommand(text)?.action).not.toBe("navigation.start");
+  });
+
+  it.each([
+    "stop navigating",
+    "cancel navigation",
+    "end the navigation",
+    "turn off navigation",
+    "关闭导航",
+    "导航关掉",
+    "不导航了",
+    "别导航了"
+  ])("stops guidance for %s", (text) => {
+    expect(extractDeviceCommand(text)).toEqual({ action: "navigation.stop", args: {} });
+  });
+
   it("stops guidance, checked before start so 停止导航 is not a destination", () => {
     expect(extractDeviceCommand("Max 停止导航")).toEqual({ action: "navigation.stop", args: {} });
     expect(extractDeviceCommand("Max 取消导航")).toEqual({ action: "navigation.stop", args: {} });

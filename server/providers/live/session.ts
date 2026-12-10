@@ -316,7 +316,8 @@ export function buildLiveInstructions(input: {
     `\n${buildSafetyPrompt(input.rideContext, input.memory)}` +
     line(buildIntentGuidancePrompt(input.memory.lastIntent, { stockLanguageRule: profile.isDefault })) +
     `\n${buildPersonalityPrompt(input.event.voicePersonality ?? "concise")}` +
-    `\n[短期记忆] ${buildSessionMemoryPrompt(input.memory, { languagePreference: profile.isDefault })}。` +
+    // What the wearer last spoke must not argue with the language chosen in the app.
+    `\n[短期记忆] ${buildSessionMemoryPrompt(input.memory, { languagePreference: profile.isDefault && !sessionRule })}。` +
     wakeNote +
     (profile.instructions ? `\n\n${profile.instructions}` : "") +
     (input.sessionSections ?? "") +

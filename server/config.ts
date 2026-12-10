@@ -178,6 +178,10 @@ export function readinessIssues(): string[] {
 export function readinessWarnings(): string[] {
   const warnings: string[] = [];
   if (untrustedProxyHeadersSeen()) warnings.push("proxy-headers-untrusted");
+  // Without AMAP_API_KEY every route is the built-in demo one, wherever the rider asked to go.
+  if (process.env.NODE_ENV === "production" && !assistant().preset.general && !config.amapApiKey) {
+    warnings.push("navigation-demo-routes");
+  }
   return warnings;
 }
 

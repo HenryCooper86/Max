@@ -135,20 +135,50 @@ export function sessionLanguage(requested: unknown, spoken: readonly string[]): 
 }
 
 /**
- * Tells the model which language this session runs in. It is appended after
- * the assistant's general language rule and says so, because that rule names
- * a different default. Written in both languages so the instruction is
- * unmistakable whichever one the model weighs more.
+ * The language the wearer picked in the app, when the assistant speaks it: the
+ * first language included, unlike sessionLanguage. "" when the app sent none,
+ * or one the assistant does not speak.
+ */
+export function chosenLanguage(requested: unknown, spoken: readonly string[]): string {
+  const base = baseLanguage(requested);
+  if (!base) return "";
+  return spoken.some((language) => baseLanguage(language) === base) ? base : "";
+}
+
+/** What the assistant says when spoken to in a language other than the one chosen in the app. */
+const CHANGE_LANGUAGE_LINE: Record<string, string> = {
+  zh: "现在设置的语言是中文。想用其他语言聊，请在应用的设置里更改语言。",
+  en: "I'm set to English. To talk in another language, change the language in the app's Settings."
+};
+
+/**
+ * Holds the session to the language the wearer chose in the app: the
+ * assistant answers only in it, and when spoken to in another language it
+ * says, in the chosen one, to change the language in the app's settings
+ * instead of answering. It is appended after the assistant's general language
+ * rules and overrides them, because those follow the language the wearer
+ * speaks. Written in both languages so the instruction is unmistakable
+ * whichever one the model weighs more.
  */
 export function buildSessionLanguagePrompt(requested: unknown, spoken: readonly string[]): string {
-  const language = sessionLanguage(requested, spoken);
+  const language = chosenLanguage(requested, spoken);
   if (!language) return "";
   const name = SESSION_LANGUAGE_NAMES[language] ?? { zh: language, en: language };
+  const line = CHANGE_LANGUAGE_LINE[language];
   return (
-    `[本次会话语言] 对方的应用界面设置为 ${name.zh}。本次会话默认用 ${name.zh} 回答，包括确认、提醒、安全提示和闲聊；` +
-    `这一条优先于上面的默认语言规则。只有当对方明确改用其他受支持的语言时才切换。` +
-    ` [Session language] The wearer's app is set to ${name.en}. Answer in ${name.en} by default for this whole session — ` +
-    `confirmations, reminders, safety prompts and small talk included. This overrides the default-language rule above. ` +
-    `Switch only if they clearly start speaking another supported language.`
+    `[本次会话语言] 对方在应用里选择了${name.zh}。本次会话只用${name.zh}回答，包括确认、提醒、安全提示和闲聊，` +
+    `不管对方用什么语言说话。对方用其他语言说话时，不要回答那句话的内容，只用${name.zh}简短告诉对方：` +
+    (line && language === "zh" ? `“${line}”` : `当前语言是${name.zh}，想用其他语言请在应用的设置里更改语言。`) +
+    `句子里夹带的个别外语词或名字（人名、地名、歌名）不算换了语言。紧急情况下仍然先保护安全。` +
+    `这一条优先于本说明里其他所有关于语言的规则，包括“跟随对方的语言”和“用中文拒绝”。` +
+    ` [Session language] The wearer chose ${name.en} in the app. Answer only in ${name.en} for this whole session — ` +
+    `confirmations, reminders, safety prompts and small talk included — whatever language they speak to you in. ` +
+    `If they speak another language, do not answer what they said; say only, briefly and in ${name.en}, ` +
+    (line && language === "en"
+      ? `"${line}" `
+      : `that you are set to ${name.en} and they can change the language in the app's Settings. `) +
+    `A few words or names from another language inside a sentence (a person, a place, a song) do not count. ` +
+    `In an emergency, still put their safety first. ` +
+    `This overrides every other language rule in these instructions, including following the wearer's language.`
   );
 }

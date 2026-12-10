@@ -1,3 +1,4 @@
+import WebRTC
 import XCTest
 @testable import MaxHelmet
 
@@ -312,5 +313,80 @@ final class WebRTCRelaySocketTests: XCTestCase {
         // As a refused upgrade: no close code, and the answer to read the status from.
         XCTAssertEqual(socket.closeCode, .invalid)
         XCTAssertEqual((socket.response as? HTTPURLResponse)?.statusCode, 401)
+    }
+
+    // MARK: cutting the agent short, without a relay
+
+    /// WebRTC's buffers can hold more of a cut reply than a second of wall time lets the device drop, when playout
+    /// runs late on a busy phone. A second of the voice is dropped however late it comes.
+    func testACutReplyIsDroppedForASecondOfVoiceEvenWhenPlayoutRunsLate() {
+        let webrtc = AlwaysSpeaking()
+        let delivered = Delivered()
+        let device = RelayAudioDevice { delivered.add($0) }
+        withExtendedLifetime(webrtc) {
+            XCTAssertTrue(device.initialize(with: webrtc))
+            device.dropPlayout()
+            // The phone was busy for longer than a second, and the cut reply still waits in WebRTC's buffers.
+            Thread.sleep(forTimeInterval: 1.1)
+            for _ in 0..<(RelayAudioDevice.maxStaleTicks - 1) { device.playoutTickForTesting() }
+            XCTAssertEqual(delivered.bytes, 0, "the cut reply played on")
+            // A second of it is the most that is dropped: what comes after is the next reply.
+            for _ in 0..<20 { device.playoutTickForTesting() }
+            XCTAssertGreaterThan(delivered.bytes, 0)
+        }
+    }
+
+    func testACutReplyStopsBeingDroppedOnceTheVoiceGoesQuiet() {
+        let webrtc = AlwaysSpeaking()
+        let delivered = Delivered()
+        let device = RelayAudioDevice { delivered.add($0) }
+        withExtendedLifetime(webrtc) {
+            XCTAssertTrue(device.initialize(with: webrtc))
+            device.dropPlayout()
+            for _ in 0..<10 { device.playoutTickForTesting() }
+            XCTAssertEqual(delivered.bytes, 0, "the cut reply played on")
+            // 50 ms of quiet: the cut reply is over, and the next one is heard.
+            webrtc.level = 0
+            for _ in 0..<5 { device.playoutTickForTesting() }
+            webrtc.level = 3_000
+            for _ in 0..<20 { device.playoutTickForTesting() }
+            XCTAssertGreaterThan(delivered.bytes, 0)
+        }
+    }
+
+    /// What the device hands over to the session.
+    private final class Delivered: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        func add(_ pcm: Data) { lock.lock(); count += pcm.count; lock.unlock() }
+        var bytes: Int { lock.lock(); defer { lock.unlock() }; return count }
+    }
+
+    /// WebRTC's side of the audio device: its jitter buffer always has the agent's voice, at `level`.
+    private final class AlwaysSpeaking: NSObject, RTCAudioDeviceDelegate, @unchecked Sendable {
+        var level: Int16 = 3_000
+
+        var deliverRecordedData: RTCAudioDeviceDeliverRecordedDataBlock { { _, _, _, _, _, _, _ in noErr } }
+        var preferredInputSampleRate: Double { RelayAudioDevice.inputRate }
+        var preferredInputIOBufferDuration: TimeInterval { RelayAudioDevice.tick }
+        var preferredOutputSampleRate: Double { RelayAudioDevice.outputRate }
+        var preferredOutputIOBufferDuration: TimeInterval { RelayAudioDevice.tick }
+        var getPlayoutData: RTCAudioDeviceGetPlayoutDataBlock {
+            let level = self.level
+            return { _, _, _, frames, list in
+                for buffer in UnsafeMutableAudioBufferListPointer(list) {
+                    guard let samples = buffer.mData?.assumingMemoryBound(to: Int16.self) else { continue }
+                    for index in 0..<Int(frames) { samples[index] = index % 2 == 0 ? level : -level }
+                }
+                return noErr
+            }
+        }
+
+        func notifyAudioInputParametersChange() {}
+        func notifyAudioOutputParametersChange() {}
+        func notifyAudioInputInterrupted() {}
+        func notifyAudioOutputInterrupted() {}
+        func dispatchAsync(_ block: @escaping () -> Void) { DispatchQueue.main.async(execute: block) }
+        func dispatchSync(_ block: () -> Void) { block() }
     }
 }

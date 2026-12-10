@@ -536,6 +536,8 @@ final class RelayAudioDevice: NSObject, RTCAudioDevice {
     static let silenceLevel: Int16 = 8
     /// Silence this long ends a reply; a shorter pause is part of it, and is handed over as it is.
     static let replyEndPieces = 15
+    /// The most of a cut reply that is dropped, in ticks: a second.
+    static let maxStaleTicks = Int(1 / tick)
 
     private let onPlayout: (Data) -> Void
     private let lock = NSLock()
@@ -560,7 +562,8 @@ final class RelayAudioDevice: NSObject, RTCAudioDevice {
     /// The user silenced the agent: what is still in flight is dropped until the voice goes quiet.
     private var droppingStale = false
     private var staleQuietTicks = 0
-    private var staleUntil = Date.distantPast
+    /// How much more of the voice may be dropped, in 10 ms ticks of it: a second at most.
+    private var staleTicksLeft = 0
     private var lastVoiceAt = Date.distantPast
     private var delivering = true
 
@@ -605,7 +608,10 @@ final class RelayAudioDevice: NSObject, RTCAudioDevice {
     /// The user silenced the agent. What is decoded and not yet handed over is
     /// dropped, and so is what is still on its way and in WebRTC's jitter
     /// buffer: until the voice has been quiet for a moment (the relay sends
-    /// nothing more of the reply), or a second at most.
+    /// nothing more of the reply), or a second of it at most. The second is
+    /// counted in audio, not on the clock: when playout runs late (the phone
+    /// was busy), more of the cut reply waits in the jitter buffer, and a
+    /// second of wall time would let the rest of it play.
     func dropPlayout() {
         lock.lock()
         playoutChunk.removeAll()
@@ -615,7 +621,7 @@ final class RelayAudioDevice: NSObject, RTCAudioDevice {
         quietPieces = 0
         droppingStale = true
         staleQuietTicks = 0
-        staleUntil = Date().addingTimeInterval(1)
+        staleTicksLeft = Self.maxStaleTicks
         lastVoiceAt = .distantPast
         lock.unlock()
     }
@@ -801,6 +807,15 @@ final class RelayAudioDevice: NSObject, RTCAudioDevice {
         !samples.contains { $0 > silenceLevel || $0 < -silenceLevel }
     }
 
+    #if DEBUG
+    /// One tick of the clock's playout, for tests, without the clock thread.
+    func playoutTickForTesting() {
+        guard let delegate else { return }
+        var output = [Int16](repeating: 0, count: Int(Self.outputRate * Self.tick))
+        playoutTick(delegate: delegate, frames: UInt32(output.count), into: &output)
+    }
+    #endif
+
     private func playoutTick(delegate: RTCAudioDeviceDelegate, frames: UInt32, into output: inout [Int16]) {
         var flags = AudioUnitRenderActionFlags()
         var timestamp = AudioTimeStamp()
@@ -817,8 +832,9 @@ final class RelayAudioDevice: NSObject, RTCAudioDevice {
         lock.lock()
         if droppingStale {
             staleQuietTicks = quiet ? staleQuietTicks + 1 : 0
+            staleTicksLeft -= 1
             // 50 ms of quiet: the cut reply has played out of WebRTC's buffers.
-            if staleQuietTicks >= 5 || now >= staleUntil { droppingStale = false }
+            if staleQuietTicks >= 5 || staleTicksLeft <= 0 { droppingStale = false }
             lock.unlock()
             return
         }

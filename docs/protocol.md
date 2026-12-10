@@ -344,7 +344,7 @@ The answer to a `tool.call`. Send exactly one per call, within 15 seconds.
 | Event             | Meaning                                                                                                                  |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `connection`      | Link state: `{ state, detail }`. `state` is `relay` right after connecting.                                              |
-| `session.started` | The backend is ready: `{ provider, mode, capabilities, protocol?, audio? }`.                                             |
+| `session.started` | The backend is ready: `{ provider, mode, capabilities, protocol?, audio?, webrtc? }`.                                    |
 | `status`          | `{ state, detail, cause? }`. See [Status values](#status-values).                                                        |
 | `transcript`      | What the user said or the assistant says. See [Transcripts](#transcripts).                                               |
 | `tool.call`       | Run one of your client tools. See [Tools](#tools).                                                                       |

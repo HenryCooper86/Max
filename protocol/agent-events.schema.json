@@ -513,6 +513,9 @@
             "resume": {
               "type": "string"
             },
+            "webrtc": {
+              "type": "boolean"
+            },
             "audio": {
               "type": "object",
               "properties": {

@@ -30,9 +30,11 @@ import {
   WEBRTC_RETRY_AFTER_MS,
   WEBRTC_UNAVAILABLE_CODE,
   createWebRtcSocket,
+  pageStorage,
+  webRtcMemoryKey,
   webRtcSupported
 } from "./webrtc.js";
-import type { WebRtcSocket, WebRtcSocketOptions } from "./webrtc.js";
+import type { WebRtcMemory, WebRtcSocket, WebRtcSocketOptions } from "./webrtc.js";
 import {
   MAX_TEXT_CHARS,
   MIN_IMAGE_INTERVAL_MS,
@@ -273,6 +275,8 @@ interface VoiceAgentInternals {
   WebSocket?: WebSocketConstructor;
   /** Opens the WebRTC transport; setting it also skips the browser-support check. */
   webrtc?: (options: WebRtcSocketOptions) => WebRtcSocket;
+  /** Where relays without WebRTC are remembered, instead of the page's `localStorage`; `null` for nowhere. */
+  storage?: WebRtcMemory | null;
   /** Builds the audio layer; receives the callback to report playback start/stop. */
   audio?: (onPlayingChange: (playing: boolean) => void, onBlockedChange: (blocked: boolean) => void) => AudioIO;
   toolTimeoutMs?: number;
@@ -376,6 +380,8 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
    * later tries WebRTC again, unless the relay said it has WebRTC off; the next start() always does.
    */
   private rtcUnavailable: { at: number; off: boolean } | undefined;
+  /** This relay announced its session without WebRTC: it has it off, or is older than it. Kept across starts. */
+  private rtcNotOffered = false;
   /** Settles when the microphone is open, or could not be opened. */
   private micReady: Promise<void> = Promise.resolve();
   private socketReady = false;
@@ -1090,9 +1096,42 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
 
   private wantsWebRtc(): boolean {
     if (this.options.transport !== "webrtc") return false;
+    if (this.relayLacksWebRtc()) return false;
     const unavailable = this.rtcUnavailable;
     if (unavailable && (unavailable.off || Date.now() - unavailable.at < WEBRTC_RETRY_AFTER_MS)) return false;
     return Boolean(this.options.internals?.webrtc) || webRtcSupported();
+  }
+
+  private webRtcMemory(): { storage: WebRtcMemory; key: string } | undefined {
+    const configured = this.options.internals?.storage;
+    const storage = configured === undefined ? pageStorage() : (configured ?? undefined);
+    return storage ? { storage, key: webRtcMemoryKey(relayWebRtcUrl(this.options.url)) } : undefined;
+  }
+
+  /**
+   * Whether a session here, or on an earlier page load, started without the relay saying it takes WebRTC.
+   * Asking such a relay is only noise: a 404, or on a relay older than WebRTC an error in the browser's console.
+   */
+  private relayLacksWebRtc(): boolean {
+    if (this.rtcNotOffered) return true;
+    const memory = this.webRtcMemory();
+    try {
+      return memory?.storage.getItem(memory.key) != null;
+    } catch {
+      return false;
+    }
+  }
+
+  /** What the relay said about WebRTC as the session started. It is asked again as soon as it says yes. */
+  private noteWebRtcOffered(offered: boolean): void {
+    this.rtcNotOffered = !offered;
+    const memory = this.webRtcMemory();
+    try {
+      if (offered) memory?.storage.removeItem(memory.key);
+      else memory?.storage.setItem(memory.key, String(Date.now()));
+    } catch {
+      /* a full or refused storage: remembered for this page only */
+    }
   }
 
   private openWebRtc(token: string | undefined): WebRtcSocket {
@@ -1187,6 +1226,8 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
         this.authRetried = false;
         this.resumeId = event.resume;
         this.checkRelayProtocol(event.protocol);
+        if (this.options.transport === "webrtc")
+          this.noteWebRtcOffered(socket === this.rtcSocket || event.webrtc === true);
         this.setLifecycle("active");
         if (this.streaming) {
           const declared = this.sendAudioStart();

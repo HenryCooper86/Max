@@ -30,6 +30,11 @@
   said it has WebRTC off. `GET /metrics` counts what became of WebRTC offers (answered, connected, never connected,
   and refused by reason), so an operator can see how often clients fall back and why. See
   [watching it](docs/webrtc.md#watching-it).
+- **No WebRTC noise from relays that do not offer it.** `session.started` now says `webrtc: true` when the relay takes
+  WebRTC offers. When a session starts without it (the relay has WebRTC off, or is older than WebRTC), the web SDK
+  remembers that relay in the page's `localStorage` and stops asking it, so later page loads no longer send a request
+  that fails with a 404, or with an error in the browser's console. It asks again as soon as the relay says it has
+  WebRTC.
 - **Security fixes from code scanning.**
   - Every HTTP route is rate-limited per client address, 1,200 requests a minute by default
     (`RELAY_RATE_LIMIT_PER_MINUTE`, `off` to turn it off), under the routes' own limits.

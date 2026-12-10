@@ -629,6 +629,9 @@ export type AgentEvent =
       /** Send this back as `session.start.resume` when reconnecting, to carry
        *  the conversation on. Absent from relays older than resumption. */
       resume?: string;
+      /** The relay takes WebRTC offers. Absent when it has WebRTC off, and
+       *  from relays older than WebRTC. */
+      webrtc?: boolean;
     }
   | { type: "connection"; state: ConnectionState; detail: string }
   | {

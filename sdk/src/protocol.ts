@@ -182,6 +182,8 @@ export type RelayEvent =
       protocol?: number;
       /** Sent back on reconnect so the conversation carries on; absent from older relays. */
       resume?: string;
+      /** The relay takes WebRTC offers. Absent when it has WebRTC off, and from relays older than WebRTC. */
+      webrtc?: boolean;
     }
   | { type: "session.ended"; reason: string }
   | { type: "agent.changed"; agent: string }

@@ -37,7 +37,9 @@ async function reservePort(): Promise<number> {
 }
 
 async function waitForServer(baseUrl: string): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+  // A relay starts in well under a second on a quiet machine; a busy CI runner can take several.
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
     try {
       const response = await fetch(`${baseUrl}/health`, { headers: { Connection: "close" } });
       if (response.ok) return;

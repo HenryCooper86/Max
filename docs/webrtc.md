@@ -156,8 +156,9 @@ tells the relay what its WebRTC stack measured of that voice. The relay counts i
 | `max_webrtc_client_jitter_ms`             | histogram | Jitter of the agent's voice at the client.                             |
 
 All three are measured at the client from what arrived. Between replies the relay sends nothing, and the silence WebRTC
-plays then is not counted as concealed. A reply that ends abruptly still is: the client draws the last sound out for a
-moment before it fades. The round trip to the relay is not reported: the relay's WebRTC library answers the checks it
+plays then is not counted as concealed. The relay ends every reply with 100 ms of silence, and fades a reply cut short
+(the user spoke over it) over 20 ms before that silence, so the client never has to draw a last sound out on its own.
+The round trip to the relay is not reported: the relay's WebRTC library answers the checks it
 is measured with late, so the number would not be the network's.
 
 For example, the share of reports with more than 2 % concealed audio on phones, over a day:

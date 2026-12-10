@@ -89,6 +89,12 @@ const MIC_RATE_FACTOR = 1.25;
 const CLOSE_DRAIN_MS = 10_000;
 /** A tail shorter than one frame is padded and sent after this much quiet. */
 const TAIL_FLUSH_MS = 60;
+/**
+ * Silence sent once speech has stopped: after the last of a reply has been quiet for TAIL_FLUSH_MS, or straight
+ * after a reply cut short has faded out. Without it the client's jitter buffer, finding no more packets, draws the
+ * last sound out for a moment, which is heard as a smear when a reply stops on a loud sound or is interrupted.
+ */
+const END_SILENCE_FRAMES = 5;
 
 const IP_ADDRESS = /^[0-9a-fA-F:.]{3,45}$/;
 
@@ -214,6 +220,10 @@ export class RtcSocket extends EventEmitter {
   private micBudgetAt = 0;
   /** The timer is waiting for a tail to go quiet, not for the next frame's time. */
   private waitingForTail = false;
+  /** Frames of silence still to send now that speech has stopped. */
+  private endSilence = 0;
+  /** What was next when a reply was cut, fading to nothing: sent before the silence. */
+  private fadeOut: Buffer | undefined;
   private readonly inbound = new PacketOrder();
   private closeTimer: NodeJS.Timeout | undefined;
   private finished = false;
@@ -246,7 +256,7 @@ export class RtcSocket extends EventEmitter {
       return;
     }
     if (typeof data === "string") {
-      if (interruptsPlayback(data)) this.clearQueue();
+      if (interruptsPlayback(data)) this.cutSpeech();
       try {
         this.channel.send(data);
       } catch (error) {
@@ -312,7 +322,7 @@ export class RtcSocket extends EventEmitter {
       // Messages for the transport itself: the session never sees them.
       if (type === "transport.close") this.finish(1000, "");
       // The page silenced the assistant: nothing more of this reply is sent.
-      else if (type === "transport.clear") this.clearQueue();
+      else if (type === "transport.clear") this.cutSpeech();
       // How the assistant's voice reached the client: for the gateway to count.
       else if (type === "transport.quality") this.emit("quality", text);
       return;
@@ -374,6 +384,27 @@ export class RtcSocket extends EventEmitter {
     this.emit("close", code, Buffer.from(reason, "utf8"));
   }
 
+  /** Drops the rest of the reply. Speech still going out fades over one frame, then silence follows at once. */
+  private cutSpeech(): void {
+    const speaking = this.queuedBytes > 0 && this.lastSentAt > 0 && this.now() - this.lastSentAt <= 3 * FRAME_MS;
+    const next = speaking ? this.takeFrame(true) : undefined;
+    this.clearQueue();
+    if (!next) return;
+    for (let sample = 0; sample < OUT_FRAME_SAMPLES; sample++) {
+      const gain = 1 - (sample + 1) / OUT_FRAME_SAMPLES;
+      next.writeInt16LE(Math.round(next.readInt16LE(sample * 2) * gain), sample * 2);
+    }
+    this.fadeOut = next;
+    this.endSilence = END_SILENCE_FRAMES;
+    // Nothing more of this reply is coming: the silence need not wait to be sure of that.
+    this.lastQueuedAt = this.now() - TAIL_FLUSH_MS;
+    if (this.timer && this.waitingForTail) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+    if (!this.timer) this.tick();
+  }
+
   private clearQueue(): void {
     this.budget.queuedBytes -= this.queuedBytes;
     this.queue = [];
@@ -384,6 +415,8 @@ export class RtcSocket extends EventEmitter {
     if (pcm.length === 0) return;
     if (this.queuedBytes + pcm.length > MAX_QUEUED_BYTES) return;
     if (this.budget.queuedBytes + pcm.length > MAX_TOTAL_QUEUED_BYTES) return;
+    // A new reply after a cut starts clean: no fade or silence of the old one in front of it.
+    this.fadeOut = undefined;
     this.queue.push(pcm);
     this.queuedBytes += pcm.length;
     this.budget.queuedBytes += pcm.length;
@@ -415,7 +448,24 @@ export class RtcSocket extends EventEmitter {
     }
     this.queuedBytes -= filled;
     this.budget.queuedBytes -= filled;
+    this.endSilence = END_SILENCE_FRAMES;
     return frame;
+  }
+
+  /** Once speech has stopped: the faded frame of a cut reply, then silence. Nothing while speech may still come. */
+  private endingFrame(now: number): Buffer | undefined {
+    if (this.queuedBytes > 0) return undefined;
+    if (this.fadeOut) {
+      const frame = this.fadeOut;
+      this.fadeOut = undefined;
+      return frame;
+    }
+    if (this.endSilence === 0) return undefined;
+    // A reply's next piece may still be on its way: silence only once it has been quiet a while. The timer
+    // already waits for that; this holds when the clock catches up after a stall and sends several frames at once.
+    if (this.endSilence === END_SILENCE_FRAMES && now - this.lastQueuedAt < TAIL_FLUSH_MS) return undefined;
+    this.endSilence -= 1;
+    return Buffer.alloc(OUT_FRAME_BYTES);
   }
 
   private tick(): void {
@@ -426,19 +476,21 @@ export class RtcSocket extends EventEmitter {
     // being late must not turn into a burst of packets.
     if (now - this.nextSendAt > 5 * FRAME_MS) this.nextSendAt = now;
     while (now >= this.nextSendAt) {
-      const frame = this.takeFrame(now - this.lastQueuedAt >= TAIL_FLUSH_MS);
+      const frame = this.takeFrame(now - this.lastQueuedAt >= TAIL_FLUSH_MS) ?? this.endingFrame(now);
       if (!frame) break;
       this.sendFrame(frame, now);
       this.nextSendAt += FRAME_MS;
     }
     this.waitingForTail = false;
-    if (this.queuedBytes === 0) return;
+    if (this.queuedBytes === 0 && !this.fadeOut && this.endSilence === 0) return;
     // Wake for the next frame's time. With less than a frame left there is
     // nothing to send until more arrives (which wakes this itself) or the tail
     // has been quiet long enough to pad: sleep until then, not in 1 ms steps.
+    // The same once speech has stopped and the silence after it waits for quiet.
     const after = this.now();
     let wait = this.nextSendAt - after;
-    if (this.queuedBytes < OUT_FRAME_BYTES) {
+    const waitingForQuiet = this.queuedBytes === 0 && !this.fadeOut && this.endSilence === END_SILENCE_FRAMES;
+    if ((this.queuedBytes > 0 && this.queuedBytes < OUT_FRAME_BYTES) || waitingForQuiet) {
       this.waitingForTail = true;
       wait = Math.max(wait, this.lastQueuedAt + TAIL_FLUSH_MS - after);
     }

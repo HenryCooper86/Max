@@ -9,7 +9,7 @@ import {
   type WebRtcGateway,
   type WebRtcSettings
 } from "../server/webrtc/gateway";
-import { loadOpus } from "../server/webrtc/opus";
+import { loadOpus, type OpusCodec } from "../server/webrtc/opus";
 
 // These tests run real peer connections over this machine's own network
 // interfaces: a client like a browser on one side, the relay's gateway on the
@@ -47,6 +47,38 @@ async function settled(audio: unknown[], quietMs = 400): Promise<number> {
     }
   }
   return count;
+}
+
+/** `frames` × 20 ms of a tone at 24 kHz, as a backend's speech. */
+function tone(frames: number): Buffer {
+  const pcm = Buffer.alloc(frames * 480 * 2);
+  for (let i = 0; i < frames * 480; i++) pcm.writeInt16LE(Math.round(9000 * Math.sin(i / 6)), i * 2);
+  return pcm;
+}
+
+/**
+ * How loud each packet is, decoded in order by a decoder of its own: the loudest sample in its first and last
+ * quarter, and in all of it. Opus delays what it decodes by a few milliseconds, so a little of each packet's sound
+ * comes out in the next one.
+ */
+async function levels(
+  packets: Array<{ payload: Buffer }>
+): Promise<Array<{ start: number; end: number; peak: number }>> {
+  const decoder: OpusCodec = (await loadOpus())(24000);
+  try {
+    return packets.map((packet) => {
+      const pcm = decoder.decode(packet.payload);
+      const samples = pcm.length / 2;
+      const loudest = (from: number, to: number) => {
+        let peak = 0;
+        for (let i = from; i < to; i++) peak = Math.max(peak, Math.abs(pcm.readInt16LE(i * 2)));
+        return peak;
+      };
+      return { start: loudest(0, samples / 4), end: loudest((samples * 3) / 4, samples), peak: loudest(0, samples) };
+    });
+  } finally {
+    decoder.delete();
+  }
 }
 
 const closers: Array<() => Promise<void> | void> = [];
@@ -525,11 +557,15 @@ describe("a connected peer as a session's socket", () => {
     // 50 packets, give or take one the network lost.
     await until(() => client.audio.length >= 47, "the whole second");
     expect(Date.now() - started).toBeGreaterThan(800);
-    expect(await settled(client.audio)).toBeLessThanOrEqual(50);
+    // Then the moment of silence that ends every reply.
+    expect(await settled(client.audio)).toBeLessThanOrEqual(55);
+    const speech = client.audio.slice(0, -5);
+    expect(speech.length).toBeLessThanOrEqual(50);
+    expect((await levels(client.audio)).slice(-3).every((level) => level.peak < 50)).toBe(true);
     // The first packet of a burst is marked, and RTP time moves 20 ms a packet.
-    const marked = client.audio.filter((packet) => packet.marker);
+    const marked = speech.filter((packet) => packet.marker);
     expect(marked.length).toBeLessThanOrEqual(1);
-    const times = client.audio.map((packet) => packet.timestamp).sort((a, b) => a - b);
+    const times = speech.map((packet) => packet.timestamp).sort((a, b) => a - b);
     expect(new Set(times.map((time) => (time - times[0]!) % 960))).toEqual(new Set([0]));
     expect(times.at(-1)! - times[0]!).toBeLessThanOrEqual(49 * 960);
     // What arrives decodes to the tone that was sent.
@@ -550,8 +586,9 @@ describe("a connected peer as a session's socket", () => {
     expect(client.audio.length).toBeLessThan(40);
     await until(() => client.audio.length >= 95, "all of it");
     expect(Date.now() - started).toBeGreaterThan(1750);
-    expect(await settled(client.audio)).toBeLessThanOrEqual(100);
-    expect(client.audio.filter((packet) => packet.marker).length).toBeLessThanOrEqual(1);
+    // And the five packets of silence after it, which start a burst of their own.
+    expect(await settled(client.audio)).toBeLessThanOrEqual(105);
+    expect(client.audio.filter((packet) => packet.marker).length).toBeLessThanOrEqual(2);
   });
 
   it("stops what is still to be sent when the page silences the assistant", async () => {
@@ -592,8 +629,76 @@ describe("a connected peer as a session's socket", () => {
   it("sends a tail shorter than one frame, padded, instead of holding it", async () => {
     const client = await connect(gatewayFor());
     client.socket.send(Buffer.alloc(960 + 300, 1));
-    await until(() => client.audio.length === 2, "both frames");
-    expect(await settled(client.audio, 200)).toBe(2);
+    await until(() => client.audio.length >= 2, "both frames");
+    // Two frames of speech, then the silence after it.
+    expect(await settled(client.audio, 200)).toBe(2 + 5);
+  });
+
+  it("follows a reply with a moment of silence, so the client does not draw its last sound out", async () => {
+    const client = await connect(gatewayFor());
+    client.socket.send(tone(10));
+    await until(() => client.audio.length >= 15, "the reply and the silence");
+    expect(await settled(client.audio, 300)).toBe(15);
+    const heard = await levels(client.audio);
+    expect(heard.slice(0, 10).every((level) => level.peak > 2000)).toBe(true);
+    // Opus hands a little of each packet's sound on to the next two.
+    expect(heard.slice(12).every((level) => level.peak < 50)).toBe(true);
+    // The whole reply was written long before its end went out: the silence follows straight on.
+    expect(client.audio[10]!.at - client.audio[9]!.at).toBeLessThan(45);
+    expect(client.audio[10]!.marker).toBe(false);
+  });
+
+  it("waits for quiet before the silence, in case more of the reply is on its way", async () => {
+    const client = await connect(gatewayFor());
+    // 40 ms of the reply, and the next 40 ms 50 ms later: its first piece has gone out by then, and the relay
+    // has had nothing to send for a frame, but not yet for long enough to take the reply for over.
+    client.socket.send(tone(2));
+    await sleep(50);
+    client.socket.send(tone(2));
+    await settled(client.audio, 300);
+    const heard = await levels(client.audio);
+    expect(heard).toHaveLength(9);
+    expect(heard.slice(0, 4).every((level) => level.peak > 2000)).toBe(true);
+    expect(heard.slice(6).every((level) => level.peak < 50)).toBe(true);
+  });
+
+  it("puts no silence inside a reply that arrives in pieces a little apart", async () => {
+    const client = await connect(gatewayFor());
+    // 40 ms of speech every 40 ms, as a backend that speaks in real time sends it.
+    for (let piece = 0; piece < 10; piece++) {
+      client.socket.send(tone(2));
+      await sleep(40);
+    }
+    await settled(client.audio, 300);
+    const heard = await levels(client.audio);
+    expect(heard).toHaveLength(25);
+    expect(heard.slice(0, 20).every((level) => level.peak > 2000)).toBe(true);
+    expect(heard.slice(22).every((level) => level.peak < 50)).toBe(true);
+  });
+
+  it("fades a reply cut short instead of stopping it dead, and goes quiet at once", async () => {
+    const client = await connect(gatewayFor());
+    client.socket.send(tone(100));
+    await until(() => client.audio.length >= 5, "speech to start");
+    client.events.send(JSON.stringify({ type: "transport.clear" }));
+    const count = await settled(client.audio, 300);
+    expect(count).toBeLessThan(30);
+    const heard = await levels(client.audio);
+    // The last six packets: the faded frame, then the silence.
+    // Opus hands a few milliseconds of each packet on to the next, so the fade ends in the packet after it.
+    const fade = heard.at(-6)!;
+    expect(fade.start).toBeGreaterThan(2000);
+    expect(fade.end).toBeLessThan(fade.start * 0.7);
+    expect(heard.at(-5)!.peak).toBeLessThan(fade.end);
+    expect(heard.slice(-3).every((level) => level.peak < 50)).toBe(true);
+    // The silence follows the fade without waiting to be sure the reply is over.
+    expect(client.audio.at(-5)!.at - client.audio.at(-6)!.at).toBeLessThan(45);
+    // A new reply right after starts clean: no silence in front of it.
+    const before = client.audio.length;
+    client.socket.send(tone(5));
+    await settled(client.audio, 300);
+    const next = await levels(client.audio.slice(before));
+    expect(next.slice(0, 5).every((level) => level.peak > 2000)).toBe(true);
   });
 
   it("drops what has not been sent yet when the user speaks over the assistant", async () => {

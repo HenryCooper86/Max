@@ -39,6 +39,10 @@
   WebRTC stack measured of the agent's voice: packets lost, audio concealed that could be heard, and jitter. `GET /metrics`
   has them as histograms by platform, so an operator can see whether calls over WebRTC sound good on phones and in
   browsers, and spot a release that makes them worse. See [how it sounds](docs/webrtc.md#how-it-sounds).
+- **WebRTC replies end cleanly.** When a reply stopped on a sound, or the user spoke over it, the listener's phone
+  or browser drew the last sound out for about half a second, because the relay sent nothing after it. The relay now
+  ends every reply with 100 ms of silence, and fades a cut reply out over 20 ms first. In Chromium, the audible made-up
+  audio after a reply fell from about 440 ms to under 50 ms.
 - **Security fixes from code scanning.**
   - Every HTTP route is rate-limited per client address, 1,200 requests a minute by default
     (`RELAY_RATE_LIMIT_PER_MINUTE`, `off` to turn it off), under the routes' own limits.

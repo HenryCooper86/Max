@@ -6,14 +6,22 @@
 import { timingSafeEqual } from "node:crypto";
 import { loginBackoffEntries } from "./auth";
 import { buildInfo } from "./build-info";
+import { formatValue, type MetricFamily, type MetricType } from "./metric-families";
 import { relayMetrics, type RelayMetrics } from "./relay-metrics";
 import { config } from "./runtime-config";
 
-type MetricType = "counter" | "gauge";
-type Family = { name: string; type: MetricType; help?: string; samples: Array<{ labels?: string; value: number }> };
+type Family = {
+  name: string;
+  type: MetricType;
+  help?: string;
+  samples: Array<{ suffix?: string; labels?: string; value: number }>;
+};
 type MetricsSource = () => Record<string, number>;
 
+type FamiliesSource = () => MetricFamily[];
+
 const sources = new Set<MetricsSource>();
+const familySources = new Set<FamiliesSource>();
 const processStartedAt = Date.now();
 
 const RELAY_HELP: Record<keyof RelayMetrics, string> = {
@@ -67,13 +75,6 @@ export function escapeLabelValue(text: string): string {
   return text.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
 }
 
-function formatValue(value: number): string {
-  if (Number.isNaN(value)) return "NaN";
-  if (value === Infinity) return "+Inf";
-  if (value === -Infinity) return "-Inf";
-  return String(value);
-}
-
 /**
  * Lets another module add its own numbers to /metrics. Keys become metric
  * names (camelCase is snake-cased and `max_` is prefixed); a name ending in
@@ -88,9 +89,27 @@ export function registerMetricsSource(source: MetricsSource): () => void {
   };
 }
 
+/**
+ * Lets another module add whole families: labelled samples and histograms. A family whose name
+ * is already taken is skipped, and a source that throws is left out of that scrape.
+ */
+export function registerMetricFamilies(source: FamiliesSource): () => void {
+  familySources.add(source);
+  return () => {
+    familySources.delete(source);
+  };
+}
+
+function formatLabels(labels: Record<string, string> | undefined): string | undefined {
+  const entries = Object.entries(labels ?? {});
+  if (entries.length === 0) return undefined;
+  return `{${entries.map(([name, value]) => `${name}="${escapeLabelValue(value)}"`).join(",")}}`;
+}
+
 /** Test hook: drops every registered source. */
 export function resetMetricsSources(): void {
   sources.clear();
+  familySources.clear();
 }
 
 function relayFamilies(uptimeSeconds: number): Family[] {
@@ -152,12 +171,34 @@ export function renderPrometheus(uptimeSeconds = Math.round((Date.now() - proces
       families.push({ name, type: name.endsWith("_total") ? "counter" : "gauge", samples: [{ value }] });
     }
   }
+  for (const source of familySources) {
+    let added: MetricFamily[];
+    try {
+      added = source();
+    } catch {
+      continue;
+    }
+    for (const family of added) {
+      if (taken.has(family.name)) continue;
+      taken.add(family.name);
+      families.push({
+        name: family.name,
+        type: family.type,
+        help: family.help,
+        samples: family.samples.map((sample) => ({
+          ...(sample.suffix ? { suffix: sample.suffix } : {}),
+          ...(formatLabels(sample.labels) ? { labels: formatLabels(sample.labels) } : {}),
+          value: sample.value
+        }))
+      });
+    }
+  }
   const lines: string[] = [];
   for (const family of families) {
     if (family.help) lines.push(`# HELP ${family.name} ${escapeHelp(family.help)}`);
     lines.push(`# TYPE ${family.name} ${family.type}`);
     for (const sample of family.samples) {
-      lines.push(`${family.name}${sample.labels ?? ""} ${formatValue(sample.value)}`);
+      lines.push(`${family.name}${sample.suffix ?? ""}${sample.labels ?? ""} ${formatValue(sample.value)}`);
     }
   }
   return `${lines.join("\n")}\n`;

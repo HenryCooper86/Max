@@ -142,6 +142,34 @@ counted: a browser without WebRTC, and an offer whose signalling request does no
 A WebRTC session that drops later reconnects like a WebSocket one, and carries the conversation on where the relay
 supports [resuming](conversations.md#carrying-a-conversation-across-a-dropped-connection).
 
+### How it sounds
+
+Every 10 seconds in which the agent's voice reached it, a client on WebRTC (the web SDK, and the iOS and Android apps)
+tells the relay what its WebRTC stack measured of that voice. The relay counts it, by `platform` (`web`, `ios`,
+`android`, or `other`):
+
+| Metric                                    | Type      | What it measures, per 10 s report                                      |
+| ----------------------------------------- | --------- | ---------------------------------------------------------------------- |
+| `max_webrtc_client_quality_reports_total` | counter   | Reports: one per 10 s in which the agent's voice arrived.              |
+| `max_webrtc_client_loss_percent`          | histogram | Packets of the agent's voice lost on the way to the client.            |
+| `max_webrtc_client_concealed_percent`     | histogram | Audio the client made up for lost or late packets that could be heard. |
+| `max_webrtc_client_jitter_ms`             | histogram | Jitter of the agent's voice at the client.                             |
+
+All three are measured at the client from what arrived. Between replies the relay sends nothing, and the silence WebRTC
+plays then is not counted as concealed. A reply that ends abruptly still is: the client draws the last sound out for a
+moment before it fades. The round trip to the relay is not reported: the relay's WebRTC library answers the checks it
+is measured with late, so the number would not be the network's.
+
+For example, the share of reports with more than 2 % concealed audio on phones, over a day:
+
+```promql
+1 - sum(increase(max_webrtc_client_concealed_percent_bucket{le="2",platform=~"ios|android"}[1d]))
+  / sum(increase(max_webrtc_client_concealed_percent_count{platform=~"ios|android"}[1d]))
+```
+
+The reports carry these numbers and the platform, nothing that identifies the user, and the relay does not log them. A
+relay older than them drops them unread, like every `transport.` message it does not know.
+
 ## Security
 
 Signalling goes through the same checks as the WebSocket upgrade: the relay token, a session token or a login; the
@@ -233,12 +261,13 @@ are native examples.
    your client accepts is not delivered.
 4. Audio is not sent as binary messages. The microphone is the audio track; it counts only between `audio.start` and
    `audio.stop`, as over a WebSocket. The agent's voice arrives on the relay's track, already paced in real time.
-5. Three messages exist only on this transport:
+5. Four messages exist only on this transport:
 
-   | Message                                                          | From   | Meaning                                                                                                 |
-   | ---------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------- |
-   | `{ "type": "transport.close", "code": 4001, "reason": "agent" }` | relay  | The close code and reason a WebSocket would have carried. The connection closes right after.            |
-   | `{ "type": "transport.close" }`                                  | client | The client is leaving on purpose. Without it the relay sees a lost connection.                          |
-   | `{ "type": "transport.clear" }`                                  | client | Drop the agent speech not yet sent (the user silenced it). The relay holds that speech, not the client. |
+   | Message                                                                                      | From   | Meaning                                                                                                 |
+   | -------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------- |
+   | `{ "type": "transport.close", "code": 4001, "reason": "agent" }`                             | relay  | The close code and reason a WebSocket would have carried. The connection closes right after.            |
+   | `{ "type": "transport.close" }`                                                              | client | The client is leaving on purpose. Without it the relay sees a lost connection.                          |
+   | `{ "type": "transport.clear" }`                                                              | client | Drop the agent speech not yet sent (the user silenced it). The relay holds that speech, not the client. |
+   | `{ "type": "transport.quality", "platform", "lossPercent", "concealedPercent", "jitterMs" }` | client | How the agent's voice reached the client in the last 10 s ([how it sounds](#how-it-sounds)).            |
 
    The codes are the [close codes](protocol.md#close-codes) of the protocol.

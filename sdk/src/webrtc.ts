@@ -66,6 +66,8 @@ const GATHER_TIMEOUT_MS = 1500;
 const DISCONNECT_GRACE_MS = 5000;
 /** After the relay says goodbye, the browser still holds a moment of speech to play. */
 const CLOSE_LINGER_MS = 400;
+/** How often the relay is told how the agent's voice reaches this page. */
+const QUALITY_INTERVAL_MS = 10_000;
 
 const CONNECTING = 0;
 const OPEN = 1;
@@ -93,6 +95,65 @@ export interface WebRtcSocket extends WebSocketLike {
   setMicrophone(track: MediaStreamTrack | undefined): void;
 }
 
+/** @internal The running totals of the agent's voice that a quality report is the difference of. */
+export type ReceivedTotals = {
+  packetsReceived: number;
+  packetsLost: number;
+  concealedSamples: number;
+  silentConcealedSamples: number;
+  totalSamplesReceived: number;
+};
+
+/** @internal What one quality report says: every field is left out when there was nothing to measure. */
+export type QualityReport = { lossPercent?: number; concealedPercent?: number; jitterMs?: number };
+
+const NO_TOTALS: ReceivedTotals = {
+  packetsReceived: 0,
+  packetsLost: 0,
+  concealedSamples: 0,
+  silentConcealedSamples: 0,
+  totalSamplesReceived: 0
+};
+
+const round = (value: number, places: number) => Math.round(value * 10 ** places) / 10 ** places;
+const numberOr = (value: unknown, fallback: number) =>
+  typeof value === "number" && Number.isFinite(value) ? value : fallback;
+
+/**
+ * @internal What a peer connection's stats say of the agent's voice since `previous`: packets lost, audio
+ * concealed that could be heard, and jitter. All three are measured here, from what arrived, and only over
+ * a stretch in which the voice arrived: between replies the relay sends nothing, and the silence WebRTC
+ * fills that with is not counted. The same measures the iOS and Android apps report.
+ */
+export function qualityReport(
+  stats: { forEach(callback: (value: unknown) => void): void },
+  previous: ReceivedTotals = NO_TOTALS
+): { totals: ReceivedTotals; report: QualityReport | undefined } {
+  let inbound: Record<string, unknown> | undefined;
+  stats.forEach((value) => {
+    const stat = value as Record<string, unknown>;
+    if (stat.type === "inbound-rtp" && stat.kind === "audio") inbound = stat;
+  });
+  const totals: ReceivedTotals = {
+    packetsReceived: numberOr(inbound?.packetsReceived, previous.packetsReceived),
+    packetsLost: numberOr(inbound?.packetsLost, previous.packetsLost),
+    concealedSamples: numberOr(inbound?.concealedSamples, previous.concealedSamples),
+    silentConcealedSamples: numberOr(inbound?.silentConcealedSamples, previous.silentConcealedSamples),
+    totalSamplesReceived: numberOr(inbound?.totalSamplesReceived, previous.totalSamplesReceived)
+  };
+  const received = Math.max(0, totals.packetsReceived - previous.packetsReceived);
+  if (received === 0) return { totals, report: undefined };
+  // Lost can go down: a packet counted lost may still arrive.
+  const lost = Math.max(0, totals.packetsLost - previous.packetsLost);
+  const silent = Math.max(0, totals.silentConcealedSamples - previous.silentConcealedSamples);
+  const audible = Math.max(0, totals.concealedSamples - previous.concealedSamples - silent);
+  const played = Math.max(0, totals.totalSamplesReceived - previous.totalSamplesReceived - silent);
+  const report: QualityReport = { lossPercent: round((100 * lost) / (received + lost), 2) };
+  if (played > 0) report.concealedPercent = round(Math.min(100, (100 * audible) / played), 2);
+  if (typeof inbound?.jitter === "number") report.jitterMs = round(inbound.jitter * 1000, 1);
+  return { totals, report };
+}
+
 /** Whether this browser can open a peer connection at all. */
 export function webRtcSupported(): boolean {
   return typeof RTCPeerConnection === "function" && typeof fetch === "function";
@@ -116,6 +177,8 @@ export function createWebRtcSocket(options: WebRtcSocketOptions): WebRtcSocket {
   let microphone: MediaStreamTrack | undefined;
   let stream: MediaStream | undefined;
   let graceTimer: ReturnType<typeof setTimeout> | undefined;
+  let qualityTimer: ReturnType<typeof setInterval> | undefined;
+  let received: ReceivedTotals | undefined;
   const abort = typeof AbortController === "function" ? new AbortController() : undefined;
 
   /**
@@ -128,6 +191,7 @@ export function createWebRtcSocket(options: WebRtcSocketOptions): WebRtcSocket {
     state = CLOSED;
     clearTimeout(connectTimer);
     clearTimeout(graceTimer);
+    clearInterval(qualityTimer);
     abort?.abort();
     const closing = peer;
     const ended = stream;
@@ -159,6 +223,21 @@ export function createWebRtcSocket(options: WebRtcSocketOptions): WebRtcSocket {
   const attachMicrophone = () => {
     if (!sender || state === CLOSED) return;
     void sender.replaceTrack(microphone ?? null).catch(() => undefined);
+  };
+
+  /** Tells the relay how the agent's voice reached this page since the last report. */
+  const reportQuality = () => {
+    const connection = peer;
+    if (state !== OPEN || typeof connection?.getStats !== "function") return;
+    connection.getStats().then(
+      (stats) => {
+        if (state !== OPEN || channel?.readyState !== "open") return;
+        const { totals, report } = qualityReport(stats, received);
+        received = totals;
+        if (report) channel.send(JSON.stringify({ type: "transport.quality", platform: "web", ...report }));
+      },
+      () => undefined
+    );
   };
 
   const gathered = (connection: RTCPeerConnection) =>
@@ -202,6 +281,7 @@ export function createWebRtcSocket(options: WebRtcSocketOptions): WebRtcSocket {
       if (state !== CONNECTING) return;
       state = OPEN;
       clearTimeout(connectTimer);
+      qualityTimer = setInterval(reportQuality, QUALITY_INTERVAL_MS);
       emit("open", undefined);
     });
     events.addEventListener("message", (event: MessageEvent) => {

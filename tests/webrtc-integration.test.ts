@@ -171,7 +171,7 @@ async function webRtcMetrics(baseUrl: string): Promise<Record<string, number>> {
   });
   expect(response.status).toBe(200);
   const counts: Record<string, number> = {};
-  for (const [, name, value] of (await response.text()).matchAll(/^(max_webrtc_\w+) (\d+)$/gm)) {
+  for (const [, name, value] of (await response.text()).matchAll(/^(max_webrtc_\w+(?:\{[^}]*\})?) (\d+)$/gm)) {
     counts[name!] = Number(value);
   }
   return counts;
@@ -269,6 +269,23 @@ describe("the WebRTC transport on a running relay", () => {
       "the relay to listen"
     );
     await until(() => session.events.some((event) => event.type === "transcript"), "a transcript line");
+
+    // How the assistant's voice reached the client, counted for the operator, never seen by the session.
+    session.send({ type: "transport.quality", platform: "web", lossPercent: 0.4, concealedPercent: 0.2, jitterMs: 8 });
+    const quality = await (async () => {
+      for (let attempt = 0; attempt < 50; attempt += 1) {
+        const counts = await webRtcMetrics(baseUrl);
+        if (counts['max_webrtc_client_quality_reports_total{platform="web"}'] === 1) return counts;
+        await sleep(20);
+      }
+      return webRtcMetrics(baseUrl);
+    })();
+    expect(quality).toMatchObject({
+      'max_webrtc_client_quality_reports_total{platform="web"}': 1,
+      'max_webrtc_client_loss_percent_bucket{platform="web",le="0.5"}': 1,
+      'max_webrtc_client_jitter_ms_count{platform="web"}': 1
+    });
+    expect(session.events.some((event) => event.type === "error")).toBe(false);
 
     session.send({ type: "transport.close" });
     await until(() => /client disconnected \{"code":1000\}/.test(logs), "the session to end");

@@ -18,6 +18,7 @@ prefix=-Pandroid.testInstrumentationRunnerArguments
   "$prefix.webrtcRelay=ws://10.0.2.2:$webrtc_test_webrtc/agent" \
   "$prefix.websocketOnlyRelay=ws://10.0.2.2:$webrtc_test_plain/agent" \
   "$prefix.relayToken=$webrtc_test_token" \
+  "$prefix.metricsToken=$webrtc_test_metrics_token" \
   >"$webrtc_test_work/gradle.log" 2>&1 && status=0 || status=$?
 
 grep -E "WebRtcRelaySocketDeviceTest|Tests on|FAILED|BUILD" "$webrtc_test_work/gradle.log" || true

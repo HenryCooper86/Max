@@ -39,7 +39,7 @@ import {
   withLoginBackoff
 } from "./auth";
 import { buildHealth, config, describeConfig, readinessIssues, readinessWarnings, validateConfig } from "./config";
-import { metricsResponse, registerMetricsSource } from "./prometheus";
+import { metricsResponse, registerMetricFamilies, registerMetricsSource } from "./prometheus";
 import { cloudCounters } from "./cloud/counters";
 import { cloudSessionTokens, sessionTokens, STUDIO_TEST_TOKEN_PREFIX } from "./session-tokens";
 import { closeServerTools, installServerTools, serverTools as installedServerTools } from "./tools/registry";
@@ -906,6 +906,8 @@ registerMetricsSource(() => ({
 }));
 // Billing counters (bookings, failed bookings, top-ups); all zero while Max Cloud is off.
 registerMetricsSource(cloudCounters);
+// How WebRTC sessions sounded, as the clients measured it (server/webrtc/quality.ts).
+registerMetricFamilies(() => webRtc?.quality() ?? []);
 // What became of WebRTC offers (server/webrtc/gateway.ts): used, refused and why, or answered and never connected.
 registerMetricsSource(() => {
   const counted = webRtc?.counters();

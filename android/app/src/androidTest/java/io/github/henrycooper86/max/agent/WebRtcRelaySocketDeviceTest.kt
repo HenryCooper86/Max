@@ -29,6 +29,7 @@ import org.junit.runner.RunWith
  * - `webrtcRelay`: a relay with WEBRTC=on whose voice backend answers each turn with audio, as a `ws://` URL.
  * - `websocketOnlyRelay`: a relay with WebRTC off, for the fallback.
  * - `relayToken`: the relays' RELAY_AUTH_TOKEN.
+ * - `metricsToken`: their METRICS_TOKEN, to read what the WebRTC relay counted.
  */
 @RunWith(AndroidJUnit4::class)
 class WebRtcRelaySocketDeviceTest {
@@ -139,6 +140,41 @@ class WebRtcRelaySocketDeviceTest {
         socket.close(1000, null)
         waitFor("the socket to close") { reader.ended.get() }
         assertEquals(1000, reader.closedCode.get())
+    }
+
+    /** The relay's count of quality reports from Android phones, from its /metrics. */
+    private fun androidQualityReports(webrtcRelay: String): Int {
+        val metrics = webrtcRelay.replaceFirst("ws://", "http://").replaceFirst("wss://", "https://").removeSuffix("/agent") + "/metrics"
+        val token = argument("metricsToken")!!
+        client.newCall(Request.Builder().url(metrics).header("Authorization", "Bearer $token").build()).execute().use { response ->
+            assertEquals(200, response.code)
+            val line = Regex("""^max_webrtc_client_quality_reports_total\{platform="android"\} (\d+)$""", RegexOption.MULTILINE)
+            return line.find(response.body.string())?.groupValues?.get(1)?.toInt() ?: 0
+        }
+    }
+
+    /** Every 10 seconds the phone tells the relay how the agent's voice reached it, and the relay counts it. */
+    @Test fun qualityReportsReachTheRelay() {
+        assumeTrue("Pass -e metricsToken to run this", argument("metricsToken") != null)
+        val url = relay("webrtcRelay")
+        val before = androidQualityReports(url)
+        val reader = Reader()
+        val socket = open(url, reader)
+        waitFor("the events channel to open") { reader.opened.get() }
+        socket.send("""{"type":"session.start","sampleRate":16000,"channels":1}""")
+        waitFor("session.started") { reader.saw("session.started") }
+        socket.send("""{"type":"text.input","text":"hello"}""")
+        waitFor("the agent's voice", 15_000) { reader.loudBytes.get() > 24_000 }
+        // The first report goes 10 seconds after the channel opened. Asked twice a second, under the relay's rate limit.
+        val until = System.currentTimeMillis() + 15_000
+        while (androidQualityReports(url) <= before) {
+            if (System.currentTimeMillis() > until) throw AssertionError("timed out waiting for a quality report")
+            Thread.sleep(500)
+        }
+        // A report is the relay's business: the session never hears of one.
+        assertFalse(reader.saw("error"))
+        socket.close(1000, null)
+        waitFor("the socket to close") { reader.ended.get() }
     }
 
     /** The native device's clock is stopped and WebRTC torn down on every close: again and again, nothing is left

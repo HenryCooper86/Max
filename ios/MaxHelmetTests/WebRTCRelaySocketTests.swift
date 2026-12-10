@@ -38,6 +38,96 @@ final class WebRTCRelaySocketTests: XCTestCase {
 
     // MARK: against a relay
 
+    /// A phone's stats as WebRTC gives them: NSNumbers, and a candidate pair that has nothing to do with the voice.
+    private func stats(_ inbound: [String: Double]) -> [String: [String: Any]] {
+        var values: [String: Any] = ["type": "inbound-rtp", "kind": "audio"]
+        for (name, value) in inbound { values[name] = NSNumber(value: value) }
+        return [
+            "IT01A": values,
+            "CP1": ["type": "candidate-pair", "state": "succeeded", "nominated": NSNumber(value: true), "currentRoundTripTime": NSNumber(value: 0.04)]
+        ]
+    }
+
+    private let first: [String: Double] = [
+        "packetsReceived": 490, "packetsLost": 10, "concealedSamples": 9_600, "silentConcealedSamples": 4_800,
+        "totalSamplesReceived": 484_800, "jitter": 0.0123
+    ]
+
+    func testAQualityReportMeasuresWhatChangedSinceTheLastOne() {
+        let (totals, report) = QualityReport.measure(stats(first), since: ReceivedTotals())
+        // 4,800 audible samples made up, out of 480,000 that were not silence filled in.
+        XCTAssertEqual(report, ["lossPercent": 2, "concealedPercent": 1, "jitterMs": 12.3])
+        let next = first.merging(["packetsReceived": 990, "totalSamplesReceived": 964_800, "jitter": 0.004]) { $1 }
+        XCTAssertEqual(QualityReport.measure(stats(next), since: totals).1, ["lossPercent": 0, "concealedPercent": 0, "jitterMs": 4])
+    }
+
+    func testAQualityReportDoesNotCountTheSilenceFilledInBetweenReplies() {
+        let (totals, _) = QualityReport.measure(stats(first), since: ReceivedTotals())
+        // A short reply, then 9.6 s with nothing sent: WebRTC fills it with silence, and makes up 960 audible samples.
+        let filled: Double = 460_800
+        var quiet = first
+        quiet["packetsReceived"] = 500
+        quiet["concealedSamples"] = 9_600 + filled + 960
+        quiet["silentConcealedSamples"] = 4_800 + filled
+        quiet["totalSamplesReceived"] = 484_800 + 480_000
+        XCTAssertEqual(QualityReport.measure(stats(quiet), since: totals).1?["concealedPercent"], 5)
+    }
+
+    func testAQualityReportSaysNothingWhileNoVoiceArrives() {
+        let (totals, _) = QualityReport.measure(stats(first), since: ReceivedTotals())
+        XCTAssertNil(QualityReport.measure(stats(first.merging(["concealedSamples": 999_999, "jitter": 0.5]) { $1 }), since: totals).1)
+        XCTAssertEqual(QualityReport.measure(stats(first.merging(["packetsReceived": 500, "packetsLost": 8]) { $1 }), since: totals).1?["lossPercent"], 0)
+        XCTAssertNil(QualityReport.measure([:], since: ReceivedTotals()).1)
+    }
+
+    /// The WebRTC relay's count of quality reports from iPhones, from its /metrics.
+    private func iosQualityReports(_ relay: String, token: String) throws -> Int {
+        let base = relay.replacingOccurrences(of: "ws://", with: "http://").replacingOccurrences(of: "wss://", with: "https://")
+        var request = URLRequest(url: URL(string: String(base.dropLast("/agent".count)) + "/metrics")!)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let done = DispatchSemaphore(value: 0)
+        var text = ""
+        URLSession(configuration: .ephemeral).dataTask(with: request) { data, _, _ in
+            text = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            done.signal()
+        }.resume()
+        _ = done.wait(timeout: .now() + 5)
+        let pattern = try NSRegularExpression(pattern: #"^max_webrtc_client_quality_reports_total\{platform="ios"\} (\d+)$"#, options: .anchorsMatchLines)
+        guard let match = pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(match.range(at: 1), in: text) else { return 0 }
+        return Int(text[range]) ?? 0
+    }
+
+    /// Every 10 seconds the phone tells the relay how the agent's voice reached it, and the relay counts it.
+    func testQualityReportsReachTheRelay() throws {
+        guard let relay = environment("MAX_WEBRTC_RELAY"), let token = environment("MAX_METRICS_TOKEN") else {
+            throw XCTSkip("Set MAX_WEBRTC_RELAY and MAX_METRICS_TOKEN to run this.")
+        }
+        let before = try iosQualityReports(relay, token: token)
+        let socket = WebRTCRelaySocket(request: request(relay), urlSession: URLSession(configuration: .ephemeral))
+        var opened = false
+        let openLock = NSLock()
+        socket.onOpen = { openLock.lock(); opened = true; openLock.unlock() }
+        let reader = Reader()
+        reader.start(on: socket)
+        socket.resume()
+        waitFor("the events channel to open") { openLock.lock(); defer { openLock.unlock() }; return opened }
+        socket.send(.string(#"{"type":"session.start","sampleRate":16000,"channels":1}"#)) { _ in }
+        waitFor("session.started") { reader.saw("session.started") }
+        socket.send(.string(#"{"type":"text.input","text":"hello"}"#)) { _ in }
+        waitFor("the agent's voice", timeout: 15) { reader.loud > 24_000 }
+        // The first report goes 10 seconds after the channel opened. Asked twice a second, under the relay's rate limit.
+        let end = Date().addingTimeInterval(15)
+        while try iosQualityReports(relay, token: token) <= before {
+            if Date() > end { return XCTFail("timed out waiting for a quality report") }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+        // A report is the relay's business: the session never hears of one.
+        XCTAssertFalse(reader.saw("error"))
+        socket.cancel(with: .normalClosure, reason: nil)
+        waitFor("the socket to close") { reader.failed }
+    }
+
     private func environment(_ name: String) -> String? {
         let value = ProcessInfo.processInfo.environment[name]?.trimmingCharacters(in: .whitespaces)
         return value?.isEmpty == false ? value : nil

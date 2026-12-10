@@ -11,6 +11,8 @@ import {
   changePassword,
   accountsSaved,
   createInvite,
+  createPasswordReset,
+  resetPassword,
   deleteUser,
   flushAccounts,
   listInvites,
@@ -1054,6 +1056,35 @@ app.post("/auth/password", (req, res) => {
     .catch(() => res.status(500).json({ ok: false, error: "修改失败，请重试。" }));
 });
 
+// Sets a new password through a reset link, signs the account out everywhere, and signs this browser in.
+app.post("/auth/reset", (req, res) => {
+  if (!checkAuthRateLimit(clientAddress(req), Date.now(), "relay-auth")) {
+    res.status(429).json({ ok: false, error: "尝试过于频繁，请稍后再试。" });
+    return;
+  }
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  resetPassword(body.code, body.password)
+    .then(async (result) => {
+      if (!result.ok) {
+        log.warn("password reset refused", { address: clientAddress(req) });
+        res.status(400).json(result);
+        return;
+      }
+      closeAuthenticatedConnections(
+        (connection) => connection.userId === result.user.id && connection.token !== result.token,
+        1008,
+        "session revoked"
+      );
+      log.info("password reset", { username: result.user.username });
+      if (!(await accountsSaved())) {
+        res.status(500).json({ ok: false, error: "新密码未能保存，请联系管理员。" });
+        return;
+      }
+      res.json(result);
+    })
+    .catch(() => res.status(500).json({ ok: false, error: "重置失败，请重试。" }));
+});
+
 app.post("/auth/logout", (req, res) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
   const authorization = req.headers.authorization ?? "";
@@ -1373,6 +1404,30 @@ app.post("/auth/admin/users/delete", (req, res) => {
   } else {
     res.status(400).json(result);
   }
+});
+
+// A single-use link that sets a new password, for an account whose password is forgotten. An admin makes it from the
+// Admin workspace; the operator, holding the relay token, can make one too (`npm run accounts:reset-link`), which is
+// the way back in when the only admin's password is lost.
+app.post("/auth/admin/users/reset-link", (req, res) => {
+  const operator = relayTokenPresented(req);
+  const admin = operator ? null : requireAdmin(req, res);
+  if (!operator && !admin) return;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const by = admin?.username ?? "operator";
+  const result = createPasswordReset(body.username, by);
+  if (!result.ok) {
+    res.status(400).json(result);
+    return;
+  }
+  const { reset } = result;
+  log.info("password reset link created", { by, username: reset.user.username, code: `${reset.code.slice(0, 8)}…` });
+  appendTestingAudit(by, "account.reset-link", "account", reset.user.username, { expiresAt: reset.expiresAt });
+  // A link handed out before it is saved would not work after a restart.
+  void accountsSaved().then((saved) => {
+    if (saved) res.json({ ok: true, reset });
+    else res.status(500).json({ ok: false, error: "重置链接未能保存，请检查服务器上的 accounts.json。" });
+  });
 });
 
 app.post("/auth/admin/users/role", (req, res) => {

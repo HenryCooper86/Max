@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { adminAccountApi, inviteUrl, type AdminOverview, type AuthUser } from "../../lib/auth";
+import { adminAccountApi, inviteUrl, resetUrl, type AdminOverview, type AuthUser } from "../../lib/auth";
 import { useLanguage } from "../LanguageToggle";
 import { localized } from "../../lib/i18n";
 import {
@@ -48,7 +48,8 @@ export function AccountManagement({
   const [busyTarget, setBusyTarget] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [createdCopied, setCreatedCopied] = useState(false);
-  const [manualInviteUrl, setManualInviteUrl] = useState<string | null>(null);
+  // A link that could not be copied, shown for copying by hand: an invitation or a password reset.
+  const [manualLink, setManualLink] = useState<{ url: string; kind: "invite" | "reset" } | null>(null);
   const [accountFilter, setAccountFilter] = useState<string>(() => {
     const initial = readWorkspaceLocation();
     return initial.isAdmin && initial.section === "accounts" ? (initial.params.get("q") ?? "") : "";
@@ -110,7 +111,7 @@ export function AccountManagement({
     setBusyTarget(null);
     setCopiedCode(null);
     setCreatedCopied(false);
-    setManualInviteUrl(null);
+    setManualLink(null);
     setArmedDelete(null);
     setArmedInvite(null);
     void refresh(ownerId);
@@ -168,7 +169,7 @@ export function AccountManagement({
     clipboardSequenceRef.current += 1;
     setBusyTarget(target);
     setActionNotice(null);
-    setManualInviteUrl(null);
+    setManualLink(null);
     return {
       ownerId,
       sequence,
@@ -204,7 +205,7 @@ export function AccountManagement({
     const copied = await writeClipboard(createdUrl);
     if (!operation.owns()) return;
     setCreatedCopied(copied);
-    setManualInviteUrl(copied ? null : createdUrl);
+    setManualLink(copied ? null : { url: createdUrl, kind: "invite" });
     setActionNotice(
       copied
         ? {
@@ -236,11 +237,11 @@ export function AccountManagement({
     }
     if (copied) {
       setCopiedCode(code);
-      setManualInviteUrl(null);
+      setManualLink(null);
       setActionNotice(null);
     } else {
       setCopiedCode(null);
-      setManualInviteUrl(url);
+      setManualLink({ url, kind: "invite" });
       setActionNotice({
         tone: "error",
         message: localized(
@@ -250,6 +251,47 @@ export function AccountManagement({
         )
       });
     }
+  };
+
+  const manualLinkLabel =
+    manualLink?.kind === "reset"
+      ? localized(language, "手动复制重置链接", "Copy the reset link manually")
+      : localized(language, "手动复制邀请链接", "Copy invite link manually");
+
+  /** Makes a single-use link that sets a new password for `username`, and copies it for the admin to send. */
+  const makeResetLink = async (username: string) => {
+    const operation = beginMutation(`reset:${username}`);
+    const result = await adminAccountApi.createResetLink(username);
+    if (!operation.owns()) return;
+    if (!result.ok) {
+      failMutation(operation, result.error);
+      finishMutation(operation);
+      return;
+    }
+    const url = resetUrl(result.data.code);
+    const copied = await writeClipboard(url);
+    if (!operation.owns()) return;
+    setManualLink(copied ? null : { url, kind: "reset" });
+    setActionNotice(
+      copied
+        ? {
+            tone: "success",
+            message: localized(
+              language,
+              `@${username} 的重置链接已复制。请亲自发给对方：链接 24 小时内有效，只能用一次。`,
+              `Reset link for @${username} copied. Send it to them yourself: it works once, within 24 hours.`
+            )
+          }
+        : {
+            tone: "error",
+            message: localized(
+              language,
+              "重置链接已生成，但无法写入剪贴板。",
+              "Reset link made, but the clipboard is unavailable."
+            )
+          }
+    );
+    finishMutation(operation);
   };
 
   const removeInvite = async (code: string) => {
@@ -455,12 +497,12 @@ export function AccountManagement({
           {actionNotice.message}
         </p>
       ) : null}
-      {manualInviteUrl ? (
+      {manualLink ? (
         <label className="adminAccountFilter accountInviteRecovery">
-          <span>{localized(language, "手动复制邀请链接", "Copy invite link manually")}</span>
+          <span>{manualLinkLabel}</span>
           <input
-            aria-label={localized(language, "手动复制邀请链接", "Copy invite link manually")}
-            value={manualInviteUrl}
+            aria-label={manualLinkLabel}
+            value={manualLink.url}
             readOnly
             onFocus={(event) => event.currentTarget.select()}
           />
@@ -502,6 +544,15 @@ export function AccountManagement({
                       <option value="reviewer">{localized(language, "审核员", "Reviewer")}</option>
                       <option value="admin">{localized(language, "管理员", "Administrator")}</option>
                     </select>
+                    <button
+                      type="button"
+                      disabled={busyTarget !== null}
+                      onClick={() => void makeResetLink(account.username)}
+                    >
+                      {busyTarget === `reset:${account.username}`
+                        ? localized(language, "正在生成…", "Making…")
+                        : localized(language, "重置密码", "Reset password")}
+                    </button>
                     {account.role !== "admin" ? (
                       <button
                         type="button"

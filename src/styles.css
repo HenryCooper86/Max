@@ -4883,6 +4883,12 @@ button.opsCard:disabled {
   align-items: center;
 }
 
+/* Each action on one line, wide enough for its label. */
+.adminAccountRoleActions button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .adminAccountRoleActions select {
   min-width: 104px;
   padding: 6px 8px;

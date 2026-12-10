@@ -124,6 +124,11 @@ export function registerAccount(
   return postAuth("/auth/register", { username, password, displayName, inviteCode });
 }
 
+/** Sets a new password through a reset link, and signs in. */
+export function resetAccountPassword(code: string, password: string): Promise<AuthResponse> {
+  return postAuth("/auth/reset", { code, password });
+}
+
 export function loginAccount(username: string, password: string): Promise<AuthResponse> {
   return postAuth("/auth/login", { username, password });
 }
@@ -184,6 +189,7 @@ export type AdminAccountApi = {
   revokeInvite: (code: string) => Promise<ApiResult<{ removed: boolean }>>;
   deleteUser: (username: string) => Promise<ApiResult<AuthUser>>;
   updateRole: (username: string, role: AuthUser["role"]) => Promise<ApiResult<AuthUser>>;
+  createResetLink: (username: string) => Promise<ApiResult<{ code: string; expiresAt: number }>>;
 };
 
 async function fetchOverview(): Promise<ApiResult<AdminOverview>> {
@@ -222,6 +228,20 @@ async function deleteUser(username: string): Promise<ApiResult<AuthUser>> {
   return result.ok ? { ok: true, data: result.data.user } : result;
 }
 
+async function createResetLink(username: string): Promise<ApiResult<{ code: string; expiresAt: number }>> {
+  const result = await requestJson<{ ok: true; reset: { code: string; expiresAt: number } }>(
+    "/auth/admin/users/reset-link",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...adminHeaders() },
+      body: JSON.stringify({ username })
+    }
+  );
+  return result.ok
+    ? { ok: true, data: { code: result.data.reset.code, expiresAt: result.data.reset.expiresAt } }
+    : result;
+}
+
 async function updateRole(username: string, role: AuthUser["role"]): Promise<ApiResult<AuthUser>> {
   const result = await requestJson<{ ok: true; user: AuthUser }>("/auth/admin/users/role", {
     method: "POST",
@@ -236,7 +256,8 @@ export const adminAccountApi: AdminAccountApi = {
   createInvite,
   revokeInvite,
   deleteUser,
-  updateRole
+  updateRole,
+  createResetLink
 };
 
 /** A Max Cloud invitation (separate from the testing platform's). */
@@ -291,6 +312,11 @@ export function gateOffersRegistration(
 /** The full invite URL a new tester opens to register: the app's sign-in page, which reads the code. */
 export function inviteUrl(code: string): string {
   return `${window.location.origin}${APP_PATH}?invite=${encodeURIComponent(code)}`;
+}
+
+/** The link that sets a new password for an account: the app's sign-in page, which reads the code. */
+export function resetUrl(code: string): string {
+  return `${window.location.origin}${APP_PATH}?reset=${encodeURIComponent(code)}`;
 }
 
 /**

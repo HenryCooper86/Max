@@ -76,6 +76,9 @@ beforeEach(() => {
   vi.spyOn(adminAccountApi, "revokeInvite").mockResolvedValue(success({ removed: true }));
   vi.spyOn(adminAccountApi, "deleteUser").mockResolvedValue(success(user("alice", "tester")));
   vi.spyOn(adminAccountApi, "updateRole").mockResolvedValue(success(user("alice", "reviewer")));
+  vi.spyOn(adminAccountApi, "createResetLink").mockResolvedValue(
+    success({ code: `rst_${"a".repeat(32)}`, expiresAt: Date.now() + 86_400_000 })
+  );
 });
 
 afterEach(async () => {
@@ -260,6 +263,31 @@ describe("AccountManagement", () => {
 
     expect(vi.getTimerCount()).toBe(0);
     expect(adminAccountApi.revokeInvite).not.toHaveBeenCalled();
+  });
+
+  it("makes and copies a password reset link for another account, never the admin's own", async () => {
+    await mount();
+    // One reset button: alice's. The admin's own row has none (they change their password themselves).
+    expect(renderer!.root.findAll((node) => node.type === "button" && text(node) === "重置密码")).toHaveLength(1);
+
+    await act(async () => button(renderer!, "重置密码").props.onClick());
+    await flush();
+
+    expect(adminAccountApi.createResetLink).toHaveBeenCalledWith("alice");
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(`https://max.example/app?reset=rst_${"a".repeat(32)}`);
+    expect(text(renderer!.root)).toContain("@alice 的重置链接已复制");
+  });
+
+  it("shows a reset link to copy by hand when the clipboard refuses", async () => {
+    vi.stubGlobal("navigator", {
+      clipboard: { writeText: vi.fn().mockRejectedValue(new Error("denied")) }
+    });
+    await mount();
+    await act(async () => button(renderer!, "重置密码").props.onClick());
+    await flush();
+    expect(text(renderer!.root)).toContain("重置链接已生成，但无法写入剪贴板。");
+    const manual = renderer!.root.findByProps({ "aria-label": "手动复制重置链接" });
+    expect(manual.props.value).toBe(`https://max.example/app?reset=rst_${"a".repeat(32)}`);
   });
 
   it("reports clipboard failure after authoritative invite creation without claiming it copied", async () => {

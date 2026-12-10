@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } 
 import { logoutAccount, type AuthUser } from "../lib/auth";
 import { deviceAssistantCopy, localized } from "../lib/i18n";
 import { contactUrl, useContactEmail } from "../lib/contact";
-import { AccountForm, type AccountFormActivity } from "./AccountBar";
+import { AccountForm, ResetPasswordForm, type AccountFormActivity } from "./AccountBar";
 import { useAssistant } from "./AssistantContext";
 import { LanguageToggle, useLanguage } from "./LanguageToggle";
 import { Mascot, type MascotMood } from "./Mascot";
@@ -27,19 +27,26 @@ type Props = {
   onSignedIn: (user: AuthUser) => void;
 };
 
-/** The invitation code in the page address (`/app?invite=inv_…`), if any. */
-export function readInviteCode(): string {
+/** The code a link carried in the page address: an invitation (`/app?invite=inv_…`) or a password reset (`?reset=`). */
+export function readLinkCode(param: "invite" | "reset"): string {
   try {
-    return new URLSearchParams(window.location.search).get("invite")?.trim() ?? "";
+    return new URLSearchParams(window.location.search).get(param)?.trim() ?? "";
   } catch {
     return "";
   }
 }
 
+/** The invitation code in the page address (`/app?invite=inv_…`), if any. */
+export function readInviteCode(): string {
+  return readLinkCode("invite");
+}
+
+/** Takes a used (or set aside) invitation or reset code out of the address bar and history. */
 export function clearInviteFromUrl() {
   try {
     const url = new URL(window.location.href);
     url.searchParams.delete("invite");
+    url.searchParams.delete("reset");
     window.history.replaceState(window.history.state, document.title, `${url.pathname}${url.search}${url.hash}`);
   } catch {
     /* cosmetic only */
@@ -97,6 +104,7 @@ export function LoginGate({ authEnabled, registrationOpen, onSignedIn }: Props) 
   const assistant = useAssistant();
   const contact = useContactEmail();
   const inviteCode = useMemo(readInviteCode, []);
+  const [resetCode, setResetCode] = useState(() => readLinkCode("reset"));
   const shell = useRef<HTMLElement | null>(null);
 
   // What the visitor is doing; null while the lens runs its own loop.
@@ -146,13 +154,19 @@ export function LoginGate({ authEnabled, registrationOpen, onSignedIn }: Props) 
     node.style.setProperty("--login-y", `${event.clientY - bounds.top}px`);
   };
 
-  const hint = !authEnabled
-    ? t("login.firstUse")
-    : inviteCode
-      ? t("login.invite")
-      : registrationOpen
-        ? t("login.openRegistration")
-        : t("login.closedRegistration");
+  const hint = resetCode
+    ? localized(
+        language,
+        "为你的账号设置新密码。设置后，其他设备上的登录都会退出。",
+        "Choose a new password for your account. Every other device is then signed out."
+      )
+    : !authEnabled
+      ? t("login.firstUse")
+      : inviteCode
+        ? t("login.invite")
+        : registrationOpen
+          ? t("login.openRegistration")
+          : t("login.closedRegistration");
 
   return (
     <main className="loginShell" ref={shell} onPointerMove={onPointerMove}>
@@ -189,17 +203,32 @@ export function LoginGate({ authEnabled, registrationOpen, onSignedIn }: Props) 
               {t("login.platform")}
             </p>
             <p className="loginHint">{hint}</p>
-            <AccountForm
-              key={`${authEnabled}-${inviteCode}`}
-              authEnabled={authEnabled}
-              registrationOpen={registrationOpen}
-              inviteCode={inviteCode || undefined}
-              onActivity={onActivity}
-              onSignedIn={(user) => {
-                if (inviteCode) clearInviteFromUrl();
-                onSignedIn(user);
-              }}
-            />
+            {resetCode ? (
+              <ResetPasswordForm
+                code={resetCode}
+                onActivity={onActivity}
+                onCancel={() => {
+                  clearInviteFromUrl();
+                  setResetCode("");
+                }}
+                onSignedIn={(user) => {
+                  clearInviteFromUrl();
+                  onSignedIn(user);
+                }}
+              />
+            ) : (
+              <AccountForm
+                key={`${authEnabled}-${inviteCode}`}
+                authEnabled={authEnabled}
+                registrationOpen={registrationOpen}
+                inviteCode={inviteCode || undefined}
+                onActivity={onActivity}
+                onSignedIn={(user) => {
+                  if (inviteCode) clearInviteFromUrl();
+                  onSignedIn(user);
+                }}
+              />
+            )}
           </div>
           {assistant.developer ? <p className="loginFootnote">{assistant.developer}</p> : null}
           {contact ? (
@@ -221,10 +250,13 @@ export function LoginGate({ authEnabled, registrationOpen, onSignedIn }: Props) 
  */
 export function InvitationWhileSignedIn({
   user,
+  kind = "invite",
   onSignedOut,
   onContinue
 }: {
   user: AuthUser;
+  /** What the link was for: making a new account, or setting a new password. */
+  kind?: "invite" | "reset";
   onSignedOut: () => void;
   onContinue: () => void;
 }) {
@@ -240,18 +272,33 @@ export function InvitationWhileSignedIn({
         <LanguageToggle />
       </header>
       <div className="loginStage single">
-        <section className="loginGate" aria-label={localized(language, "邀请链接", "Invitation link")}>
+        <section
+          className="loginGate"
+          aria-label={
+            kind === "reset"
+              ? localized(language, "重置密码链接", "Password reset link")
+              : localized(language, "邀请链接", "Invitation link")
+          }
+        >
           <div className="loginCard">
             <p className="loginEyebrow">
               <span className="loginEyebrowDot" />
-              {localized(language, "邀请链接", "Invitation link")}
+              {kind === "reset"
+                ? localized(language, "重置密码链接", "Password reset link")
+                : localized(language, "邀请链接", "Invitation link")}
             </p>
             <p className="loginHint">
-              {localized(
-                language,
-                `此浏览器已以 ${name} 的身份登录。邀请链接用于注册新账号：请先退出登录，再用它注册。`,
-                `This browser is signed in as ${name}. The invitation is for creating a new account: sign out first to use it.`
-              )}
+              {kind === "reset"
+                ? localized(
+                    language,
+                    `此浏览器已以 ${name} 的身份登录。这个链接用于为某个账号设置新密码：请先退出登录，再使用它。`,
+                    `This browser is signed in as ${name}. The link sets a new password for an account: sign out first to use it.`
+                  )
+                : localized(
+                    language,
+                    `此浏览器已以 ${name} 的身份登录。邀请链接用于注册新账号：请先退出登录，再用它注册。`,
+                    `This browser is signed in as ${name}. The invitation is for creating a new account: sign out first to use it.`
+                  )}
             </p>
             <form
               className="accountActions"
@@ -262,7 +309,9 @@ export function InvitationWhileSignedIn({
               }}
             >
               <button type="submit" className={busy ? "busy" : undefined} disabled={busy}>
-                {localized(language, "退出并使用邀请", "Sign out and use the invitation")}
+                {kind === "reset"
+                  ? localized(language, "退出并设置新密码", "Sign out and set a new password")
+                  : localized(language, "退出并使用邀请", "Sign out and use the invitation")}
               </button>
               <button type="button" className="accountSwitch" disabled={busy} onClick={onContinue}>
                 {localized(language, `继续以 ${name} 使用`, `Continue as ${name}`)}

@@ -182,6 +182,19 @@ cannot register; add people after that with single-use invitation links from the
 can use the token to make the first account (the admin) on a relay that starts with `AUTH_REGISTRATION=off`. Login sessions last `AUTH_SESSION_DAYS` (default 30). The `/testing` and `/auth/admin` routes need the
 relay token or a login, and clearing data needs an admin. Accounts are stored in `accounts.json` in the data directory.
 
+A forgotten password is reset with a single-use link. An admin makes one with **Reset password** on the account in the
+Admin workspace (`POST /auth/admin/users/reset-link`), and sends it to its owner; the relay sends no email. The link
+(`/app?reset=rst_…`) works once, for 24 hours, and a newer one replaces it. Using it sets the new password, signs the
+account out on every other device, and signs this browser in. Only a hash of the code is kept in `accounts.json`. If the
+only admin has forgotten theirs, the operator makes the link on the relay host, with the relay running:
+
+```bash
+npm run accounts:reset-link -- <username>
+```
+
+It asks the relay with `RELAY_AUTH_TOKEN`, so it needs that set. The link names `CLOUD_PUBLIC_URL` (or
+`TELEPHONY_PUBLIC_URL`) when one is set, and this machine otherwise.
+
 Passwords are stored as scrypt hashes. Login session tokens are stored as SHA-256 hashes: the token itself is sent to the
 client once, in the login or registration response, and never written to disk, so someone who reads `accounts.json` or a
 backup of it cannot sign in with what they find. A file written by an older relay, which held the tokens themselves, is

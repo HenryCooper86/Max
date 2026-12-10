@@ -9,6 +9,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import {
   authActive,
   changePassword,
+  accountsSaved,
   createInvite,
   deleteUser,
   flushAccounts,
@@ -956,10 +957,19 @@ app.post("/auth/register", (req, res) => {
     res.status(403).json({ ok: false, error: "该中继需要邀请链接（或中继令牌）才能注册。" });
     return;
   }
-  registerUser(body.username, body.password, body.displayName, Date.now(), body.inviteCode, { requireInvite })
-    .then((result) => {
+  registerUser(body.username, body.password, body.displayName, Date.now(), body.inviteCode, {
+    requireInvite,
+    operator: relayTokenPresented(req)
+  })
+    .then(async (result) => {
       if (result.ok) {
         log.info("user registered", { username: result.user.username, role: result.user.role });
+        // Said only once it is on disk: an account that is gone after a restart, with its invite spent, is worse
+        // than an error now.
+        if (!(await accountsSaved())) {
+          res.status(500).json({ ok: false, error: "账号未能保存，请联系管理员。" });
+          return;
+        }
         res.json(result);
       } else {
         res.status(400).json(result);
@@ -1015,8 +1025,18 @@ app.post("/auth/password", (req, res) => {
   const bearer = authorization.startsWith("Bearer ") ? authorization.slice("Bearer ".length).trim() : "";
   const token = typeof body.token === "string" ? body.token : bearer;
   const currentUser = sessionUser(token);
-  changePassword(token, body.currentPassword, body.newPassword)
-    .then((result) => {
+  // Guesses at the current password are held back per account, as logins are: a stolen session token is not
+  // enough to find the password and lock the owner out from many addresses.
+  withLoginBackoff("relay", currentUser?.username ?? "", clientAddress(req), () =>
+    changePassword(token, body.currentPassword, body.newPassword)
+  )
+    .then((outcome) => {
+      if (outcome.locked) {
+        res.setHeader("Retry-After", String(outcome.retryAfterSeconds));
+        res.status(429).json({ ok: false, error: "尝试过于频繁，请稍后再试。" });
+        return;
+      }
+      const result = outcome.result;
       if (result.ok) {
         if (currentUser) {
           closeAuthenticatedConnections(
@@ -1104,7 +1124,11 @@ app.post("/auth/admin/invites", (req, res) => {
   if (!admin) return;
   const invite = createInvite(admin.username);
   log.info("invite created", { by: admin.username, code: `${invite.code.slice(0, 10)}…` });
-  res.json({ ok: true, invite });
+  // A link handed out before it is saved would not work after a restart.
+  void accountsSaved().then((saved) => {
+    if (saved) res.json({ ok: true, invite });
+    else res.status(500).json({ ok: false, error: "邀请未能保存，请检查服务器上的 accounts.json。" });
+  });
 });
 
 app.post("/auth/admin/invites/revoke", (req, res) => {

@@ -60,6 +60,9 @@ type RegistrationOptions = {
    *  Token-protected HTTP registration uses this when the request did not
    *  present the operator relay token. */
   requireInvite?: boolean;
+  /** The request presented the operator relay token. The operator may make the first account (the admin) even
+   *  with registration closed: otherwise a relay set up with AUTH_REGISTRATION=off could never get one. */
+  operator?: boolean;
 };
 
 const USERNAME_PATTERN = /^[a-z0-9][a-z0-9_-]{2,31}$/;
@@ -362,9 +365,17 @@ export function sessionUser(token: unknown, now = Date.now()): PublicUser | null
   return user ? publicUser(user) : null;
 }
 
+/**
+ * The invite code in what was given: links pasted through chat apps can come with a stray character on either side
+ * (a full stop, a bracket, a space), and the code itself is never anything but `inv_` and 32 hex digits.
+ */
+export function inviteCodeIn(input: string): string {
+  return /(?<![a-z0-9_])inv_[0-9a-f]{32}(?![0-9a-f])/.exec(input)?.[0] ?? input.trim();
+}
+
 function validInvite(codeInput: unknown, now: number): InviteInfo | null {
   if (typeof codeInput !== "string") return null;
-  const invite = invites.get(codeInput.trim());
+  const invite = invites.get(inviteCodeIn(codeInput));
   if (!invite) return null;
   if (invite.expiresAt <= now) {
     invites.delete(invite.code);
@@ -390,7 +401,8 @@ export async function registerUser(
   }
   const inviteCode = typeof inviteCodeInput === "string" ? inviteCodeInput.trim() : "";
   const invite = inviteCode ? validInvite(inviteCode, now) : null;
-  if ((options.requireInvite || !registrationOpen()) && !invite) {
+  const bootstrap = options.operator === true && users.size === 0;
+  if ((options.requireInvite || !registrationOpen()) && !invite && !bootstrap) {
     return {
       ok: false,
       error: inviteCode ? "邀请链接无效或已过期，请向管理员索取新邀请。" : "注册已关闭，请联系管理员。"
@@ -425,7 +437,8 @@ export async function registerUser(
   // an admin may have revoked it while scrypt ran.
   if (users.has(username)) return { ok: false, error: "用户名已被使用。" };
   const inviteAfterHash = inviteCode ? validInvite(inviteCode, now) : null;
-  if ((options.requireInvite || !registrationOpen()) && !inviteAfterHash) {
+  const bootstrapAfterHash = options.operator === true && users.size === 0;
+  if ((options.requireInvite || !registrationOpen()) && !inviteAfterHash && !bootstrapAfterHash) {
     return { ok: false, error: "邀请链接无效或已过期，请向管理员索取新邀请。" };
   }
   if (user.role === "admin" && users.size > 0) user.role = "tester";
@@ -613,6 +626,12 @@ export function logoutSession(token: unknown): boolean {
 /** Test hook: resolves when every queued accounts write has hit disk. */
 export function flushAccounts(): Promise<void> {
   return persistQueue;
+}
+
+/** Waits for the accounts file to be written: false when the write failed, so the change would not survive a restart. */
+export async function accountsSaved(): Promise<boolean> {
+  await persistQueue;
+  return !accountsPersistFailed;
 }
 
 /** Test hook: clears users, sessions, and invites. */

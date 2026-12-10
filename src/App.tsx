@@ -15,7 +15,7 @@ import type { VoiceVisualizer } from "../shared/agent";
 import { combineHazardLevels } from "../shared/ride";
 import { AssistantProvider } from "./components/AssistantContext";
 import { BrandMark, VisorVisual, VoiceStateReadout } from "./components/VisorVisual";
-import { LoginGate } from "./components/LoginGate";
+import { clearInviteFromUrl, InvitationWhileSignedIn, LoginGate, readInviteCode } from "./components/LoginGate";
 import { NavigationPanel } from "./components/NavigationPanel";
 import { VoiceNotice } from "./components/VoiceNotice";
 import { VoiceTranscript } from "./components/VoiceTranscript";
@@ -29,9 +29,9 @@ import {
 } from "./components/admin/workspace-location";
 import { useAmapConsent } from "./hooks/useAmapConsent";
 import { useHelmetAgent } from "./hooks/useHelmetAgent";
-import { fetchCurrentUser, type AuthUser } from "./lib/auth";
+import { fetchCurrentUser, gateOffersRegistration, type AuthUser } from "./lib/auth";
 import { applyBrandFavicon, resolveAssistant } from "./lib/assistant";
-import { loadStoredSettings, saveStoredAppearance } from "./lib/persistence";
+import { loadStoredSettings, relayAuthToken, saveStoredAppearance } from "./lib/persistence";
 import { Mascot, mascotMoodFor } from "./components/Mascot";
 import { resolveVisualizer } from "./lib/visualizer";
 import { applyAppearance, resolveAppearance } from "./lib/templates";
@@ -107,6 +107,8 @@ function AppContent() {
   // face stays hidden behind authentication. The relay enforces this too.
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
+  // An invitation link opened while already signed in: asked about before the app opens.
+  const [pendingInvite, setPendingInvite] = useState(readInviteCode);
   // One decision shared by the panel's prompt and the settings sheet, keyed by
   // account so a shared browser never reuses another rider's answer.
   const amapConsent = useAmapConsent(authUser?.id ?? null);
@@ -187,6 +189,8 @@ function AppContent() {
   const handleSignedIn = useCallback(
     (user: AuthUser) => {
       setAuthUser(user);
+      // Signing in from the gate used up (or set aside) any invitation in the address.
+      setPendingInvite("");
       agent.selectTranscriptOwner(user.id);
       if (agent.testerId !== user.username) agent.setTesterId(user.username);
       void agent.refreshHealth();
@@ -288,7 +292,7 @@ function AppContent() {
   const sessionInactive = !listening && !starting;
   const authKnown = agent.health !== null;
   const authEnabled = agent.health?.auth?.enabled ?? false;
-  const registrationOpen = agent.health?.auth?.registrationOpen ?? true;
+  const registrationOpen = gateOffersRegistration(agent.health?.auth, Boolean(relayAuthToken()));
 
   if (!authChecked || (!authUser && !authKnown && !healthTimedOut)) {
     return <main className="loginShell" aria-busy="true" />;
@@ -300,6 +304,19 @@ function AppContent() {
         authEnabled={authKnown ? authEnabled : true}
         registrationOpen={registrationOpen}
         onSignedIn={handleSignedIn}
+      />
+    );
+  }
+
+  if (pendingInvite) {
+    return branded(
+      <InvitationWhileSignedIn
+        user={authUser}
+        onSignedOut={handleSignedOut}
+        onContinue={() => {
+          clearInviteFromUrl();
+          setPendingInvite("");
+        }}
       />
     );
   }

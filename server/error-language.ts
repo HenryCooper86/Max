@@ -19,6 +19,9 @@ const ENGLISH: Readonly<Record<string, string>> = {
   // Accounts
   "账号数据无法读取，请管理员检查服务器上的 accounts.json。":
     "The account data could not be read. Ask an administrator to check accounts.json on the server.",
+  "账号未能保存，请联系管理员。": "The account could not be saved. Contact an administrator.",
+  "邀请未能保存，请检查服务器上的 accounts.json。":
+    "The invitation could not be saved. Check accounts.json on the server.",
   "邀请链接无效或已过期，请向管理员索取新邀请。":
     "This invitation is invalid or has expired. Ask an administrator for a new one.",
   "注册已关闭，请联系管理员。": "Registration is closed. Contact an administrator.",

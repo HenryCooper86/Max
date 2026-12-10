@@ -203,7 +203,13 @@ export function buildHealth(uptimeSec: number, includeTesting = false): AgentHea
     metrics: { ...metrics.snapshot() },
     metricsWindow: { ...metricsWindow() },
     // Lets clients decide whether to show the login/registration UI.
-    auth: { enabled: authActive(), registrationOpen: registrationOpen() },
+    // With a relay token, registering takes the token or an invite even while registration is open: the sign-in
+    // page offers it only to those (inviteRequired).
+    auth: {
+      enabled: authActive(),
+      registrationOpen: registrationOpen(),
+      inviteRequired: Boolean(config.relayAuthToken)
+    },
     ...(config.contactEmail ? { contact: config.contactEmail } : {}),
     build: { ...buildInfo },
     // Safe-by-default legacy/internal hook. The public route never opts in;

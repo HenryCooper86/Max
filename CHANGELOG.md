@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Invitation links work again.** Links to join the relay's web app pointed at `/`, which became the public landing
+  page when the app moved to `/app`, so the invitation was never seen. New links point at `/app?invite=…`, and links
+  already sent still work. Around them:
+  - Opening an invitation in a browser that is already signed in, in the app or in the Max Cloud console, now says so
+    and offers to sign out, instead of opening the signed-in account as if the link did nothing.
+  - A link that picked up a stray full stop or bracket in a chat app still works.
+  - On a relay with `RELAY_AUTH_TOKEN`, the sign-in page no longer offers registration to people the relay would
+    refuse (`/health` reports `auth.inviteRequired`), and the operator can make the first account with the token
+    while `AUTH_REGISTRATION=off`.
+  - Registering, and making an invitation, now answer only once the account or invitation is saved, and say so if it
+    could not be.
+  - Guesses at the current password when changing it are held back per account, as logins are.
+
 - **Direct SIP calls (beta).** A SIP trunk or a phone system can call the relay itself, with no carrier in between.
   Set `SIP_LISTEN` and `SIP_ALLOWED_SOURCES`: see [direct SIP](docs/telephony.md#direct-sip-beta). Calls are answered
   with G.711 or Opus audio, keypad digits, barge-in, hold and digest authentication. With `SIP_TRUNK` the relay also

@@ -10,7 +10,7 @@
 // thinks while the relay checks the password and starts when it is refused.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import type { AuthUser } from "../lib/auth";
+import { logoutAccount, type AuthUser } from "../lib/auth";
 import { deviceAssistantCopy, localized } from "../lib/i18n";
 import { contactUrl, useContactEmail } from "../lib/contact";
 import { AccountForm, type AccountFormActivity } from "./AccountBar";
@@ -27,7 +27,8 @@ type Props = {
   onSignedIn: (user: AuthUser) => void;
 };
 
-function readInviteCode(): string {
+/** The invitation code in the page address (`/app?invite=inv_…`), if any. */
+export function readInviteCode(): string {
   try {
     return new URLSearchParams(window.location.search).get("invite")?.trim() ?? "";
   } catch {
@@ -35,7 +36,7 @@ function readInviteCode(): string {
   }
 }
 
-function clearInviteFromUrl() {
+export function clearInviteFromUrl() {
   try {
     const url = new URL(window.location.href);
     url.searchParams.delete("invite");
@@ -207,6 +208,67 @@ export function LoginGate({ authEnabled, registrationOpen, onSignedIn }: Props) 
               <a href={contactUrl(contact, "Max account")}>{contact}</a>
             </p>
           ) : null}
+        </section>
+      </div>
+    </main>
+  );
+}
+
+/**
+ * An invitation opened in a browser that is already signed in. The invitation is for a new account, so it cannot
+ * be used without signing out first; saying so beats silently opening the app as the account already signed in,
+ * which looks like a broken link.
+ */
+export function InvitationWhileSignedIn({
+  user,
+  onSignedOut,
+  onContinue
+}: {
+  user: AuthUser;
+  onSignedOut: () => void;
+  onContinue: () => void;
+}) {
+  const { language } = useLanguage();
+  const assistant = useAssistant();
+  const [busy, setBusy] = useState(false);
+  const name = user.displayName || user.username;
+  return (
+    <main className="loginShell">
+      <header className="loginTop">
+        <BrandMark className="loginMark" />
+        <strong>{assistant.name}</strong>
+        <LanguageToggle />
+      </header>
+      <div className="loginStage single">
+        <section className="loginGate" aria-label={localized(language, "邀请链接", "Invitation link")}>
+          <div className="loginCard">
+            <p className="loginEyebrow">
+              <span className="loginEyebrowDot" />
+              {localized(language, "邀请链接", "Invitation link")}
+            </p>
+            <p className="loginHint">
+              {localized(
+                language,
+                `此浏览器已以 ${name} 的身份登录。邀请链接用于注册新账号：请先退出登录，再用它注册。`,
+                `This browser is signed in as ${name}. The invitation is for creating a new account: sign out first to use it.`
+              )}
+            </p>
+            <form
+              className="accountActions"
+              onSubmit={(event) => {
+                event.preventDefault();
+                setBusy(true);
+                void logoutAccount().finally(onSignedOut);
+              }}
+            >
+              <button type="submit" className={busy ? "busy" : undefined} disabled={busy}>
+                {localized(language, "退出并使用邀请", "Sign out and use the invitation")}
+              </button>
+              <button type="button" className="accountSwitch" disabled={busy} onClick={onContinue}>
+                {localized(language, `继续以 ${name} 使用`, `Continue as ${name}`)}
+              </button>
+            </form>
+          </div>
         </section>
       </div>
     </main>

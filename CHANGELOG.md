@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **The architecture, drawn and animated.** Eight diagrams show how Max fits together: one spoken turn, the WebSocket
+  and WebRTC transports, tools, who may connect, phone calls, device actions (navigation) and a production deployment.
+  Packets move along each connection and step-by-step flows light in turn. They are on the website at
+  `/architecture` (in Chinese or English, with a button to pause them, and still for visitors who ask for reduced
+  motion), in the README, and in [docs/architecture.md](docs/architecture.md) with Mermaid sequence charts. One source,
+  `src/architecture/diagrams.ts`, draws both; `npm run docs:architecture` writes the files the README shows and
+  `npm run check:architecture`, part of `npm run check`, fails when they are out of date.
+
 - **Navigation starts for the ways people actually ask.** The relay only started guidance for a few fixed phrasings
   ("导航去X", "navigate to X", "take me to X"). Anything else, such as "Navigate me to the airport", "How do I get to
   the station?", "导航天安门", "我想去天安门" or "去机场怎么走", went to the model, which isn't allowed to give

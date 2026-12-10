@@ -1,6 +1,8 @@
 import { Check, Copy, Pause, Play } from "@phosphor-icons/react";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { VoiceVisualizer } from "../../shared/agent";
+import { ArchitectureDiagram } from "../architecture/Diagram";
+import { DIAGRAMS } from "../architecture/diagrams";
 import { useLanguage } from "../components/LanguageToggle";
 import { AssistantPreview, visorPropsFor } from "../components/studio/AssistantPreview";
 import { TemplateSwatch } from "../components/TemplatePicker";
@@ -10,7 +12,7 @@ import { VoiceEqualizerPanel } from "../components/VoiceEqualizerPanel";
 import { SETUP_COMMANDS } from "../lib/assistant-config";
 import { BACKENDS, BUILT_IN_EQUALIZER, DEVICES, deviceLogoUrl, findDevice } from "../lib/device-catalog";
 import { localized } from "../lib/i18n";
-import { APP_PATH, BUILD_PATH, REPOSITORY_URL } from "../lib/routes";
+import { APP_PATH, ARCHITECTURE_PATH, BUILD_PATH, REPOSITORY_URL } from "../lib/routes";
 import { useOnScreen, useScrollReveal, useSectionMood, useTyped } from "./motion";
 import { PhoneAppsSection } from "./PhoneAppsSection";
 import { StudioSection } from "./StudioSection";
@@ -366,6 +368,14 @@ function HowItWorks() {
           </li>
         ))}
       </ol>
+      <figure className="archFigure archTeaser" data-reveal="">
+        <ArchitectureDiagram diagram={DIAGRAMS[0]!} language={language === "en-US" ? "en" : "zh"} />
+      </figure>
+      <p className="archMore" data-reveal="">
+        <a className="siteButton secondary" href={ARCHITECTURE_PATH}>
+          {say("看完整架构图", "See the whole architecture")}
+        </a>
+      </p>
     </section>
   );
 }

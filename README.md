@@ -236,23 +236,17 @@ Models, voices and endpoints are all overridable; see [voice backends](docs/back
 
 ## How it works
 
-```text
- Your page / app / device                     Relay (this repo, Node.js)                  Voice model
- ┌───────────────────────┐   WebSocket /agent  ┌───────────────────────────────┐  vendor   ┌─────────────────┐
- │ <voice-agent>, SDK,   │ ──── mic PCM16 ───▶ │ auth: session tokens, origins │ ────────▶ │ OpenAI Realtime │
- │ iOS, Android, Python  │ ◀── voice PCM16 ─── │ session core: turns, barge-in,│ ◀──────── │ Gemini Live,    │
- │ client tools          │ ◀─ JSON events ───▶ │ wake word, memory, captions   │           │ Grok, Doubao,   │
- └───────────────────────┘   tool.call/result  │ tools: code, webhooks, client │           │ pipeline, local │
-            ▲                                  └───────────────┬───────────────┘           └─────────────────┘
-            │ session token                                    │ webhook (HMAC-signed)
- ┌──────────┴────────────┐                                     ▼
- │ Your backend          │ ◀──────────────────────────── your APIs and data
- └───────────────────────┘
-```
+![How Max fits together: every client talks to one relay you run, which holds the keys and connects your chosen voice model and your tools.](docs/architecture/overview.svg)
 
 Browsers and apps never hold a model key. Each connection gets its own session on the backend you chose. Everything a
 user experiences as "the assistant", from turn-taking and interruptions to tool calls and captions, lives in one shared
 session core, so it behaves the same whichever model is plugged in.
+
+![One spoken turn: listening, hearing, thinking, a tool call, speaking and barge-in, across the client, the relay and the model.](docs/architecture/turn.svg)
+
+[Architecture](docs/architecture.md) has the rest, animated: the two transports, tools, who may connect, phone calls,
+device actions and a production deployment, each with a sequence chart. The website shows them in Chinese or English
+at [max.bionicloud.net/architecture](https://max.bionicloud.net/architecture).
 
 ## Make it yours
 
@@ -299,6 +293,7 @@ minutes per user, can cap them, and can send each session to your billing system
 | Guide                                           | What it covers                                                                   |
 | ----------------------------------------------- | -------------------------------------------------------------------------------- |
 | [Getting started](docs/getting-started.md)      | From clone to a voice agent in your own app, then to production                  |
+| [Architecture](docs/architecture.md)            | Animated diagrams of every part, with sequence charts                            |
 | [Web SDK](sdk/README.md)                        | Widget, `VoiceAgent`, React hook, events, client tools                           |
 | [Tools](docs/tools.md)                          | Code, webhook, MCP and client tools; the knowledge base; signatures              |
 | [Running a conversation](docs/conversations.md) | Agents and handoff, ending, resuming, analysis, webhooks, traces                 |

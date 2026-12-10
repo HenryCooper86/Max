@@ -1,13 +1,14 @@
 // Top-level surfaces. The public landing page is the root; the assistant app
 // (sign-in gate, voice HUD, Testing and Admin workspaces) lives under /app;
-// the public configurator is /build, and what it costs is /pricing. The relay serves index.html for every
-// path, so this is decided in the browser before anything heavy loads.
+// the public configurator is /build, what it costs is /pricing, and how it is built is /architecture. The relay
+// serves index.html for every path, so this is decided in the browser before anything heavy loads.
 
-type Surface = "landing" | "build" | "pricing" | "app" | "console";
+type Surface = "landing" | "build" | "pricing" | "architecture" | "app" | "console";
 
 export const APP_PATH = "/app";
 export const BUILD_PATH = "/build";
 export const PRICING_PATH = "/pricing";
+export const ARCHITECTURE_PATH = "/architecture";
 export const CONSOLE_PATH = "/console";
 /** The public repository. */
 export const REPOSITORY_URL = "https://github.com/HenryCooper86/Max";
@@ -28,6 +29,7 @@ export function resolveRoute(location: { pathname: string; hash: string; search?
   if (path === CONSOLE_PATH || path.startsWith(`${CONSOLE_PATH}/`)) return { surface: "console" };
   if (path === BUILD_PATH) return { surface: "build" };
   if (path === PRICING_PATH) return { surface: "pricing" };
+  if (path === ARCHITECTURE_PATH) return { surface: "architecture" };
   if (path === "/" && /^#\/(admin|testing)(\/|\?|$)/.test(location.hash)) {
     return { surface: "app", redirect: `${APP_PATH}${location.search ?? ""}${location.hash}` };
   }

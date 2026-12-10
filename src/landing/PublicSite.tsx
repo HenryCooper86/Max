@@ -3,25 +3,20 @@ import { LanguageProvider, LanguageToggle, useLanguage } from "../components/Lan
 import { fetchCurrentUser } from "../lib/auth";
 import { localized } from "../lib/i18n";
 import { loadStoredSettings } from "../lib/persistence";
-import { APP_PATH, BUILD_PATH, CONSOLE_PATH, PRICING_PATH, REPOSITORY_URL } from "../lib/routes";
+import { APP_PATH, ARCHITECTURE_PATH, BUILD_PATH, CONSOLE_PATH, PRICING_PATH, REPOSITORY_URL } from "../lib/routes";
 import { applyAppearance, resolveAppearance } from "../lib/templates";
 import { applyBrandFavicon, resolveAssistant } from "../lib/assistant";
 import { fetchAgentHealth } from "../lib/utils";
 import { SiteMark } from "../components/SiteMark";
 import { contactUrl, useContactEmail } from "../lib/contact";
+import { ArchitecturePage } from "./ArchitecturePage";
 import { BuildPage } from "./BuildPage";
 import { LandingPage } from "./LandingPage";
 import { PricingPage } from "./PricingPage";
 
-function SiteHeader({
-  signedIn,
-  view,
-  logoUrl
-}: {
-  signedIn: boolean;
-  view: "landing" | "build" | "pricing";
-  logoUrl?: string;
-}) {
+type PublicView = "landing" | "build" | "pricing" | "architecture";
+
+function SiteHeader({ signedIn, view, logoUrl }: { signedIn: boolean; view: PublicView; logoUrl?: string }) {
   const { language } = useLanguage();
   const say = (zh: string, en: string) => localized(language, zh, en);
   const home = view === "landing" ? "" : "/";
@@ -39,6 +34,9 @@ function SiteHeader({
         <a href={`${home}#speech`}>Max Speech</a>
         <a href={BUILD_PATH} aria-current={view === "build" ? "page" : undefined}>
           {say("配置器", "Build yours")}
+        </a>
+        <a href={ARCHITECTURE_PATH} aria-current={view === "architecture" ? "page" : undefined}>
+          {say("架构", "Architecture")}
         </a>
         <a href={PRICING_PATH} aria-current={view === "pricing" ? "page" : undefined}>
           {say("价格", "Pricing")}
@@ -80,6 +78,7 @@ function SiteFooter({ developer }: { developer?: string }) {
       <nav aria-label={say("页脚链接", "Footer")}>
         <a href={APP_PATH}>{say("打开应用", "Open the app")}</a>
         <a href={BUILD_PATH}>{say("配置器", "Build yours")}</a>
+        <a href={ARCHITECTURE_PATH}>{say("架构", "Architecture")}</a>
         <a href={PRICING_PATH}>{say("价格", "Pricing")}</a>
         <a href={CONSOLE_PATH}>{say("控制台", "Console")}</a>
         {REPOSITORY_URL ? (
@@ -92,7 +91,7 @@ function SiteFooter({ developer }: { developer?: string }) {
   );
 }
 
-function Site({ view }: { view: "landing" | "build" | "pricing" }) {
+function Site({ view }: { view: PublicView }) {
   const { language } = useLanguage();
   const [signedIn, setSignedIn] = useState(false);
   const [developer, setDeveloper] = useState<string | undefined>();
@@ -109,7 +108,9 @@ function Site({ view }: { view: "landing" | "build" | "pricing" }) {
         ? localized(language, "配置你的助手 · Max", "Build your assistant · Max")
         : view === "pricing"
           ? localized(language, "价格 · Max", "Pricing · Max")
-          : localized(language, "Max：给你的产品加上语音智能体", "Max: voice agents for your product");
+          : view === "architecture"
+            ? localized(language, "架构 · Max", "Architecture · Max")
+            : localized(language, "Max：给你的产品加上语音智能体", "Max: voice agents for your product");
   }, [language, view]);
 
   useEffect(() => {
@@ -138,15 +139,24 @@ function Site({ view }: { view: "landing" | "build" | "pricing" }) {
       </a>
       <SiteHeader signedIn={signedIn} view={view} logoUrl={logoUrl} />
       <main id="main" className="siteMain">
-        {view === "build" ? <BuildPage /> : view === "pricing" ? <PricingPage /> : <LandingPage signedIn={signedIn} />}
+        {view === "build" ? (
+          <BuildPage />
+        ) : view === "pricing" ? (
+          <PricingPage />
+        ) : view === "architecture" ? (
+          <ArchitecturePage />
+        ) : (
+          <LandingPage signedIn={signedIn} />
+        )}
       </main>
       <SiteFooter developer={developer} />
     </div>
   );
 }
 
-/** The public surfaces: the landing page at /, the configurator at /build and pricing at /pricing. */
-export function PublicSite({ view }: { view: "landing" | "build" | "pricing" }) {
+/** The public surfaces: the landing page at /, the configurator at /build, pricing at /pricing and the
+ *  architecture at /architecture. */
+export function PublicSite({ view }: { view: PublicView }) {
   return (
     <LanguageProvider>
       <Site view={view} />

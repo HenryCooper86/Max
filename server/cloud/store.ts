@@ -641,6 +641,20 @@ export function replaceCustomerPassword(
   });
 }
 
+/**
+ * Stores the same password hashed with newer settings, over the hash it was verified against: if the password changed
+ * meanwhile, nothing changes. Sessions and reset links stay, as the password itself is the same.
+ */
+export function upgradeCustomerPassword(customerId: string, verified: StoredPassword, next: StoredPassword): boolean {
+  return (
+    database()
+      .prepare(
+        "UPDATE customers SET password_hash = ?, password_salt = ? WHERE id = ? AND password_hash = ? AND password_salt = ?"
+      )
+      .run(next.hash, next.salt, customerId, verified.hash, verified.salt).changes === 1
+  );
+}
+
 // A customer has at most one reset link at a time: a new one replaces the earlier one.
 
 /** Stores a customer's reset token, as a hash, until `expiresAt`; expired links are removed with it. */

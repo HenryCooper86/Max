@@ -25,6 +25,7 @@ import {
   passwordResetCustomer,
   replaceCustomerPassword,
   replaceProjectKey,
+  upgradeCustomerPassword,
   revokeProjectModelKey,
   sessionCustomer,
   softDeleteProject,
@@ -45,7 +46,8 @@ import {
   newId,
   newPasswordSalt,
   newToken,
-  passwordHashesMatch
+  passwordHashesMatch,
+  passwordNeedsRehash
 } from "./secrets";
 
 const log = createLogger("cloud");
@@ -227,6 +229,15 @@ export async function login(
     })
   ) {
     return fail(401, WRONG_LOGIN);
+  }
+  // A hash made with older settings is made again now the password is known; kept only over the one just verified.
+  if (passwordNeedsRehash(customer.password_salt)) {
+    const salt = newPasswordSalt();
+    upgradeCustomerPassword(
+      customer.id,
+      { hash: customer.password_hash, salt: customer.password_salt },
+      { hash: await hashPassword(password, salt), salt }
+    );
   }
   return { ok: true, value: { token, customer: publicCustomer(customer) } };
 }

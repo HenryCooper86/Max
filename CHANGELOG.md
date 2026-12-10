@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Stronger password hashing, and no claiming a new relay.**
+  - Passwords in the relay's accounts and in Max Cloud are hashed with scrypt at N=2^15, r=8, p=3 (32 MiB), one of
+    OWASP's recommended settings, instead of Node's defaults. Existing passwords still work, and are hashed again with
+    the new settings at their owner's next login. Nothing to migrate.
+  - In production, the first account (the admin) now takes the relay token. With no `RELAY_AUTH_TOKEN` set,
+    registration is refused until one is, instead of making whoever reaches a new relay first its admin.
+  - The Render guide said to register at `/app`, which a relay with a token refuses: it now says to open
+    `/app?token=<RELAY_AUTH_TOKEN>`.
 - **Password reset for the web app's accounts.** An admin makes a single-use reset link with **Reset password** on an
   account in the Admin workspace and sends it to its owner. The link works once, for 24 hours. Using it sets the new
   password, signs the account out on every other device, and signs the browser in. If the only admin has forgotten

@@ -22,7 +22,8 @@ import {
   registerUser,
   revokeInvite,
   sessionUser,
-  setUserRole
+  setUserRole,
+  userCount
 } from "./accounts";
 import {
   authorizeUpgrade,
@@ -950,6 +951,17 @@ app.post("/auth/register", (req, res) => {
     return;
   }
   const body = (req.body ?? {}) as Record<string, unknown>;
+  // The first account is the admin. A production relay with no relay token would make whoever reaches it first its
+  // admin: there, the first account waits for the operator to set one, and to make the account with it.
+  if (process.env.NODE_ENV === "production" && !config.relayAuthToken && userCount() === 0) {
+    log.warn("first account refused: no relay token", { address: clientAddress(req) });
+    res.status(403).json({
+      ok: false,
+      error:
+        "生产环境需要中继令牌才能创建第一个账号：设置 RELAY_AUTH_TOKEN 并重启，然后打开 /app?token=<令牌> 注册管理员。"
+    });
+    return;
+  }
   // On a token-protected relay, open self-registration would mint sessions
   // that bypass the token (and could hand admin to a stranger) — require the
   // relay token or an invite there. The zero-config bootstrap (no token) and

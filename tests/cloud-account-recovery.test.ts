@@ -2,7 +2,7 @@
 // link an operator makes for a customer who cannot log in
 // (`npm run cloud:reset-password`).
 import { spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, scryptSync } from "node:crypto";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
@@ -312,5 +312,33 @@ describe("the reset script", () => {
       1,
       expect.stringContaining("Usage: npm run cloud:reset-password -- <customer email>")
     ]);
+  });
+});
+
+describe("password hashes made with older settings", () => {
+  it("are made again at the customer's next login, and the password still works", async () => {
+    const { customer } = await newCustomer("legacy@example.com");
+    // As saved before the stronger settings: Node's default scrypt, a plain hex salt.
+    const salt = "0123456789abcdef0123456789abcdef";
+    const hash = scryptSync(PASSWORD, salt, 64).toString("hex");
+    const writable = new DatabaseSync(file);
+    writable
+      .prepare("UPDATE customers SET password_hash = ?, password_salt = ? WHERE id = ?")
+      .run(hash, salt, customer.id);
+    writable.close();
+
+    expect((await login("legacy@example.com", "not the password")).ok).toBe(false);
+    expect((await login("legacy@example.com", PASSWORD)).ok).toBe(true);
+    const opened = new DatabaseSync(file, { readOnly: true });
+    const stored = opened
+      .prepare("SELECT password_hash, password_salt FROM customers WHERE id = ?")
+      .get(customer.id) as {
+      password_hash: string;
+      password_salt: string;
+    };
+    opened.close();
+    expect(stored.password_salt).toMatch(/^v2:/);
+    expect(stored.password_hash).not.toBe(hash);
+    expect((await login("legacy@example.com", PASSWORD)).ok).toBe(true);
   });
 });

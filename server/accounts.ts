@@ -6,16 +6,19 @@
 // framework behaves exactly like before (open internal mode) — registering is
 // what switches authentication on.
 
-import { createHash, randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
-import { promisify } from "node:util";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { config } from "./runtime-config";
 import { createLogger } from "./logger";
 import { ensureTestingStorageDirectory } from "./testing-storage";
-
-const scrypt = promisify(scryptCallback) as (password: string, salt: string, keylen: number) => Promise<Buffer>;
+import {
+  hashPassword,
+  newPasswordSalt,
+  passwordHashesMatch as hashesMatch,
+  passwordNeedsRehash
+} from "./password-hash";
 
 type AccountRole = "admin" | "reviewer" | "tester";
 
@@ -83,7 +86,6 @@ const USERNAME_PATTERN = /^[a-z0-9][a-z0-9_-]{2,31}$/;
 const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_LENGTH = 128;
 const MAX_DISPLAY_NAME_LENGTH = 60;
-const SCRYPT_KEY_LENGTH = 64;
 const ACCOUNT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const TOKEN_HASH_PATTERN = /^[0-9a-f]{64}$/;
 
@@ -91,6 +93,8 @@ const ACCOUNTS_PATH = resolveAccountsPath();
 const log = createLogger("accounts");
 
 const INVITE_LIFETIME_MS = 7 * 86_400_000;
+/** What an unknown name's login is checked against, so it takes as long as a known one's. */
+const DECOY_SALT = newPasswordSalt();
 /** Long enough to reach someone who is not at their desk; it works once, and a newer link replaces it. */
 const RESET_LIFETIME_MS = 86_400_000;
 
@@ -145,18 +149,6 @@ function publicUser(user: StoredUser): PublicUser {
     createdAt: user.createdAt,
     lastLoginAt: user.lastLoginAt
   };
-}
-
-async function hashPassword(password: string, salt: string): Promise<string> {
-  const derived = await scrypt(password, salt, SCRYPT_KEY_LENGTH);
-  return derived.toString("hex");
-}
-
-function hashesMatch(a: string, b: string): boolean {
-  const bufferA = Buffer.from(a, "hex");
-  const bufferB = Buffer.from(b, "hex");
-  if (bufferA.length !== bufferB.length || bufferA.length === 0) return false;
-  return timingSafeEqual(bufferA, bufferB);
 }
 
 function loadStoredUser(value: unknown): StoredUser | null {
@@ -466,7 +458,7 @@ export async function registerUser(
   }
   if (users.has(username)) return { ok: false, error: "用户名已被使用。" };
 
-  const salt = randomBytes(16).toString("hex");
+  const salt = newPasswordSalt();
   const user: StoredUser = {
     id: randomUUID(),
     username,
@@ -590,7 +582,7 @@ export async function loginUser(usernameInput: unknown, passwordInput: unknown, 
   const user = users.get(username);
   // Verify against a dummy hash when the user is unknown so the response time
   // doesn't reveal which usernames exist.
-  const salt = user?.salt ?? "0".repeat(32);
+  const salt = user?.salt ?? DECOY_SALT;
   const expected = user?.passwordHash ?? "";
   const provided = typeof passwordInput === "string" ? passwordInput : "";
   const hash = await hashPassword(provided.slice(0, MAX_PASSWORD_LENGTH), salt);
@@ -602,6 +594,17 @@ export async function loginUser(usernameInput: unknown, passwordInput: unknown, 
   // password-change path has already revoked the old sessions.
   if (users.get(username) !== user || user.salt !== salt || user.passwordHash !== expected) {
     return { ok: false, error: "用户名或密码不正确。" };
+  }
+  // A hash made with older settings is made again now the password is known. Nothing is lost if the password
+  // changed meanwhile: the new hash is kept only over the one just verified.
+  if (passwordNeedsRehash(salt)) {
+    const upgradedSalt = newPasswordSalt();
+    const upgradedHash = await hashPassword(provided.slice(0, MAX_PASSWORD_LENGTH), upgradedSalt);
+    if (users.get(username) !== user || user.salt !== salt || user.passwordHash !== expected) {
+      return { ok: false, error: "用户名或密码不正确。" };
+    }
+    user.salt = upgradedSalt;
+    user.passwordHash = upgradedHash;
   }
   user.lastLoginAt = now;
   const token = createSession(user, now);
@@ -642,7 +645,7 @@ export async function changePassword(
     return { ok: false, error: "当前密码不正确。" };
   }
 
-  const salt = randomBytes(16).toString("hex");
+  const salt = newPasswordSalt();
   const passwordHash = await hashPassword(newPassword, salt);
   // Both awaits can overlap logout, another password change, or deletion.
   // Commit only while the same session and verified credentials still exist.
@@ -731,7 +734,7 @@ export async function resetPassword(codeInput: unknown, newPassword: unknown, no
   }
   if (newPassword.length > MAX_PASSWORD_LENGTH) return { ok: false, error: "新密码过长。" };
 
-  const salt = randomBytes(16).toString("hex");
+  const salt = newPasswordSalt();
   const passwordHash = await hashPassword(newPassword, salt);
   // While scrypt ran, the link may have been used, replaced, or the account deleted.
   if (resets.get(codeHash) !== reset || users.get(user.username) !== user) return { ok: false, error: RESET_INVALID };

@@ -270,8 +270,11 @@ jobs:
           cache: gradle
       - uses: android-actions/setup-android@v4
         with:
-          # Install only what is needed (v4 defaults to platform-tools). Match AGP's SDK selection.
-          packages: "platform-tools platforms;android-37.2 build-tools;36.0.0"
+          # Install only what is needed (v4 defaults to platform-tools). Match AGP's SDK selection, and the NDK and
+          # CMake of the WebRTC audio device (app/build.gradle.kts).
+          packages: "platform-tools platforms;android-37.2 build-tools;36.0.0 ndk;29.0.14206865 cmake;3.31.5"
+      # The WebRTC audio device still fits the WebRTC library: its declarations, and each ABI's virtual tables.
+      - run: python3 android/scripts/check-webrtc-abi.py --binaries "$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
       # MainLaunchTest's Robolectric runtime (about 200 MB) is fetched into ~/.m2, which `cache: gradle` leaves out.
       - uses: actions/cache@v6
         with:
@@ -281,6 +284,42 @@ jobs:
       - run: android/gradlew -p android test lint
       # Unsigned: proves the release variant still builds and packages.
       - run: android/gradlew -p android assembleRelease -PversionCode=${{ github.run_number }}
+
+  # The Android WebRTC transport, native audio device included, on an x86_64 emulator against two relays on the runner
+  # (scripts/webrtc-test): one with WebRTC on and one with it off, whose voice backend answers with a tone. arm64, whose
+  # WebRTC build lays virtual tables out differently, is covered by running the same script on an Apple silicon Mac.
+  android-webrtc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-37.2 build-tools;36.0.0 ndk;29.0.14206865 cmake;3.31.5"
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: chmod +x android/gradlew
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot
+          script: bash android/scripts/test-webrtc-relay.sh
 
   ios:
     runs-on: macos-15
@@ -329,7 +368,7 @@ jobs:
             MAX_BUILD_NUMBER="${{ github.run_number }}" \
             test
       # The WebRTC transport against two real relays on the runner, one with WebRTC on and one with it off; the
-      # relay's voice backend is a stand-in that answers with a tone (ios/scripts/fake-realtime-server.mjs).
+      # relay's voice backend is a stand-in that answers with a tone (scripts/webrtc-test).
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc

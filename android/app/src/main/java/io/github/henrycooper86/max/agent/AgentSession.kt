@@ -86,6 +86,8 @@ class AgentSession(
     data class State(
         val handsFree: Boolean = false,
         val connection: ConnectionState = ConnectionState.OFFLINE,
+        /** The session's audio goes over WebRTC (docs/webrtc.md), not the WebSocket. */
+        val overWebRtc: Boolean = false,
         val statusText: String = tr(Str.CONN_OFFLINE),
         val provider: String = "",
         val isLive: Boolean = false,
@@ -215,6 +217,10 @@ class AgentSession(
     private var httpClient: OkHttpClient = buildHttpClient(allowSelfSigned = false)
 
     private var allowSelfSigned = false
+    /** Connect over WebRTC when the relay offers it (the WebRTC voice setting). */
+    @Volatile private var preferWebRtc = false
+    /** WebRTC could not be used for this session: it runs over the WebSocket until the next start. */
+    @Volatile private var webRtcUnavailable = false
 
     // @Volatile: read from the mic capture thread (onFrame), written on OkHttp
     // listener threads and coroutine dispatchers.
@@ -604,10 +610,13 @@ class AgentSession(
         testingCampaignId: String = "release-readiness",
         testingTestCaseId: String = "baseline-live-session",
         testingRunId: String = "",
-        testingAssignmentId: String = ""
+        testingAssignmentId: String = "",
+        preferWebRtc: Boolean = false
     ) {
         val generation = lifecycle.begin() ?: return
         relay = relayEndpoint(url, authToken)
+        this.preferWebRtc = preferWebRtc
+        webRtcUnavailable = false
         this.testerId = testerId.trim()
         this.testingCampaignId = testingCampaignId.trim().take(80)
         this.testingTestCaseId = testingTestCaseId.trim().take(80)
@@ -1090,7 +1099,9 @@ class AgentSession(
             return
         }
         val superseded = webSocket
-        webSocket = (socketFactoryForTest ?: httpClient).newWebSocket(request, object : WebSocketListener() {
+        val factory = socketFactoryForTest
+            ?: if (preferWebRtc && !webRtcUnavailable) WebRtcRelaySocket.Factory(httpClient, context) else httpClient
+        webSocket = factory.newWebSocket(request, object : WebSocketListener() {
 
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (webSocket !== this@AgentSession.webSocket) return
@@ -1100,6 +1111,7 @@ class AgentSession(
                 _state.update {
                     it.copy(
                         connection = ConnectionState.RELAY,
+                        overWebRtc = webSocket is WebRtcRelaySocket,
                         statusText = tr(Str.STATUS_READY),
                         feedbackFloorId = transcriptTurn
                     )
@@ -1199,7 +1211,7 @@ class AgentSession(
                 // A non-null response means the relay answered but refused the
                 // upgrade (e.g. 401 login required) — surface that instead of
                 // retrying into the same rejection.
-                handleSocketClosed(webSocket, httpStatus = response?.code)
+                handleSocketClosed(webSocket, httpStatus = response?.code, webRtcUnavailable = t is WebRtcUnavailableException)
             }
         })
         latestSocket = webSocket
@@ -1219,7 +1231,7 @@ class AgentSession(
     @Synchronized
     private fun isStaleTerminalCallback(socket: WebSocket): Boolean = socket !== latestSocket && !intentionalClose
 
-    private fun handleSocketClosed(socket: WebSocket, closeCode: Int = 0, httpStatus: Int? = null) {
+    private fun handleSocketClosed(socket: WebSocket, closeCode: Int = 0, httpStatus: Int? = null, webRtcUnavailable: Boolean = false) {
         // Ignore a socket already superseded by a newer one (e.g. a restart).
         if (webSocket != null && socket !== webSocket) return
         // Process each socket's terminal callback once: onClosing (which completes
@@ -1230,6 +1242,7 @@ class AgentSession(
         closedSocket = socket
         socketOpen = false
         webSocket = null
+        if (_state.value.overWebRtc) _state.update { it.copy(overWebRtc = false) }
         // The socket is gone, so there is no one to show: the camera goes off, and is not left on unseen.
         stopVideo()
         rideSpeed.onSocketClosed()
@@ -1241,6 +1254,15 @@ class AgentSession(
             return
         }
         val generation = lifecycle.current() ?: return
+
+        // WebRTC could not be used here (the relay has it off or is full, or the network lets no UDP through): the
+        // session goes on over the WebSocket at once, as the web SDK does, and keeps it until the next start. It is
+        // not a dropped connection, so it spends nothing of the reconnect budget.
+        if (webRtcUnavailable) {
+            this.webRtcUnavailable = true
+            connect()
+            return
+        }
 
         // The relay closed the session for good (docs/protocol.md, Close
         // codes): reconnecting with the same account would only be refused
@@ -1967,6 +1989,8 @@ class AgentSession(
         if (speechStopCutsTts(sparingCrashLines, crashLineSpeaking = crashLineSpeaking())) { tts?.stop(); crashLines.clear() }
         warningAudio.stop()
         player.stopPlayback()
+        // Over WebRTC the relay holds the speech still to come: it is told to drop it.
+        (webSocket as? WebRtcRelaySocket)?.clearSpeech()
         if (transmitting) {
             _state.update { it.copy(turnState = TurnState.LISTENING, statusText = tr(Str.STATUS_INTERRUPTED, "name" to AssistantBranding.name)) }
         }

@@ -50,6 +50,8 @@ internal class MemoryRelay : WebSocket.Factory {
             listener.onClosed(this, code, "")
         }
         /** The upgrade is answered with [status] instead of a socket. */
+        /** WebRTC cannot be used here, as [WebRtcRelaySocket] reports it. */
+        fun webRtcUnavailable() { if (closed) return; closed = true; listener.onFailure(this, WebRtcUnavailableException("webrtc refused (404)"), null) }
         fun refuse(status: Int) { if (closed) return; closed = true; listener.onFailure(this, java.io.IOException("refused"), response(status)) }
         private fun response(code: Int) = Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("").build()
     }

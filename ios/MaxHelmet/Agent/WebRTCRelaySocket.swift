@@ -801,6 +801,14 @@ final class RelayAudioDevice: NSObject, RTCAudioDevice {
             if primed && quietPieces <= Self.replyEndPieces {
                 // A pause inside a reply keeps its length.
                 ready = piece
+            } else if !held.isEmpty && quietPieces <= Self.replyEndPieces {
+                // A pause in the reply's first moment is part of what is held back.
+                held.append(piece)
+                if held.count >= Self.primeBytes {
+                    ready = held
+                    held = Data()
+                    primed = true
+                }
             } else {
                 // Silence between replies is not handed over: the player would take it for speech. A reply shorter
                 // than the held moment goes out now.

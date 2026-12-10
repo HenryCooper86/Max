@@ -8,7 +8,7 @@ import {
   REROUTE_OK_SPEECH
 } from "../server/device-actions";
 import { createLogger } from "../server/logger";
-import { baseLanguage, buildSessionLanguagePrompt, sessionLanguage } from "../server/prompts";
+import { baseLanguage, buildSessionLanguagePrompt, chosenLanguage, sessionLanguage } from "../server/prompts";
 import type { EngineConfig, EngineEvents, VoiceEngine } from "../server/providers/live/engine";
 import { buildLiveInstructions, createLiveProvider } from "../server/providers/live/session";
 import { localizeOutgoing, relaySpeech, translateInstruction } from "../server/relay-speech";
@@ -33,11 +33,29 @@ describe("session language", () => {
     expect(baseLanguage("EN_gb")).toBe("en");
   });
 
-  it("tells the model to answer in English, overriding the default-language rule", () => {
+  it("takes the language chosen in the app, its first language included", () => {
+    expect(chosenLanguage("en-US", ["zh", "en"])).toBe("en");
+    expect(chosenLanguage("zh-Hans", ["zh", "en"])).toBe("zh");
+    expect(chosenLanguage("fr", ["zh", "en"])).toBe("");
+    expect(chosenLanguage(undefined, ["zh", "en"])).toBe("");
+  });
+
+  it("holds the session to English, and points another language to the app's settings", () => {
     const rule = buildSessionLanguagePrompt("en", ["zh", "en"]);
-    expect(rule).toContain("Answer in English by default");
-    expect(rule).toContain("优先于上面的默认语言规则");
-    expect(buildSessionLanguagePrompt("zh", ["zh", "en"])).toBe("");
+    expect(rule).toContain("Answer only in English for this whole session");
+    expect(rule).toContain("whatever language they speak to you in");
+    expect(rule).toContain(
+      `"I'm set to English. To talk in another language, change the language in the app's Settings."`
+    );
+    expect(rule).toContain("This overrides every other language rule");
+    expect(rule).toContain("优先于本说明里其他所有关于语言的规则");
+  });
+
+  it("holds a session to Chinese too when Chinese is chosen", () => {
+    const rule = buildSessionLanguagePrompt("zh-CN", ["zh", "en"]);
+    expect(rule).toContain("本次会话只用中文回答");
+    expect(rule).toContain("“现在设置的语言是中文。想用其他语言聊，请在应用的设置里更改语言。”");
+    expect(rule).toContain("Answer only in Chinese");
 
     const base = {
       rideContext: { mode: "ride", scenario: "commute" } as const,
@@ -54,9 +72,19 @@ describe("session language", () => {
       ...base,
       event: { type: "session.start", sampleRate: 16000, channels: 1 }
     });
-    // The session rule comes after Max's stock rule, which names Chinese as the default.
+    // The session rule comes after Max's stock rule, which follows the language the rider speaks.
     expect(english.indexOf("[Session language]")).toBeGreaterThan(english.indexOf("[语言与交互规则]"));
+    // An app that sends no language leaves Max's own rule, and the language the rider last spoke, in charge.
     expect(chinese).not.toContain("[Session language]");
+    expect(chinese).toContain("语言偏好：");
+    // With a language chosen, what the rider last spoke is not stated, so it cannot argue with the choice.
+    const spokeChinese = { ...base.memory, language: "zh" as const };
+    const held = buildLiveInstructions({
+      ...base,
+      memory: spokeChinese,
+      event: { type: "session.start", sampleRate: 16000, channels: 1, language: "en" }
+    });
+    expect(held).not.toContain("语言偏好：");
   });
 
   it("does not switch an assistant that does not speak the app's language", () => {
@@ -187,7 +215,7 @@ describe("an English session end to end", () => {
     );
     await provider.start({ type: "session.start", sampleRate: 16000, channels: 1, language: "en", platform: "ios" });
     await provider.startAudio();
-    expect(config?.instructions).toContain("Answer in English by default");
+    expect(config?.instructions).toContain("Answer only in English for this whole session");
     expect(client.json.find((event) => event.type === "session.memory")).toMatchObject({ language: "en" });
 
     events!.onSpeechStarted();

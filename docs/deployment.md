@@ -302,6 +302,7 @@ the answer into `503`.
 | Warning                    | Meaning                                                                                                                        |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `proxy-headers-untrusted`  | A request arrived through a proxy (`X-Forwarded-For` or `Forwarded`) while `RELAY_TRUST_PROXY` is off.                         |
+| `navigation-demo-routes`   | Production without `AMAP_API_KEY`: every route is the built-in demo route, wherever the rider asked to go. Set the Amap key.   |
 | `cloud-secrets-unreadable` | Max Cloud holds a stored model key or webhook secret that no configured `CLOUD_SECRET_KEY` can read. See [cloud.md](cloud.md). |
 
 Both endpoints send `Cache-Control: no-store`. A relay with `VOICE_PROVIDER=mock` and `NODE_ENV=production` and no token

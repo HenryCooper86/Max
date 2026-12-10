@@ -267,6 +267,11 @@ const commandIn = (raw: string): DeviceCommand | null => {
     return { action: "camera.record", args: { start: false } };
   }
 
+  // And a negated 导航 on its own ("不导航了", "别导航了"): the rider ending guidance.
+  if (/^(?:max[\s,，]*)?(?:不|别|不要|不用)(?:再)?导航了?[。.!！]?$/i.test(raw)) {
+    return { action: "navigation.stop", args: {} };
+  }
+
   if (NEGATION.test(raw)) return null;
 
   // Emergency first: "报警" must never be read as a contact named 警.
@@ -431,7 +436,7 @@ function matchCamera(raw: string): DeviceCommand | null {
   // question word (e.g., "导航去前面那个什么样的加油站" would match the 前面/什么样
   // part and hijack into camera.look). Exclude navigation verbs first so the
   // phrase falls through to matchNavigation later.
-  const navigationIntent = /(导航|带我去|怎么走)/.test(raw);
+  const navigationIntent = /(导航|带我去|怎么走|怎么去)/.test(raw);
 
   // Specific-question branch runs before generic so a phrase matching both
   // (e.g., "前面是什么") carries its question for the vision model.
@@ -507,20 +512,65 @@ function matchSms(raw: string): { name: string; body: string; at: number; bodyAt
   };
 }
 
+/** Words after 导航 that ask about navigation itself, not a place to go: "导航怎么用", "导航开了吗". */
+const ABOUT_NAVIGATION_ZH =
+  /^(?:怎么|怎样|如何|为什么|什么|吗|呢|吧|了|啊|模式|设置|功能|系统|软件|应用|声音|音量|语音|提示|的|是|有|在|还|没|能|可以|会|开|关|停|好|不|中|时|一下$)/;
+/** Things one goes to do, not places: "我想去睡觉", "I want to go to bed". */
+const ACTIVITY_ZH = /^(?:睡|吃|喝|玩|看|休息|洗澡|买|拍|录|听|上班|上学|工作|跑步|运动)/;
+const ACTIVITY_EN = /^(?:bed|sleep|work|school|the\s+point)\b/i;
+/** "这个怎么走", "下一个路口怎么走": a question about the way ahead, with no place in it. */
+const NO_PLACE_ZH = /^(?:这|那|哪|下一|前面|前方|接下来|然后|今天|现在|路口|我|你)/;
+
+/** The destination named in a request for directions, or null. Tried in order; the first that names one wins. */
+const NAVIGATION_STARTS: Array<{ pattern: RegExp; reject?: RegExp }> = [
+  // 导航到/去/回X, 带我去X, 我要去X, 送我去X, 帮我导航一下去X, 开导航去X
+  { pattern: /(?:导航|带我|送我|我要|我想|想要|我得)\s*(?:一下)?\s*(?:去|到|回)\s*(?<query>.+)/, reject: ACTIVITY_ZH },
+  // 去X怎么走, X怎么走, 到X怎么走, 怎么去X
+  {
+    pattern: /^(?:请问)?(?:去|到)?(?<query>[^，,。？?！!]{1,30}?)(?:要)?怎么(?:走|去)[吧呢啊呀?？。!！\s]*$/,
+    reject: NO_PLACE_ZH
+  },
+  { pattern: /怎么(?:去|到)\s*(?<query>[^，,。？?！!]{1,30})/, reject: /^(?:掉|除|做|办)/ },
+  // 规划(一条)?去X的路线, 去X的路线
+  { pattern: /(?:规划|查|找|看看)?(?:一?条)?(?:去|到)(?<query>[^，,。？?！!]{1,30}?)的路线/ },
+  // 导航X: a destination straight after 导航, but not a question about navigation itself.
+  { pattern: /(?:开始|启动|打开|开)?导航(?:一下)?\s*(?<query>[^，,。？?！!]{2,30})/, reject: ABOUT_NAVIGATION_ZH },
+  // navigate (me) to, take/get/drive/guide me to, directions to, route (me) to, start navigation to, show me the way to
+  {
+    pattern:
+      /(?:navigate|directions|route)(?:\s+(?:me|us))?\s+to\s+(?<query>.+)|(?:guide|take|get|drive|bring)\s+(?:me|us)(?:\s+(?:a\s+)?(?:route|directions|the\s+way))?\s+to\s+(?<query2>.+)/i
+  },
+  { pattern: /(?:start|begin|open)\s+(?:the\s+)?navigation\s+(?:to|for)\s+(?<query>.+)/i },
+  { pattern: /(?:show|tell)\s+(?:me|us)\s+(?:the\s+)?way\s+to\s+(?<query>.+)/i },
+  { pattern: /how\s+(?:do|can|would|should)\s+(?:i|we)\s+(?:get|go)\s+to\s+(?<query>.+)/i, reject: ACTIVITY_EN },
+  {
+    pattern:
+      /(?:i|we)\s*(?:'d|\s+would|\s+want|\s+need|\s+wanna)\s+(?:like\s+)?(?:to\s+)?(?:go|get)\s+to\s+(?<query>.+)/i,
+    reject: ACTIVITY_EN
+  }
+];
+
 function matchNavigation(raw: string): DeviceCommand | null {
   // Stop is checked before start so "停止导航" is never read as a destination.
-  if (/(停止|结束|取消|退出)\s*导航/.test(raw) || /stop\s+(the\s+)?navigation/i.test(raw)) {
+  if (
+    /(停止|结束|取消|退出|关闭|关掉|关)\s*导航/.test(raw) ||
+    /导航.{0,2}(停|关)(掉|了|下|一下)/.test(raw) ||
+    /(stop|end|cancel|exit|quit|turn\s+off|close)\s+(the\s+)?(navigation|navigating|directions|route\s+guidance)/i.test(
+      raw
+    ) ||
+    /stop\s+navigating/i.test(raw)
+  ) {
     return { action: "navigation.stop", args: {} };
   }
-  const zh = /(?:导航|带我|我要)\s*(?:去|到|回)\s*(?<query>.+)/.exec(raw);
-  if (zh?.groups?.query) {
-    const query = clean(zh.groups.query);
-    if (query) return { action: "navigation.start", args: { query } };
-  }
-  const en = /(?:navigate|directions|take me|route)\s+to\s+(?<query>.+)/i.exec(raw);
-  if (en?.groups?.query) {
-    const query = clean(en.groups.query);
-    if (query) return { action: "navigation.start", args: { query } };
+  for (const { pattern, reject } of NAVIGATION_STARTS) {
+    const groups = pattern.exec(raw)?.groups;
+    const query = clean(groups?.query ?? groups?.query2 ?? "")
+      .replace(/^(?:the\s+way\s+to\s+)/i, "")
+      .replace(/\s*(?:please|for me|now|thanks|thank you)$/i, "")
+      .replace(/(?:吧|吗|呢|啊|呀|一下)$/, "")
+      .trim();
+    if (!query || reject?.test(query)) continue;
+    return { action: "navigation.start", args: { query } };
   }
   return null;
 }

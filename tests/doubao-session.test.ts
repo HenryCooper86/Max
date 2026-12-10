@@ -549,6 +549,28 @@ describe("createDoubaoProvider — carrying a conversation across a dropped conn
     await provider.close();
   });
 
+  it("holds the helmet to the language chosen in the app, Chinese or English", async () => {
+    setAssistantProfileForTests(DEFAULT_ASSISTANT_PROFILE);
+    const systemRoleFor = async (language?: string) => {
+      const { provider, upstream } = await open({}, language ? { language } : {}, false);
+      const systemRole = metadataOf(upstream.sent.at(-1) as Buffer).dialog.system_role;
+      await provider.close();
+      return systemRole;
+    };
+    const english = await systemRoleFor("en-US");
+    expect(english).toContain("Answer only in English for this whole session");
+    expect(english).toContain("change the language in the app's Settings");
+    expect(english).not.toContain("语言偏好");
+    const chinese = await systemRoleFor("zh-CN");
+    expect(chinese).toContain("本次会话只用中文回答");
+    expect(chinese).toContain("请在应用的设置里更改语言");
+    expect(chinese).not.toContain("语言偏好");
+    // An older app that sends no language keeps Max's own rule, which follows the rider.
+    const unset = await systemRoleFor();
+    expect(unset).not.toContain("[本次会话语言]");
+    expect(unset).toContain("语言偏好：");
+  });
+
   it("adds the assistant's instructions to the system role, and nothing at all without them", async () => {
     const instructions = "Always mention the free plan before a paid one.";
     const remembered = "The rider asked about tyre pressure.";

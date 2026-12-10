@@ -34,6 +34,8 @@ internal class RelayAudioDevice(private val onPlayout: (ByteArray) -> Unit) : or
         internal const val PRIME_BYTES = 2_880
         /** Silence this long (300 ms) ends a reply; a shorter pause is part of it, and is handed over as it is. */
         private const val REPLY_END_PIECES = 15
+        /** The most of a cut reply that is dropped, in ticks: a second. */
+        private const val MAX_STALE_TICKS = 100
 
         private const val RECORDING = 1
         private const val PLAYING = 2
@@ -62,7 +64,8 @@ internal class RelayAudioDevice(private val onPlayout: (ByteArray) -> Unit) : or
     /** The user silenced the agent: what is still in flight is dropped until the voice goes quiet. */
     private var droppingStale = false
     private var staleQuietTicks = 0
-    private var staleUntil = 0L
+    /** How much more of the voice may be dropped, in 10 ms ticks of it. */
+    private var staleTicksLeft = 0
     private var lastVoiceAt = 0L
     private var delivering = true
 
@@ -87,7 +90,9 @@ internal class RelayAudioDevice(private val onPlayout: (ByteArray) -> Unit) : or
     /**
      * The user silenced the agent. What is decoded and not yet handed over is dropped, and so is what is still on
      * its way and in WebRTC's jitter buffer: until the voice has been quiet for a moment (the relay sends nothing more
-     * of the reply), or a second at most.
+     * of the reply), or a second of it at most. The second is counted in audio, not on the clock: when playout runs
+     * late (the phone was busy), more of the cut reply waits in the jitter buffer, and a second of wall time would let
+     * the rest of it play.
      */
     fun dropPlayout() = synchronized(lock) {
         piece.clear()
@@ -97,7 +102,7 @@ internal class RelayAudioDevice(private val onPlayout: (ByteArray) -> Unit) : or
         quietPieces = 0
         droppingStale = true
         staleQuietTicks = 0
-        staleUntil = SystemClock.elapsedRealtime() + 1_000
+        staleTicksLeft = MAX_STALE_TICKS
         lastVoiceAt = 0
     }
 
@@ -173,8 +178,9 @@ internal class RelayAudioDevice(private val onPlayout: (ByteArray) -> Unit) : or
         val ready = synchronized(lock) {
             if (droppingStale) {
                 staleQuietTicks = if (quiet) staleQuietTicks + 1 else 0
+                staleTicksLeft -= 1
                 // 50 ms of quiet: the cut reply has played out of WebRTC's buffers.
-                if (staleQuietTicks >= 5 || now >= staleUntil) droppingStale = false
+                if (staleQuietTicks >= 5 || staleTicksLeft <= 0) droppingStale = false
                 return
             }
             if (!delivering) return

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A cut reply no longer plays on when the phone is busy.** Over WebRTC, the iPhone and Android apps drop the rest
+  of a reply the user cuts short, for a second at most. That second was timed on the clock, so when playout ran late
+  (a busy phone, or a slow test machine) the end of the cut reply was still waiting in WebRTC's buffers once the
+  second ran out, and it played. It is now a second of the voice itself. This is what failed the iPhone WebRTC test on a
+  slow CI machine; an iPhone test of the crash alert's retry timer now waits as long as a busy machine needs.
+
 - **The architecture, drawn and animated.** Eight diagrams show how Max fits together: one spoken turn, the WebSocket
   and WebRTC transports, tools, who may connect, phone calls, device actions (navigation) and a production deployment.
   Packets move along each connection and step-by-step flows light in turn. They are on the website at

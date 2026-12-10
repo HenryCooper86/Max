@@ -1050,8 +1050,9 @@ final class CrashControllerTests: XCTestCase {
         postCompletions[0](.retryLater)
         now += 1
         // UIKit runs the main run loop in tracking mode while a scroll view
-        // follows a finger; a default-mode timer would not fire there.
-        let deadline = Date().addingTimeInterval(2)
+        // follows a finger; a default-mode timer would not fire there. The
+        // timer ticks every 0.5 s; the limit is only for a busy machine.
+        let deadline = Date().addingTimeInterval(10)
         while posts.count < 2, Date() < deadline {
             RunLoop.main.run(mode: .tracking, before: Date().addingTimeInterval(0.1))
         }

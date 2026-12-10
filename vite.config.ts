@@ -60,6 +60,10 @@ export default defineConfig({
     // node:sqlite is still marked experimental on Node 22, so every worker printed the same
     // warning ahead of the summary. Other kinds of warning still print.
     execArgv: ["--disable-warning=ExperimentalWarning"],
+    // Passwords are hashed with deliberately slow scrypt settings (server/password-hash.ts), and
+    // the account tests log in many times over. On CI's slower Linux runners those took 2–5 s and
+    // ran into the 5 s default, so a test gets 20 s before it is called hung.
+    testTimeout: 20_000,
     // Git worktrees are full checkouts of another branch sitting inside this
     // one. Vitest walks them, so their copy of tests/ ran alongside the real
     // suite: measured 2026-08-11, .claude/worktrees/nav-ios-plan-b supplied

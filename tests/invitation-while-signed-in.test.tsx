@@ -2,7 +2,8 @@ import { act } from "react";
 import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/components/LanguageToggle";
-import { InvitationWhileSignedIn, readInviteCode } from "../src/components/LoginGate";
+import { ResetPasswordForm } from "../src/components/AccountBar";
+import { InvitationWhileSignedIn, readInviteCode, readLinkCode } from "../src/components/LoginGate";
 import type { AuthUser } from "../src/lib/auth";
 import { LANGUAGE_STORAGE_KEY as LANGUAGE } from "../src/lib/i18n";
 
@@ -85,5 +86,81 @@ describe("an invitation opened while already signed in", () => {
     expect(readInviteCode()).toBe("inv_abc");
     vi.stubGlobal("window", { location: { search: "" } });
     expect(readInviteCode()).toBe("");
+  });
+});
+
+describe("a password reset link", () => {
+  let renderer: ReactTestRenderer | undefined;
+
+  afterEach(() => {
+    renderer?.unmount();
+    renderer = undefined;
+    vi.unstubAllGlobals();
+  });
+
+  const code = `rst_${"d".repeat(32)}`;
+  const typeInto = (page: ReactTestInstance, index: number, value: string) =>
+    act(() => page.findAllByType("input")[index]!.props.onChange({ target: { value } }));
+
+  function show(onSignedIn = vi.fn()) {
+    act(() => {
+      renderer = create(
+        <LanguageProvider>
+          <ResetPasswordForm code={code} onSignedIn={onSignedIn} onCancel={vi.fn()} />
+        </LanguageProvider>
+      );
+    });
+    return renderer!.root;
+  }
+
+  it("is read from the address", () => {
+    vi.stubGlobal("window", { location: { search: `?reset=${code}` } });
+    expect(readLinkCode("reset")).toBe(code);
+    expect(readInviteCode()).toBe("");
+  });
+
+  it("checks the two passwords match before asking the relay", async () => {
+    vi.stubGlobal("window", { location: { search: "" }, localStorage: storage({ [LANGUAGE]: "en-US" }) });
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const page = show();
+    typeInto(page, 0, "new-password-1");
+    typeInto(page, 1, "new-password-2");
+    await act(async () => page.findByType("form").props.onSubmit({ preventDefault() {} }));
+    expect(text(page)).toContain("The two passwords are not the same.");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("sets the new password with the link's code and signs in", async () => {
+    const values: Record<string, string> = { [LANGUAGE]: "en-US" };
+    vi.stubGlobal("window", { location: { search: "", origin: "https://max.example" }, localStorage: storage(values) });
+    const fetch = vi.fn(
+      async () => new Response(JSON.stringify({ ok: true, token: "sess_new", user: admin }), { status: 200 })
+    );
+    vi.stubGlobal("fetch", fetch);
+    const onSignedIn = vi.fn();
+    const page = show(onSignedIn);
+    typeInto(page, 0, "new-password-1");
+    typeInto(page, 1, "new-password-1");
+    await act(async () => page.findByType("form").props.onSubmit({ preventDefault() {} }));
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringContaining("/auth/reset"),
+      expect.objectContaining({ body: JSON.stringify({ code, password: "new-password-1" }) })
+    );
+    expect(onSignedIn).toHaveBeenCalledWith(admin);
+    expect(values["max.authToken"]).toBe("sess_new");
+  });
+
+  it("opened while signed in, says the link is for setting a password", () => {
+    vi.stubGlobal("window", { location: { search: "" }, localStorage: storage({ [LANGUAGE]: "en-US" }) });
+    act(() => {
+      renderer = create(
+        <LanguageProvider>
+          <InvitationWhileSignedIn user={admin} kind="reset" onSignedOut={vi.fn()} onContinue={vi.fn()} />
+        </LanguageProvider>
+      );
+    });
+    expect(text(renderer!.root)).toContain("The link sets a new password");
+    expect(text(renderer!.root)).toContain("Sign out and set a new password");
   });
 });

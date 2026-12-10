@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Password reset for the web app's accounts.** An admin makes a single-use reset link with **Reset password** on an
+  account in the Admin workspace and sends it to its owner. The link works once, for 24 hours. Using it sets the new
+  password, signs the account out on every other device, and signs the browser in. If the only admin has forgotten
+  theirs, the operator runs `npm run accounts:reset-link -- <username>` on the relay host, which asks the running relay
+  with `RELAY_AUTH_TOKEN`. Before, a forgotten password meant deleting the account, its memory included, or editing
+  `accounts.json` by hand. See [Accounts](docs/security.md#accounts).
 - **Invitation links work again.** Links to join the relay's web app pointed at `/`, which became the public landing
   page when the app moved to `/app`, so the invitation was never seen. New links point at `/app?invite=…`, and links
   already sent still work. Around them:

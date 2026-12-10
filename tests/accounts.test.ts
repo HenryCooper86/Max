@@ -6,6 +6,7 @@ import {
   authActive,
   changePassword,
   createInvite,
+  createPasswordReset,
   deleteUser,
   inviteCodeIn,
   listInvites,
@@ -14,6 +15,7 @@ import {
   logoutSession,
   registerUser,
   resetAccounts,
+  resetPassword,
   revokeInvite,
   sessionUser,
   setUserRole,
@@ -173,6 +175,63 @@ describe("invites and admin user management", () => {
       false
     );
     expect(userCount()).toBe(1);
+  });
+
+  it("sets a new password through a single-use reset link, signing the account out everywhere", async () => {
+    await registerUser("boss", "hunter2-hunter2", undefined, 1_000);
+    const rider = await registerUser("rider", "password123", undefined, 1_000);
+    if (!rider.ok) throw new Error("no rider");
+    const elsewhere = await loginUser("rider", "password123", 1_500);
+    if (!elsewhere.ok) throw new Error("no login");
+
+    const made = createPasswordReset("Rider", "boss", 2_000);
+    if (!made.ok) throw new Error(made.error);
+    expect(made.reset.code).toMatch(/^rst_[0-9a-f]{32}$/);
+    expect(made.reset.user.username).toBe("rider");
+    expect(made.reset.expiresAt).toBe(2_000 + DAY_MS);
+
+    // Too short: refused, and the link still works.
+    expect(await resetPassword(made.reset.code, "short", 3_000)).toMatchObject({ ok: false });
+    // A full stop picked up in a chat app does not matter.
+    const reset = await resetPassword(`${made.reset.code}.`, "brand-new-pass", 3_000);
+    expect(reset).toMatchObject({ ok: true, user: { username: "rider", role: "tester" } });
+    if (!reset.ok) return;
+    // Signed in with the new session; every earlier one is gone, and so is the old password.
+    expect(sessionUser(reset.token, 3_500)?.username).toBe("rider");
+    expect(sessionUser(rider.token, 3_500)).toBeNull();
+    expect(sessionUser(elsewhere.token, 3_500)).toBeNull();
+    expect((await loginUser("rider", "password123", 4_000)).ok).toBe(false);
+    expect((await loginUser("rider", "brand-new-pass", 4_000)).ok).toBe(true);
+    // Once only.
+    expect(await resetPassword(made.reset.code, "another-pass-1", 5_000)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("重置链接")
+    });
+  });
+
+  it("lets a newer reset link replace an older one, and expires them after a day", async () => {
+    await registerUser("boss", "hunter2-hunter2", undefined, 1_000);
+    await registerUser("rider", "password123", undefined, 1_000);
+    const older = createPasswordReset("rider", "boss", 2_000);
+    const newer = createPasswordReset("rider", "boss", 2_500);
+    if (!older.ok || !newer.ok) throw new Error("no link");
+    expect((await resetPassword(older.reset.code, "brand-new-pass", 3_000)).ok).toBe(false);
+    expect((await resetPassword(newer.reset.code, "brand-new-pass", 2_500 + DAY_MS)).ok).toBe(false);
+    // No such account, or a made-up code.
+    expect(createPasswordReset("nobody", "boss", 3_000)).toMatchObject({ ok: false });
+    expect((await resetPassword(`rst_${"0".repeat(32)}`, "brand-new-pass", 3_000)).ok).toBe(false);
+    expect((await resetPassword(undefined, "brand-new-pass", 3_000)).ok).toBe(false);
+  });
+
+  it("drops a deleted account's reset link", async () => {
+    await registerUser("boss", "hunter2-hunter2", undefined, 1_000);
+    await registerUser("rider", "password123", undefined, 1_000);
+    const made = createPasswordReset("rider", "boss", 2_000);
+    if (!made.ok) throw new Error("no link");
+    expect(deleteUser("rider").ok).toBe(true);
+    // Someone registers the same name again: the old link is not theirs.
+    await registerUser("rider", "password123", undefined, 2_500);
+    expect((await resetPassword(made.reset.code, "brand-new-pass", 3_000)).ok).toBe(false);
   });
 
   it("expires and revokes invites", async () => {
@@ -403,6 +462,23 @@ describe("accounts persistence", () => {
     expect(second.sessionUser(registered.token, 2_000)?.username).toBe("boss");
     const login = await second.loginUser("boss", "hunter2-hunter2", 3_000);
     expect(login.ok).toBe(true);
+  });
+
+  it("keeps a reset link across a restart, storing only a hash of its code", async () => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "max-accounts-"));
+    const file = path.join(tempDir, "accounts.json");
+    vi.stubEnv("ACCOUNTS_FILE", file);
+    vi.resetModules();
+    const first = await import("../server/accounts");
+    await first.registerUser("boss", "hunter2-hunter2", undefined, 1_000);
+    const made = first.createPasswordReset("boss", "operator", 2_000);
+    if (!made.ok) throw new Error("no link");
+    expect(await first.accountsSaved()).toBe(true);
+    expect(fs.readFileSync(file, "utf8")).not.toContain(made.reset.code.slice(4));
+
+    vi.resetModules();
+    const second = await import("../server/accounts");
+    expect((await second.resetPassword(made.reset.code, "brand-new-pass", 3_000)).ok).toBe(true);
   });
 
   it("says when the accounts file could not be written", async () => {

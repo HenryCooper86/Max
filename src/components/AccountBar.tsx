@@ -11,6 +11,7 @@ import {
   loginAccount,
   logoutAccount,
   registerAccount,
+  resetAccountPassword,
   type AuthUser,
   type UserMemorySummary
 } from "../lib/auth";
@@ -176,6 +177,141 @@ export function AccountForm({
                 : t("account.registerAdmin")}
           </button>
         ) : null}
+      </div>
+    </form>
+  );
+}
+
+/** The page a password reset link opens: choose a new password, then this browser is signed in. */
+export function ResetPasswordForm({
+  code,
+  onSignedIn,
+  onCancel,
+  onActivity
+}: {
+  code: string;
+  onSignedIn: (user: AuthUser) => void;
+  onCancel: () => void;
+  onActivity?: (activity: AccountFormActivity) => void;
+}) {
+  const { t, language } = useLanguage();
+  const [password, setPassword] = useState("");
+  const [again, setAgain] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const typed = (set: (value: string) => void) => (event: ChangeEvent<HTMLInputElement>) => {
+    set(event.target.value);
+    onActivity?.("typing");
+  };
+  const refuse = (message: string) => {
+    setError(message);
+    setAttempt((count) => count + 1);
+    onActivity?.("error");
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    if (password.length < 8) {
+      refuse(localized(language, "新密码至少 8 位。", "The new password needs at least 8 characters."));
+      return;
+    }
+    if (password !== again) {
+      refuse(localized(language, "两次输入的密码不一致。", "The two passwords are not the same."));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    onActivity?.("busy");
+    void resetAccountPassword(code, password)
+      .then((result) => {
+        if (result.ok) {
+          setPassword("");
+          setAgain("");
+          onActivity?.("idle");
+          onSignedIn(result.user);
+        } else {
+          refuse(result.error);
+        }
+      })
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <form
+      className="accountForm"
+      aria-label={localized(language, "设置新密码", "Set a new password")}
+      aria-busy={busy}
+      onSubmit={submit}
+    >
+      <div className="accountFields">
+        <label className="accountField hasToggle">
+          <FieldIcon kind="lock" />
+          <input
+            type={showPassword ? "text" : "password"}
+            value={password}
+            onChange={typed(setPassword)}
+            placeholder=" "
+            autoComplete="new-password"
+            autoCapitalize="none"
+            spellCheck={false}
+            required
+          />
+          <span className="accountFieldLabel">
+            {localized(language, "新密码（至少 8 位）", "New password (8+ characters)")}
+          </span>
+          <button
+            type="button"
+            className="accountReveal"
+            aria-pressed={showPassword}
+            aria-label={showPassword ? t("account.hidePassword") : t("account.showPassword")}
+            onClick={() => setShowPassword((shown) => !shown)}
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+              <path d="M2.2 10s2.8-5 7.8-5 7.8 5 7.8 5-2.8 5-7.8 5-7.8-5-7.8-5Z" />
+              <circle cx="10" cy="10" r="2.3" />
+              {showPassword ? null : <path d="M4 16 16 4" />}
+            </svg>
+          </button>
+        </label>
+        <label className="accountField">
+          <FieldIcon kind="lock" />
+          <input
+            type={showPassword ? "text" : "password"}
+            value={again}
+            onChange={typed(setAgain)}
+            placeholder=" "
+            autoComplete="new-password"
+            autoCapitalize="none"
+            spellCheck={false}
+            required
+          />
+          <span className="accountFieldLabel">{localized(language, "再次输入新密码", "New password again")}</span>
+        </label>
+      </div>
+      {error ? (
+        <p key={attempt} className="accountError" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <div className="accountActions">
+        <button type="submit" className={busy ? "busy" : undefined} disabled={busy}>
+          <span>
+            {busy ? t("account.working") : localized(language, "设置新密码并登录", "Set password and sign in")}
+          </span>
+          {busy ? (
+            <span className="accountSpinner" aria-hidden="true" />
+          ) : (
+            <svg className="accountArrow" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+              <path d="M4 10h11m-4.5-4.5L15 10l-4.5 4.5" />
+            </svg>
+          )}
+        </button>
+        <button type="button" className="accountSwitch" onClick={onCancel}>
+          {localized(language, "返回登录", "Back to sign in")}
+        </button>
       </div>
     </form>
   );

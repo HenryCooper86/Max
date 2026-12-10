@@ -15,7 +15,13 @@ import type { VoiceVisualizer } from "../shared/agent";
 import { combineHazardLevels } from "../shared/ride";
 import { AssistantProvider } from "./components/AssistantContext";
 import { BrandMark, VisorVisual, VoiceStateReadout } from "./components/VisorVisual";
-import { clearInviteFromUrl, InvitationWhileSignedIn, LoginGate, readInviteCode } from "./components/LoginGate";
+import {
+  clearInviteFromUrl,
+  InvitationWhileSignedIn,
+  LoginGate,
+  readInviteCode,
+  readLinkCode
+} from "./components/LoginGate";
 import { NavigationPanel } from "./components/NavigationPanel";
 import { VoiceNotice } from "./components/VoiceNotice";
 import { VoiceTranscript } from "./components/VoiceTranscript";
@@ -108,7 +114,9 @@ function AppContent() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   // An invitation link opened while already signed in: asked about before the app opens.
-  const [pendingInvite, setPendingInvite] = useState(readInviteCode);
+  const [pendingLink, setPendingLink] = useState<"invite" | "reset" | null>(() =>
+    readLinkCode("reset") ? "reset" : readInviteCode() ? "invite" : null
+  );
   // One decision shared by the panel's prompt and the settings sheet, keyed by
   // account so a shared browser never reuses another rider's answer.
   const amapConsent = useAmapConsent(authUser?.id ?? null);
@@ -190,7 +198,7 @@ function AppContent() {
     (user: AuthUser) => {
       setAuthUser(user);
       // Signing in from the gate used up (or set aside) any invitation in the address.
-      setPendingInvite("");
+      setPendingLink(null);
       agent.selectTranscriptOwner(user.id);
       if (agent.testerId !== user.username) agent.setTesterId(user.username);
       void agent.refreshHealth();
@@ -308,14 +316,15 @@ function AppContent() {
     );
   }
 
-  if (pendingInvite) {
+  if (pendingLink) {
     return branded(
       <InvitationWhileSignedIn
         user={authUser}
+        kind={pendingLink}
         onSignedOut={handleSignedOut}
         onContinue={() => {
           clearInviteFromUrl();
-          setPendingInvite("");
+          setPendingLink(null);
         }}
       />
     );

@@ -53,6 +53,20 @@ export type InviteInfo = {
   createdBy: string;
 };
 
+/**
+ * A single-use link that sets a new password for an account whose password is forgotten. Only a hash of its code is
+ * kept: the code itself is shown once, to whoever made the link.
+ */
+type StoredReset = {
+  codeHash: string;
+  userId: string;
+  createdAt: number;
+  expiresAt: number;
+  createdBy: string;
+};
+
+export type PasswordResetLink = { code: string; expiresAt: number; user: PublicUser };
+
 export type AuthResult = { ok: true; token: string; user: PublicUser } | { ok: false; error: string };
 
 type RegistrationOptions = {
@@ -77,10 +91,13 @@ const ACCOUNTS_PATH = resolveAccountsPath();
 const log = createLogger("accounts");
 
 const INVITE_LIFETIME_MS = 7 * 86_400_000;
+/** Long enough to reach someone who is not at their desk; it works once, and a newer link replaces it. */
+const RESET_LIFETIME_MS = 86_400_000;
 
 const users = new Map<string, StoredUser>(); // keyed by normalized username
 const sessions = new Map<string, StoredSession>(); // keyed by tokenHash
 const invites = new Map<string, InviteInfo>(); // keyed by code
+const resets = new Map<string, StoredReset>(); // keyed by codeHash
 let accountsLoaded = ACCOUNTS_PATH === null;
 let accountsLoadFailed = false;
 let accountsPersistFailed = false;
@@ -174,6 +191,22 @@ function loadStoredInvite(value: unknown): InviteInfo | null {
   };
 }
 
+function loadStoredReset(value: unknown): StoredReset | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.codeHash !== "string" || !TOKEN_HASH_PATTERN.test(value.codeHash)) return null;
+  if (typeof value.userId !== "string" || !value.userId) return null;
+  const createdAt = typeof value.createdAt === "number" && Number.isFinite(value.createdAt) ? value.createdAt : 0;
+  const expiresAt = typeof value.expiresAt === "number" && Number.isFinite(value.expiresAt) ? value.expiresAt : 0;
+  if (!createdAt || !expiresAt) return null;
+  return {
+    codeHash: value.codeHash,
+    userId: value.userId,
+    createdAt,
+    expiresAt,
+    createdBy: typeof value.createdBy === "string" ? value.createdBy : "unknown"
+  };
+}
+
 function hashSessionToken(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
 }
@@ -235,6 +268,13 @@ function ensureAccountsLoaded() {
         if (invite) invites.set(invite.code, invite);
       }
     }
+    if (Array.isArray(raw.resets)) {
+      const userIds = new Set([...users.values()].map((user) => user.id));
+      for (const entry of raw.resets) {
+        const reset = loadStoredReset(entry);
+        if (reset && userIds.has(reset.userId)) resets.set(reset.codeHash, reset);
+      }
+    }
     // Older account stores may not carry UUID ids. Generate them once and
     // persist immediately so per-user memory and device caches keep a stable
     // identity across subsequent restarts. Legacy sessions are intentionally
@@ -248,6 +288,7 @@ function ensureAccountsLoaded() {
     users.clear();
     sessions.clear();
     invites.clear();
+    resets.clear();
     // A MISSING file is the normal first run: auth starts from an empty
     // (open) state. Anything else (corrupt JSON, permissions) must not fail
     // open — that would silently expose transcripts and the voice line — so
@@ -266,7 +307,12 @@ function persistAccounts() {
   const filePath = ACCOUNTS_PATH;
   if (!filePath) return;
   const snapshot = JSON.stringify(
-    { users: [...users.values()], sessions: [...sessions.values()], invites: [...invites.values()] },
+    {
+      users: [...users.values()],
+      sessions: [...sessions.values()],
+      invites: [...invites.values()],
+      resets: [...resets.values()]
+    },
     null,
     2
   );
@@ -512,6 +558,7 @@ export function deleteUser(usernameInput: unknown): { ok: true; user: PublicUser
   for (const [tokenHash, session] of sessions) {
     if (session.userId === user.id) sessions.delete(tokenHash);
   }
+  dropResets(user.id);
   persistAccounts();
   return { ok: true, user: deletedUser };
 }
@@ -614,6 +661,93 @@ export async function changePassword(
   return { ok: true };
 }
 
+function dropResets(userId: string) {
+  for (const [codeHash, reset] of resets) {
+    if (reset.userId === userId) resets.delete(codeHash);
+  }
+}
+
+/**
+ * The reset code in what was given: like invitation links, one pasted through a chat app can come with a stray
+ * character on either side. The code is `rst_` and 32 hex digits.
+ */
+export function resetCodeIn(input: string): string {
+  return /(?<![a-z0-9_])rst_[0-9a-f]{32}(?![0-9a-f])/.exec(input)?.[0] ?? input.trim();
+}
+
+/**
+ * Makes the single-use link that sets a new password for `usernameInput`, for an administrator (or the operator,
+ * holding the relay token) to hand to its owner. It replaces any earlier link for the same account.
+ */
+export function createPasswordReset(
+  usernameInput: unknown,
+  createdBy: string,
+  now = Date.now()
+): { ok: true; reset: PasswordResetLink } | { ok: false; error: string } {
+  ensureAccountsLoaded();
+  if (accountsLoadFailed) {
+    return { ok: false, error: "账号数据无法读取，请管理员检查服务器上的 accounts.json。" };
+  }
+  const user = users.get(normalizeUsername(usernameInput));
+  if (!user) return { ok: false, error: "用户不存在。" };
+  dropResets(user.id);
+  for (const [codeHash, reset] of resets) {
+    if (reset.expiresAt <= now) resets.delete(codeHash);
+  }
+  const code = `rst_${randomBytes(16).toString("hex")}`;
+  const expiresAt = now + RESET_LIFETIME_MS;
+  resets.set(hashSessionToken(code), {
+    codeHash: hashSessionToken(code),
+    userId: user.id,
+    createdAt: now,
+    expiresAt,
+    createdBy
+  });
+  persistAccounts();
+  return { ok: true, reset: { code, expiresAt, user: publicUser(user) } };
+}
+
+const RESET_INVALID = "重置链接无效或已过期，请向管理员索取新链接。";
+
+/**
+ * Sets a new password through a reset link, signs the account out everywhere, and signs this browser in. The link
+ * works once.
+ */
+export async function resetPassword(codeInput: unknown, newPassword: unknown, now = Date.now()): Promise<AuthResult> {
+  ensureAccountsLoaded();
+  if (typeof codeInput !== "string" || !codeInput.trim()) return { ok: false, error: RESET_INVALID };
+  const codeHash = hashSessionToken(resetCodeIn(codeInput));
+  const reset = resets.get(codeHash);
+  if (!reset) return { ok: false, error: RESET_INVALID };
+  if (reset.expiresAt <= now) {
+    resets.delete(codeHash);
+    persistAccounts();
+    return { ok: false, error: RESET_INVALID };
+  }
+  const user = [...users.values()].find((candidate) => candidate.id === reset.userId);
+  if (!user) return { ok: false, error: RESET_INVALID };
+  if (typeof newPassword !== "string" || newPassword.length < MIN_PASSWORD_LENGTH) {
+    return { ok: false, error: `新密码至少 ${MIN_PASSWORD_LENGTH} 位。` };
+  }
+  if (newPassword.length > MAX_PASSWORD_LENGTH) return { ok: false, error: "新密码过长。" };
+
+  const salt = randomBytes(16).toString("hex");
+  const passwordHash = await hashPassword(newPassword, salt);
+  // While scrypt ran, the link may have been used, replaced, or the account deleted.
+  if (resets.get(codeHash) !== reset || users.get(user.username) !== user) return { ok: false, error: RESET_INVALID };
+  user.salt = salt;
+  user.passwordHash = passwordHash;
+  user.lastLoginAt = now;
+  resets.delete(codeHash);
+  // Whoever knew the old password is signed out with it.
+  for (const [tokenHash, session] of sessions) {
+    if (session.userId === user.id) sessions.delete(tokenHash);
+  }
+  const token = createSession(user, now);
+  persistAccounts();
+  return { ok: true, token, user: publicUser(user) };
+}
+
 /** Invalidates one session token. Idempotent. */
 export function logoutSession(token: unknown): boolean {
   ensureAccountsLoaded();
@@ -639,6 +773,7 @@ export function resetAccounts() {
   users.clear();
   sessions.clear();
   invites.clear();
+  resets.clear();
   accountsLoaded = ACCOUNTS_PATH === null;
   accountsLoadFailed = false;
   accountsPersistFailed = false;

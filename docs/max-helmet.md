@@ -659,7 +659,11 @@ the plug-and-play local demo mode.
 Admins onboard testers without reopening registration: the 账号管理 section in
 the full-width Admin workspace lists every account, generates **single-use 7-day invite
 links** (`/app?invite=inv_…`, auto-copied; `POST /auth/admin/invites`, revoke via
-`/auth/admin/invites/revoke`), and deletes tester accounts (their sessions die
+`/auth/admin/invites/revoke`), makes **single-use 24-hour password reset links**
+(`/app?reset=rst_…`, auto-copied; `POST /auth/admin/users/reset-link`, also open
+to the relay token, which `npm run accounts:reset-link -- <username>` uses when
+no admin can sign in; using one signs the account out everywhere else), and
+deletes tester accounts (their sessions die
 with them; admin accounts cannot be deleted — `POST /auth/admin/users/delete`,
 overview at `GET /auth/admin/overview`). Reviewers and administrators can copy
 their session token from the workspace profile menu (复制令牌 — reviewers in

@@ -962,6 +962,80 @@ describe("relay process integration", () => {
     await run.exited;
   }, 30_000);
 
+  it("resets a forgotten password through a link an admin or the operator makes", async () => {
+    const port = await reservePort();
+    const baseUrl = `http://127.0.0.1:${port}`;
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "max-relay-resets-"));
+    const env = {
+      ...process.env,
+      STUDIO_DIR: tempDir,
+      PORT: String(port),
+      NODE_ENV: "production",
+      VOICE_PROVIDER: "mock",
+      RELAY_AUTH_TOKEN: "integration-operator-token",
+      AUTH_REGISTRATION: "off",
+      ACCOUNTS_FILE: path.join(tempDir, "accounts.json"),
+      USER_MEMORY_FILE: "off",
+      TESTING_DATABASE: "off",
+      TESTING_HISTORY_DIR: "off",
+      CLOUD_PUBLIC_URL: "https://max.example"
+    };
+    const run = await startRelay(baseUrl, env);
+    const post = (route: string, body: unknown, token?: string) =>
+      fetch(`${baseUrl}${route}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify(body)
+      });
+    const me = (token: string) => fetch(`${baseUrl}/auth/me`, { headers: { Authorization: `Bearer ${token}` } });
+    const owner = (await (
+      await post("/auth/register", { username: "owner", password: "owner-password" }, "integration-operator-token")
+    ).json()) as { token: string };
+    const invite = (await (await post("/auth/admin/invites", {}, owner.token)).json()) as { invite: { code: string } };
+    const rider = (await (
+      await post("/auth/register", { username: "rider", password: "password123", inviteCode: invite.invite.code })
+    ).json()) as { token: string };
+
+    // Only an admin, or the operator with the relay token, makes reset links.
+    expect((await post("/auth/admin/users/reset-link", { username: "owner" })).status).toBe(401);
+    expect((await post("/auth/admin/users/reset-link", { username: "owner" }, rider.token)).status).toBe(403);
+    expect((await post("/auth/admin/users/reset-link", { username: "nobody" }, owner.token)).status).toBe(400);
+
+    // The admin makes one for the rider, who sets a new password with it and is signed in.
+    const made = (await (await post("/auth/admin/users/reset-link", { username: "rider" }, owner.token)).json()) as {
+      reset: { code: string; user: { username: string } };
+    };
+    expect(made.reset.user.username).toBe("rider");
+    const reset = await post("/auth/reset", { code: made.reset.code, password: "new-rider-pass" });
+    expect(reset.status).toBe(200);
+    const signedIn = (await reset.json()) as { token: string };
+    expect((await me(signedIn.token)).status).toBe(200);
+    // The old session is over, the old password too, and the link is used up.
+    expect((await me(rider.token)).status).toBe(401);
+    expect((await post("/auth/login", { username: "rider", password: "password123" })).status).toBe(401);
+    expect((await post("/auth/login", { username: "rider", password: "new-rider-pass" })).status).toBe(200);
+    expect((await post("/auth/reset", { code: made.reset.code, password: "again-rider-pass" })).status).toBe(400);
+
+    // The only admin forgot theirs: the operator's script asks the relay, with the relay token, for a link.
+    const script = spawn(process.execPath, ["--import", tsxImport, "scripts/accounts-reset-link.ts", "owner"], {
+      cwd: process.cwd(),
+      env,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    let printed = "";
+    script.stdout?.on("data", (chunk) => (printed += String(chunk)));
+    script.stderr?.on("data", (chunk) => (printed += String(chunk)));
+    const code = await new Promise<number | null>((resolve) => script.once("exit", resolve));
+    expect(code, printed).toBe(0);
+    const link = /https:\/\/max\.example\/app\?reset=(rst_[0-9a-f]{32})/.exec(printed);
+    expect(link, printed).not.toBeNull();
+    expect((await post("/auth/reset", { code: link![1], password: "new-owner-pass" })).status).toBe(200);
+    expect((await me(owner.token)).status).toBe(401);
+    expect((await post("/auth/login", { username: "owner", password: "new-owner-pass" })).status).toBe(200);
+    run.child.kill("SIGTERM");
+    await run.exited;
+  }, 45_000);
+
   it("keeps taking /agent upgrades while the usage ledger is quarantined when no per-user limit is set", async () => {
     const port = await reservePort();
     const baseUrl = `http://127.0.0.1:${port}`;

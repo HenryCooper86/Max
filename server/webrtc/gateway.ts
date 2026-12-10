@@ -466,6 +466,31 @@ export class RtcSocket extends EventEmitter {
   }
 }
 
+/**
+ * What became of the offers this relay was sent, since it started: how often WebRTC was used, and why it was not.
+ * A client that is refused, or whose peer never connects, carries on over the WebSocket.
+ */
+type WebRtcCounters = {
+  /** Offers received. */
+  offers: number;
+  /** Offers answered: the client then connects, or does not. */
+  answered: number;
+  /** Peers that connected and became a session's socket. */
+  connected: number;
+  /** Answered peers that never connected: most often UDP that does not get through. */
+  neverConnected: number;
+  /** Refused: WEBRTC_MAX_SESSIONS reached. */
+  refusedFull: number;
+  /** Refused: too many peers connecting from the same address. */
+  refusedAddressBusy: number;
+  /** Refused: no UDP port of WEBRTC_UDP_PORTS free. */
+  refusedNoPort: number;
+  /** Refused: the offer could not be answered. */
+  refusedBadOffer: number;
+  /** Refused: the WebRTC libraries could not be loaded. */
+  refusedUnavailable: number;
+};
+
 export type WebRtcGateway = {
   /**
    * Answers a client's offer. `onSocket` runs once the peer has connected and
@@ -481,6 +506,7 @@ export type WebRtcGateway = {
   sockets(): Iterable<RtcSocket>;
   /** Peers connected or still connecting. */
   active(): number;
+  counters(): WebRtcCounters;
   close(): void;
 };
 
@@ -497,6 +523,25 @@ export function createWebRtcGateway(
   const budget: QueueBudget = { queuedBytes: 0 };
   let modules: Promise<Modules> | undefined;
   let guardWarned = false;
+  let closing = false;
+  const counters: WebRtcCounters = {
+    offers: 0,
+    answered: 0,
+    connected: 0,
+    neverConnected: 0,
+    refusedFull: 0,
+    refusedAddressBusy: 0,
+    refusedNoPort: 0,
+    refusedBadOffer: 0,
+    refusedUnavailable: 0
+  };
+  const refused = (
+    reason: "refusedFull" | "refusedAddressBusy" | "refusedNoPort" | "refusedBadOffer" | "refusedUnavailable",
+    answer: { ok: false; status: number; error: string }
+  ) => {
+    counters[reason] += 1;
+    return answer;
+  };
 
   /**
    * The library puts no limit on a message it is still putting together, so a
@@ -539,27 +584,40 @@ export function createWebRtcGateway(
     onSocket: (socket: RtcSocket) => void,
     address = ""
   ): Promise<{ ok: true; sdp: string } | { ok: false; status: number; error: string }> {
+    counters.offers += 1;
     if (typeof offerSdp !== "string" || offerSdp.length === 0 || offerSdp.length > MAX_OFFER_BYTES) {
-      return { ok: false, status: 400, error: "sdp must be the offer, as text of at most 20,000 characters." };
+      return refused("refusedBadOffer", {
+        ok: false,
+        status: 400,
+        error: "sdp must be the offer, as text of at most 20,000 characters."
+      });
     }
     // Exactly the two lanes, on one transport. Every further media section, or
     // sections that are not bundled, would make the relay open more UDP ports.
     const media = offerSdp.match(/^m=\S+/gm) ?? [];
     if (media.length !== 2 || !media.includes("m=audio") || !media.includes("m=application")) {
-      return {
+      return refused("refusedBadOffer", {
         ok: false,
         status: 400,
         error: "The offer needs one audio track and one data channel, and nothing else."
-      };
+      });
     }
     if (!/^a=group:BUNDLE \S+ \S+\s*$/m.test(offerSdp)) {
-      return { ok: false, status: 400, error: "The offer must bundle the audio track and the data channel." };
+      return refused("refusedBadOffer", {
+        ok: false,
+        status: 400,
+        error: "The offer must bundle the audio track and the data channel."
+      });
     }
     const noRoom = (): { ok: false; status: number; error: string } | undefined =>
       peers.size >= settings.maxSessions
-        ? { ok: false, status: 503, error: "The relay has no room for another WebRTC session." }
+        ? refused("refusedFull", { ok: false, status: 503, error: "The relay has no room for another WebRTC session." })
         : (pending.get(address) ?? 0) >= MAX_PENDING_PER_ADDRESS
-          ? { ok: false, status: 503, error: "Too many WebRTC connections are being set up from this address." }
+          ? refused("refusedAddressBusy", {
+              ok: false,
+              status: 503,
+              error: "Too many WebRTC connections are being set up from this address."
+            })
           : undefined;
     const full = noRoom();
     if (full) return full;
@@ -571,7 +629,11 @@ export function createWebRtcGateway(
       log.error("webrtc is on but its libraries could not be loaded", {
         message: error instanceof Error ? error.message : String(error)
       });
-      return { ok: false, status: 503, error: "WebRTC is not available on this relay." };
+      return refused("refusedUnavailable", {
+        ok: false,
+        status: 503,
+        error: "WebRTC is not available on this relay."
+      });
     }
     // Asked again: the first load of the libraries takes a while, and every offer that came in
     // during it passed the check above before any of them had been counted.
@@ -618,6 +680,8 @@ export function createWebRtcGateway(
     let graceTimer: NodeJS.Timeout | undefined;
     const drop = (why: string) => {
       if (dropped) return;
+      // Answered, and gone before it connected: what a client whose UDP does not get through looks like.
+      if (!socket && !answering && !closing) counters.neverConnected += 1;
       dropped = true;
       answering = false;
       settled();
@@ -664,6 +728,7 @@ export function createWebRtcGateway(
         );
         socket = created;
         sockets.add(created);
+        counters.connected += 1;
         settled();
         created.once("close", () => {
           sockets.delete(created);
@@ -710,21 +775,26 @@ export function createWebRtcGateway(
         // falls back at once instead of waiting for a connection that cannot come.
         drop("no free UDP port");
         log.warn("webrtc offer refused: no UDP port is free. Widen WEBRTC_UDP_PORTS or lower WEBRTC_MAX_SESSIONS.");
-        return { ok: false, status: 503, error: "The relay has no free UDP port for another WebRTC session." };
+        return refused("refusedNoPort", {
+          ok: false,
+          status: 503,
+          error: "The relay has no free UDP port for another WebRTC session."
+        });
       }
       if (failedWhileAnswering) {
         // It has a port, yet the connection failed before the answer was made: nothing this
         // relay can answer would have connected.
         drop("failed");
         log.info("webrtc offer refused", { message: "the connection failed while it was answered" });
-        return { ok: false, status: 400, error: "The offer could not be answered." };
+        return refused("refusedBadOffer", { ok: false, status: 400, error: "The offer could not be answered." });
       }
       answering = false;
+      counters.answered += 1;
       return { ok: true, sdp: told };
     } catch (error) {
       drop("bad offer");
       log.info("webrtc offer refused", { message: error instanceof Error ? error.message : String(error) });
-      return { ok: false, status: 400, error: "The offer could not be answered." };
+      return refused("refusedBadOffer", { ok: false, status: 400, error: "The offer could not be answered." });
     }
   }
 
@@ -732,7 +802,9 @@ export function createWebRtcGateway(
     accept,
     sockets: () => sockets,
     active: () => peers.size,
+    counters: () => ({ ...counters }),
     close() {
+      closing = true;
       const connected = new Set<RTCPeerConnection>();
       for (const socket of [...sockets]) {
         connected.add(socket.connection);

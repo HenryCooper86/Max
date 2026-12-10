@@ -239,6 +239,7 @@ describe("offers", () => {
     );
     expect(garbled).toMatchObject({ ok: false, status: 400 });
     expect(gateway.active()).toBe(0);
+    expect(gateway.counters()).toMatchObject({ offers: 6, refusedBadOffer: 6, answered: 0 });
   });
 
   it("refuses an offer that would make the relay open more than one transport", async () => {
@@ -276,10 +277,12 @@ describe("offers", () => {
     // The answers are never used, so these peers stay half-open.
     for (let i = 0; i < 8; i += 1) expect((await gateway.accept(offer, () => undefined, "198.51.100.9")).ok).toBe(true);
     expect(await gateway.accept(offer, () => undefined, "198.51.100.9")).toMatchObject({ ok: false, status: 503 });
+    expect(gateway.counters()).toMatchObject({ answered: 8, refusedAddressBusy: 1, refusedFull: 0 });
     // Somebody else is not held up by them.
     expect((await gateway.accept(offer, () => undefined, "198.51.100.10")).ok).toBe(true);
     // Once they have timed out, the address may try again.
     await until(() => gateway.active() === 0, "the half-open peers to be dropped", 5000);
+    expect(gateway.counters()).toMatchObject({ neverConnected: 9, connected: 0 });
     expect((await gateway.accept(offer, () => undefined, "198.51.100.9")).ok).toBe(true);
   }, 20_000);
 
@@ -298,8 +301,9 @@ describe("offers", () => {
     for (let i = 0; i < 3; i += 1) answers.push(await gateway.accept(offer, () => undefined, `198.51.100.${i}`));
     expect(answers.filter((answer) => answer.ok)).toHaveLength(2);
     expect(answers[2]).toMatchObject({ ok: false, status: 503 });
-    // The refused peer holds no place.
+    // The refused peer holds no place, and is counted as refused, not as one that never connected.
     expect(gateway.active()).toBe(2);
+    expect(gateway.counters()).toMatchObject({ offers: 3, answered: 2, refusedNoPort: 1, neverConnected: 0 });
   });
 
   it("tells a client only the public addresses, when the relay has been given them", async () => {
@@ -334,8 +338,11 @@ describe("offers", () => {
     peer.createDataChannel("events");
     await peer.setLocalDescription(await peer.createOffer());
     expect(await gateway.accept(peer.localDescription!.sdp, () => undefined)).toMatchObject({ ok: false, status: 503 });
+    expect(gateway.counters()).toMatchObject({ offers: 2, answered: 1, connected: 1, refusedFull: 1 });
     first.socket.terminate();
     await until(() => gateway.active() === 0, "the place to be freed");
+    // A session that ends is not a peer that never connected.
+    expect(gateway.counters().neverConnected).toBe(0);
   });
 
   it("holds the session limit when offers arrive together", async () => {
@@ -373,6 +380,20 @@ describe("offers", () => {
     expect(gateway.active()).toBe(1);
     await until(() => gateway.active() === 0, "the peer to be dropped", 3000);
     expect(opened).toBe(false);
+    expect(gateway.counters()).toMatchObject({ answered: 1, connected: 0, neverConnected: 1 });
+  });
+
+  it("does not count peers it closes on shutdown as never connected", async () => {
+    const gateway = gatewayFor();
+    const peer = new RTCPeerConnection({});
+    closers.push(() => peer.close());
+    peer.addTransceiver("audio", { direction: "sendrecv" });
+    peer.createDataChannel("events");
+    await peer.setLocalDescription(await peer.createOffer());
+    expect((await gateway.accept(peer.localDescription!.sdp, () => undefined)).ok).toBe(true);
+    gateway.close();
+    await until(() => gateway.active() === 0, "the peer to be closed", 3000);
+    expect(gateway.counters().neverConnected).toBe(0);
   });
 });
 

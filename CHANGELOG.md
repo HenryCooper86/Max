@@ -25,6 +25,11 @@
   native audio device, which `android/scripts/check-webrtc-abi.py` keeps in step with the WebRTC library.
   `ios/scripts/test-webrtc-relay.sh` and `android/scripts/test-webrtc-relay.sh` test them on a simulator and an
   emulator against local relays, in CI too.
+- **WebRTC comes back after a fallback.** A session that could not use WebRTC no longer stays on the WebSocket until the
+  next start: a reconnect a minute or more later tries WebRTC again, in the web SDK and both apps, unless the relay
+  said it has WebRTC off. `GET /metrics` counts what became of WebRTC offers (answered, connected, never connected,
+  and refused by reason), so an operator can see how often clients fall back and why. See
+  [watching it](docs/webrtc.md#watching-it).
 - **Security fixes from code scanning.**
   - Every HTTP route is rate-limited per client address, 1,200 requests a minute by default
     (`RELAY_RATE_LIMIT_PER_MINUTE`, `off` to turn it off), under the routes' own limits.

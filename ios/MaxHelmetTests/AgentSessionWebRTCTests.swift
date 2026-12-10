@@ -22,8 +22,10 @@ final class AgentSessionWebRTCTests: XCTestCase {
         var requests: [URLRequest] = []
         var webRTC: WebRTCRelaySocket?
         var statusOnFallback = ""
+        var askedWebRTC: [Bool] = []
         session.debugUseSockets { [unowned self] request in
             requests.append(request)
+            askedWebRTC.append(self.session.wantsWebRTC)
             if requests.count == 2 { statusOnFallback = self.session.state.statusText }
             if requests.count == 1 {
                 // Nothing listens on port 9: the signalling request fails, as on a relay that cannot be reached.
@@ -45,6 +47,26 @@ final class AgentSessionWebRTCTests: XCTestCase {
         try await waitUntil("ready") { self.session.state.connection == .ready }
         XCTAssertFalse(session.state.overWebRTC)
         XCTAssertTrue(fallback.sent.contains { $0.contains("\"type\":\"session.start\"") })
+        XCTAssertEqual(askedWebRTC, [true, false])
+
+        // A reconnect soon after stays on the WebSocket; one a minute or more later tries WebRTC again.
+        session.debugAdvanceWebRTCClock(by: WebRTCRelaySocket.retryAfter - 1)
+        XCTAssertFalse(session.wantsWebRTC)
+        session.debugAdvanceWebRTCClock(by: 1)
+        XCTAssertTrue(session.wantsWebRTC)
+    }
+
+    func testARelayWithWebRTCOffIsNotAskedAgainWithinASession() {
+        session.debugUseSockets { _ in FakeRelaySocket() }
+        session.start(url: "ws://127.0.0.1:9/agent", allowSelfSignedTls: false, preferWebRTC: true)
+        XCTAssertTrue(session.wantsWebRTC)
+        session.debugWebRTCUnavailable(relayHasItOff: true)
+        session.debugAdvanceWebRTCClock(by: 10 * 60)
+        XCTAssertFalse(session.wantsWebRTC)
+        // The next start asks again.
+        session.stop()
+        session.start(url: "ws://127.0.0.1:9/agent", allowSelfSignedTls: false, preferWebRTC: true)
+        XCTAssertTrue(session.wantsWebRTC)
     }
 }
 

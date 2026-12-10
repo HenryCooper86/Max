@@ -325,6 +325,7 @@ It exports the relay's counters (`max_relay_sessions_total`, `max_relay_rejected
 `max_relay_upstream_failures_total`, audio bytes, Max Speech outcomes and more), gauges for open voice sessions and open
 `/agent` and `/companion` sockets, the number of account names under login backoff, `max_relay_process_uptime_seconds`
 and `max_relay_build_info`. Counters start from zero when the process starts, which Prometheus' `rate()` handles.
+With WebRTC on, it also counts what became of WebRTC offers: see [watching WebRTC](webrtc.md#watching-it).
 
 With Max Cloud on, it also exports the billing counters. Alert on the second one: it means finished sessions could not
 be written to the ledger (they are kept and retried, but something is wrong with the database or its disk).

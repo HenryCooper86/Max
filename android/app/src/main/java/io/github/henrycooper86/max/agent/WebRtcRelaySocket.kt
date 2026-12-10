@@ -34,7 +34,14 @@ import org.webrtc.SessionDescription
 
 /** WebRTC could not be used here (the relay has it off or is full, or the network carries no UDP to it): the
  * session goes on over the WebSocket. */
-class WebRtcUnavailableException(reason: String) : IOException(reason)
+class WebRtcUnavailableException(reason: String) : IOException(reason) {
+    /** The relay answered that it has WebRTC off, which does not change while a session runs. */
+    val relayHasItOff: Boolean get() = message == OFF_REASON
+
+    companion object {
+        const val OFF_REASON = "webrtc refused (404)"
+    }
+}
 
 /**
  * The relay over WebRTC (docs/webrtc.md), as an OkHttp [WebSocket]: the session uses it exactly as it uses the

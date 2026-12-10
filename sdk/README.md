@@ -158,8 +158,9 @@ const agent = new VoiceAgent({ url: "https://relay.example.com", token, transpor
 
 The relay must have it turned on (`WEBRTC=on`, see [WebRTC transport](../docs/webrtc.md)). Where it cannot be used
 (the relay does not offer it, or the network blocks UDP) the SDK connects over the WebSocket instead and emits a
-`webrtc_unavailable` warning, so it is safe to ask for it everywhere. `agent.transport` tells you which one a session
-got. Everything else in this README applies to both.
+`webrtc_unavailable` warning, so it is safe to ask for it everywhere. A reconnect a minute or more later tries WebRTC
+again, unless the relay said it has it off. `agent.transport` tells you which one a session got. Everything else in
+this README applies to both.
 
 ## Pictures
 

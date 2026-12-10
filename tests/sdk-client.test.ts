@@ -1088,7 +1088,7 @@ describe("webrtc transport", () => {
     expect(factory).toHaveBeenCalledTimes(1);
   });
 
-  it("stays on the WebSocket for reconnects after a fallback, and tries WebRTC again on the next start()", async () => {
+  it("stays on the WebSocket for a reconnect soon after a fallback, and tries WebRTC again on the next start()", async () => {
     const { agent, factory } = make();
     const promise = agent.start();
     await vi.advanceTimersByTimeAsync(0);
@@ -1115,6 +1115,57 @@ describe("webrtc transport", () => {
     rtc().serverSends(STARTED);
     await again;
     expect(agent.transport).toBe("webrtc");
+  });
+
+  it("tries WebRTC again at a reconnect a minute or more after it could not be used", async () => {
+    const { agent, factory } = make();
+    const warnings: Array<{ code: string }> = [];
+    agent.on("warning", (w) => warnings.push(w));
+    const promise = agent.start();
+    await vi.advanceTimersByTimeAsync(0);
+    rtc().serverCloses(4990, "webrtc connect timeout");
+    await vi.advanceTimersByTimeAsync(0);
+    const first = FakeSocket.instances[0]!;
+    first.open();
+    first.serverSends(STARTED);
+    await promise;
+
+    // A blip as the session started is over a minute later: the drop reconnects over WebRTC.
+    await vi.advanceTimersByTimeAsync(60_000);
+    first.serverCloses(1006);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(factory).toHaveBeenCalledTimes(2);
+    expect(FakeSocket.instances).toHaveLength(1);
+    rtc().open();
+    rtc().serverSends(STARTED);
+    expect(agent.transport).toBe("webrtc");
+
+    // Unusable again: straight on to the WebSocket, with another warning.
+    rtc().serverCloses(1006);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(factory).toHaveBeenCalledTimes(3);
+    rtc().serverCloses(4990, "webrtc connect timeout");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(FakeSocket.instances).toHaveLength(2);
+    expect(warnings.map((w) => w.code)).toEqual(["webrtc_unavailable", "webrtc_unavailable"]);
+  });
+
+  it("does not try WebRTC again within a start once the relay said it has WebRTC off", async () => {
+    const { agent, factory } = make();
+    const promise = agent.start();
+    await vi.advanceTimersByTimeAsync(0);
+    rtc().serverCloses(4990, "webrtc refused (404)");
+    await vi.advanceTimersByTimeAsync(0);
+    const first = FakeSocket.instances[0]!;
+    first.open();
+    first.serverSends(STARTED);
+    await promise;
+
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    first.serverCloses(1006);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(factory).toHaveBeenCalledTimes(1);
+    expect(FakeSocket.instances).toHaveLength(2);
   });
 
   it("reconnects over WebRTC after a drop, resuming the conversation", async () => {

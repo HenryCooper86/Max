@@ -165,6 +165,8 @@ class WebRtcRelaySocketDeviceTest {
         open(relay("websocketOnlyRelay"), reader)
         waitFor("the socket to give up") { reader.ended.get() }
         assertTrue("${reader.failure.get()}", reader.failure.get() is WebRtcUnavailableException)
+        // The relay said it has WebRTC off: a session does not ask it again until the next start.
+        assertTrue((reader.failure.get() as WebRtcUnavailableException).relayHasItOff)
     }
 
     @Test fun aRefusedTokenIsAnAnswerNotAFallback() {

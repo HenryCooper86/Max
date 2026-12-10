@@ -25,7 +25,13 @@ import {
   type VideoSource
 } from "./video.js";
 import type { ImageEncoder, ImageSource } from "./image.js";
-import { WEBRTC_UNAVAILABLE_CODE, createWebRtcSocket, webRtcSupported } from "./webrtc.js";
+import {
+  WEBRTC_OFF_REASON,
+  WEBRTC_RETRY_AFTER_MS,
+  WEBRTC_UNAVAILABLE_CODE,
+  createWebRtcSocket,
+  webRtcSupported
+} from "./webrtc.js";
 import type { WebRtcSocket, WebRtcSocketOptions } from "./webrtc.js";
 import {
   MAX_TEXT_CHARS,
@@ -365,8 +371,11 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
   private socket: WebSocketLike | undefined;
   /** The current socket when it is a peer connection. */
   private rtcSocket: WebRtcSocket | undefined;
-  /** WebRTC was asked for and could not be used: the WebSocket serves until the next start(). */
-  private rtcUnavailable = false;
+  /**
+   * WebRTC was asked for and could not be used: the WebSocket serves in its place. A reconnect a minute or more
+   * later tries WebRTC again, unless the relay said it has WebRTC off; the next start() always does.
+   */
+  private rtcUnavailable: { at: number; off: boolean } | undefined;
   /** Settles when the microphone is open, or could not be opened. */
   private micReady: Promise<void> = Promise.resolve();
   private socketReady = false;
@@ -503,7 +512,7 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
     const generation = this.generation;
     this.attempts = 0;
     this.authRetried = false;
-    this.rtcUnavailable = false;
+    this.rtcUnavailable = undefined;
     this.isMuted = false;
     this.wantMic = options.microphone !== false;
     this.setLifecycle("connecting");
@@ -1046,7 +1055,7 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
         this.serverState = undefined;
         if (event.code === WEBRTC_UNAVAILABLE_CODE) {
           // Nothing was lost: no session had started. Carry on over the WebSocket.
-          this.rtcUnavailable = true;
+          this.rtcUnavailable = { at: Date.now(), off: event.reason === WEBRTC_OFF_REASON };
           this.emit("warning", {
             code: "webrtc_unavailable",
             message: `WebRTC could not be used (${event.reason || "unavailable"}); using the WebSocket.`
@@ -1080,7 +1089,9 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
   }
 
   private wantsWebRtc(): boolean {
-    if (this.options.transport !== "webrtc" || this.rtcUnavailable) return false;
+    if (this.options.transport !== "webrtc") return false;
+    const unavailable = this.rtcUnavailable;
+    if (unavailable && (unavailable.off || Date.now() - unavailable.at < WEBRTC_RETRY_AFTER_MS)) return false;
     return Boolean(this.options.internals?.webrtc) || webRtcSupported();
   }
 

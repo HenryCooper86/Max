@@ -616,8 +616,11 @@ const webRtcCors = (_req: express.Request, res: express.Response, next: express.
 app.options("/agent/webrtc", webRtcCors, (_req, res) => {
   res.status(204).end();
 });
+// Offers this relay turned away because WebRTC is off: clients that would have used it.
+let webRtcOffersWhileOff = 0;
 app.post("/agent/webrtc", webRtcCors, express.json({ limit: "64kb" }), async (req, res) => {
   if (!webRtc) {
+    webRtcOffersWhileOff += 1;
     res.status(404).json({ ok: false, error: "WebRTC is not turned on for this relay. Use the WebSocket." });
     return;
   }
@@ -903,6 +906,26 @@ registerMetricsSource(() => ({
 }));
 // Billing counters (bookings, failed bookings, top-ups); all zero while Max Cloud is off.
 registerMetricsSource(cloudCounters);
+// What became of WebRTC offers (server/webrtc/gateway.ts): used, refused and why, or answered and never connected.
+registerMetricsSource(() => {
+  const counted = webRtc?.counters();
+  return {
+    webrtc_offers_while_off_total: webRtcOffersWhileOff,
+    ...(counted
+      ? {
+          webrtc_offers_total: counted.offers,
+          webrtc_offers_answered_total: counted.answered,
+          webrtc_peers_connected_total: counted.connected,
+          webrtc_peers_never_connected_total: counted.neverConnected,
+          webrtc_offers_refused_full_total: counted.refusedFull,
+          webrtc_offers_refused_address_busy_total: counted.refusedAddressBusy,
+          webrtc_offers_refused_no_port_total: counted.refusedNoPort,
+          webrtc_offers_refused_bad_offer_total: counted.refusedBadOffer,
+          webrtc_offers_refused_unavailable_total: counted.refusedUnavailable
+        }
+      : {})
+  };
+});
 registerMetricsSource(() => ({ max_cloud_secrets_unreadable: cloudUnreadableSecrets() }));
 app.get("/metrics", (req, res) => {
   const response = metricsResponse(req.headers.authorization);

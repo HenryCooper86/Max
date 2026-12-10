@@ -1,3 +1,4 @@
+import { scryptSync } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -462,6 +463,42 @@ describe("accounts persistence", () => {
     expect(second.sessionUser(registered.token, 2_000)?.username).toBe("boss");
     const login = await second.loginUser("boss", "hunter2-hunter2", 3_000);
     expect(login.ok).toBe(true);
+  });
+
+  it("makes a password hash from older settings again at its owner's next login", async () => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "max-accounts-"));
+    const file = path.join(tempDir, "accounts.json");
+    // An account saved before the stronger settings: Node's default scrypt, a plain hex salt.
+    const salt = "0123456789abcdef0123456789abcdef";
+    const legacy = {
+      id: "5b0c7f1e-2a3d-4c5e-8f90-123456789abc",
+      username: "boss",
+      displayName: "Boss",
+      role: "admin",
+      createdAt: 1,
+      lastLoginAt: 1,
+      salt,
+      passwordHash: scryptSync("hunter2-hunter2", salt, 64).toString("hex")
+    };
+    fs.writeFileSync(file, JSON.stringify({ users: [legacy], sessions: [], invites: [] }));
+    vi.stubEnv("ACCOUNTS_FILE", file);
+    vi.resetModules();
+    const accounts = await import("../server/accounts");
+
+    // A wrong password changes nothing.
+    expect((await accounts.loginUser("boss", "wrong-password", 2_000)).ok).toBe(false);
+    await accounts.flushAccounts();
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).users[0].salt).toBe(salt);
+
+    expect((await accounts.loginUser("boss", "hunter2-hunter2", 3_000)).ok).toBe(true);
+    expect(await accounts.accountsSaved()).toBe(true);
+    const upgraded = JSON.parse(fs.readFileSync(file, "utf8")).users[0];
+    expect(upgraded.salt).toMatch(/^v2:/);
+    expect(upgraded.passwordHash).not.toBe(legacy.passwordHash);
+    // The same password still works, after a restart too.
+    vi.resetModules();
+    const restarted = await import("../server/accounts");
+    expect((await restarted.loginUser("boss", "hunter2-hunter2", 4_000)).ok).toBe(true);
   });
 
   it("keeps a reset link across a restart, storing only a hash of its code", async () => {

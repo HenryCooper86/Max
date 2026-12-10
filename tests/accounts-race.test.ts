@@ -6,8 +6,15 @@ vi.mock("node:crypto", async (importOriginal) => {
   const crypto = await importOriginal<typeof import("node:crypto")>();
   return {
     ...crypto,
-    scrypt(password: string, salt: string, length: number, callback: (error: Error | null, key: Buffer) => void) {
-      crypto.scrypt(password, salt, length, (error, key) => {
+    // Called with scrypt settings, as server/password-hash.ts does.
+    scrypt(
+      password: string,
+      salt: string,
+      length: number,
+      options: import("node:crypto").ScryptOptions,
+      callback: (error: Error | null, key: Buffer) => void
+    ) {
+      crypto.scrypt(password, salt, length, options, (error, key) => {
         if (password === hashing.pausePassword) {
           hashing.pausePassword = "";
           hashing.release = () => callback(error, key);

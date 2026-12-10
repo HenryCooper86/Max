@@ -1,20 +1,9 @@
-// Max Cloud's cryptography: password hashing (scrypt, like server/accounts.ts),
+// Max Cloud's cryptography: password hashing (server/password-hash.ts, shared with server/accounts.ts),
 // opaque bearer tokens stored only as SHA-256 hashes, and AES-256-GCM for the
 // customers' model keys at rest.
 
-import {
-  createCipheriv,
-  createDecipheriv,
-  createHash,
-  randomBytes,
-  scrypt as scryptCallback,
-  timingSafeEqual
-} from "node:crypto";
-import { promisify } from "node:util";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 
-const scrypt = promisify(scryptCallback) as (password: string, salt: string, keylen: number) => Promise<Buffer>;
-
-const SCRYPT_KEY_LENGTH = 64;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 const ENCRYPTION_VERSION = "v2";
@@ -39,21 +28,8 @@ export function newId(prefix: string): string {
   return `${prefix}${randomBytes(12).toString("hex")}`;
 }
 
-export function newPasswordSalt(): string {
-  return randomBytes(16).toString("hex");
-}
-
-export async function hashPassword(password: string, salt: string): Promise<string> {
-  return (await scrypt(password, salt, SCRYPT_KEY_LENGTH)).toString("hex");
-}
-
-/** Constant-time comparison of two hex password hashes. */
-export function passwordHashesMatch(a: string, b: string): boolean {
-  const bufferA = Buffer.from(a, "hex");
-  const bufferB = Buffer.from(b, "hex");
-  if (bufferA.length !== bufferB.length || bufferA.length === 0) return false;
-  return timingSafeEqual(bufferA, bufferB);
-}
+// Password hashing is shared with the relay's own accounts.
+export { hashPassword, newPasswordSalt, passwordHashesMatch, passwordNeedsRehash } from "../password-hash";
 
 // The project id is bound as associated data, so a ciphertext copied onto
 // another project's row does not decrypt there.

@@ -25,6 +25,8 @@ const ENGLISH: Readonly<Record<string, string>> = {
     "The reset link could not be saved. Check accounts.json on the server.",
   "新密码未能保存，请联系管理员。": "The new password could not be saved. Contact an administrator.",
   "重置失败，请重试。": "The password could not be reset. Try again.",
+  "生产环境需要中继令牌才能创建第一个账号：设置 RELAY_AUTH_TOKEN 并重启，然后打开 /app?token=<令牌> 注册管理员。":
+    "A production relay needs a relay token for its first account: set RELAY_AUTH_TOKEN, restart, then open /app?token=<token> to register the admin.",
   "账号未能保存，请联系管理员。": "The account could not be saved. Contact an administrator.",
   "邀请未能保存，请检查服务器上的 accounts.json。":
     "The invitation could not be saved. Check accounts.json on the server.",

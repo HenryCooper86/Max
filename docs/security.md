@@ -179,7 +179,10 @@ The relay has its own optional user accounts for its web app and QA tooling. The
 admin, and from then on authentication is on. Set `AUTH_REGISTRATION=off` once your team has signed up so strangers
 cannot register; add people after that with single-use invitation links from the Admin workspace. With
 `RELAY_AUTH_TOKEN` set, registering takes the token or an invitation even while registration is open, and the operator
-can use the token to make the first account (the admin) on a relay that starts with `AUTH_REGISTRATION=off`. Login sessions last `AUTH_SESSION_DAYS` (default 30). The `/testing` and `/auth/admin` routes need the
+can use the token to make the first account (the admin) on a relay that starts with `AUTH_REGISTRATION=off`. In
+production (`NODE_ENV=production`) the first account always takes the token: with none set, registration is refused
+until one is, so a new relay cannot be claimed by whoever reaches it first. Open `/app?token=<RELAY_AUTH_TOKEN>` to
+register it. Login sessions last `AUTH_SESSION_DAYS` (default 30). The `/testing` and `/auth/admin` routes need the
 relay token or a login, and clearing data needs an admin. Accounts are stored in `accounts.json` in the data directory.
 
 A forgotten password is reset with a single-use link. An admin makes one with **Reset password** on the account in the
@@ -195,7 +198,9 @@ npm run accounts:reset-link -- <username>
 It asks the relay with `RELAY_AUTH_TOKEN`, so it needs that set. The link names `CLOUD_PUBLIC_URL` (or
 `TELEPHONY_PUBLIC_URL`) when one is set, and this machine otherwise.
 
-Passwords are stored as scrypt hashes. Login session tokens are stored as SHA-256 hashes: the token itself is sent to the
+Passwords are stored as scrypt hashes (N=2^15, r=8, p=3: 32 MiB, one of OWASP's recommended settings), in both the
+relay's accounts and Max Cloud. Hashes made before these settings, with Node's defaults, still work, and are made again
+with them at their owner's next login. Login session tokens are stored as SHA-256 hashes: the token itself is sent to the
 client once, in the login or registration response, and never written to disk, so someone who reads `accounts.json` or a
 backup of it cannot sign in with what they find. A file written by an older relay, which held the tokens themselves, is
 rewritten with hashes the first time the relay reads it, and those logins keep working. Old backups made before that

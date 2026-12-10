@@ -15,7 +15,9 @@ and would forget every account whenever it sleeps.
 
 After the first deploy:
 
-1. Open `https://<your-service>.onrender.com/app` and register. The first account is the administrator.
+1. Open `https://<your-service>.onrender.com/app?token=<RELAY_AUTH_TOKEN>`, with the token from the service's
+   Environment, and register. The first account is the administrator; the token is what lets it register. Add the rest
+   of your team with invitation links from Admin → Accounts.
 2. Talk to the agent there, and change it under Admin → Assistant settings. What you save there wins over the template.
 3. Set `AUTH_REGISTRATION=off` under the service's Environment once your team has registered, so strangers cannot sign
    up and spend your voice minutes.
@@ -280,7 +282,7 @@ Note that `RELAY_MAX_PAYLOAD_BYTES` is clamped to 320 KiB–1 MiB; the default i
 | Issue                             | Meaning                                                                                                                                                                                                                          |
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `provider-credentials-missing`    | A live `VOICE_PROVIDER` is set but its key is missing.                                                                                                                                                                           |
-| `access-control-not-configured`   | Production mode with no `RELAY_AUTH_TOKEN` and no accounts: anyone can connect.                                                                                                                                                  |
+| `access-control-not-configured`   | Production mode with no `RELAY_AUTH_TOKEN` and no accounts: anyone can connect, and nobody can make the first account until a token is set.                                                                                      |
 | `open-registration-enabled`       | Production, accounts exist, no relay token, and registration is still on.                                                                                                                                                        |
 | `accounts-storage-unavailable`    | The accounts file cannot be written.                                                                                                                                                                                             |
 | `user-memory-storage-unavailable` | The per-user memory file cannot be written.                                                                                                                                                                                      |

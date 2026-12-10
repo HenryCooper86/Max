@@ -735,23 +735,59 @@ describe("relay process integration", () => {
       ])
     });
 
+    // Nobody can claim the first account without a relay token here.
     const registration = await fetch(`${baseUrl}/auth/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Connection: "close" },
       body: JSON.stringify({ username: "bootstrap-admin", password: "password123" })
     });
-    expect(registration.status).toBe(200);
+    expect(registration.status).toBe(403);
 
+    relay.kill("SIGTERM");
+    await expect(relayExit).resolves.toEqual({ code: 0, signal: null });
+    relay = null;
+
+    // Accounts made earlier (with a token since removed), and registration still open: still not ready.
+    fs.writeFileSync(
+      path.join(tempDir, "accounts.json"),
+      JSON.stringify({
+        users: [
+          {
+            id: "5b0c7f1e-2a3d-4c5e-8f90-123456789abc",
+            username: "bootstrap-admin",
+            displayName: "Admin",
+            role: "admin",
+            createdAt: 1,
+            lastLoginAt: 1,
+            salt: "0123456789abcdef0123456789abcdef",
+            passwordHash: "ab".repeat(64)
+          }
+        ],
+        sessions: [],
+        invites: []
+      })
+    );
+    const restarted = await startRelay(baseUrl, {
+      ...process.env,
+      STUDIO_DIR: tempDir,
+      PORT: String(port),
+      NODE_ENV: "production",
+      VOICE_PROVIDER: "mock",
+      RELAY_AUTH_TOKEN: "",
+      AUTH_REGISTRATION: "on",
+      ACCOUNTS_FILE: path.join(tempDir, "accounts.json"),
+      USER_MEMORY_FILE: "off",
+      TESTING_DATABASE: "off",
+      TESTING_HISTORY_DIR: "off"
+    });
     const openRegistration = await fetch(`${baseUrl}/ready`, { headers: { Connection: "close" } });
     expect(openRegistration.status).toBe(503);
     expect((await openRegistration.json()) as { issues: string[] }).toMatchObject({
       issues: expect.arrayContaining(["open-registration-enabled"])
     });
-
-    relay.kill("SIGTERM");
-    await expect(relayExit).resolves.toEqual({ code: 0, signal: null });
-    relay = null;
-  });
+    restarted.child.kill("SIGTERM");
+    await restarted.exited;
+  }, 30_000);
 
   it("reports a usage file and a campaigns file it cannot read on /ready, keeps both, and stays unready after a restart", async () => {
     const port = await reservePort();
@@ -1035,6 +1071,47 @@ describe("relay process integration", () => {
     run.child.kill("SIGTERM");
     await run.exited;
   }, 45_000);
+
+  it("in production without a relay token, lets nobody claim the first (admin) account", async () => {
+    const port = await reservePort();
+    const baseUrl = `http://127.0.0.1:${port}`;
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "max-relay-first-account-"));
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      STUDIO_DIR: tempDir,
+      PORT: String(port),
+      NODE_ENV: "production",
+      VOICE_PROVIDER: "mock",
+      AUTH_REGISTRATION: "on",
+      ACCOUNTS_FILE: path.join(tempDir, "accounts.json"),
+      USER_MEMORY_FILE: "off",
+      TESTING_DATABASE: "off",
+      TESTING_HISTORY_DIR: "off"
+    };
+    delete env.RELAY_AUTH_TOKEN;
+    const signUp = (token?: string) =>
+      fetch(`${baseUrl}/auth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ username: "first", password: "password123" })
+      });
+    const open = await startRelay(baseUrl, env);
+    const refused = await signUp();
+    expect(refused.status).toBe(403);
+    expect(((await refused.json()) as { error: string }).error).toContain("RELAY_AUTH_TOKEN");
+    expect(fs.existsSync(path.join(tempDir, "accounts.json"))).toBe(false);
+    open.child.kill("SIGTERM");
+    await open.exited;
+
+    // The operator sets a token, restarts, and makes the account with it.
+    const guarded = await startRelay(baseUrl, { ...env, RELAY_AUTH_TOKEN: "integration-operator-token" });
+    expect((await signUp()).status).toBe(403);
+    const made = await signUp("integration-operator-token");
+    expect(made.status).toBe(200);
+    expect(((await made.json()) as { user: { role: string } }).user.role).toBe("admin");
+    guarded.child.kill("SIGTERM");
+    await guarded.exited;
+  }, 30_000);
 
   it("keeps taking /agent upgrades while the usage ledger is quarantined when no per-user limit is set", async () => {
     const port = await reservePort();

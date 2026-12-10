@@ -133,10 +133,12 @@ describe("relay operability", () => {
       return seen;
     };
     expect(await statuses("rider")).toEqual([401, 401, 401, 401, 401, 429]);
-    expect(await statuses("nobody")).toEqual([401, 401, 401, 401, 401, 429]);
+    // Even the right password is refused while the lock holds. Checked at once: the first lock
+    // lasts a second, which a slow machine can spend on the six attempts below.
     const locked = await post(`${baseUrl}/auth/login`, { username: "rider", password: "password123" });
     expect(locked.status).toBe(429);
     expect(Number(locked.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(await statuses("nobody")).toEqual([401, 401, 401, 401, 401, 429]);
 
     // Every log line is one JSON object.
     const lines = logs()

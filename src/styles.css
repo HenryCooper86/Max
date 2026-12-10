@@ -12414,3 +12414,94 @@ button.opsCard:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* Architecture: the animated diagrams (src/architecture), on /architecture and under "How it fits together". */
+.architecturePage {
+  padding-block: clamp(32px, 6vw, 72px) clamp(64px, 8vw, 112px);
+}
+
+.archActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.archIndex {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 28px;
+}
+
+.archIndex a {
+  padding: 6px 12px;
+  border: var(--line-w) solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  text-decoration: none;
+}
+
+.archIndex a:hover {
+  border-color: var(--line-hover);
+  color: var(--text);
+}
+
+.archSection .sectionHead h2 {
+  max-width: none;
+}
+
+.archFigure {
+  margin: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+/* Below this the labels would be too small to read: the drawing keeps its size and scrolls sideways. */
+.archFigure svg {
+  display: block;
+  min-width: 720px;
+}
+
+.archTeaser {
+  margin-top: clamp(32px, 4vw, 48px);
+}
+
+.archMore {
+  margin: 24px 0 0;
+}
+
+.archPoints {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px 24px;
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.archPoints li {
+  position: relative;
+  padding-left: 18px;
+  color: var(--text-2);
+  font-size: var(--fs-15);
+  line-height: 1.55;
+}
+
+.archPoints li::before {
+  content: "";
+  position: absolute;
+  top: 0.6em;
+  left: 0;
+  width: 8px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+/* The page's pause button stops every diagram where it is. */
+.archPaused .archFigure svg *,
+.archPaused .archFigure svg {
+  animation-play-state: paused !important;
+}

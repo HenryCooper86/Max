@@ -5,6 +5,7 @@
 | Guide                                         | Read it when                                                                   |
 | --------------------------------------------- | ------------------------------------------------------------------------------ |
 | [Getting started](getting-started.md)         | You are new: from clone to a voice agent in your app, then production          |
+| [Architecture](architecture.md)               | How it fits together, in animated diagrams and sequence charts                 |
 | [Web SDK](../sdk/README.md)                   | You are adding the agent to a web page or a React app                          |
 | [Troubleshooting the SDK](troubleshooting.md) | The widget or SDK fails: HTTPS, microphone, blocked origins, close codes, iOS  |
 | [Tools](tools.md)                             | The agent should read your data or take actions                                |

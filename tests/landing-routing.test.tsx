@@ -43,6 +43,17 @@ describe("top-level routing", () => {
     expect(at("/", "#/testing")).toEqual({ surface: "app", redirect: "/app#/testing" });
     expect(at("/", "#/administrator")).toEqual({ surface: "landing" });
   });
+
+  it("sends an invitation link made before the app moved to /app to the sign-up form there", () => {
+    expect(at("/", "", "?invite=inv_abc")).toEqual({ surface: "app", redirect: "/app?invite=inv_abc" });
+    expect(at("/", "#top", "?lang=en&invite=inv_abc")).toEqual({
+      surface: "app",
+      redirect: "/app?lang=en&invite=inv_abc#top"
+    });
+    // Only at the root: the configurator and pricing pages have no invitations.
+    expect(at("/pricing", "", "?invite=inv_abc")).toEqual({ surface: "pricing" });
+    expect(at("/", "", "?invited=yes")).toEqual({ surface: "landing" });
+  });
 });
 
 describe("device marks", () => {

@@ -880,6 +880,88 @@ describe("relay process integration", () => {
     expect(fs.existsSync(ledger)).toBe(true);
   }, 30_000);
 
+  it("signs up through invitations on a token-protected relay with registration closed, as production runs", async () => {
+    const port = await reservePort();
+    const baseUrl = `http://127.0.0.1:${port}`;
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "max-relay-invites-"));
+    const run = await startRelay(baseUrl, {
+      ...process.env,
+      STUDIO_DIR: tempDir,
+      PORT: String(port),
+      NODE_ENV: "production",
+      VOICE_PROVIDER: "mock",
+      RELAY_AUTH_TOKEN: "integration-operator-token",
+      AUTH_REGISTRATION: "off",
+      ACCOUNTS_FILE: path.join(tempDir, "accounts.json"),
+      USER_MEMORY_FILE: "off",
+      TESTING_DATABASE: "off",
+      TESTING_HISTORY_DIR: "off"
+    });
+    const post = (route: string, body: unknown, token?: string) =>
+      fetch(`${baseUrl}${route}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify(body)
+      });
+
+    // The sign-in page is told registration takes an invitation.
+    const health = (await (await fetch(`${baseUrl}/health`)).json()) as { auth: unknown };
+    expect(health.auth).toEqual({ enabled: false, registrationOpen: false, inviteRequired: true });
+
+    // No accounts yet: only the operator, with the relay token, can make the first (the admin).
+    expect((await post("/auth/register", { username: "stranger", password: "password123" })).status).toBe(403);
+    const boot = await post(
+      "/auth/register",
+      { username: "owner", password: "owner-password" },
+      "integration-operator-token"
+    );
+    expect(boot.status).toBe(200);
+    const owner = (await boot.json()) as { token: string; user: { role: string } };
+    expect(owner.user.role).toBe("admin");
+    // And only the first.
+    expect(
+      (await post("/auth/register", { username: "again", password: "password123" }, "integration-operator-token"))
+        .status
+    ).toBe(400);
+
+    // An invitation, made by the admin, whose link lost nothing but gained a full stop in a chat app.
+    const created = (await (await post("/auth/admin/invites", {}, owner.token)).json()) as { invite: { code: string } };
+    const invited = await post("/auth/register", {
+      username: "rider",
+      password: "password123",
+      inviteCode: `${created.invite.code}.`
+    });
+    expect(invited.status).toBe(200);
+    const rider = (await invited.json()) as { token: string; user: { role: string } };
+    expect(rider.user.role).toBe("tester");
+    // Saved before it was answered: the file already has the account.
+    const saved = JSON.parse(fs.readFileSync(path.join(tempDir, "accounts.json"), "utf8")) as {
+      users: { username: string }[];
+    };
+    expect(saved.users.map((user) => user.username).sort()).toEqual(["owner", "rider"]);
+    // Single use.
+    expect(
+      (await post("/auth/register", { username: "rider2", password: "password123", inviteCode: created.invite.code }))
+        .status
+    ).toBe(400);
+    expect((await post("/auth/login", { username: "rider", password: "password123" })).status).toBe(200);
+
+    // Guessing at the current password with the session token is held back, as logins are.
+    const guesses: number[] = [];
+    for (let attempt = 0; attempt < 7; attempt += 1) {
+      const answer = await post(
+        "/auth/password",
+        { currentPassword: `guess-${attempt}-xx`, newPassword: "taken-over-1" },
+        rider.token
+      );
+      guesses.push(answer.status);
+    }
+    expect(guesses.slice(0, 5)).toEqual([400, 400, 400, 400, 400]);
+    expect(guesses.at(-1)).toBe(429);
+    run.child.kill("SIGTERM");
+    await run.exited;
+  }, 30_000);
+
   it("keeps taking /agent upgrades while the usage ledger is quarantined when no per-user limit is set", async () => {
     const port = await reservePort();
     const baseUrl = `http://127.0.0.1:${port}`;

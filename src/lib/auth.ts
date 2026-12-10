@@ -34,6 +34,7 @@ import type { StudioActivation } from "../../shared/cloud-studio";
 import { relayAuthToken } from "./persistence";
 import { requestJson, type ApiResult } from "./api-client";
 import { readStoredLanguage } from "./i18n";
+import { APP_PATH } from "./routes";
 
 const AUTH_TOKEN_KEY = "max.authToken";
 let fallbackAuthToken: string | null = null;
@@ -273,9 +274,23 @@ export function cloudInviteUrl(code: string): string {
   return `${window.location.origin}/console?invite=${encodeURIComponent(code)}`;
 }
 
-/** The full invite URL a new tester opens to register. */
+/**
+ * Whether the sign-in page offers registration without an invite. A relay with a relay token takes it (or an invite)
+ * from whoever registers, even while registration is open; the operator, holding it, may also make the first
+ * account while registration is closed. Unknown (the relay not heard from yet): offered, as before.
+ */
+export function gateOffersRegistration(
+  auth: { enabled: boolean; registrationOpen: boolean; inviteRequired?: boolean } | undefined,
+  operatorToken: boolean
+): boolean {
+  if (!auth) return true;
+  if (auth.registrationOpen) return !auth.inviteRequired || operatorToken;
+  return !auth.enabled && operatorToken;
+}
+
+/** The full invite URL a new tester opens to register: the app's sign-in page, which reads the code. */
 export function inviteUrl(code: string): string {
-  return `${window.location.origin}/?invite=${encodeURIComponent(code)}`;
+  return `${window.location.origin}${APP_PATH}?invite=${encodeURIComponent(code)}`;
 }
 
 /**

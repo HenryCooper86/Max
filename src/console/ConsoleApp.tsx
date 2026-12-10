@@ -113,6 +113,33 @@ export function NotEnabled() {
   );
 }
 
+/**
+ * An invitation opened in a browser already logged in to Max Cloud. It is for a new account, so it needs logging out
+ * first; opening the dashboard of the account already here would look like a link that does not work.
+ */
+function InvitationWhileLoggedIn({ onLogout, onKeep }: { onLogout: () => void; onKeep: () => void }) {
+  const say = useSay();
+  return (
+    <section className="cxCard cxAuth" aria-labelledby="cx-invite-here">
+      <h1 id="cx-invite-here">{say("这是一个新账户的邀请", "This invitation is for a new account")}</h1>
+      <p className="cxMuted">
+        {say(
+          "此浏览器已登录一个 Max Cloud 账户。请先退出登录，再用邀请创建新账户。",
+          "This browser is logged in to a Max Cloud account. Log out first to create a new one with the invitation."
+        )}
+      </p>
+      <div className="cxRow">
+        <button className="siteButton" type="button" onClick={onLogout}>
+          {say("退出并使用邀请", "Log out and use the invitation")}
+        </button>
+        <button className="siteButton quiet" type="button" onClick={onKeep}>
+          {say("继续使用当前账户", "Keep using this account")}
+        </button>
+      </div>
+    </section>
+  );
+}
+
 function Console() {
   const say = useSay();
   const api = useMemo(() => createCloudApi(), []);
@@ -188,6 +215,8 @@ function Console() {
   };
 
   const session: Session | null = useMemo(() => (token ? { api, token, fail } : null), [api, token, fail]);
+  // An invitation in the address while logged in: asked about before the dashboard opens.
+  const [pendingInvite, setPendingInvite] = useState(() => new URLSearchParams(window.location.search).has("invite"));
 
   return (
     <div className="site cxSite">
@@ -197,6 +226,14 @@ function Console() {
           <NotEnabled />
         ) : resetToken !== null ? (
           <ResetPasswordCard api={api} token={resetToken} onError={fail} onDone={passwordReset} />
+        ) : session && pendingInvite ? (
+          <InvitationWhileLoggedIn
+            onLogout={logout}
+            onKeep={() => {
+              window.history.replaceState(null, "", window.location.pathname);
+              setPendingInvite(false);
+            }}
+          />
         ) : session ? (
           <Dashboard session={session} onSignedOut={signedOutEverywhere} />
         ) : (
@@ -206,6 +243,7 @@ function Console() {
             invite={inviteFromLocation(window.location.search)}
             onSignedIn={(next) => {
               setNotice(null);
+              setPendingInvite(false);
               changeToken(next);
               // The invitation is used up: keep it out of the address bar and history.
               if (window.location.search) window.history.replaceState(null, "", window.location.pathname);

@@ -275,7 +275,7 @@ describe("AccountManagement", () => {
     expect(text(renderer!.root)).not.toContain("邀请链接已复制 ✓");
     const recoveryLink = renderer!.root.findByProps({ "aria-label": "手动复制邀请链接" });
     expect(recoveryLink.props.readOnly).toBe(true);
-    expect(recoveryLink.props.value).toBe("https://max.example/?invite=invite_created");
+    expect(recoveryLink.props.value).toBe("https://max.example/app?invite=invite_created");
     expect(adminAccountApi.fetchOverview).toHaveBeenCalledTimes(2);
   });
 

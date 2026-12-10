@@ -9,10 +9,13 @@ type Mode = "signup" | "login";
 const MODES: readonly Mode[] = ["signup", "login"];
 const MIN_PASSWORD_LENGTH = 10;
 
-/** The invitation code in the page address (`/console?invite=cinv_…`), if any. */
+/**
+ * The invitation code in the page address (`/console?invite=cinv_…`), if any. A link pasted through a chat app can
+ * come with a stray character on either side (a full stop, a bracket): the code is still found in it.
+ */
 export function inviteFromLocation(search: string): string {
-  const code = new URLSearchParams(search).get("invite")?.trim() ?? "";
-  return /^cinv_[0-9a-f]{32}$/.test(code) ? code : "";
+  const value = new URLSearchParams(search).get("invite") ?? "";
+  return /cinv_[0-9a-f]{32}(?![0-9a-f])/.exec(value)?.[0] ?? "";
 }
 
 /**

@@ -7,6 +7,7 @@ import {
   changePassword,
   createInvite,
   deleteUser,
+  inviteCodeIn,
   listInvites,
   listUsers,
   loginUser,
@@ -143,6 +144,35 @@ describe("invites and admin user management", () => {
     expect(listInvites(3_500)).toEqual([]);
     const reused = await registerUser("rider-two", "password123", undefined, 4_000, invite.code);
     expect(reused).toMatchObject({ ok: false, error: expect.stringContaining("邀请") });
+  });
+
+  it("finds the code in an invite link damaged on the way, and nothing else", async () => {
+    await registerUser("boss", "hunter2-hunter2", undefined, 1_000);
+    config.authRegistration = false;
+    // A chat app's autolink took the full stop after the link, or the code came with brackets round it.
+    const first = createInvite("boss", 2_000);
+    expect(inviteCodeIn(`${first.code}.`)).toBe(first.code);
+    expect(inviteCodeIn(`(${first.code})`)).toBe(first.code);
+    expect((await registerUser("dotted", "password123", undefined, 3_000, ` ${first.code}.`)).ok).toBe(true);
+    // A code with a digit more, or one that is part of a longer word, is not that code.
+    const second = createInvite("boss", 2_000);
+    expect((await registerUser("longer", "password123", undefined, 3_000, `${second.code}0`)).ok).toBe(false);
+    expect((await registerUser("prefixed", "password123", undefined, 3_000, `x${second.code}`)).ok).toBe(false);
+    expect((await registerUser("cloud", "password123", undefined, 3_000, `c${second.code}`)).ok).toBe(false);
+    expect(listInvites(3_000).map((item) => item.code)).toEqual([second.code]);
+  });
+
+  it("lets the operator, holding the relay token, make the first account while registration is closed", async () => {
+    config.authRegistration = false;
+    // Nobody else can: with registration closed and no accounts, there is no admin to make an invite.
+    expect((await registerUser("stranger", "password123", undefined, 1_000)).ok).toBe(false);
+    const first = await registerUser("boss", "hunter2-hunter2", undefined, 1_000, undefined, { operator: true });
+    expect(first).toMatchObject({ ok: true, user: { role: "admin" } });
+    // Only the first: after that the token is no invitation.
+    expect((await registerUser("second", "password123", undefined, 2_000, undefined, { operator: true })).ok).toBe(
+      false
+    );
+    expect(userCount()).toBe(1);
   });
 
   it("expires and revokes invites", async () => {
@@ -364,7 +394,7 @@ describe("accounts persistence", () => {
     const registered = await first.registerUser("boss", "hunter2-hunter2", "QA Lead", 1_000);
     expect(registered.ok).toBe(true);
     if (!registered.ok) return;
-    await first.flushAccounts();
+    expect(await first.accountsSaved()).toBe(true);
 
     // "Restart": a fresh module instance loading the same file.
     vi.resetModules();
@@ -373,5 +403,16 @@ describe("accounts persistence", () => {
     expect(second.sessionUser(registered.token, 2_000)?.username).toBe("boss");
     const login = await second.loginUser("boss", "hunter2-hunter2", 3_000);
     expect(login.ok).toBe(true);
+  });
+
+  it("says when the accounts file could not be written", async () => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "max-accounts-"));
+    // A folder where the file is written first: the write fails.
+    fs.mkdirSync(path.join(tempDir, "accounts.json.write"));
+    vi.stubEnv("ACCOUNTS_FILE", path.join(tempDir, "accounts.json"));
+    vi.resetModules();
+    const accounts = await import("../server/accounts");
+    expect((await accounts.registerUser("boss", "hunter2-hunter2", undefined, 1_000)).ok).toBe(true);
+    expect(await accounts.accountsSaved()).toBe(false);
   });
 });

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  gateOffersRegistration,
   authToken,
   fetchCurrentUser,
   fetchUserMemorySummary,
@@ -197,5 +198,23 @@ describe("user memory controls", () => {
       method: "DELETE",
       headers: { "Accept-Language": "zh-CN", Authorization: "Bearer sess_valid" }
     });
+  });
+});
+
+describe("what the sign-in page offers", () => {
+  it("offers registration only where the relay will take it", () => {
+    // Open, no relay token: anyone may.
+    expect(gateOffersRegistration({ enabled: true, registrationOpen: true }, false)).toBe(true);
+    // Open, but the relay has a token: only whoever holds it; everyone else needs an invitation.
+    expect(gateOffersRegistration({ enabled: true, registrationOpen: true, inviteRequired: true }, false)).toBe(false);
+    expect(gateOffersRegistration({ enabled: true, registrationOpen: true, inviteRequired: true }, true)).toBe(true);
+    // Closed: an invitation, except the operator making the very first account.
+    expect(gateOffersRegistration({ enabled: true, registrationOpen: false, inviteRequired: true }, true)).toBe(false);
+    expect(gateOffersRegistration({ enabled: false, registrationOpen: false, inviteRequired: true }, true)).toBe(true);
+    expect(gateOffersRegistration({ enabled: false, registrationOpen: false, inviteRequired: true }, false)).toBe(
+      false
+    );
+    // Not heard from the relay yet.
+    expect(gateOffersRegistration(undefined, false)).toBe(true);
   });
 });

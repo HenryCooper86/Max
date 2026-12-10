@@ -3158,6 +3158,12 @@ time,
     text-align: left;
   }
 
+  /* A card on its own, with no hero beside it. */
+  .loginStage.single {
+    grid-template-columns: minmax(0, 420px);
+    justify-content: center;
+  }
+
   .loginMascot {
     width: min(420px, 92%);
     margin: 0 0 12px -40px;
@@ -11778,6 +11784,10 @@ button.opsCard:disabled {
 
 .cxAuth {
   width: min(100%, 440px);
+}
+
+.cxAuth > .cxRow {
+  margin-top: 20px;
 }
 
 .cxAuth h1 {

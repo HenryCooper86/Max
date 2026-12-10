@@ -83,6 +83,12 @@ describe("console signup form", () => {
     expect(inviteFromLocation(`?invite=${code}`)).toBe(code);
     expect(inviteFromLocation("?invite=garbage")).toBe("");
     expect(inviteFromLocation("")).toBe("");
+    // A link that gained a full stop or a bracket on the way still carries its code.
+    expect(inviteFromLocation(`?invite=${code}.`)).toBe(code);
+    expect(inviteFromLocation(`?invite=${code})`)).toBe(code);
+    expect(inviteFromLocation(`?invite=%20${code}%20`)).toBe(code);
+    // But not a code with a digit more.
+    expect(inviteFromLocation(`?invite=${code}a`)).toBe("");
   });
 
   it("opens on Create account with the invitation filled in, else on Log in", () => {

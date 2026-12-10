@@ -177,7 +177,9 @@ The relay has no limit on the number of concurrent sessions or on spend. Set spe
 
 The relay has its own optional user accounts for its web app and QA tooling. The first registered account becomes the
 admin, and from then on authentication is on. Set `AUTH_REGISTRATION=off` once your team has signed up so strangers
-cannot register. Login sessions last `AUTH_SESSION_DAYS` (default 30). The `/testing` and `/auth/admin` routes need the
+cannot register; add people after that with single-use invitation links from the Admin workspace. With
+`RELAY_AUTH_TOKEN` set, registering takes the token or an invitation even while registration is open, and the operator
+can use the token to make the first account (the admin) on a relay that starts with `AUTH_REGISTRATION=off`. Login sessions last `AUTH_SESSION_DAYS` (default 30). The `/testing` and `/auth/admin` routes need the
 relay token or a login, and clearing data needs an admin. Accounts are stored in `accounts.json` in the data directory.
 
 Passwords are stored as scrypt hashes. Login session tokens are stored as SHA-256 hashes: the token itself is sent to the

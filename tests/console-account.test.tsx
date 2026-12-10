@@ -269,3 +269,32 @@ describe("the reset path", () => {
     expect(resetTokenFromLocation("")).toBe("");
   });
 });
+
+describe("an invitation opened while logged in", () => {
+  afterEach(() => navigate("http://localhost/console"));
+
+  it("asks first, instead of opening the dashboard as if the link did nothing", async () => {
+    const code = `cinv_${"b".repeat(32)}`;
+    navigate(`http://localhost/console?invite=${code}`);
+    await renderSignedIn();
+    expect(host.textContent).toContain("这是一个新账户的邀请");
+    expect(host.querySelector("#account")).toBeNull();
+
+    // Logging out opens the sign-up form with the invitation filled in.
+    const out = [...host.querySelectorAll("button")].find((button) => button.textContent === "退出并使用邀请")!;
+    await click(out);
+    await settle();
+    expect(localStorage.getItem("max.cloud.token.v1")).toBeNull();
+    expect(host.querySelector<HTMLInputElement>("input[aria-describedby=cx-invite-hint]")?.value).toBe(code);
+  });
+
+  it("can be set aside to go on with the account already here", async () => {
+    navigate(`http://localhost/console?invite=cinv_${"c".repeat(32)}`);
+    await renderSignedIn();
+    const keep = [...host.querySelectorAll("button")].find((button) => button.textContent === "继续使用当前账户")!;
+    await click(keep);
+    await settle();
+    expect(host.querySelector("#account")).not.toBeNull();
+    expect(window.location.search).toBe("");
+  });
+});

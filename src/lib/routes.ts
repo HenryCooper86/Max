@@ -31,5 +31,9 @@ export function resolveRoute(location: { pathname: string; hash: string; search?
   if (path === "/" && /^#\/(admin|testing)(\/|\?|$)/.test(location.hash)) {
     return { surface: "app", redirect: `${APP_PATH}${location.search ?? ""}${location.hash}` };
   }
+  // Invitation links made before the app moved to /app pointed at the root: they still open the sign-up form.
+  if (path === "/" && new URLSearchParams(location.search ?? "").has("invite")) {
+    return { surface: "app", redirect: `${APP_PATH}${location.search ?? ""}${location.hash}` };
+  }
   return { surface: "landing" };
 }

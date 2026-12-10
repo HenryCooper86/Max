@@ -644,7 +644,10 @@ authenticated web app. Native apps connect by pasting the relay token (or a
 session token) into their 认证令牌 field. Login/registration attempts are
 rate-limited per IP (`AUTH_ATTEMPTS_PER_MINUTE`, default 10). On relays with
 `RELAY_AUTH_TOKEN` set, self-registration additionally requires that token (or
-an invite) — otherwise a stranger could mint a session that bypasses it. Users
+an invite) — otherwise a stranger could mint a session that bypasses it — and
+`/health` says so (`auth.inviteRequired`), so the sign-in page offers
+registration only to those who can use it. The token also lets the operator
+make the first account while `AUTH_REGISTRATION=off`. Users
 change their own password via `POST /auth/password` (current + new password;
 revokes their other sessions, including open WebSockets). Logout, account
 deletion, and session expiry also disconnect matching live sockets. Set
@@ -655,7 +658,7 @@ the plug-and-play local demo mode.
 
 Admins onboard testers without reopening registration: the 账号管理 section in
 the full-width Admin workspace lists every account, generates **single-use 7-day invite
-links** (`/?invite=inv_…`, auto-copied; `POST /auth/admin/invites`, revoke via
+links** (`/app?invite=inv_…`, auto-copied; `POST /auth/admin/invites`, revoke via
 `/auth/admin/invites/revoke`), and deletes tester accounts (their sessions die
 with them; admin accounts cannot be deleted — `POST /auth/admin/users/delete`,
 overview at `GET /auth/admin/overview`). Reviewers and administrators can copy

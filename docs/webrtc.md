@@ -108,6 +108,14 @@ started does not keep it off WebRTC for good. A relay that answered that it has 
 the next `start()`. On a network that blocks UDP, that costs a reconnect the 8 seconds of waiting at most once a
 minute. A refused token or origin is not a reason to fall back: it fails the same way on both transports.
 
+A relay with WebRTC on says so in every `session.started` (`webrtc: true`), over either transport. When a session
+starts without it, the relay has WebRTC off or is older than WebRTC, and the SDK remembers that relay in the page's
+`localStorage`: the next page load goes straight to the WebSocket, with no request and no warning. Without that, every
+page load would send a request that fails, and on a relay older than WebRTC the browser writes a CORS error to its
+console, which a page cannot hide. The memory is per relay address, holds no token, and is forgotten as soon as a
+session there says `webrtc: true`, so turning WebRTC on reaches a page at its next start after one session on the
+WebSocket.
+
 ## Watching it
 
 With `METRICS_TOKEN` set ([metrics](deployment.md#metrics)), `GET /metrics` says how often clients got WebRTC and why

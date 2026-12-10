@@ -979,6 +979,20 @@ describe("webrtc transport", () => {
 
   const MIC_TRACK = { kind: "audio", id: "mic" } as unknown as MediaStreamTrack;
   const RESUMABLE = { ...STARTED, resume: "rsm_abcdefghijklmnopqrstuvwxyz012345" };
+  /** A session on a relay that takes WebRTC offers, started over the WebSocket because WebRTC failed. */
+  const STARTED_WEBRTC_ON = { ...STARTED, webrtc: true };
+  const MEMORY_KEY = "max-voice-agent:webrtc-not-offered:https://relay.example.com/prefix/agent/webrtc";
+
+  /** Stands in for the page's localStorage, which lives on across page loads. */
+  function memoryStorage() {
+    const items = new Map<string, string>();
+    return {
+      items,
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => void items.set(key, value),
+      removeItem: (key: string) => void items.delete(key)
+    };
+  }
   const rtc = () => FakeRtcSocket.instances.at(-1)!;
 
   /** The fake audio, plus the stream methods and a microphone track that exists once startMic ran. */
@@ -1012,6 +1026,7 @@ describe("webrtc transport", () => {
       internals: {
         WebSocket: FakeSocket,
         audio: a.audio,
+        storage: memoryStorage(),
         ...(webrtc ? { webrtc: factory } : {}),
         ...options.internals
       }
@@ -1096,7 +1111,7 @@ describe("webrtc transport", () => {
     await vi.advanceTimersByTimeAsync(0);
     const first = FakeSocket.instances[0]!;
     first.open();
-    first.serverSends(STARTED);
+    first.serverSends(STARTED_WEBRTC_ON);
     await promise;
 
     first.serverCloses(1006);
@@ -1104,7 +1119,7 @@ describe("webrtc transport", () => {
     expect(FakeSocket.instances).toHaveLength(2);
     expect(factory).toHaveBeenCalledTimes(1);
     FakeSocket.instances[1]!.open();
-    FakeSocket.instances[1]!.serverSends(STARTED);
+    FakeSocket.instances[1]!.serverSends(STARTED_WEBRTC_ON);
 
     agent.stop();
     const again = agent.start();
@@ -1127,7 +1142,7 @@ describe("webrtc transport", () => {
     await vi.advanceTimersByTimeAsync(0);
     const first = FakeSocket.instances[0]!;
     first.open();
-    first.serverSends(STARTED);
+    first.serverSends(STARTED_WEBRTC_ON);
     await promise;
 
     // A blip as the session started is over a minute later: the drop reconnects over WebRTC.
@@ -1166,6 +1181,115 @@ describe("webrtc transport", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(factory).toHaveBeenCalledTimes(1);
     expect(FakeSocket.instances).toHaveLength(2);
+  });
+
+  it("remembers across page loads a relay that started a session without WebRTC, until it says it has it", async () => {
+    const storage = memoryStorage();
+    // An older relay, without the WebRTC route: the browser's request fails, and the session runs on the WebSocket.
+    const first = make({ token: "tok", internals: { storage } });
+    const warnings: Array<{ code: string }> = [];
+    first.agent.on("warning", (w) => warnings.push(w));
+    const promise = first.agent.start();
+    await vi.advanceTimersByTimeAsync(0);
+    rtc().serverCloses(4990, "webrtc signalling failed");
+    await vi.advanceTimersByTimeAsync(0);
+    FakeSocket.instances[0]!.open();
+    FakeSocket.instances[0]!.serverSends(STARTED);
+    await promise;
+    expect(warnings.map((w) => w.code)).toEqual(["webrtc_unavailable"]);
+    // Kept under the relay's address alone: never a token.
+    expect([...storage.items.keys()]).toEqual([MEMORY_KEY]);
+    first.agent.stop();
+
+    // The next page load goes straight to the WebSocket: no request, no warning.
+    const second = make({ token: "tok", internals: { storage } });
+    const quiet: Array<{ code: string }> = [];
+    second.agent.on("warning", (w) => quiet.push(w));
+    const again = second.agent.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(second.factory).not.toHaveBeenCalled();
+    expect(FakeSocket.instances).toHaveLength(2);
+    FakeSocket.instances[1]!.open();
+    // The relay was updated and has WebRTC on now: it says so, and the next start uses it.
+    FakeSocket.instances[1]!.serverSends(STARTED_WEBRTC_ON);
+    await again;
+    expect(quiet).toEqual([]);
+    expect(storage.items.size).toBe(0);
+    second.agent.stop();
+    const third = second.agent.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(second.factory).toHaveBeenCalledTimes(1);
+    rtc().open();
+    rtc().serverSends(STARTED_WEBRTC_ON);
+    await third;
+    expect(second.agent.transport).toBe("webrtc");
+  });
+
+  it("forgets a relay without WebRTC once a session there runs over WebRTC", async () => {
+    const storage = memoryStorage();
+    storage.setItem(MEMORY_KEY, "1");
+    const { agent, factory } = make({ internals: { storage } });
+    const promise = agent.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(factory).not.toHaveBeenCalled();
+    FakeSocket.instances[0]!.open();
+    FakeSocket.instances[0]!.serverSends(STARTED);
+    await promise;
+    expect(storage.items.has(MEMORY_KEY)).toBe(true);
+
+    // Someone else's page on this relay found it has WebRTC now (another tab, say): a session over WebRTC clears it.
+    storage.removeItem(MEMORY_KEY);
+    const other = make({ internals: { storage } });
+    const otherStart = other.agent.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(other.factory).toHaveBeenCalledTimes(1);
+    storage.setItem(MEMORY_KEY, "1");
+    rtc().open();
+    rtc().serverSends(STARTED);
+    await otherStart;
+    expect(storage.items.has(MEMORY_KEY)).toBe(false);
+  });
+
+  it("remembers a relay without WebRTC for the page when storage cannot be used", async () => {
+    const refusing = {
+      getItem: () => {
+        throw new Error("SecurityError");
+      },
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+      removeItem: () => {
+        throw new Error("SecurityError");
+      }
+    };
+    const { agent, factory } = make({ internals: { storage: refusing } });
+    const promise = agent.start();
+    await vi.advanceTimersByTimeAsync(0);
+    rtc().serverCloses(4990, "webrtc signalling failed");
+    await vi.advanceTimersByTimeAsync(0);
+    FakeSocket.instances[0]!.open();
+    FakeSocket.instances[0]!.serverSends(STARTED);
+    await promise;
+
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    FakeSocket.instances[0]!.serverCloses(1006);
+    await vi.advanceTimersByTimeAsync(1000);
+    FakeSocket.instances[1]!.open();
+    FakeSocket.instances[1]!.serverSends(STARTED);
+    agent.stop();
+    const again = agent.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(factory).toHaveBeenCalledTimes(1);
+    FakeSocket.instances[2]!.open();
+    FakeSocket.instances[2]!.serverSends(STARTED);
+    await again;
+    expect(agent.transport).toBe("websocket");
+  });
+
+  it("leaves the memory alone when WebRTC is not asked for", async () => {
+    const storage = memoryStorage();
+    await started({ internals: { storage } });
+    expect(storage.items.size).toBe(0);
   });
 
   it("reconnects over WebRTC after a drop, resuming the conversation", async () => {

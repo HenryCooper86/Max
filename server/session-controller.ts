@@ -79,6 +79,9 @@ export type AgentSessionHooks = {
   recording?: SessionRecording;
   /** What plays the recorded conversation's audio: a phone call drops queued speech on fewer events. */
   recordingClient?: "phone";
+  /** The relay takes WebRTC offers (WEBRTC=on): said in session.started, so a client that fell back to the
+   *  WebSocket knows WebRTC is worth trying again, and one that never hears it can stop asking. */
+  webRtcOffered?: boolean;
 };
 
 /** What a session tells a recording: the audio each way, and when the client dropped speech unplayed. */
@@ -775,13 +778,15 @@ const SESSION_STARTED_PREFIX = '{"type":"session.started"';
 
 /**
  * The socket a voice backend writes to. Each backend announces the session
- * itself. The protocol version and the audio plan are the relay's own facts,
- * so they are added to that one announcement here, once, for every backend.
+ * itself. The protocol version, the audio plan and whether the relay takes
+ * WebRTC offers are the relay's own facts, so they are added to that one
+ * announcement here, once, for every backend.
  */
 function announcingRelayFacts(
   client: WebSocket,
   plan: () => AudioPlan | undefined,
-  resume: () => string | undefined
+  resume: () => string | undefined,
+  webRtcOffered: boolean
 ): WebSocket {
   return new Proxy(client, {
     get(target, property) {
@@ -797,7 +802,8 @@ function announcingRelayFacts(
               ...(JSON.parse(data) as object),
               protocol: PROTOCOL_VERSION,
               ...(audio ? { audio } : {}),
-              ...(resumeId ? { resume: resumeId } : {})
+              ...(resumeId ? { resume: resumeId } : {}),
+              ...(webRtcOffered ? { webrtc: true } : {})
             });
           } catch {
             /* send it as the backend wrote it */
@@ -860,7 +866,8 @@ export class AgentSessionController {
       announcingRelayFacts(
         hooks?.recording ? recordingTap(client, hooks.recording, hooks.recordingClient ?? "app") : client,
         () => this.audioPlan,
-        () => this.resumeId
+        () => this.resumeId,
+        hooks?.webRtcOffered === true
       ),
       {
         serverEvent: (payload, bytes) => {

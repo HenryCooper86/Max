@@ -2321,6 +2321,7 @@ wss.on("connection", (client, request) => {
         !cloudProject && (relayTokenPresented(request) || (!config.relayAuthToken && !authActive())),
       privateSession: Boolean(cloudProject),
       noiseSuppression: noiseSuppression.mode === "on",
+      webRtcOffered: Boolean(webRtc),
       ...(recording ? { recording } : {}),
       ...(cloudProject
         ? {

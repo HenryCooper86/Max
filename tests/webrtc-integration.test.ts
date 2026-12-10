@@ -7,6 +7,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { MediaStreamTrack, RTCPeerConnection, RTCRtpCodecParameters } from "werift";
+import WebSocket from "ws";
 
 // A real relay process with WEBRTC=on, and a peer that does what the browser
 // SDK does. Everything stays on this machine.
@@ -128,6 +129,39 @@ async function openSession(baseUrl: string) {
   return { peer, events, send, answerSdp: answer.sdp };
 }
 
+/** Starts a session over the WebSocket, as a client that fell back would, and returns the relay's session.started. */
+async function webSocketSessionStarted(baseUrl: string): Promise<Record<string, unknown>> {
+  const socket = new WebSocket(`${baseUrl.replace(/^http/, "ws")}/agent?token=${TOKEN}`, {
+    headers: { Origin: ORIGIN }
+  });
+  try {
+    return await new Promise<Record<string, unknown>>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error(`no session.started\n${logs}`)), 10_000);
+      socket.once("error", reject);
+      socket.once("open", () =>
+        socket.send(
+          JSON.stringify({
+            type: "session.start",
+            sampleRate: 16000,
+            channels: 1,
+            encoding: "pcm_s16le",
+            client: "integration"
+          })
+        )
+      );
+      socket.on("message", (data, isBinary) => {
+        if (isBinary) return;
+        const event = JSON.parse(data.toString()) as Record<string, unknown>;
+        if (event.type !== "session.started") return;
+        clearTimeout(timeout);
+        resolve(event);
+      });
+    });
+  } finally {
+    socket.close();
+  }
+}
+
 const METRICS_TOKEN = "webrtc-metrics-token-for-tests";
 
 /** The relay's WebRTC counts from /metrics, by name. */
@@ -153,6 +187,8 @@ describe("the WebRTC transport on a running relay", () => {
     await expect(response.json()).resolves.toMatchObject({ ok: false });
     // A page on another site must be able to read that answer, to fall back.
     expect(response.headers.get("access-control-allow-origin")).toBe("*");
+    // The session it falls back to does not say WebRTC is on, so the client stops asking.
+    expect(await webSocketSessionStarted(baseUrl)).not.toHaveProperty("webrtc");
   }, 30_000);
 
   it("guards signalling like the WebSocket: token, origin, and a well-formed offer", async () => {
@@ -210,7 +246,12 @@ describe("the WebRTC transport on a running relay", () => {
       max_webrtc_offers_refused_bad_offer_total: 0,
       max_webrtc_offers_refused_unavailable_total: 0
     });
-    expect(session.events.find((event) => event.type === "session.started")).toMatchObject({ provider: "mock" });
+    expect(session.events.find((event) => event.type === "session.started")).toMatchObject({
+      provider: "mock",
+      webrtc: true
+    });
+    // A client that had to fall back hears it too, so it tries WebRTC again later.
+    expect(await webSocketSessionStarted(baseUrl)).toMatchObject({ provider: "mock", webrtc: true });
     // The relay's candidates use only the ports it was given, and no outside server was asked.
     const candidates = session.answerSdp.split("\r\n").filter((line) => line.startsWith("a=candidate"));
     expect(candidates.length).toBeGreaterThan(0);

@@ -117,7 +117,7 @@ export function validateAgentEvent(value: unknown): AgentEvent | null {
         imageInput: booleanOrUndefined(raw.imageInput),
         videoInput: booleanOrUndefined(raw.videoInput)
       };
-      // The audio plan, the protocol version and the resume id are the
+      // The audio plan, the protocol version, the resume id and webrtc are the
       // relay's own facts, added to every backend's announcement
       // (server/session-controller.ts). A relay older than them sends none.
       return {
@@ -138,7 +138,8 @@ export function validateAgentEvent(value: unknown): AgentEvent | null {
               bargeIn: enumOrUndefined<AudioPlan["bargeIn"]>(value.audio.bargeIn, BARGE_IN_MODES) ?? "relay"
             }
           : undefined,
-        resume: isString(value.resume) && value.resume ? value.resume : undefined
+        resume: isString(value.resume) && value.resume ? value.resume : undefined,
+        webrtc: value.webrtc === true ? true : undefined
       };
     }
 

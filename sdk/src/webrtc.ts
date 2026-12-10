@@ -28,6 +28,36 @@ export const WEBRTC_OFF_REASON = "webrtc refused (404)";
  */
 export const WEBRTC_RETRY_AFTER_MS = 60_000;
 
+/** @internal Where the client remembers, across page loads, a relay that does not offer WebRTC: `localStorage` in a browser. */
+export type WebRtcMemory = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+const NOT_OFFERED_KEY = "max-voice-agent:webrtc-not-offered:";
+
+/** @internal The key a relay's answer is kept under: its WebRTC address, without any query. */
+export function webRtcMemoryKey(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return `${NOT_OFFERED_KEY}${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return `${NOT_OFFERED_KEY}${url.split(/[?#]/)[0] ?? ""}`;
+  }
+}
+
+/** @internal The page's `localStorage`, where there is one the page may use. */
+export function pageStorage(): WebRtcMemory | undefined {
+  try {
+    // Reading it throws in a sandboxed frame, and where the user blocked site data.
+    const storage = (globalThis as { localStorage?: Partial<WebRtcMemory> }).localStorage;
+    return typeof storage?.getItem === "function" &&
+      typeof storage.setItem === "function" &&
+      typeof storage.removeItem === "function"
+      ? (storage as WebRtcMemory)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** How long the peer connection may take to open before the WebSocket is used instead. */
 const CONNECT_TIMEOUT_MS = 8000;
 /** Candidates are sent with the offer; gathering is not waited for longer than this. */

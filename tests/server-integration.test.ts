@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -135,6 +135,32 @@ function upgradeStatus(port: number): Promise<number | "open"> {
   });
 }
 
+/** Sends only a request's head, and returns the status the relay answers with before any body arrives. */
+function statusWithoutBody(baseUrl: string, method: string, target: string, headers: Record<string, string>) {
+  const { hostname, port } = new URL(baseUrl);
+  return new Promise<number>((resolve, reject) => {
+    const socket = connect(Number(port), hostname);
+    let received = "";
+    const timeout = setTimeout(() => {
+      socket.destroy();
+      reject(new Error(`no answer to ${method} ${target}`));
+    }, 5000);
+    socket.once("error", reject);
+    socket.on("data", (chunk) => {
+      received += String(chunk);
+      const status = /^HTTP\/1\.1 (\d{3}) /.exec(received);
+      if (!status) return;
+      clearTimeout(timeout);
+      socket.destroy();
+      resolve(Number(status[1]));
+    });
+    const head = Object.entries({ Host: `${hostname}:${port}`, Connection: "close", ...headers })
+      .map(([name, value]) => `${name}: ${value}`)
+      .join("\r\n");
+    socket.write(`${method} ${target} HTTP/1.1\r\n${head}\r\n\r\n`);
+  });
+}
+
 describe("relay process integration", () => {
   it("serves hardened HTTP responses and closes a logged-out socket", async () => {
     const port = await reservePort();
@@ -195,13 +221,15 @@ describe("relay process integration", () => {
     await expect(missingApi.json()).resolves.toMatchObject({ ok: false });
 
     // Nobody but an admin can make the relay read a picture: an oversized one from a stranger
-    // is refused for who sent it, not for its size.
-    const strangerLogo = await fetch(`${baseUrl}/auth/admin/studio/logo`, {
-      method: "PUT",
-      headers: { "Content-Type": "image/png", Connection: "close" },
-      body: Buffer.alloc(700 * 1024, 1)
-    });
-    expect(strangerLogo.status).toBe(401);
+    // is refused for who sent it, before a byte of it is read. Only the request's head is sent:
+    // the relay answers and closes without reading the rest, and a client still writing it would
+    // get EPIPE instead of the answer.
+    expect(
+      await statusWithoutBody(baseUrl, "PUT", "/auth/admin/studio/logo", {
+        "Content-Type": "image/png",
+        "Content-Length": String(700 * 1024)
+      })
+    ).toBe(401);
 
     // A crash alert gets through with no voice session, from the credential the voice line takes.
     const crashPost = (kind: "alert" | "cancel", event: unknown, token?: string) =>

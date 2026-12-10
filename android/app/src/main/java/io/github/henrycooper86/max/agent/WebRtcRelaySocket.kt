@@ -43,6 +43,51 @@ class WebRtcUnavailableException(reason: String) : IOException(reason) {
     }
 }
 
+/** Running totals of the agent's voice, which the next quality report is measured against. */
+internal data class ReceivedTotals(
+    val packetsReceived: Double = 0.0,
+    val packetsLost: Double = 0.0,
+    val concealedSamples: Double = 0.0,
+    val silentConcealedSamples: Double = 0.0,
+    val totalSamplesReceived: Double = 0.0
+)
+
+/** What WebRTC's stats say of the agent's voice: the same measures the web SDK and the iOS app report. */
+internal object QualityReport {
+    /**
+     * Packets lost, audio concealed that could be heard, and jitter, since [previous], measured from what arrived.
+     * [stats] holds each stat's members by id, with its type under "type". The report is null unless the voice arrived:
+     * between replies the relay sends nothing, and the silence WebRTC fills that with is not counted.
+     */
+    fun measure(stats: Map<String, Map<String, Any?>>, previous: ReceivedTotals): Pair<ReceivedTotals, JSONObject?> {
+        fun Map<String, Any?>.number(name: String) = (this[name] as? Number)?.toDouble()?.takeIf { it.isFinite() }
+        val inbound = stats.values.firstOrNull { it["type"] == "inbound-rtp" && it["kind"] == "audio" }
+        val totals = ReceivedTotals(
+            packetsReceived = inbound?.number("packetsReceived") ?: previous.packetsReceived,
+            packetsLost = inbound?.number("packetsLost") ?: previous.packetsLost,
+            concealedSamples = inbound?.number("concealedSamples") ?: previous.concealedSamples,
+            silentConcealedSamples = inbound?.number("silentConcealedSamples") ?: previous.silentConcealedSamples,
+            totalSamplesReceived = inbound?.number("totalSamplesReceived") ?: previous.totalSamplesReceived
+        )
+        val received = maxOf(0.0, totals.packetsReceived - previous.packetsReceived)
+        if (received == 0.0) return totals to null
+        // Lost can go down: a packet counted lost may still arrive.
+        val lost = maxOf(0.0, totals.packetsLost - previous.packetsLost)
+        val silent = maxOf(0.0, totals.silentConcealedSamples - previous.silentConcealedSamples)
+        val audible = maxOf(0.0, totals.concealedSamples - previous.concealedSamples - silent)
+        val played = maxOf(0.0, totals.totalSamplesReceived - previous.totalSamplesReceived - silent)
+        val report = JSONObject().put("lossPercent", round(100 * lost / (received + lost), 2))
+        if (played > 0) report.put("concealedPercent", round(minOf(100.0, 100 * audible / played), 2))
+        inbound?.number("jitter")?.let { report.put("jitterMs", round(it * 1000, 1)) }
+        return totals to report
+    }
+
+    private fun round(value: Double, places: Int): Double {
+        val scale = Math.pow(10.0, places.toDouble())
+        return Math.round(value * scale) / scale
+    }
+}
+
 /**
  * The relay over WebRTC (docs/webrtc.md), as an OkHttp [WebSocket]: the session uses it exactly as it uses the
  * WebSocket, and the listener hears what OkHttp would have told it, in order, on one thread. JSON events go over the
@@ -73,6 +118,8 @@ class WebRtcRelaySocket internal constructor(
         const val GATHER_TIMEOUT_MS = 1_500L
         const val DISCONNECT_GRACE_MS = 5_000L
         const val CLOSE_LINGER_MS = 400L
+        /** How often the relay is told how the agent's voice reaches the phone. */
+        const val QUALITY_INTERVAL_MS = 10_000L
 
         /** Where the offer goes: the WebSocket's address with /webrtc after it, `/agent/webrtc` for a bare host. */
         fun signallingUrl(url: HttpUrl): HttpUrl {
@@ -151,6 +198,9 @@ class WebRtcRelaySocket internal constructor(
     private var answer: Response? = null
     private var connectTimer: ScheduledFuture<*>? = null
     private var graceTimer: ScheduledFuture<*>? = null
+    private var qualityTimer: ScheduledFuture<*>? = null
+    /** What the last quality report was measured against. On the queue. */
+    private var received = ReceivedTotals()
     private var gathered: (() -> Unit)? = null
     /** The agent's voice is coming in, or was a moment ago. */
     val agentSpeaking: Boolean get() = audio?.agentSpeaking ?: false
@@ -320,6 +370,7 @@ class WebRtcRelaySocket internal constructor(
         if (state != State.CONNECTING) return
         synchronized(lock) { state = State.OPEN }
         connectTimer?.cancel(false)
+        qualityTimer = queue.scheduleWithFixedDelay({ reportQuality() }, QUALITY_INTERVAL_MS, QUALITY_INTERVAL_MS, TimeUnit.MILLISECONDS)
         val response = answer ?: Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1).code(201).message("").build()
         listener.onOpen(this, response)
     }
@@ -339,6 +390,7 @@ class WebRtcRelaySocket internal constructor(
         if (state == State.CLOSED) return
         connectTimer?.cancel(false)
         graceTimer?.cancel(false)
+        qualityTimer?.cancel(false)
         signalling?.cancel()
         val audio = audio
         audio?.stopDelivering()
@@ -365,6 +417,21 @@ class WebRtcRelaySocket internal constructor(
         factory?.dispose()
         audio?.release()
         tell()
+    }
+
+    /** Tells the relay how the agent's voice reached the phone since the last report (docs/webrtc.md). On the queue. */
+    private fun reportQuality() {
+        if (state != State.OPEN) return
+        val peer = peer ?: return
+        peer.getStats { report ->
+            val stats = report.statsMap.mapValues { (_, stat) -> stat.members + ("type" to stat.type) }
+            queue.execute {
+                if (state != State.OPEN) return@execute
+                val (totals, measured) = QualityReport.measure(stats, received)
+                received = totals
+                if (measured != null) send(measured.put("type", "transport.quality").put("platform", "android").toString())
+            }
+        }
     }
 
     /** The relay closed with [code]: its last words, still in the jitter buffer, play out first. */

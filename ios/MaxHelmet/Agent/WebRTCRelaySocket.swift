@@ -39,6 +39,8 @@ final class WebRTCRelaySocket: NSObject, RelaySocket {
     static let disconnectGrace: TimeInterval = 5
     /// After the relay says goodbye, the agent's last words still play for this long.
     static let closeLinger: TimeInterval = 0.4
+    /// How often the relay is told how the agent's voice reaches the phone.
+    static let qualityInterval: TimeInterval = 10
 
     /// The signalling endpoint for a relay URL: `wss://host/agent` → `https://host/agent/webrtc`.
     static func signallingURL(for socketURL: URL) -> URL? {
@@ -101,6 +103,9 @@ final class WebRTCRelaySocket: NSObject, RelaySocket {
     private var audioDevice: RelayAudioDevice!
     private var connectTimer: DispatchWorkItem?
     private var graceTimer: DispatchWorkItem?
+    private var qualityTimer: DispatchSourceTimer?
+    /// What the last quality report was measured against. On the queue.
+    private var received = ReceivedTotals()
     private var gatherDone: (() -> Void)?
     private var signalling: URLSessionDataTask?
 
@@ -371,7 +376,34 @@ final class WebRTCRelaySocket: NSObject, RelaySocket {
         state = .open
         lock.unlock()
         connectTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + Self.qualityInterval, repeating: Self.qualityInterval)
+        timer.setEventHandler { [weak self] in self?.reportQuality() }
+        timer.resume()
+        qualityTimer = timer
         onOpen?()
+    }
+
+    /// Tells the relay how the agent's voice reached the phone since the last report (docs/webrtc.md). On the queue.
+    private func reportQuality() {
+        guard state == .open, let peer else { return }
+        peer.statistics { [weak self] report in
+            let stats = report.statistics.mapValues { stat -> [String: Any] in
+                var values: [String: Any] = stat.values
+                values["type"] = stat.type
+                return values
+            }
+            self?.queue.async {
+                guard let self, self.state == .open, let channel = self.channel else { return }
+                let (totals, measured) = QualityReport.measure(stats, since: self.received)
+                self.received = totals
+                guard var event: [String: Any] = measured else { return }
+                event["type"] = "transport.quality"
+                event["platform"] = "ios"
+                guard let data = try? JSONSerialization.data(withJSONObject: event, options: [.sortedKeys]) else { return }
+                _ = channel.sendData(RTCDataBuffer(data: data, isBinary: false))
+            }
+        }
     }
 
     /// Ends the socket once: after `delay` the connection closes and the session hears of it.
@@ -379,6 +411,8 @@ final class WebRTCRelaySocket: NSObject, RelaySocket {
         guard state != .closed, state != .closing || delay == 0 else { return }
         connectTimer?.cancel()
         graceTimer?.cancel()
+        qualityTimer?.cancel()
+        qualityTimer = nil
         if delay > 0 {
             lock.lock()
             state = .closing
@@ -843,5 +877,53 @@ final class RelayAudioDevice: NSObject, RTCAudioDevice {
         }
         lock.unlock()
         if let ready { onPlayout(ready) }
+    }
+}
+
+// MARK: - quality reports
+
+/// Running totals of the agent's voice, which the next quality report is measured against.
+struct ReceivedTotals: Equatable {
+    var packetsReceived = 0.0
+    var packetsLost = 0.0
+    var concealedSamples = 0.0
+    var silentConcealedSamples = 0.0
+    var totalSamplesReceived = 0.0
+}
+
+/// What WebRTC's stats say of the agent's voice: the same measures the web SDK and the Android app report.
+enum QualityReport {
+    /// Packets lost, audio concealed that could be heard, and jitter, since `previous`, measured from what arrived.
+    /// `stats` holds each stat's values by id, with its type under "type". The report is nil unless the voice arrived:
+    /// between replies the relay sends nothing, and the silence WebRTC fills that with is not counted.
+    static func measure(_ stats: [String: [String: Any]], since previous: ReceivedTotals) -> (ReceivedTotals, [String: Double]?) {
+        let inbound = stats.values.first { $0["type"] as? String == "inbound-rtp" && $0["kind"] as? String == "audio" }
+        func number(_ name: String) -> Double? {
+            guard let value = (inbound?[name] as? NSNumber)?.doubleValue, value.isFinite else { return nil }
+            return value
+        }
+        let totals = ReceivedTotals(
+            packetsReceived: number("packetsReceived") ?? previous.packetsReceived,
+            packetsLost: number("packetsLost") ?? previous.packetsLost,
+            concealedSamples: number("concealedSamples") ?? previous.concealedSamples,
+            silentConcealedSamples: number("silentConcealedSamples") ?? previous.silentConcealedSamples,
+            totalSamplesReceived: number("totalSamplesReceived") ?? previous.totalSamplesReceived
+        )
+        let received = max(0, totals.packetsReceived - previous.packetsReceived)
+        guard received > 0 else { return (totals, nil) }
+        // Lost can go down: a packet counted lost may still arrive.
+        let lost = max(0, totals.packetsLost - previous.packetsLost)
+        let silent = max(0, totals.silentConcealedSamples - previous.silentConcealedSamples)
+        let audible = max(0, totals.concealedSamples - previous.concealedSamples - silent)
+        let played = max(0, totals.totalSamplesReceived - previous.totalSamplesReceived - silent)
+        var report = ["lossPercent": rounded(100 * lost / (received + lost), 2)]
+        if played > 0 { report["concealedPercent"] = rounded(min(100, 100 * audible / played), 2) }
+        if let jitter = number("jitter") { report["jitterMs"] = rounded(jitter * 1000, 1) }
+        return (totals, report)
+    }
+
+    private static func rounded(_ value: Double, _ places: Int) -> Double {
+        let scale = pow(10, Double(places))
+        return (value * scale).rounded() / scale
     }
 }

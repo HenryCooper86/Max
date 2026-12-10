@@ -3,7 +3,9 @@ import type { MediaStreamTrack, RTCDataChannel, RTCPeerConnection, RtpPacket } f
 import type { Logger } from "../logger";
 import { PacketOrder } from "../packet-order";
 import { interruptsPlayback } from "../transcript-events";
+import type { MetricFamily } from "../metric-families";
 import { loadOpus, MAX_OPUS_PACKET_BYTES, type OpusCodec, type OpusFactory } from "./opus";
+import { WebRtcQuality } from "./quality";
 
 /**
  * WebRTC transport for the `/agent` protocol.
@@ -26,12 +28,14 @@ import { loadOpus, MAX_OPUS_PACKET_BYTES, type OpusCodec, type OpusFactory } fro
  * them) are paced out as 20 ms Opus packets; Opus packets from the browser
  * are decoded to the 16 kHz PCM16 the relay expects.
  *
- * Three messages exist only on this transport, and no session sees them. A
+ * Four messages exist only on this transport, and no session sees them. A
  * peer connection has no close code, so the relay sends
  * `{ "type": "transport.close", "code", "reason" }` just before it closes, and
  * a client that is leaving on purpose sends `{ "type": "transport.close" }`.
  * A client that silences the assistant sends `{ "type": "transport.clear" }`,
- * because the speech still to be played is held here, not in the page.
+ * because the speech still to be played is held here, not in the page. And
+ * every 10 seconds a client says how the assistant's voice reached it, in
+ * `{ "type": "transport.quality", ... }`, which is only counted (./quality.ts).
  *
  * Signalling is one HTTP request (`POST /agent/webrtc`, see server/index.ts):
  * the browser's offer in, the relay's answer out, candidates included.
@@ -173,9 +177,9 @@ async function loadModules(): Promise<Modules> {
 type QueueBudget = { queuedBytes: number };
 
 /** The `type` of a short JSON message, or nothing. Only short messages are parsed:
- *  the ones the transport acts on are a few dozen characters. */
+ *  the ones the transport acts on are at most a couple of hundred characters. */
 function shortMessageType(text: string): string | undefined {
-  if (text.length > 256) return undefined;
+  if (text.length > 512) return undefined;
   try {
     const type = (JSON.parse(text) as { type?: unknown } | null)?.type;
     return typeof type === "string" ? type : undefined;
@@ -309,6 +313,8 @@ export class RtcSocket extends EventEmitter {
       if (type === "transport.close") this.finish(1000, "");
       // The page silenced the assistant: nothing more of this reply is sent.
       else if (type === "transport.clear") this.clearQueue();
+      // How the assistant's voice reached the client: for the gateway to count.
+      else if (type === "transport.quality") this.emit("quality", text);
       return;
     }
     // The microphone track never stops flowing. Its audio counts only while
@@ -507,6 +513,8 @@ export type WebRtcGateway = {
   /** Peers connected or still connecting. */
   active(): number;
   counters(): WebRtcCounters;
+  /** How sessions sounded, as clients reported it, for GET /metrics. */
+  quality(): MetricFamily[];
   close(): void;
 };
 
@@ -521,6 +529,7 @@ export function createWebRtcGateway(
   const peers = new Set<RTCPeerConnection>();
   const pending = new Map<string, number>();
   const budget: QueueBudget = { queuedBytes: 0 };
+  const quality = new WebRtcQuality();
   let modules: Promise<Modules> | undefined;
   let guardWarned = false;
   let closing = false;
@@ -729,6 +738,10 @@ export function createWebRtcGateway(
         socket = created;
         sockets.add(created);
         counters.connected += 1;
+        let lastQualityAt: number | undefined;
+        created.on("quality", (text: string) => {
+          lastQualityAt = quality.record(text, now(), lastQualityAt) ?? lastQualityAt;
+        });
         settled();
         created.once("close", () => {
           sockets.delete(created);
@@ -803,6 +816,7 @@ export function createWebRtcGateway(
     sockets: () => sockets,
     active: () => peers.size,
     counters: () => ({ ...counters }),
+    quality: () => quality.families(),
     close() {
       closing = true;
       const connected = new Set<RTCPeerConnection>();

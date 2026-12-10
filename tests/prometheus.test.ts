@@ -4,10 +4,12 @@ import {
   escapeHelp,
   escapeLabelValue,
   metricsResponse,
+  registerMetricFamilies,
   registerMetricsSource,
   renderPrometheus,
   resetMetricsSources
 } from "../server/prometheus";
+import { histogramSamples } from "../server/metric-families";
 import { relayMetrics, resetRelayMetrics } from "../server/relay-metrics";
 
 // GET /metrics in the Prometheus text exposition format (version 0.0.4).
@@ -106,6 +108,54 @@ describe("Prometheus exposition", () => {
     expect(renderPrometheus(0)).toContain("max_temporary 1");
     stop();
     expect(renderPrometheus(0)).not.toContain("max_temporary");
+  });
+
+  it("adds labelled families and histograms, with cumulative buckets", () => {
+    registerMetricFamilies(() => [
+      {
+        name: "max_test_reports_total",
+        type: "counter",
+        help: "Reports.",
+        samples: [
+          { labels: { platform: "ios" }, value: 3 },
+          { labels: { platform: 'we"b' }, value: 1 }
+        ]
+      },
+      {
+        name: "max_test_delay_ms",
+        type: "histogram",
+        help: "Delay.",
+        samples: histogramSamples([10, 100], [2, 1, 4], 1234, { platform: "ios" })
+      }
+    ]);
+    const text = renderPrometheus(1);
+    expect(text).toContain("# TYPE max_test_reports_total counter\n");
+    expect(text).toContain('max_test_reports_total{platform="ios"} 3\n');
+    expect(text).toContain('max_test_reports_total{platform="we\\"b"} 1\n');
+    expect(text).toContain(
+      [
+        "# HELP max_test_delay_ms Delay.",
+        "# TYPE max_test_delay_ms histogram",
+        'max_test_delay_ms_bucket{platform="ios",le="10"} 2',
+        'max_test_delay_ms_bucket{platform="ios",le="100"} 3',
+        'max_test_delay_ms_bucket{platform="ios",le="+Inf"} 7',
+        'max_test_delay_ms_sum{platform="ios"} 1234',
+        'max_test_delay_ms_count{platform="ios"} 7'
+      ].join("\n")
+    );
+    for (const [name] of samples(text)) expect(name).toMatch(NAME);
+  });
+
+  it("keeps a scrape valid when a family source throws or repeats a name", () => {
+    registerMetricFamilies(() => {
+      throw new Error("broken");
+    });
+    registerMetricFamilies(() => [
+      { name: "max_relay_sessions_total", type: "gauge", help: "Taken.", samples: [{ value: 99 }] }
+    ]);
+    const text = renderPrometheus(1);
+    expect(text).toContain("# TYPE max_relay_sessions_total counter");
+    expect(text).not.toContain("max_relay_sessions_total 99");
   });
 
   it("escapes help text and label values as the format requires", () => {

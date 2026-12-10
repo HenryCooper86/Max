@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { WEBRTC_UNAVAILABLE_CODE, createWebRtcSocket, type WebRtcSocketOptions } from "../sdk/src/webrtc";
+import {
+  WEBRTC_UNAVAILABLE_CODE,
+  createWebRtcSocket,
+  qualityReport,
+  type WebRtcSocketOptions
+} from "../sdk/src/webrtc";
 
 type Handler = (event: never) => void;
 
@@ -41,6 +46,9 @@ class FakePeer {
   localDescription: { sdp: string } | null = null;
   remote: unknown;
   closed = 0;
+  /** What getStats() resolves with next; none means the browser has no getStats. */
+  stats: Map<string, Record<string, unknown>> | undefined = undefined;
+  getStats?: () => Promise<Map<string, Record<string, unknown>>> = async () => this.stats ?? new Map();
   private handlers = new Map<string, Handler[]>();
 
   constructor(config?: unknown) {
@@ -438,5 +446,85 @@ describe("createWebRtcSocket media", () => {
     peer().fire("track", { streams: [first, second], track: {} });
     expect(onStream).toHaveBeenCalledTimes(1);
     expect(onStream).toHaveBeenCalledWith(first);
+  });
+});
+
+/** A browser's stats: the agent's voice received, and a candidate pair that has nothing to do with it. */
+function stats(inbound: Record<string, number>) {
+  return new Map<string, Record<string, unknown>>([
+    ["IT01A", { type: "inbound-rtp", kind: "audio", ...inbound }],
+    ["CP1", { type: "candidate-pair", state: "succeeded", nominated: true, currentRoundTripTime: 0.04 }]
+  ]);
+}
+
+describe("quality reports", () => {
+  const FIRST = {
+    packetsReceived: 490,
+    packetsLost: 10,
+    concealedSamples: 9_600,
+    silentConcealedSamples: 4_800,
+    totalSamplesReceived: 484_800,
+    jitter: 0.0123
+  };
+
+  it("measures what changed since the last report", () => {
+    const first = qualityReport(stats(FIRST));
+    // 4,800 audible samples made up, out of 480,000 that were not silence filled in.
+    expect(first.report).toEqual({ lossPercent: 2, concealedPercent: 1, jitterMs: 12.3 });
+    const second = qualityReport(
+      stats({ ...FIRST, packetsReceived: 990, totalSamplesReceived: 964_800, jitter: 0.004 }),
+      first.totals
+    );
+    expect(second.report).toEqual({ lossPercent: 0, concealedPercent: 0, jitterMs: 4 });
+  });
+
+  it("does not count the silence filled in between replies", () => {
+    const { totals } = qualityReport(stats(FIRST));
+    // A short reply, then 9.6 s with nothing sent: WebRTC fills it with silence, and makes up 960 audible samples.
+    const quiet = qualityReport(
+      stats({
+        ...FIRST,
+        packetsReceived: 500,
+        concealedSamples: 9_600 + 460_800 + 960,
+        silentConcealedSamples: 4_800 + 460_800,
+        totalSamplesReceived: 484_800 + 480_000
+      }),
+      totals
+    );
+    expect(quiet.report?.concealedPercent).toBe(5);
+  });
+
+  it("says nothing while no voice arrives, and never reports less than nothing lost", () => {
+    const { totals } = qualityReport(stats(FIRST));
+    expect(qualityReport(stats({ ...FIRST, concealedSamples: 999_999, jitter: 0.5 }), totals).report).toBeUndefined();
+    expect(qualityReport(stats({ ...FIRST, packetsReceived: 500, packetsLost: 8 }), totals).report?.lossPercent).toBe(
+      0
+    );
+    expect(qualityReport(new Map()).report).toBeUndefined();
+  });
+
+  it("tells the relay every 10 seconds while open, and stops when closed", async () => {
+    const { socket } = await opened();
+    peer().stats = stats({ ...FIRST, packetsLost: 0, concealedSamples: 0, silentConcealedSamples: 0, jitter: 0.01 });
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(peer().channel.sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(peer().channel.sent.map((text) => JSON.parse(text) as unknown)).toEqual([
+      { type: "transport.quality", platform: "web", lossPercent: 0, concealedPercent: 0, jitterMs: 10 }
+    ]);
+    // Nothing new arrived: nothing to say.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(peer().channel.sent).toHaveLength(1);
+    socket.close();
+    const sent = peer().channel.sent.length;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(peer().channel.sent).toHaveLength(sent);
+  });
+
+  it("sends nothing where the browser has no getStats", async () => {
+    await opened();
+    peer().getStats = undefined;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(peer().channel.sent).toEqual([]);
   });
 });

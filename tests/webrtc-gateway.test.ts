@@ -457,6 +457,21 @@ describe("a connected peer as a session's socket", () => {
     expect(JSON.parse(seen.texts[5]!)).toEqual({ type: "ping" });
   });
 
+  it("counts the client's quality reports without passing them to the session", async () => {
+    const gateway = gatewayFor();
+    const client = await connect(gateway);
+    const seen = collect(client.socket);
+    const report = { type: "transport.quality", platform: "android", lossPercent: 2, jitterMs: 12 };
+    client.events.send(JSON.stringify(report));
+    // A second one at once is one too many: it is not counted.
+    client.events.send(JSON.stringify(report));
+    client.events.send(JSON.stringify({ type: "ping" }));
+    await until(() => seen.texts.length === 1, "the next event");
+    expect(JSON.parse(seen.texts[0]!)).toEqual({ type: "ping" });
+    const reports = gateway.quality().find((family) => family.name === "max_webrtc_client_quality_reports_total");
+    expect(reports?.samples.find((sample) => sample.labels?.platform === "android")?.value).toBe(1);
+  });
+
   it("takes microphone audio no faster than a microphone makes it", async () => {
     const client = await connect(gatewayFor());
     const seen = collect(client.socket);

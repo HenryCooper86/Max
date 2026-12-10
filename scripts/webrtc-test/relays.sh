@@ -7,6 +7,7 @@
 # iOS simulator, 10.0.2.2 for an Android emulator). It sets:
 #   webrtc_test_work     a directory with the logs
 #   webrtc_test_token    the relays' RELAY_AUTH_TOKEN
+#   webrtc_test_metrics_token  their METRICS_TOKEN, for GET /metrics
 #   webrtc_test_webrtc   the WebRTC relay's port
 #   webrtc_test_plain    the other relay's port
 # and stops everything when the script exits. webrtc_test_logs prints the end of each log.
@@ -17,6 +18,7 @@ webrtc_test_webrtc="${MAX_WEBRTC_PORT:-18790}"
 webrtc_test_plain="${MAX_WEBSOCKET_PORT:-18791}"
 webrtc_test_backend="${MAX_FAKE_BACKEND_PORT:-18792}"
 webrtc_test_token="webrtc-test-$(openssl rand -hex 8)"
+webrtc_test_metrics_token="webrtc-metrics-$(openssl rand -hex 16)"
 webrtc_test_pids=()
 
 webrtc_test_cleanup() {
@@ -46,6 +48,7 @@ webrtc_test_relay() {
       TESTING_DATABASE=off \
       TESTING_HISTORY_DIR=off \
       RELAY_AUTH_TOKEN="$webrtc_test_token" \
+      METRICS_TOKEN="$webrtc_test_metrics_token" \
       WEBRTC="$webrtc" \
       WEBRTC_PUBLIC_IP="$address" \
       WEBRTC_UDP_PORTS=52000-52020 \

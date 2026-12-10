@@ -35,6 +35,10 @@
   remembers that relay in the page's `localStorage` and stops asking it, so later page loads no longer send a request
   that fails with a 404, or with an error in the browser's console. It asks again as soon as the relay says it has
   WebRTC.
+- **How WebRTC sessions sound.** Every 10 seconds the web SDK and the iOS and Android apps tell the relay what their
+  WebRTC stack measured of the agent's voice: packets lost, audio concealed that could be heard, and jitter. `GET /metrics`
+  has them as histograms by platform, so an operator can see whether calls over WebRTC sound good on phones and in
+  browsers, and spot a release that makes them worse. See [how it sounds](docs/webrtc.md#how-it-sounds).
 - **Security fixes from code scanning.**
   - Every HTTP route is rate-limited per client address, 1,200 requests a minute by default
     (`RELAY_RATE_LIMIT_PER_MINUTE`, `off` to turn it off), under the routes' own limits.

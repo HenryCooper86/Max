@@ -21,6 +21,7 @@ start_webrtc_test_relays 127.0.0.1
 TEST_RUNNER_MAX_WEBRTC_RELAY="ws://127.0.0.1:$webrtc_test_webrtc/agent" \
 TEST_RUNNER_MAX_WEBSOCKET_ONLY_RELAY="ws://127.0.0.1:$webrtc_test_plain/agent" \
 TEST_RUNNER_MAX_RELAY_TOKEN="$webrtc_test_token" \
+TEST_RUNNER_MAX_METRICS_TOKEN="$webrtc_test_metrics_token" \
   xcodebuild test \
     -workspace "$repo_dir/ios/MaxHelmet.xcworkspace" \
     -scheme MaxHelmet \

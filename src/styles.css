@@ -330,6 +330,94 @@ time,
   white-space: nowrap;
 }
 
+/* The connection status and, at the far right, the signed-in person's profile menu. */
+.voiceTopbarEnd {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Above the Visor and the hummingbird, so the open profile menu is never drawn under them. */
+.voiceTopbar {
+  position: relative;
+  z-index: 20;
+}
+
+.voiceTopbarEnd .profileMenuPanel {
+  z-index: 40;
+  text-align: left;
+}
+
+/* Outside the workspaces, the menu's account controls carry their own look. */
+.voiceTopbarEnd .profileMenuPanel button {
+  min-height: 40px;
+  padding: 9px 14px;
+  border: var(--line-w) solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.voiceTopbarEnd .profileMenuPanel button:hover:not(:disabled) {
+  background: var(--surface-1);
+}
+
+.voiceTopbarEnd .profileMenuPanel button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.voiceTopbarEnd .profileMenuPanel button[type="submit"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.voiceTopbarEnd .profileMenuPanel .accountFields {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.voiceTopbarEnd .profileMenuPanel input {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: var(--line-w) solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-1);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-13);
+}
+
+/* Administration opens from the profile menu, for an administrator only. */
+.profileMenuAdmin {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 14px;
+  border: var(--line-w) solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-13);
+  cursor: pointer;
+}
+
+.profileMenuAdmin:hover {
+  background: var(--surface-1);
+}
+
 .voiceRelayDot {
   width: 6px;
   height: 6px;
@@ -5488,10 +5576,10 @@ button.opsCard:disabled {
   gap: 7px;
   background: transparent;
 }
-.adminProfile {
+.profileMenu {
   position: relative;
 }
-.adminProfile > summary {
+.profileMenu > summary {
   display: flex;
   min-height: 42px;
   align-items: center;
@@ -5502,16 +5590,16 @@ button.opsCard:disabled {
   cursor: pointer;
   list-style: none;
 }
-.adminProfile > summary::-webkit-details-marker {
+.profileMenu > summary::-webkit-details-marker {
   display: none;
 }
-.adminProfile > summary span {
+.profileMenu > summary span {
   max-width: 150px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.adminProfileMenu {
+.profileMenuPanel {
   position: absolute;
   top: calc(100% + 10px);
   right: 0;
@@ -5524,7 +5612,7 @@ button.opsCard:disabled {
   border-radius: 12px;
   background: var(--surface-1);
 }
-.adminProfileMenu > p {
+.profileMenuPanel > p {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -7002,11 +7090,11 @@ button.opsCard:disabled {
     font-size: 0.75rem;
     padding: 6px 8px;
   }
-  .adminProfile > summary {
+  .profileMenu > summary {
     padding: 6px;
     border-color: transparent;
   }
-  .adminProfile > summary :is(span, svg:last-child) {
+  .profileMenu > summary :is(span, svg:last-child) {
     display: none;
   }
   .adminWorkspaceContent {
@@ -7749,7 +7837,7 @@ button.opsCard:disabled {
   white-space: nowrap;
 }
 
-.adminProfile > summary {
+.profileMenu > summary {
   min-height: 40px;
   padding: 0 10px 0 6px;
   border: var(--line-w) solid var(--line-strong);
@@ -7758,15 +7846,15 @@ button.opsCard:disabled {
   font-size: var(--fs-13);
 }
 
-.adminProfile > summary:hover {
+.profileMenu > summary:hover {
   background: var(--surface-2);
 }
 
-.adminProfile > summary svg:first-child {
+.profileMenu > summary svg:first-child {
   color: var(--text-2);
 }
 
-.adminProfileMenu {
+.profileMenuPanel {
   top: calc(100% + 8px);
   display: grid;
   width: min(340px, calc(100vw - 24px));
@@ -7777,7 +7865,7 @@ button.opsCard:disabled {
   background: var(--surface-2);
 }
 
-.adminProfileMenu > p {
+.profileMenuPanel > p {
   margin: 0;
   color: var(--text-2);
   font-size: var(--fs-13);
@@ -8177,7 +8265,7 @@ button.opsCard:disabled {
 @media (max-width: 560px) {
   .adminWorkspace .workspaceSwitch,
   .adminBackLabel,
-  .adminProfile > summary span {
+  .profileMenu > summary span {
     display: none;
   }
 

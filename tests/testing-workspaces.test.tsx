@@ -570,7 +570,7 @@ describe("OperationsWorkspace", () => {
     expect(locationStub.hash()).toBe("#/testing/overview");
   });
 
-  it("switches an administrator between distinct navigation and profile tools", async () => {
+  it("switches an administrator between Testing and Administration, with no profile in either", async () => {
     locationStub = stubBrowserLocation("#/testing/overview");
     vi.mocked(useAdminTestingData).mockReturnValue(adminData({ operations: operations() }));
     await act(async () => {
@@ -597,7 +597,9 @@ describe("OperationsWorkspace", () => {
       "#/admin/accounts",
       "#/admin/audit"
     ]);
-    expect(root().findAll((node) => node.type === "button" && text(node).startsWith("复制令牌"))).toHaveLength(1);
+    // The profile, token copy included, is on the voice screen, in its top-right corner.
+    expect(root().findAll((node) => node.type === "button" && text(node).startsWith("复制令牌"))).toHaveLength(0);
+    expect(root().findAll((node) => node.type === "details")).toHaveLength(0);
 
     await act(async () => root().findAllByProps({ className: "workspaceSwitch" })[0]!.props.onClick(plainClick));
     expect(locationStub.hash()).toBe("#/testing/overview");
@@ -623,9 +625,8 @@ describe("OperationsWorkspace", () => {
     expect(navTargets(root)).toEqual(QA_TESTING_NAV);
     expect(locationStub.hash()).toBe("#/testing/overview");
     expect(root.findAllByProps({ className: "workspaceSwitch" })).toHaveLength(0);
-    // Token copy is self-service: reviewers keep it in Testing even without an
-    // Administration entry.
-    expect(root.findAll((node) => node.type === "button" && text(node).startsWith("复制令牌"))).toHaveLength(1);
+    // A reviewer copies the token from the profile menu on the voice screen, not here.
+    expect(root.findAll((node) => node.type === "button" && text(node).startsWith("复制令牌"))).toHaveLength(0);
   });
 
   it("does not rewrite a navigation that leaves both workspaces", async () => {

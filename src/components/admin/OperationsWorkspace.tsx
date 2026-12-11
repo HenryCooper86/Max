@@ -2,7 +2,6 @@ import {
   ArrowLeft,
   ArrowsClockwise,
   Broadcast,
-  CaretDown,
   ChartLine,
   ChatCircleText,
   Flask,
@@ -12,11 +11,9 @@ import {
   TreeStructure,
   RocketLaunch,
   ShieldCheck,
-  UserCircle,
   Users
 } from "@phosphor-icons/react";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { AccountSessionControls } from "../AccountBar";
 import { useAssistant } from "../AssistantContext";
 import { BrandHomeLink } from "../VisorVisual";
 import { LanguageToggle, useLanguage } from "../LanguageToggle";
@@ -25,7 +22,6 @@ import { CONNECTION_LABELS, CONNECTION_LABELS_EN } from "../../lib/constants";
 import type { HelmetAgent } from "../../hooks/useHelmetAgent";
 import type { AuthUser } from "../../lib/auth";
 import {
-  adminRoleLabel,
   allowedAdminSections,
   allowedTestingSections,
   formatAdminRelativeTime,
@@ -111,7 +107,6 @@ export function OperationsWorkspace({ agent, user, onAuthenticationExpired, onCl
   const accountScope = `${user.id}:${user.role}`;
   const [refreshing, setRefreshing] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const profileRef = useRef<HTMLDetailsElement>(null);
   const needsTestingData = workspace === "testing" || active === "audit";
   const data = useAdminTestingData({ user, onAuthenticationExpired, enabled: needsTestingData });
   const voiceConnectionLabel =
@@ -132,15 +127,7 @@ export function OperationsWorkspace({ agent, user, onAuthenticationExpired, onCl
   useEffect(() => {
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     closeRef.current?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && profileRef.current?.open) {
-        profileRef.current.open = false;
-        profileRef.current.querySelector("summary")?.focus();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
       previousFocus?.focus();
     };
   }, []);
@@ -200,24 +187,8 @@ export function OperationsWorkspace({ agent, user, onAuthenticationExpired, onCl
               {localized(language, `返回 ${assistant.name}`, `Back to ${assistant.name}`)}
             </span>
           </button>
-          <details className="adminProfile" ref={profileRef}>
-            <summary aria-label={localized(language, "账号与偏好", "Account & preferences")}>
-              <UserCircle size={24} aria-hidden="true" />
-              <span>{user.displayName || user.username}</span>
-              <CaretDown aria-hidden="true" />
-            </summary>
-            <div className="adminProfileMenu">
-              <p>
-                <ShieldCheck aria-hidden="true" /> {adminRoleLabel(user.role, language)}
-              </p>
-              <LanguageToggle />
-              <AccountSessionControls
-                user={user}
-                onSignedOut={onAuthenticationExpired}
-                showConnectionToken={administration || user.role === "reviewer"}
-              />
-            </div>
-          </details>
+          {/* The account and its profile live on the voice screen, in its top-right corner. */}
+          <LanguageToggle />
         </div>
       </header>
       <div className="adminWorkspaceLayout">

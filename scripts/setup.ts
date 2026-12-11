@@ -222,7 +222,7 @@ async function main(): Promise<void> {
     text(current.developer)
   );
   const template = await ask(
-    "Design template (visor, daylight, beacon, ember, holo)",
+    "Design template (visor, daylight, beacon, ember, holo, paper, blossom, forest, ocean, mono)",
     text(keptLook.template) || chosenDevice.template
   );
   const accentColor = await ask(

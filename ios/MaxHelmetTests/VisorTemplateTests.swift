@@ -12,7 +12,9 @@ final class VisorTemplateTests: XCTestCase {
     // MARK: tokens
 
     func testEveryTemplateDefinesEveryToken() {
-        XCTAssertEqual(VisorTemplate.all.map(\.id), ["visor", "daylight", "beacon", "ember", "holo"])
+        XCTAssertEqual(VisorTemplate.all.map(\.id), [
+            "visor", "daylight", "beacon", "ember", "holo", "paper", "blossom", "forest", "ocean", "mono"
+        ])
         for t in VisorTemplate.all {
             XCTAssertEqual(Set(t.colors.keys), Set(VisorTemplate.colorTokens), t.id)
             XCTAssertEqual(Set(t.lengths.keys), Set(VisorTemplate.lengthTokens), t.id)
@@ -52,6 +54,14 @@ final class VisorTemplateTests: XCTestCase {
         XCTAssertEqual(VisorTemplate.holo.colors["accent"]?.hexString, "#4AE3FF")
         XCTAssertEqual(VisorTemplate.holo.softAlpha, 0.16)
         XCTAssertEqual(VisorTemplate.holo.lengths["radius-card"], 22)
+        XCTAssertEqual(VisorTemplate.paper.colors["accent"]?.hexString, "#1D4A6B")
+        XCTAssertEqual(VisorTemplate.paper.scheme, .light)
+        XCTAssertEqual(VisorTemplate.blossom.colors["accent"]?.hexString, "#C2185B")
+        XCTAssertEqual(VisorTemplate.blossom.scheme, .light)
+        XCTAssertEqual(VisorTemplate.forest.colors["accent"]?.hexString, "#7DDC6A")
+        XCTAssertEqual(VisorTemplate.ocean.colors["user"]?.hexString, "#FF8A75")
+        XCTAssertEqual(VisorTemplate.mono.colors["accent"]?.hexString, "#FFFFFF")
+        XCTAssertEqual(VisorTemplate.mono.numbers["glow"], 0)
     }
 
     func testBaseTextMeetsContrast() {

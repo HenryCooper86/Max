@@ -7,7 +7,7 @@
 
    Every colour, radius, type size and stroke width below is a token. The
    values in :root are the default "visor" template; src/lib/templates.ts
-   defines the others (daylight, beacon, ember, holo) and writes the active
+   defines the others (daylight, beacon, ember, holo, paper, blossom, forest, ocean, mono) and writes the active
    one onto <html> at runtime. Rules must read tokens, never assume a dark
    page: use --line-hover, --scrim, --on-danger etc. instead of white or black.
 

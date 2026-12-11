@@ -102,7 +102,7 @@ instead.
 
 | Key                 | Type    | What it does                                                                                                                                                                             |
 | ------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `template`          | string  | Design template: `visor`, `daylight`, `beacon`, `ember` or `holo`. Defaults to the device's.                                                                                             |
+| `template`          | string  | Design template: `visor`, `daylight`, `beacon`, `ember`, `holo`, `paper`, `blossom`, `forest`, `ocean` or `mono`. Defaults to the device's.                                              |
 | `theme`             | object  | Token overrides on top of the template, such as `{ "radius-card": "20px" }`. Values must be colours, lengths or numbers.                                                                 |
 | `templateSwitching` | boolean | `false` pins the template so viewers cannot pick their own.                                                                                                                              |
 | `accentColor`       | string  | Brand colour, `#RRGGBB`.                                                                                                                                                                 |

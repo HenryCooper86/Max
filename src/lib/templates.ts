@@ -325,8 +325,164 @@ const HOLO = defineTemplate({
   }
 });
 
+/** Reading and websites: warm cream paper, ink text and a deep ink-blue
+ *  accent. Calm and low-glare; semantic colours are darkened for paper. */
+const PAPER = defineTemplate({
+  id: "paper",
+  label: { zh: "纸张", en: "Paper" },
+  description: {
+    zh: "暖白纸感，安静耐读，适合阅读与网站助手",
+    en: "Warm cream paper with ink text, calm for reading and websites"
+  },
+  scheme: "light",
+  colors: {
+    bg: "#f6f0e4",
+    "surface-1": "#fdfaf2",
+    "surface-2": "#eee6d6",
+    "surface-3": "#e2d8c4",
+    text: "#1f1a14",
+    "text-2": "#4a4136",
+    "text-3": "#6b6052",
+    accent: "#1d4a6b",
+    user: "#9a3d12",
+    danger: "#a8221a",
+    warn: "#7a4a00",
+    ok: "#1f6035"
+  },
+  tokens: {
+    "radius-control": "8px",
+    "radius-card": "14px",
+    "radius-sheet": "20px",
+    glow: "0.3"
+  }
+});
+
+/** Friendly consumer and kids' assistants: soft pink-white surfaces, a
+ *  raspberry accent, rounder corners. Semantic colours are darkened. */
+const BLOSSOM = defineTemplate({
+  id: "blossom",
+  label: { zh: "花语", en: "Blossom" },
+  description: {
+    zh: "柔和粉白，亲切友好，适合大众与儿童助手",
+    en: "Soft pink-white and friendly for consumer and kids' assistants"
+  },
+  scheme: "light",
+  colors: {
+    bg: "#fff1f4",
+    "surface-1": "#ffffff",
+    "surface-2": "#fbe3ea",
+    "surface-3": "#f5d0dc",
+    text: "#2b1220",
+    "text-2": "#5c3348",
+    "text-3": "#805466",
+    accent: "#c2185b",
+    user: "#0b6b78",
+    danger: "#b3121f",
+    warn: "#8a4a00",
+    ok: "#11663a"
+  },
+  tokens: {
+    "radius-control": "14px",
+    "radius-card": "22px",
+    "radius-sheet": "30px",
+    glow: "0.45"
+  }
+});
+
+/** Outdoor and wellness: deep green-black, a fresh leaf-green accent and
+ *  warm-leaning neutrals. */
+const FOREST = defineTemplate({
+  id: "forest",
+  label: { zh: "森林", en: "Forest" },
+  description: {
+    zh: "深绿黑底，清新叶绿，适合户外与健康",
+    en: "Deep green-black with a fresh leaf accent for outdoors and wellness"
+  },
+  scheme: "dark",
+  colors: {
+    bg: "#0a100c",
+    "surface-1": "#111a14",
+    "surface-2": "#17231b",
+    "surface-3": "#203027",
+    text: "#eef3e8",
+    "text-2": "#a9b8a8",
+    "text-3": "#70836f",
+    accent: "#7ddc6a",
+    user: "#ffb061",
+    danger: "#ff6b5b",
+    warn: "#ffcb4d",
+    ok: "#4fe0a0"
+  }
+});
+
+/** Calm support and service: dark navy, a sea-teal accent and coral for the
+ *  user's own voice. */
+const OCEAN = defineTemplate({
+  id: "ocean",
+  label: { zh: "海洋", en: "Ocean" },
+  description: {
+    zh: "深海蓝底，青碧点缀，沉静的客服与支持",
+    en: "Dark navy with sea-teal and coral, calm for support and service"
+  },
+  scheme: "dark",
+  colors: {
+    bg: "#07121f",
+    "surface-1": "#0c1b2d",
+    "surface-2": "#112539",
+    "surface-3": "#1a3350",
+    text: "#e6f1fa",
+    "text-2": "#9fb6cb",
+    "text-3": "#6c88a2",
+    accent: "#3fd6c8",
+    user: "#ff8a75",
+    danger: "#ff6b6b",
+    warn: "#ffc857",
+    ok: "#4ade9a"
+  }
+});
+
+/** Minimal and professional: pure greyscale with a white accent. Only the
+ *  status colours keep a muted hue so they still communicate. */
+const MONO = defineTemplate({
+  id: "mono",
+  label: { zh: "单色", en: "Mono" },
+  description: { zh: "纯灰阶黑白，极简专业", en: "Pure greyscale black and white, minimal and professional" },
+  scheme: "dark",
+  colors: {
+    bg: "#0a0a0a",
+    "surface-1": "#121212",
+    "surface-2": "#1b1b1b",
+    "surface-3": "#262626",
+    text: "#f5f5f5",
+    "text-2": "#a8a8a8",
+    "text-3": "#717171",
+    accent: "#ffffff",
+    user: "#b8b8b8",
+    danger: "#e8675d",
+    warn: "#d9a441",
+    ok: "#5cc28f"
+  },
+  tokens: {
+    "radius-control": "6px",
+    "radius-card": "10px",
+    "radius-sheet": "16px",
+    glow: "0"
+  }
+});
+
 export const DEFAULT_TEMPLATE_ID = "visor";
-export const TEMPLATES: readonly DesignTemplate[] = [VISOR, DAYLIGHT, BEACON, EMBER, HOLO];
+export const TEMPLATES: readonly DesignTemplate[] = [
+  VISOR,
+  DAYLIGHT,
+  BEACON,
+  EMBER,
+  HOLO,
+  PAPER,
+  BLOSSOM,
+  FOREST,
+  OCEAN,
+  MONO
+];
 
 export function findTemplate(id: string | undefined | null): DesignTemplate | undefined {
   return id ? TEMPLATES.find((template) => template.id === id) : undefined;

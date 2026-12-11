@@ -180,5 +180,10 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(Loc.string("set.lang.system", en), "Follow system")
         XCTAssertEqual(Loc.string("caption.rider.other", en), "You")
         XCTAssertEqual(Loc.string("tpl.holo", en), "Holo")
+        for (id, name) in [("paper", "Paper"), ("blossom", "Blossom"), ("forest", "Forest"), ("ocean", "Ocean"), ("mono", "Mono")] {
+            XCTAssertEqual(Loc.string("tpl.\(id)", en), name)
+            XCTAssertEqual(Loc.string("tpl.\(id)", .zh).hasSuffix(name), true)
+            XCTAssertNotEqual(Loc.string("tpl.\(id).desc", en), "tpl.\(id).desc")
+        }
     }
 }

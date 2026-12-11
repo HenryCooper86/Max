@@ -495,6 +495,16 @@ enum class Str(val zh: String, val en: String) {
     TPL_EMBER_D("暖色深色，夜骑时减少蓝光", "Warm dark with an amber accent, low on blue light"),
     TPL_HOLO("全息", "Holo"),
     TPL_HOLO_D("冷色深空，适合 AR 与 VR 头显", "Cool deep-space dark for AR and VR headsets"),
+    TPL_PAPER("纸张", "Paper"),
+    TPL_PAPER_D("暖白纸感，安静耐读，适合阅读与网站助手", "Warm cream paper with ink text, calm for reading and websites"),
+    TPL_BLOSSOM("花语", "Blossom"),
+    TPL_BLOSSOM_D("柔和粉白，亲切友好，适合大众与儿童助手", "Soft pink-white and friendly for consumer and kids' assistants"),
+    TPL_FOREST("森林", "Forest"),
+    TPL_FOREST_D("深绿黑底，清新叶绿，适合户外与健康", "Deep green-black with a fresh leaf accent for outdoors and wellness"),
+    TPL_OCEAN("海洋", "Ocean"),
+    TPL_OCEAN_D("深海蓝底，青碧点缀，沉静的客服与支持", "Dark navy with sea-teal and coral, calm for support and service"),
+    TPL_MONO("单色", "Mono"),
+    TPL_MONO_D("纯灰阶黑白，极简专业", "Pure greyscale black and white, minimal and professional"),
     VS_WAVE("波形", "Wave"),
     VS_WAVE_D("一条随声音起伏的线", "A line that rises and falls with the voice"),
     VS_BARS("频谱", "Bars"),
@@ -521,6 +531,11 @@ val io.github.henrycooper86.max.ui.theme.VisorTemplate.name: String
         "beacon" -> tr(Str.TPL_BEACON)
         "ember" -> tr(Str.TPL_EMBER)
         "holo" -> tr(Str.TPL_HOLO)
+        "paper" -> tr(Str.TPL_PAPER)
+        "blossom" -> tr(Str.TPL_BLOSSOM)
+        "forest" -> tr(Str.TPL_FOREST)
+        "ocean" -> tr(Str.TPL_OCEAN)
+        "mono" -> tr(Str.TPL_MONO)
         else -> tr(Str.TPL_VISOR)
     }
 
@@ -530,6 +545,11 @@ val io.github.henrycooper86.max.ui.theme.VisorTemplate.blurb: String
         "beacon" -> tr(Str.TPL_BEACON_D)
         "ember" -> tr(Str.TPL_EMBER_D)
         "holo" -> tr(Str.TPL_HOLO_D)
+        "paper" -> tr(Str.TPL_PAPER_D)
+        "blossom" -> tr(Str.TPL_BLOSSOM_D)
+        "forest" -> tr(Str.TPL_FOREST_D)
+        "ocean" -> tr(Str.TPL_OCEAN_D)
+        "mono" -> tr(Str.TPL_MONO_D)
         else -> tr(Str.TPL_VISOR_D)
     }
 

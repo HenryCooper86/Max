@@ -18,10 +18,19 @@ import org.junit.Test
 
 class VisorTemplatesTest {
     @Test
-    fun `five built-in templates with unique ids and the right schemes`() {
-        assertEquals(listOf("visor", "daylight", "beacon", "ember", "holo"), VisorTemplates.ALL.map { it.id })
+    fun `ten built-in templates with unique ids and the right schemes`() {
+        assertEquals(listOf("visor", "daylight", "beacon", "ember", "holo", "paper", "blossom", "forest", "ocean", "mono"),
+            VisorTemplates.ALL.map { it.id })
         assertEquals(VisorScheme.LIGHT, VisorTemplates.DAYLIGHT.scheme)
-        listOf("visor", "beacon", "ember", "holo").forEach { assertEquals(VisorScheme.DARK, VisorTemplates.find(it)!!.scheme) }
+        listOf("visor", "beacon", "ember", "holo", "forest", "ocean", "mono").forEach {
+            assertEquals(VisorScheme.DARK, VisorTemplates.find(it)!!.scheme)
+        }
+        listOf("paper", "blossom").forEach { assertEquals(VisorScheme.LIGHT, VisorTemplates.find(it)!!.scheme) }
+        assertEquals(Color(0xFF1D4A6B), VisorTemplates.PAPER.colors.accent)
+        assertEquals(Color(0xFFC2185B), VisorTemplates.BLOSSOM.colors.accent)
+        assertEquals(Color(0xFF7DDC6A), VisorTemplates.FOREST.colors.accent)
+        assertEquals(Color(0xFFFF8A75), VisorTemplates.OCEAN.colors.user)
+        assertEquals(Color(0xFFFFFFFF), VisorTemplates.MONO.colors.accent)
         assertTrue(VisorTemplates.DAYLIGHT.metrics.isLight)
         assertNull(VisorTemplates.find("nope"))
         assertNull(VisorTemplates.find(null))

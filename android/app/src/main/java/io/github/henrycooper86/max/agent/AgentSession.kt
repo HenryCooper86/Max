@@ -102,7 +102,8 @@ class AgentSession(
          */
         val micMuted: Boolean = false,
         val voiceGender: VoiceGender = VoiceGender.FEMALE,
-        val voicePersonality: VoicePersonality = VoicePersonality.CONCISE,
+        /** The listener's explicit pick; null follows the owner's default. */
+        val voicePersonality: VoicePersonality? = null,
         /** Chosen voice backend id (relay /health voice.providers); null = relay default. */
         val voiceProvider: String? = null,
         val voiceLevel: Float = 0f,

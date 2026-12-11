@@ -27,18 +27,16 @@ enum VoiceGender: String, CaseIterable {
     var label: String { self == .female ? L("voice.female") : L("voice.male") }
 }
 
-/// Mirror of VoicePersonality in shared/agent.ts, labels from the web HUD.
+/// Mirror of the speaking styles in shared/voice-styles.ts, in the same order.
 enum VoicePersonality: String, CaseIterable {
-    case concise, friendly, technical, rally
+    case concise, friendly, technical, rally, calm, cheerful, professional, teacher, storyteller, caring, playful, coach
 
     var wire: String { rawValue }
-    var label: String {
-        switch self {
-        case .concise: return L("persona.concise")
-        case .friendly: return L("persona.friendly")
-        case .technical: return L("persona.technical")
-        case .rally: return L("persona.rally")
-        }
+    var label: String { L("persona.\(rawValue)") }
+
+    /// A style id from the relay, or nil for one this app does not know.
+    static func parse(_ value: String?) -> VoicePersonality? {
+        value.flatMap { VoicePersonality(rawValue: $0) }
     }
 }
 
@@ -690,7 +688,8 @@ let protocolVersion = 1
 /// Client → server session.start payload (validated by server/session-controller.ts).
 func buildSessionStart(
     voiceGender: VoiceGender,
-    voicePersonality: VoicePersonality,
+    /// The listener's own pick; nil leaves the key out, so the relay uses the owner's style.
+    voicePersonality: VoicePersonality?,
     rideMode: RideMode,
     scenario: DemoScenario,
     lat: Double?,
@@ -721,12 +720,12 @@ func buildSessionStart(
         "sampleRate": MicStreamer.sampleRate,
         "channels": 1,
         "voiceGender": voiceGender.wire,
-        "voicePersonality": voicePersonality.wire,
         "rideMode": rideMode.wire,
         "scenario": scenario.wire,
         "testingCampaignId": testingCampaignId,
         "testingTestCaseId": testingTestCaseId
     ]
+    if let voicePersonality { payload["voicePersonality"] = voicePersonality.wire }
     if let voiceProvider, !voiceProvider.isEmpty { payload["voiceProvider"] = voiceProvider }
     if let language, !language.isEmpty { payload["language"] = language }
     if let testerId, !testerId.isEmpty { payload["testerId"] = testerId }

@@ -395,6 +395,42 @@ final class VoiceProviderProtocolTests: XCTestCase {
         XCTAssertEqual(start(voiceProvider: "openai")["voiceProvider"] as? String, "openai")
     }
 
+    func testSessionStartLeavesTheStyleToTheOwnerUntilTheListenerPicksOne() throws {
+        func payload(_ style: VoicePersonality?) throws -> [String: Any] {
+            let json = buildSessionStart(
+                voiceGender: .female, voicePersonality: style, rideMode: .ride, scenario: .commute, lat: nil, lon: nil
+            )
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        }
+        XCTAssertNil(try payload(nil)["voicePersonality"])
+        XCTAssertEqual(try payload(.storyteller)["voicePersonality"] as? String, "storyteller")
+    }
+
+    func testSpeakingStylesMatchTheRelaysList() {
+        // shared/voice-styles.ts VOICE_STYLE_IDS, in order.
+        XCTAssertEqual(
+            VoicePersonality.allCases.map(\.wire),
+            ["concise", "friendly", "technical", "rally", "calm", "cheerful", "professional", "teacher",
+             "storyteller", "caring", "playful", "coach"]
+        )
+        for style in VoicePersonality.allCases {
+            XCTAssertFalse(style.label.hasPrefix("persona."), "no label for \(style.wire)")
+        }
+    }
+
+    func testHealthKeepsTheOwnersSpeakingStyleWhenItIsOneThisAppKnows() {
+        let known = RelayHealthClient.parse(data: Data(#"{"assistant":{"name":"Ava","voiceStyle":"cheerful"}}"#.utf8))
+        let theme = VisorTheme()
+        theme.apply(known!.branding)
+        XCTAssertEqual(theme.ownerVoiceStyle, .cheerful)
+        let unknown = RelayHealthClient.parse(data: Data(#"{"assistant":{"name":"Ava","voiceStyle":"shouty"}}"#.utf8))
+        theme.apply(unknown!.branding)
+        XCTAssertNil(theme.ownerVoiceStyle)
+        theme.apply(known!.branding)
+        theme.reset()
+        XCTAssertNil(theme.ownerVoiceStyle)
+    }
+
     func testHealthParsesBrandingAndVoice() {
         let json = """
         {"assistant":{"name":"Nova","device":"glasses","wakePhrase":"hey nova","accentColor":"#112233"},

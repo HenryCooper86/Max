@@ -73,6 +73,8 @@ data class HealthAssistant(
     val theme: Map<String, String> = emptyMap(),
     /** Owner's voice display style id. */
     val visualizer: String? = null,
+    /** Owner's default speaking style; null when unset or unknown. */
+    val voiceStyle: io.github.henrycooper86.max.agent.VoicePersonality? = null,
     /** A path on the relay (e.g. "/brand/logo?v=abc"); never an absolute URL. */
     val logoUrl: String? = null
 )
@@ -94,6 +96,7 @@ fun parseHealth(body: String): HealthInfo? {
             templateSwitching = a.optBoolean("templateSwitching", true),
             theme = parseThemeMap(a.optJSONObject("theme")),
             visualizer = a.optString("visualizer").trim().lowercase().take(40).ifEmpty { null },
+            voiceStyle = io.github.henrycooper86.max.agent.VoicePersonality.fromWire(a.optString("voiceStyle").trim().lowercase().ifEmpty { null }),
             logoUrl = safeLogoPath(a.optString("logoUrl"))
         )
     }

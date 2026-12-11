@@ -310,6 +310,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var wakePhrase by mutableStateOf(prefs.getString(KEY_WAKE_PHRASE, null))
         private set
 
+    /** The owner's default speaking style from /health; used when the listener has not picked one. */
+    var ownerVoiceStyle by mutableStateOf<VoicePersonality?>(null)
+        private set
+
     /** The relay's brand accent (#RRGGBB), applied last over the template; null = none. */
     var accentHex by mutableStateOf(prefs.getString(KEY_ACCENT_HEX, null)?.takeIf { parseAccentHex(it) != null })
         private set
@@ -431,6 +435,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             templateSwitching = a.templateSwitching
             themeOverrides = a.theme
             relayVisualizer = a.visualizer
+            ownerVoiceStyle = a.voiceStyle
             applyLogo(a.logoUrl)
             prefs.edit().apply {
                 putString(KEY_ACCENT_HEX, accentHex)

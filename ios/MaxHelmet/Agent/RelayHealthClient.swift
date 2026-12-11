@@ -149,7 +149,8 @@ final class RelayHealthClient: NSObject {
                 templateSwitching: assistant["templateSwitching"] as? Bool,
                 theme: (assistant["theme"] as? [String: Any])?.compactMapValues { $0 as? String },
                 logoUrl: assistant["logoUrl"] as? String,
-                visualizer: assistant["visualizer"] as? String
+                visualizer: assistant["visualizer"] as? String,
+                voiceStyle: assistant["voiceStyle"] as? String
             )
         }
         if let voice = root["voice"] as? [String: Any], let active = voice["active"] as? String {

@@ -118,6 +118,17 @@ class LocalizationTest {
     }
 
     @Test
+    fun `all twelve speaking styles are labelled in both languages`() {
+        val zh = listOf("极简", "友好", "技术", "领航", "平静", "活泼", "专业", "耐心老师", "讲故事", "温暖陪伴", "俏皮", "教练")
+        val en = listOf("Concise", "Friendly", "Technical", "Rally", "Calm", "Cheerful", "Professional", "Patient teacher", "Storyteller", "Caring", "Playful", "Coach")
+        Localization.forTest(AppLanguage.ZH)
+        assertEquals(zh, VoicePersonality.entries.map { it.label })
+        Localization.forTest(AppLanguage.EN)
+        assertEquals(en, VoicePersonality.entries.map { it.label })
+        Localization.forTest(AppLanguage.ZH)
+    }
+
+    @Test
     fun `session start carries the effective language only when given`() {
         fun start(language: String?) = JSONObject(
             buildSessionStart(VoiceGender.FEMALE, VoicePersonality.CONCISE, RideMode.RIDE, DemoScenario.COMMUTE, null, null, language = language)

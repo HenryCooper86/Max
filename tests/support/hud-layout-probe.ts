@@ -89,12 +89,12 @@ function harnessHtml(css: string, options: ProbeOptions): string {
     <!-- ${SHELL_FIDELITY} -->
     <header class="voiceTopbar offline">
       <div class="voiceBrand"><svg class="visorMark" viewBox="0 0 48 20"><rect x="1" y="1" width="46" height="18" rx="9"></rect></svg><span class="voiceWordmark">Max</span></div>
-      <div class="voiceRelay"><span class="voiceRelayDot"></span>离线</div>
+      <div class="voiceTopbarEnd"><div class="voiceRelay"><span class="voiceRelayDot"></span>离线</div><details class="profileMenu"><summary><svg width="24" height="24"></svg><span>测试骑手</span><svg width="12" height="12"></svg></summary></details></div>
     </header>
     <div class="voiceHero">${markup(createElement(VisorVisual, { connected: false, listening: false, voiceLevel: 0, turnState: "idle" }))}</div>
     ${markup(createElement(VoiceStateReadout, { connected: false, turnState: "idle" }))}
     ${panelsHtml ? `<div class="voiceRidePanels">${panelsHtml}</div>` : ""}
-    <nav class="voiceUtilities"><button type="button">字幕</button><button type="button">演示导航</button><button type="button">演示偏航</button><button type="button">设置</button><button type="button">测试</button><button type="button">管理</button></nav>
+    <nav class="voiceUtilities"><button type="button">字幕</button><button type="button">演示导航</button><button type="button">演示偏航</button><button type="button">设置</button><button type="button">测试</button></nav>
     <div class="voicePrimaryControls"><button type="button" class="voiceMicButton"><span class="voiceMicKey">◉</span><span class="voiceMicText"><span class="voiceMicLabel">开始免提</span><span class="voiceMicState">麦克风已关闭</span></span><kbd>空格</kbd></button></div>
   </section>
 </main>

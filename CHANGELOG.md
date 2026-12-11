@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Your profile is in the top-right corner of the web app.** After signing in on the website, the voice screen shows
+  who is signed in at the top right. Its menu has the account controls that used to sit inside Testing and
+  Administration: copy the app token (administrators and reviewers), change the password, clear memory and sign out.
+  Administration no longer has a button on the voice screen: an administrator opens it from the profile menu, and
+  nobody else sees it. Testing and Administration no longer carry a profile of their own.
+
 - **Tapping the Visor gets you online sooner.**
   - The iOS app opens the relay connection at once instead of first waiting for a GPS fix, which took up to 2.5 s with a
     cold GPS. A fix that comes later goes to the relay as soon as the session has started. The first time, the app

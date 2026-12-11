@@ -6,7 +6,6 @@ import {
   GearSix,
   Microphone,
   NavigationArrow,
-  ShieldCheck,
   X
 } from "@phosphor-icons/react";
 import {
@@ -32,6 +31,7 @@ import {
   readLinkCode
 } from "./components/LoginGate";
 import { NavigationPanel } from "./components/NavigationPanel";
+import { ProfileMenu } from "./components/ProfileMenu";
 import { VoiceNotice } from "./components/VoiceNotice";
 import { VoiceTranscript } from "./components/VoiceTranscript";
 import { TestingSheet } from "./components/TestingSheet";
@@ -71,10 +71,10 @@ function AppContent() {
   const locationQuery = location.params.toString();
   const [surface, setSurface] = useState<AppSurface>(() => location.workspace ?? "voice");
   const [captionsOpen, setCaptionsOpen] = useState(false);
-  // Settings, Testing and Admin each have their own button on the voice screen; leaving a workspace gives focus back
-  // to the button that opened it.
+  // Settings and Testing have their own buttons on the voice screen; Administration opens from the profile menu in
+  // the top-right corner. Leaving a workspace gives focus back to what opened it.
   const testingButtonRef = useRef<HTMLButtonElement>(null);
-  const adminButtonRef = useRef<HTMLButtonElement>(null);
+  const profileButtonRef = useRef<HTMLElement>(null);
   const [testingSheetOpen, setTestingSheetOpen] = useState(false);
   const closeSettings = useCallback(() => setSurface("voice"), []);
   const openSettings = useCallback(() => setSurface("settings"), []);
@@ -95,7 +95,7 @@ function AppContent() {
     const from = location.workspace;
     leaveWorkspaceLocation();
     setSurface("voice");
-    window.requestAnimationFrame(() => (from === "admin" ? adminButtonRef : testingButtonRef).current?.focus());
+    window.requestAnimationFrame(() => (from === "admin" ? profileButtonRef : testingButtonRef).current?.focus());
     return true;
   }, [location.workspace]);
 
@@ -382,15 +382,23 @@ function AppContent() {
             <BrandHomeLink />
             <span className="voiceWordmark">{assistant.name}</span>
           </div>
-          <div className="voiceRelay" role="status">
-            <span className="voiceRelayDot" aria-hidden="true" />
-            {sessionLive
-              ? t("voice.sessionConnected")
-              : starting
-                ? t("voice.connectingShort")
-                : sessionInactive
-                  ? t("voice.sessionInactive")
-                  : t("voice.offline")}
+          <div className="voiceTopbarEnd">
+            <div className="voiceRelay" role="status">
+              <span className="voiceRelayDot" aria-hidden="true" />
+              {sessionLive
+                ? t("voice.sessionConnected")
+                : starting
+                  ? t("voice.connectingShort")
+                  : sessionInactive
+                    ? t("voice.sessionInactive")
+                    : t("voice.offline")}
+            </div>
+            <ProfileMenu
+              user={authUser}
+              onSignedOut={handleSignedOut}
+              onOpenAdmin={openAdmin}
+              summaryRef={profileButtonRef}
+            />
           </div>
         </header>
 
@@ -484,12 +492,6 @@ function AppContent() {
             <Flask size={18} weight="regular" aria-hidden="true" />
             {t("voice.testing")}
           </button>
-          {authUser.role === "admin" ? (
-            <button ref={adminButtonRef} type="button" onClick={openAdmin}>
-              <ShieldCheck size={18} weight="regular" aria-hidden="true" />
-              {t("voice.admin")}
-            </button>
-          ) : null}
         </nav>
 
         <div className="voicePrimaryControls">

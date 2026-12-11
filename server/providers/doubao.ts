@@ -545,6 +545,19 @@ const visionProvider = selectVisionProvider(
   visionLog
 );
 
+/** Resolves when `promise` settles or after `ms`, whichever is first; leaves no timer behind. */
+function settledWithin(promise: Promise<unknown>, ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    promise.then(done, done);
+  });
+}
+
 export function createDoubaoProvider(
   client: WebSocket,
   log: Logger = createLogger("doubao"),
@@ -595,6 +608,8 @@ export function createDoubaoProvider(
   let lastFirstAudioLatencyMs = 0;
   let weatherRefreshTimer: NodeJS.Timeout | undefined;
   let currentWeatherRole = "";
+  // The weather in the system role StartSession carried: a reading that came later is sent on SessionStarted.
+  let weatherRoleAtStart = "";
   const riderLocation = new RiderLocationContext(appConfig.amapApiKey);
   // Where the rider is, for weather. Seeded at session.start, then kept fresh
   // by mid-ride location.update events so a long ride's weather doesn't stay
@@ -782,6 +797,10 @@ export function createDoubaoProvider(
   const MAX_UPSTREAM_BUFFERED_BYTES = 1024 * 1024;
   const CONNECTION_TIMEOUT_MS = boundedEnvInt("DOUBAO_CONNECTION_TIMEOUT_MS", 8_000, 1_000, 30_000);
   const SESSION_TIMEOUT_MS = boundedEnvInt("DOUBAO_SESSION_TIMEOUT_MS", 10_000, 1_000, 30_000);
+  // How long StartSession waits for the first weather reading. It is usually back by then; a slow weather
+  // service no longer holds the rider's start (it could for up to 4 s): the session starts without it, and
+  // the reading joins through UpdateConfig once it lands.
+  const WEATHER_START_GRACE_MS = boundedEnvInt("DOUBAO_WEATHER_START_GRACE_MS", 400, 0, 4_000);
   const ASR_TURN_TIMEOUT_MS = boundedEnvInt("DOUBAO_ASR_TURN_TIMEOUT_MS", 30_000, 5_000, 60_000);
   const REPLY_TIMEOUT_MS = boundedEnvInt("DOUBAO_REPLY_TIMEOUT_MS", 10_000, 1_000, 60_000);
   // A session that stayed up at least this long before dropping counts as
@@ -2162,10 +2181,10 @@ export function createDoubaoProvider(
             socket.terminate();
           }, SESSION_TIMEOUT_MS);
           sessionId = randomUUID();
-          // Fold in the concurrently-fetched weather (bounded; "" if unavailable),
-          // then start the session. Doubao sends nothing until StartSession, so
-          // awaiting here only defers our own next send.
-          await config.weatherRolePromise;
+          // Fold in the concurrently-fetched weather if it is back within a short grace, then start the
+          // session. Doubao sends nothing until StartSession, so waiting here only defers our own next send.
+          await settledWithin(config.weatherRolePromise, WEATHER_START_GRACE_MS);
+          weatherRoleAtStart = currentWeatherRole;
           let systemRole = config.baseSystemRole + currentWeatherRole + locationRole();
           if (resumedSession) {
             // Context replay for an in-place upstream reconnect: same ride, same
@@ -2197,6 +2216,8 @@ export function createDoubaoProvider(
           const sessionPayload = parseJsonPayload(frame);
           providerDialogId = stringField(sessionPayload, "dialog_id") ?? providerDialogId;
           sessionReady = true;
+          // Weather that came back after StartSession went out joins now.
+          if (currentWeatherRole !== weatherRoleAtStart) updateProviderConfig();
           // A fresh upstream session carries on no reply of the old one, nor its turn: what the
           // close handler had to show of them is shown, and the next turn begins at the next AsrInfo.
           // Until then nothing is under way for a relay line to cut, and nothing to truncate.
@@ -2979,6 +3000,12 @@ export function createDoubaoProvider(
       if (initialLocation && appConfig.weatherRefreshMs > 0) {
         weatherRefreshTimer = setInterval(() => void refreshWeather("interval"), appConfig.weatherRefreshMs);
       }
+
+      // A reading that lands after the session started reaches the model through UpdateConfig
+      // (a no-op until then: SessionStarted sends one that came between).
+      void weatherRolePromise.then(() => {
+        if (!closedByProvider) updateProviderConfig();
+      });
 
       // Kept for in-place upstream reconnects; the weather promise is resolved
       // by then, so replays reuse the same (fast) addendum.

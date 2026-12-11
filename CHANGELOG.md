@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Tapping the Visor gets you online sooner.**
+  - The iOS app opens the relay connection at once instead of first waiting for a GPS fix, which took up to 2.5 s with a
+    cold GPS. A fix that comes later goes to the relay as soon as the session has started. The first time, the app
+    still asks for location before the microphone, so the two questions never stack.
+  - With Doubao, the relay no longer holds the session start for the weather lookup, which could take up to 4 s. It waits
+    at most 0.4 s (`DOUBAO_WEATHER_START_GRACE_MS`); a reading that comes later reaches the assistant a moment after.
+  - With WebRTC on (beta), the iOS and Android apps remember that WebRTC did not work on this relay. Tapping again within
+    a minute goes straight to the WebSocket instead of waiting out WebRTC's 8 s again, and a relay with WebRTC off is
+    not asked again until the app restarts or the relay changes.
+  - The relay now counts how long sessions take to come online: `max_relay_sessions_ready_total` and
+    `max_relay_session_ready_ms_total` on `/metrics`, the same in `/health`'s `metricsWindow`, and a `voice session
+ready` log line with the time.
+
 - **The iOS and Android apps have the twelve speaking styles too, and follow the owner's.** Until a listener picks a
   style in Settings, the apps no longer send one, so the relay uses the owner's `voice.style`; Settings shows it as the
   current choice. Android lays the twelve out in rows of three so they fit a phone.

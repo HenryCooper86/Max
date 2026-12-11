@@ -34,6 +34,8 @@ const RELAY_HELP: Record<keyof RelayMetrics, string> = {
   maxSpeechLatencyMsTotal: "Sum of delivered Max Speech latencies, in milliseconds.",
   activeSessions: "Voice sessions open now.",
   totalSessions: "Voice sessions opened.",
+  sessionsReady: "Voice sessions that came online (session.started sent).",
+  sessionReadyMsTotal: "Sum of the time from session.start to session.started, in milliseconds.",
   rejectedUpgrades: "WebSocket upgrades refused (auth, origin or rate limit).",
   upstreamFailures: "Voice backend connections that failed.",
   upstreamReconnects: "Voice backend reconnects.",

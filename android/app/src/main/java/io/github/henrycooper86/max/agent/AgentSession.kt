@@ -221,9 +221,11 @@ class AgentSession(
     /** Connect over WebRTC when the relay offers it (the WebRTC voice setting). */
     @Volatile private var preferWebRtc = false
     /**
-     * When WebRTC was last found unusable in this session, on the elapsed-realtime clock, and whether the relay said
-     * it has WebRTC off. The WebSocket serves in its place; a reconnect [WEBRTC_RETRY_AFTER_MS] or more later tries
-     * WebRTC again, unless the relay has it off. The next start always does.
+     * When WebRTC was last found unusable on this relay, on the elapsed-realtime clock, and whether the relay said it
+     * has WebRTC off. The WebSocket serves in its place; a connection [WEBRTC_RETRY_AFTER_MS] or more later tries
+     * WebRTC again, unless the relay has it off. It outlives a stop, so tapping the Visor again soon after does not
+     * wait out WebRTC's connect timeout on a network that lets no UDP through; another relay, or a new launch, starts
+     * afresh.
      */
     private class WebRtcUnavailable(val at: Long, val relayHasItOff: Boolean)
     @Volatile private var webRtcUnavailable: WebRtcUnavailable? = null
@@ -628,9 +630,10 @@ class AgentSession(
         preferWebRtc: Boolean = false
     ) {
         val generation = lifecycle.begin() ?: return
-        relay = relayEndpoint(url, authToken)
+        val endpoint = relayEndpoint(url, authToken)
+        if (endpoint.url != relay.url) webRtcUnavailable = null
+        relay = endpoint
         this.preferWebRtc = preferWebRtc
-        webRtcUnavailable = null
         this.testerId = testerId.trim()
         this.testingCampaignId = testingCampaignId.trim().take(80)
         this.testingTestCaseId = testingTestCaseId.trim().take(80)

@@ -7,6 +7,7 @@ import type { AssistantDevice, AssistantSummary, VoiceVisualizer } from "../../s
 import { inkOn, withAlpha } from "./color";
 import { sanitizeThemeOverrides, type ThemeOverrides } from "./theme-tokens";
 import { isVisualizer } from "./visualizer";
+import { isVoiceStyle, type VoiceStyleId } from "../../shared/voice-styles";
 
 export type AssistantIdentity = {
   name: string;
@@ -30,6 +31,8 @@ export type AssistantIdentity = {
   logoUrl?: string;
   /** The owner's voice display style, when it is one this client draws. */
   visualizer?: VoiceVisualizer;
+  /** How it talks unless the listener picks a style of their own. */
+  voiceStyle?: VoiceStyleId;
 };
 
 export const DEFAULT_ASSISTANT: AssistantIdentity = {
@@ -76,7 +79,8 @@ export function resolveAssistant(summary: AssistantSummary | undefined | null): 
     ...(Object.keys(theme).length ? { theme } : {}),
     ...(summary.templateSwitching === false ? { templateSwitching: false as const } : {}),
     ...(logoUrl ? { logoUrl } : {}),
-    ...(visualizer ? { visualizer } : {})
+    ...(visualizer ? { visualizer } : {}),
+    ...(isVoiceStyle(summary.voiceStyle) ? { voiceStyle: summary.voiceStyle } : {})
   };
 }
 

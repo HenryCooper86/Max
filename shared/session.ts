@@ -1,5 +1,6 @@
 import { detectLanguage, type SupportedLanguage } from "./language";
 import type { VoicePersonality } from "./agent";
+import { voiceStyle } from "./voice-styles";
 import type { RideContext, RideMode } from "./ride";
 
 export type ResponseMode = "concise" | "normal" | "emergency";
@@ -24,13 +25,6 @@ const WEATHER_PATTERN = /天气|下雨|(?<!麦克|中)风(?!格)|温度|\b(?:wea
 const NAVIGATION_PATTERN = /导航|路线|回家|出口|左转|右转|\b(?:route|navigate|home|turn)\b/i;
 const DIAGNOSTIC_PATTERN = /异响|故障|轮胎|刹车|发动机|油量|\b(?:diagnostics?|engine|brake|tires?|tyres?|fuel)\b/i;
 const GROUP_PATTERN = /小队|队友|发送|\b(?:eta|group|team|share)\b/i;
-
-const PERSONALITY_PROMPTS: Record<VoicePersonality, string> = {
-  concise: "人格风格：极简。回答冷静、直接、少寒暄。",
-  friendly: "人格风格：友好。保持温和鼓励，但不要啰嗦。",
-  technical: "人格风格：技术型。可以给出关键机械或骑行依据，但骑行中仍保持短句。",
-  rally: "人格风格：拉力领航员。像可靠领航员一样提示距离、动作和风险，语气果断。"
-};
 
 export function inferIntent(text: string): RiderIntent {
   if (EMERGENCY_PATTERN.test(text)) return "emergency";
@@ -260,8 +254,9 @@ export function buildIntentGuidancePrompt(
   }
 }
 
-export function buildPersonalityPrompt(personality: VoicePersonality): string {
-  return PERSONALITY_PROMPTS[personality];
+export function buildPersonalityPrompt(personality: VoicePersonality, inChinese = true): string {
+  const { prompt } = voiceStyle(personality);
+  return inChinese ? prompt.zh : prompt.en;
 }
 
 function inferDestination(text: string): string | undefined {

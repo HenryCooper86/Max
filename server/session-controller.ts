@@ -1,3 +1,4 @@
+import { VOICE_STYLE_IDS } from "../shared/voice-styles";
 import { assistant, promptsInChinese, wakeWordActive } from "./assistant";
 import { clientToolSpecsFrom } from "./tools/schema";
 import { sessionLanguage } from "./prompts";
@@ -183,7 +184,7 @@ const MAX_TOOL_RESULT_ERROR_CHARS = 1_000;
 const MAX_CLIENT_JSON_BYTES = 256 * 1024;
 const MAX_CLIENT_AUDIO_BYTES = 32 * 1024;
 const VOICE_GENDERS = new Set(["female", "male"]);
-const VOICE_PERSONALITIES = new Set(["concise", "friendly", "technical", "rally"]);
+const VOICE_PERSONALITIES = new Set<string>(VOICE_STYLE_IDS);
 const RIDE_MODES = new Set(["ride", "stop", "navigation", "emergency"]);
 const DEMO_SCENARIOS = new Set(["commute", "wind", "fuel", "group", "emergency", "adas", "crash"]);
 const MEMORY_LANGUAGES = new Set(["zh", "en"]);

@@ -22,7 +22,16 @@ import {
 } from "../../lib/studio-api";
 import type { ApiResult } from "../../lib/api-client";
 import { useLanguage } from "../LanguageToggle";
-import { DeviceFields, IdentityFields, LookFields, SoundFields, type LogoControls } from "../studio/AssistantFields";
+import {
+  DeviceFields,
+  IdentityFields,
+  LookFields,
+  PersonalityFields,
+  SoundFields,
+  StarterPicker,
+  type LogoControls
+} from "../studio/AssistantFields";
+import { applyStarter } from "../../lib/starters";
 import { AssistantPreview } from "../studio/AssistantPreview";
 import { VoicesPanel } from "../studio/VoicesPanel";
 import { SECTION_LEAVE_EVENT } from "../../lib/section-leave";
@@ -85,6 +94,8 @@ export function AssistantStudio({
   const [formKey, setFormKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
+  // The starter last picked here, only to show it as chosen; the draft is what counts.
+  const [starterId, setStarterId] = useState<string | undefined>();
   const [logoError, setLogoError] = useState<string | undefined>();
   const [showErrors, setShowErrors] = useState(false);
   // Counts the changes that reached the relay, so the history is read again after each.
@@ -289,6 +300,10 @@ export function AssistantStudio({
     },
     { done: draft.device !== defaults.device, label: say("选择设备", "Choose the device") },
     {
+      done: Boolean(draft.greeting.trim() || draft.instructions.trim() || draft.voiceStyle),
+      label: say("写下它的性格和要知道的事", "Give it a personality and the facts it needs")
+    },
+    {
       done: Boolean(draft.template || draft.visualizer || draft.accentColor),
       label: say("挑选外观", "Pick the look")
     },
@@ -336,6 +351,32 @@ export function AssistantStudio({
 
       <div className="studioLayout">
         <div className="studioForm" key={formKey}>
+          <details className="studioStarters" open={firstRun}>
+            <summary>
+              <h3>{say("从现成的助手开始", "Start from a ready-made assistant")}</h3>
+              <span>
+                {say(
+                  "选一个会替换性格、外观和声音，名字和语言保留。保存前都可以放弃。",
+                  "Picking one replaces the personality, look and sound, and keeps the name and languages. Nothing changes until you save."
+                )}
+              </span>
+            </summary>
+            <StarterPicker
+              selected={starterId}
+              onPick={(starter) => {
+                setStarterId(starter?.id);
+                if (!starter) return;
+                update(applyStarter(draft, starter, language));
+                setStatus({
+                  kind: "idle",
+                  message: say(
+                    `已填入「${starter.label.zh}」。检查方括号里的内容，然后保存。`,
+                    `Filled in from “${starter.label.en}”. Check anything in [brackets], then save.`
+                  )
+                });
+              }}
+            />
+          </details>
           <section aria-labelledby="studio-device">
             <h3 id="studio-device">{say("设备", "Device")}</h3>
             <DeviceFields draft={draft} onChange={update} errors={shownErrors} />
@@ -343,6 +384,10 @@ export function AssistantStudio({
           <section aria-labelledby="studio-identity">
             <h3 id="studio-identity">{say("身份", "Identity")}</h3>
             <IdentityFields draft={draft} onChange={update} errors={shownErrors} />
+          </section>
+          <section aria-labelledby="studio-personality">
+            <h3 id="studio-personality">{say("性格", "Personality")}</h3>
+            <PersonalityFields draft={draft} onChange={update} errors={shownErrors} />
           </section>
           <section aria-labelledby="studio-look">
             <h3 id="studio-look">{say("外观", "Look")}</h3>

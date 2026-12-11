@@ -1,13 +1,7 @@
 // HUD constants: audio parameters, default states, and every label map. Pure
 // data — no DOM access — so both hooks and components can import freely.
 
-import type {
-  AgentHealth,
-  ConnectionState,
-  HazardLevel,
-  ProviderCapabilities,
-  VoicePersonality
-} from "../../shared/agent";
+import type { AgentHealth, ConnectionState, HazardLevel, ProviderCapabilities } from "../../shared/agent";
 import type { DemoScenario, RideMode } from "../../shared/ride";
 import type {
   AudioProcessingState,
@@ -184,18 +178,4 @@ export const CREDENTIAL_LABELS: Record<NonNullable<AgentHealth["credentials"]>, 
   configured: "ok",
   missing: "missing",
   "not-required": "mock"
-};
-
-export const VOICE_PERSONALITIES: VoicePersonality[] = ["concise", "friendly", "technical", "rally"];
-export const PERSONALITY_LABELS: Record<VoicePersonality, string> = {
-  concise: "极简",
-  friendly: "友好",
-  technical: "技术",
-  rally: "领航"
-};
-export const PERSONALITY_LABELS_EN: Record<VoicePersonality, string> = {
-  concise: "Concise",
-  friendly: "Friendly",
-  technical: "Technical",
-  rally: "Rally"
 };

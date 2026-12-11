@@ -9,6 +9,7 @@ import { DEFAULT_DEVICE_ID, DEVICES, findBackend } from "./device-catalog";
 import { normalizeBands, normalizeEqualizer } from "./equalizer";
 import { localized, type Language } from "./i18n";
 import { isVisualizer } from "./visualizer";
+import { isVoiceStyle, type VoiceStyleId } from "../../shared/voice-styles";
 
 export type AssistantDraft = {
   name: string;
@@ -31,13 +32,31 @@ export type AssistantDraft = {
   equalizer: VoiceEqualizer | null;
   /** The speech voice the assistant speaks with (Max Speech); "" for the default. */
   voiceId: string;
+  /** How it talks unless the listener picks a style; null → concise. */
+  voiceStyle: VoiceStyleId | null;
+  /** Spoken once when the microphone first opens. */
+  greeting: string;
+  /** What it should know and do, in the owner's words: added after the generated persona. */
+  instructions: string;
+  /** Wait for its name before answering; null follows the device (on for wearables, off for apps). */
+  wakeWord: boolean | null;
   /** The voice backend (configurator only: it lives in .env, not the config). */
   voiceProvider: string;
   /** Stored keys this editor does not edit, written back as they were. */
   extra: Record<string, unknown>;
 };
 
-const LIMITS = { name: 24, wakeName: 24, wakeNames: 8, languages: 8, developer: 80, tagline: 80 } as const;
+export const LIMITS = {
+  name: 24,
+  wakeName: 24,
+  wakeNames: 8,
+  languages: 8,
+  developer: 80,
+  tagline: 80,
+  // The relay's own caps (server/assistant.ts).
+  greeting: 300,
+  instructions: 8000
+} as const;
 const VOICE_ID_MAX = 64;
 const HEX = /^#[0-9a-f]{6}$/i;
 const LANGUAGE_CODE = /^[a-z]{2,3}(-[a-z0-9]{2,8})?$/;
@@ -60,7 +79,10 @@ const OWNED = new Set([
   "visualizer",
   "accentColor",
   "voice",
-  "equalizer"
+  "equalizer",
+  "greeting",
+  "instructions",
+  "wakeWord"
 ]);
 
 export function emptyDraft(language: Language = "en-US"): AssistantDraft {
@@ -78,6 +100,10 @@ export function emptyDraft(language: Language = "en-US"): AssistantDraft {
     accentColor: "",
     equalizer: null,
     voiceId: "",
+    voiceStyle: null,
+    greeting: "",
+    instructions: "",
+    wakeWord: null,
     voiceProvider: "mock",
     extra: {}
   };
@@ -109,7 +135,9 @@ export function draftFromConfig(config: unknown, language: Language = "en-US"): 
   if (Object.keys(wakeRest).length) extra.wake = wakeRest;
   const voice = isRecord(config.voice) ? config.voice : {};
   const voiceEqualizer = voice.equalizer;
-  const voiceRest = Object.fromEntries(Object.entries(voice).filter(([key]) => key !== "equalizer" && key !== "id"));
+  const voiceRest = Object.fromEntries(
+    Object.entries(voice).filter(([key]) => key !== "equalizer" && key !== "id" && key !== "style")
+  );
   if (Object.keys(voiceRest).length) extra.voice = voiceRest;
   const name = text(config.name);
   const languages = textList(config.languages).map((code) => code.trim().toLowerCase());
@@ -130,6 +158,11 @@ export function draftFromConfig(config: unknown, language: Language = "en-US"): 
     accentColor: HEX.test(text(config.accentColor)) ? text(config.accentColor).toUpperCase() : "",
     equalizer: normalizeEqualizer(voiceEqualizer ?? config.equalizer),
     voiceId: text(voice.id).slice(0, VOICE_ID_MAX),
+    voiceStyle: isVoiceStyle(voice.style) ? voice.style : null,
+    // Kept as typed, line breaks included: these are paragraphs, not labels.
+    greeting: typeof config.greeting === "string" ? config.greeting.trim() : "",
+    instructions: typeof config.instructions === "string" ? config.instructions.trim() : "",
+    wakeWord: typeof config.wakeWord === "boolean" ? config.wakeWord : null,
     extra
   };
 }
@@ -145,6 +178,9 @@ export function configFromDraft(draft: AssistantDraft): Record<string, unknown> 
   if (draft.strictLanguages !== null) config.strictLanguages = draft.strictLanguages;
   if (draft.developer.trim()) config.developer = draft.developer.trim();
   if (draft.tagline.trim()) config.tagline = draft.tagline.trim();
+  if (draft.greeting.trim()) config.greeting = draft.greeting.trim();
+  if (draft.instructions.trim()) config.instructions = draft.instructions.trim();
+  if (draft.wakeWord !== null) config.wakeWord = draft.wakeWord;
   const wakeNames = draft.wakeNames.map((item) => item.trim()).filter(Boolean);
   if (wakeNames.length || isRecord(extraWake)) {
     config.wake = { ...(isRecord(extraWake) ? extraWake : {}), ...(wakeNames.length ? { names: wakeNames } : {}) };
@@ -156,10 +192,11 @@ export function configFromDraft(draft: AssistantDraft): Record<string, unknown> 
   if (theme !== undefined) config.theme = theme;
   const equalizer = draft.equalizer ? normalizeEqualizer(draft.equalizer) : null;
   const voiceId = draft.voiceId.trim();
-  if (equalizer || voiceId || isRecord(extraVoice)) {
+  if (equalizer || voiceId || draft.voiceStyle || isRecord(extraVoice)) {
     config.voice = {
       ...(isRecord(extraVoice) ? extraVoice : {}),
       ...(voiceId ? { id: voiceId } : {}),
+      ...(draft.voiceStyle ? { style: draft.voiceStyle } : {}),
       ...(equalizer ? { equalizer } : {})
     };
   }
@@ -167,7 +204,16 @@ export function configFromDraft(draft: AssistantDraft): Record<string, unknown> 
 }
 
 export type DraftField =
-  "name" | "wakeNames" | "languages" | "developer" | "tagline" | "accentColor" | "equalizer" | "device";
+  | "name"
+  | "wakeNames"
+  | "languages"
+  | "developer"
+  | "tagline"
+  | "accentColor"
+  | "equalizer"
+  | "device"
+  | "greeting"
+  | "instructions";
 export type DraftErrors = Partial<Record<DraftField, string>>;
 
 /** Problems a person can fix, keyed by field, in the UI language. */
@@ -199,6 +245,18 @@ export function validateDraft(draft: AssistantDraft, language: Language = "en-US
   }
   if (draft.tagline.trim().length > LIMITS.tagline) {
     errors.tagline = say(`最多 ${LIMITS.tagline} 个字符。`, `Keep this to ${LIMITS.tagline} characters.`);
+  }
+  if (draft.greeting.trim().length > LIMITS.greeting) {
+    errors.greeting = say(
+      `开场白最多 ${LIMITS.greeting} 个字符。`,
+      `Keep the greeting to ${LIMITS.greeting} characters.`
+    );
+  }
+  if (draft.instructions.trim().length > LIMITS.instructions) {
+    errors.instructions = say(
+      `说明最多 ${LIMITS.instructions} 个字符。`,
+      `Keep the instructions to ${LIMITS.instructions} characters.`
+    );
   }
   if (draft.accentColor && !HEX.test(draft.accentColor)) {
     errors.accentColor = say("颜色应为 #RRGGBB，例如 #C6F432。", "Use a colour like #C6F432.");
@@ -247,7 +305,24 @@ export function sameConfig(a: AssistantDraft, b: AssistantDraft): boolean {
 
 const BUILD_DRAFT_KEY = "max.build.draft.v1";
 
-export type BuildProgress = { draft: AssistantDraft; step: number };
+/** `starter` is the starter picked on the first step: its example questions drive the try-out. */
+export type BuildProgress = { draft: AssistantDraft; step: number; starter?: string };
+
+/** The configurator's steps, in order. */
+export const BUILD_STEPS = [
+  "start",
+  "device",
+  "identity",
+  "personality",
+  "look",
+  "sound",
+  "backend",
+  "finish"
+] as const;
+export type BuildStep = (typeof BUILD_STEPS)[number];
+
+/** The steps before starters and personality were added, for drafts saved by step number then. */
+const LEGACY_STEPS = ["device", "identity", "look", "sound", "backend", "finish"];
 
 /** The configurator's draft from this browser, if there is one. Stored as the
  *  config it would produce, so it goes through the same parser as any file. */
@@ -261,8 +336,15 @@ export function loadBuildDraft(language: Language): BuildProgress | null {
     if (typeof parsed.name === "string") draft.name = parsed.name.slice(0, 40);
     if (Array.isArray(parsed.wakeNames)) draft.wakeNames = textList(parsed.wakeNames).slice(0, 16);
     draft.voiceProvider = findBackend(typeof parsed.voiceProvider === "string" ? parsed.voiceProvider : "").id;
-    const step = typeof parsed.step === "number" && Number.isInteger(parsed.step) ? parsed.step : 0;
-    return { draft, step: Math.max(0, Math.min(5, step)) };
+    const stepId =
+      typeof parsed.stepId === "string"
+        ? parsed.stepId
+        : typeof parsed.step === "number" && Number.isInteger(parsed.step)
+          ? LEGACY_STEPS[parsed.step]
+          : undefined;
+    const step = Math.max(0, (BUILD_STEPS as readonly string[]).indexOf(stepId ?? ""));
+    const starter = typeof parsed.starter === "string" ? parsed.starter.slice(0, 40) : undefined;
+    return { draft, step, ...(starter ? { starter } : {}) };
   } catch {
     return null;
   }
@@ -278,7 +360,8 @@ export function saveBuildDraft(progress: BuildProgress): void {
         name: progress.draft.name,
         wakeNames: progress.draft.wakeNames,
         voiceProvider: progress.draft.voiceProvider,
-        step: progress.step
+        stepId: BUILD_STEPS[progress.step],
+        ...(progress.starter ? { starter: progress.starter } : {})
       })
     );
   } catch {

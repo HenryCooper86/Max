@@ -11,6 +11,7 @@ import { guardrailsConfigFrom, type GuardrailsConfig } from "./guardrails";
 import { variantSpecsFrom } from "./variants";
 import { redactionKindsFrom, type RedactionKind } from "./redact";
 import { knowledgeConfigFrom } from "./knowledge";
+import { isVoiceStyle, type VoiceStyleId } from "../shared/voice-styles";
 
 /**
  * Config keys that are wired up by whoever deploys the relay and never typed
@@ -79,6 +80,8 @@ export type AssistantProfile = {
   equalizer: VoiceEqualizer;
   /** Which voice of the speech server to speak with (`voice.id`); only the max-speech backend uses it. */
   voiceId?: string;
+  /** How it talks unless the listener picks a style of their own (`voice.style`, shared/voice-styles.ts). */
+  voiceStyle?: VoiceStyleId;
   /** Languages it speaks, most preferred first. */
   languages: string[];
   /** true → refuse languages outside `languages`; false → prefer them but follow the wearer. */
@@ -420,6 +423,7 @@ function baseProfileFrom(
       logoBackground && /^#[0-9a-f]{6}$/i.test(logoBackground) ? logoBackground.toUpperCase() : DEFAULT_LOGO_BACKGROUND,
     equalizer: normalizeEqualizer(raw.equalizer ?? voice.equalizer) ?? { preset: preset.equalizer },
     ...(voiceIdFrom(voice.id) ? { voiceId: voiceIdFrom(voice.id) } : {}),
+    ...(isVoiceStyle(voice.style) ? { voiceStyle: voice.style } : {}),
     // Who built it is the owner's to say; without a `developer` it names no company.
     // A config that only changes the look keeps the stock Max, maker included.
     developer: raw.developer === null ? undefined : (text(raw.developer, 80) ?? (stock ? MAX_DEVELOPER : undefined)),
@@ -601,6 +605,7 @@ export function assistantSummary(wakeWordEnabled: boolean): AssistantSummary {
     ...(profile.accentColor ? { accentColor: profile.accentColor } : {}),
     languages: [...profile.languages],
     ...(profile.voiceId ? { voiceId: profile.voiceId } : {}),
+    ...(profile.voiceStyle ? { voiceStyle: profile.voiceStyle } : {}),
     deviceProfile: profile.preset.id,
     deviceLabel: promptsInChinese(profile) ? profile.deviceLabel.zh : profile.deviceLabel.en,
     template: profile.template,

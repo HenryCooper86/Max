@@ -1,7 +1,29 @@
-import { UploadSimple, WarningCircle, X } from "@phosphor-icons/react";
+import {
+  Barbell,
+  Bicycle,
+  Chats,
+  Eye,
+  Globe,
+  Headset,
+  HouseLine,
+  Moon,
+  Motorcycle,
+  Plus,
+  ShoppingBag,
+  SpeakerHigh,
+  Storefront,
+  Translate,
+  UploadSimple,
+  WarningCircle,
+  X,
+  type Icon
+} from "@phosphor-icons/react";
 import { useId, useRef, type ReactNode } from "react";
 import type { VoiceEqualizerOptions } from "../../../shared/agent";
-import type { AssistantDraft, DraftErrors } from "../../lib/assistant-config";
+import { LIMITS, type AssistantDraft, type DraftErrors } from "../../lib/assistant-config";
+import { BLANK_STARTER_ID, hasPlaceholder, STARTERS, type Starter } from "../../lib/starters";
+import { DEFAULT_VOICE_STYLE, VOICE_STYLES } from "../../../shared/voice-styles";
+import { previewSpeech, speechSupported } from "../../lib/preview-speech";
 import { BACKENDS, DEVICES, deviceLogoUrl, findDevice, LANGUAGES, type BackendInfo } from "../../lib/device-catalog";
 import { localized } from "../../lib/i18n";
 import { STUDIO_LOGO_MAX_BYTES } from "../../lib/studio-api";
@@ -448,5 +470,220 @@ export function BackendChooser({ draft, onChange }: Pick<FieldProps, "draft" | "
         })}
       </fieldset>
     </Field>
+  );
+}
+
+const STARTER_ICONS: Record<string, Icon> = {
+  "moto-copilot": Motorcycle,
+  "cycling-buddy": Bicycle,
+  "website-guide": Globe,
+  "customer-support": Headset,
+  receptionist: Storefront,
+  "shop-assistant": ShoppingBag,
+  "language-tutor": Translate,
+  "bedtime-stories": Moon,
+  "smart-home": HouseLine,
+  "seeing-assistant": Eye,
+  "fitness-coach": Barbell,
+  companion: Chats
+};
+
+/** The first choice for someone new: a ready-made assistant, or a blank one. */
+export function StarterPicker({
+  selected,
+  onPick
+}: {
+  /** The starter id picked, BLANK_STARTER_ID, or undefined before a choice. */
+  selected?: string;
+  onPick: (starter: Starter | null) => void;
+}) {
+  const { language } = useLanguage();
+  const en = language === "en-US";
+  const name = useId();
+  const choice = (id: string, icon: Icon, label: string, note: string, starter: Starter | null) => {
+    const Glyph = icon;
+    return (
+      <label key={id} className={`deviceChoice starterChoice${selected === id ? " active" : ""}`}>
+        <input
+          className="visuallyHidden"
+          type="radio"
+          name={name}
+          value={id}
+          checked={selected === id}
+          onChange={() => onPick(starter)}
+        />
+        <span className="starterIcon" aria-hidden="true">
+          <Glyph size={22} weight="duotone" />
+        </span>
+        <span>
+          <strong>{label}</strong>
+          <small>{note}</small>
+        </span>
+      </label>
+    );
+  };
+  return (
+    <fieldset className="deviceChoices starterChoices">
+      <legend className="visuallyHidden">{localized(language, "从哪里开始", "Start from")}</legend>
+      {STARTERS.map((starter) =>
+        choice(
+          starter.id,
+          STARTER_ICONS[starter.id] ?? Chats,
+          en ? starter.label.en : starter.label.zh,
+          en ? starter.description.en : starter.description.zh,
+          starter
+        )
+      )}
+      {choice(
+        BLANK_STARTER_ID,
+        Plus,
+        localized(language, "从空白开始", "Start from scratch"),
+        localized(language, "自己一步步填写", "Fill in every step yourself"),
+        null
+      )}
+    </fieldset>
+  );
+}
+
+/** How it talks and what it says: speaking style, greeting, instructions and the wake word. */
+export function PersonalityFields({ draft, onChange, errors }: FieldProps) {
+  const { language } = useLanguage();
+  const id = useId();
+  const en = language === "en-US";
+  const say = (zh: string, en: string) => localized(language, zh, en);
+  const device = findDevice(draft.device);
+  const style = draft.voiceStyle ?? DEFAULT_VOICE_STYLE;
+  const speechLanguage = draft.languages[0] ?? (en ? "en" : "zh");
+  const canSpeak = speechSupported();
+  const greeting = draft.greeting.trim();
+  const placeholders = hasPlaceholder(draft.greeting) || hasPlaceholder(draft.instructions);
+  const wakeDefault = !device.general;
+  const wakeWord = draft.wakeWord ?? wakeDefault;
+  const name = draft.name.trim() || "Max";
+  return (
+    <>
+      <Field
+        label={say("说话风格", "Speaking style")}
+        hint={say(
+          "决定它说话的语气和节奏。使用者也可以在设置里换成自己喜欢的。",
+          "Sets its tone and pace. People can still pick their own in Settings."
+        )}
+      >
+        <fieldset className="deviceChoices styleChoices">
+          <legend className="visuallyHidden">{say("说话风格", "Speaking style")}</legend>
+          {VOICE_STYLES.map((entry) => (
+            <label key={entry.id} className={`deviceChoice styleChoice${entry.id === style ? " active" : ""}`}>
+              <input
+                className="visuallyHidden"
+                type="radio"
+                name={`${id}-style`}
+                value={entry.id}
+                checked={entry.id === style}
+                onChange={() => onChange({ voiceStyle: entry.id === DEFAULT_VOICE_STYLE ? null : entry.id })}
+              />
+              <span>
+                <strong>{en ? entry.label.en : entry.label.zh}</strong>
+                <small>{en ? entry.description.en : entry.description.zh}</small>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      </Field>
+      <Field
+        label={say("开场白", "Greeting")}
+        htmlFor={`${id}-greeting`}
+        hint={
+          <>
+            {say(
+              "麦克风第一次打开时说的话。可以留空。",
+              "What it says when the microphone first opens. Can be left empty."
+            )}
+            {canSpeak && greeting ? (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  className="linkButton"
+                  onClick={() => previewSpeech(greeting, { language: speechLanguage, style })}
+                >
+                  <SpeakerHigh size={14} aria-hidden="true" /> {say("用这个风格听一听", "Hear it in this style")}
+                </button>
+              </>
+            ) : null}
+          </>
+        }
+        error={errors.greeting}
+      >
+        <input
+          id={`${id}-greeting`}
+          className="studioInput"
+          value={draft.greeting}
+          maxLength={LIMITS.greeting + 20}
+          placeholder={say(`你好，我是 ${name}，有什么可以帮你？`, `Hi, I'm ${name}. How can I help?`)}
+          aria-invalid={errors.greeting ? true : undefined}
+          onChange={(event) => onChange({ greeting: event.currentTarget.value })}
+        />
+      </Field>
+      <Field
+        label={say("它要知道和要做的事", "What it should know and do")}
+        htmlFor={`${id}-instructions`}
+        hint={
+          <>
+            {say(
+              "用平常的话写：它为谁服务、要知道的事实（营业时间、价格、联系方式）、什么不能说。方括号里的内容换成你自己的。",
+              "Write it in plain words: who it serves, the facts it needs (hours, prices, contact details) and what it must not say. Replace anything in [brackets] with your own."
+            )}{" "}
+            <span className="studioCount">
+              {draft.instructions.trim().length} / {LIMITS.instructions}
+            </span>
+          </>
+        }
+        error={errors.instructions}
+      >
+        <textarea
+          id={`${id}-instructions`}
+          className="studioInput studioTextarea"
+          value={draft.instructions}
+          rows={7}
+          placeholder={say(
+            "例如：你是 [你的店名] 的前台。营业时间：[营业时间]。不知道的就说不知道。",
+            "For example: You are the front desk of [your business]. Opening hours: [hours]. If you don't know, say so."
+          )}
+          aria-invalid={errors.instructions ? true : undefined}
+          onChange={(event) => onChange({ instructions: event.currentTarget.value })}
+        />
+      </Field>
+      {placeholders ? (
+        <p className="studioNotice" role="status">
+          <WarningCircle size={16} aria-hidden="true" />
+          {say(
+            "还有 [方括号] 没换成你自己的内容。它会照原样说出来。",
+            "Some [brackets] still need your own details. It would say them as written."
+          )}
+        </p>
+      ) : null}
+      <Field
+        label={say("唤醒", "Wake word")}
+        hint={
+          draft.wakeWord === null
+            ? say(
+                `目前跟随设备：${wakeDefault ? "要先叫名字" : "直接回答每一句"}。`,
+                `Following the device for now: ${wakeDefault ? "waits for its name" : "answers everything"}.`
+              )
+            : undefined
+        }
+      >
+        <label className="studioCheck">
+          <input
+            type="checkbox"
+            checked={wakeWord}
+            onChange={(event) =>
+              onChange({ wakeWord: event.currentTarget.checked === wakeDefault ? null : event.currentTarget.checked })
+            }
+          />
+          {say(`先叫“${name}”才回答`, `Only answer after hearing “${name}”`)}
+        </label>
+      </Field>
+    </>
   );
 }

@@ -216,8 +216,9 @@ export function useHelmetAgent() {
   // The selected owner is an immutable account UUID, never a mutable username.
   const [transcript, setTranscript] = useState<TranscriptItem[]>([]);
   const [voiceGender, setVoiceGenderState] = useState<VoiceGender>(storedSettings.voiceGender ?? "female");
-  const [voicePersonality, setVoicePersonalityState] = useState<VoicePersonality>(
-    storedSettings.voicePersonality ?? "concise"
+  // The style the listener picked, or undefined to follow the owner's default.
+  const [voicePersonality, setVoicePersonalityState] = useState<VoicePersonality | undefined>(
+    storedSettings.voiceStyle
   );
   // Voice backend the wearer picked (an AgentHealth.voice.providers id), or ""
   // for the relay default. Sent with every session.start.
@@ -273,7 +274,7 @@ export function useHelmetAgent() {
   const connectRef = useRef<(resume?: boolean) => void>(() => {});
   const isLiveRef = useRef(false);
   const voiceGenderRef = useRef<VoiceGender>(storedSettings.voiceGender ?? "female");
-  const voicePersonalityRef = useRef<VoicePersonality>(storedSettings.voicePersonality ?? "concise");
+  const voicePersonalityRef = useRef<VoicePersonality | undefined>(storedSettings.voiceStyle);
   const voiceProviderRef = useRef(storedSettings.voiceProvider ?? "");
   const equalizerRef = useRef<VoiceEqualizer | null>(storedSettings.equalizer ?? null);
   // The app's UI language ("zh" / "en"); the assistant answers in it when it
@@ -506,7 +507,7 @@ export function useHelmetAgent() {
     if (testerIdRef.current) lastNonEmptyTesterIdRef.current = testerIdRef.current;
     saveStoredSettings({
       voiceGender: voiceGenderRef.current,
-      voicePersonality: voicePersonalityRef.current,
+      ...(voicePersonalityRef.current ? { voiceStyle: voicePersonalityRef.current } : {}),
       ...(voiceProviderRef.current ? { voiceProvider: voiceProviderRef.current } : {}),
       ...(equalizerRef.current ? { equalizer: equalizerRef.current } : {}),
       ...(equalizerEnabledRef.current ? {} : { equalizerOff: true }),
@@ -715,7 +716,7 @@ export function useHelmetAgent() {
             networkType: networkType(),
             platform: "web",
             voiceGender: voiceGenderRef.current,
-            voicePersonality: voicePersonalityRef.current,
+            ...(voicePersonalityRef.current ? { voicePersonality: voicePersonalityRef.current } : {}),
             ...(voiceProviderRef.current ? { voiceProvider: voiceProviderRef.current } : {}),
             ...(sessionEqualizer ? { equalizer: sessionEqualizer } : {}),
             language: sessionLanguageRef.current,

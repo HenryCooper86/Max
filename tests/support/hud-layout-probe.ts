@@ -94,7 +94,7 @@ function harnessHtml(css: string, options: ProbeOptions): string {
     <div class="voiceHero">${markup(createElement(VisorVisual, { connected: false, listening: false, voiceLevel: 0, turnState: "idle" }))}</div>
     ${markup(createElement(VoiceStateReadout, { connected: false, turnState: "idle" }))}
     ${panelsHtml ? `<div class="voiceRidePanels">${panelsHtml}</div>` : ""}
-    <nav class="voiceUtilities"><button type="button">字幕</button><button type="button">演示导航</button><button type="button">演示偏航</button><button type="button">设置</button></nav>
+    <nav class="voiceUtilities"><button type="button">字幕</button><button type="button">演示导航</button><button type="button">演示偏航</button><button type="button">设置</button><button type="button">测试</button><button type="button">管理</button></nav>
     <div class="voicePrimaryControls"><button type="button" class="voiceMicButton"><span class="voiceMicKey">◉</span><span class="voiceMicText"><span class="voiceMicLabel">开始免提</span><span class="voiceMicState">麦克风已关闭</span></span><kbd>空格</kbd></button></div>
   </section>
 </main>

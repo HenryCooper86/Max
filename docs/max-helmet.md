@@ -607,8 +607,11 @@ manage policy, roles, destructive actions, and release approval. See
 [`docs/live-agent-testing.md`](live-agent-testing.md) for route and workflow
 details.
 
-The web app has separate **Settings → Testing** and **Settings → Administration**
-entries. Testing opens at `/#/testing/overview`, with `plans` and `evidence`
+Settings, Testing and Admin are separate buttons on the web app's voice screen
+(Admin for administrators only); the logo at the top goes to the website's home
+page. **Testing** opens a sheet with the demo ride scenarios, this session's
+voice diagnostics and conversation log, and the way into the Testing workspace,
+which opens at `/app#/testing/overview`, with `plans` and `evidence`
 pages for assigned work, conversations, readable results, notes, and feedback.
 Reviewers and administrators additionally see QA pages — `quality`, `releases`,
 `diagnostics`, and `policies` — for release validation, technical diagnostics,

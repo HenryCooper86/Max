@@ -17,7 +17,7 @@ import { AccountForm, ResetPasswordForm, type AccountFormActivity } from "./Acco
 import { useAssistant } from "./AssistantContext";
 import { LanguageToggle, useLanguage } from "./LanguageToggle";
 import { Mascot, type MascotMood } from "./Mascot";
-import { BrandMark } from "./VisorVisual";
+import { BrandHomeLink } from "./VisorVisual";
 
 type Props = {
   /** False until the first account exists — the gate then offers first-run
@@ -177,7 +177,7 @@ export function LoginGate({ authEnabled, registrationOpen, onSignedIn }: Props) 
         <span className="loginPointer" />
       </div>
       <header className="loginTop">
-        <BrandMark className="loginMark" />
+        <BrandHomeLink className="loginMark" />
         <strong>{assistant.name}</strong>
         <LanguageToggle />
       </header>
@@ -267,7 +267,7 @@ export function InvitationWhileSignedIn({
   return (
     <main className="loginShell">
       <header className="loginTop">
-        <BrandMark className="loginMark" />
+        <BrandHomeLink className="loginMark" />
         <strong>{assistant.name}</strong>
         <LanguageToggle />
       </header>

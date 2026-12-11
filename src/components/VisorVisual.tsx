@@ -9,7 +9,7 @@ import {
   updatePeaks,
   type SpectrumMode
 } from "../lib/visualizer";
-import { deviceCopyKey } from "../lib/i18n";
+import { deviceCopyKey, localized } from "../lib/i18n";
 import hummingbirdMark from "../../brand/hummingbird.svg?url";
 import { useAssistant } from "./AssistantContext";
 import { useLanguage } from "./LanguageToggle";
@@ -411,6 +411,16 @@ export function BrandMark({ className = "" }: { className?: string }) {
         if (logoUrl) setFailedUrl(logoUrl);
       }}
     />
+  );
+}
+
+/** The logo at the top of the app, its sign-in and its workspaces, as a link to the website's home page. */
+export function BrandHomeLink({ className = "" }: { className?: string }) {
+  const { language } = useLanguage();
+  return (
+    <a className="brandHome" href="/" aria-label={localized(language, "首页", "Home")}>
+      <BrandMark className={className} />
+    </a>
   );
 }
 

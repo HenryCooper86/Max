@@ -4,6 +4,7 @@ import { accountsStorageHealthy, authActive, registrationOpen } from "./accounts
 import { untrustedProxyHeadersSeen } from "./auth";
 import { cloudEnabled } from "./cloud/context";
 import { metrics, metricsWindow, testingSnapshot } from "./metrics";
+import { navigationServiceProblem } from "./navigation-health";
 import { userMemoryEnabled, userMemoryStorageHealthy } from "./user-memory";
 
 import { assistant, assistantLogoProblem, assistantSummary, wakeWordActive } from "./assistant";
@@ -181,6 +182,11 @@ export function readinessWarnings(): string[] {
   // Without AMAP_API_KEY every route is the built-in demo one, wherever the rider asked to go.
   if (process.env.NODE_ENV === "production" && !assistant().preset.general && !config.amapApiKey) {
     warnings.push("navigation-demo-routes");
+  }
+  // Amap refused the key, or its quota ran out, and has not answered since: every route fails.
+  const navigation = navigationServiceProblem();
+  if (navigation) {
+    warnings.push(navigation.kind === "key-rejected" ? "navigation-key-rejected" : "navigation-quota-exhausted");
   }
   return warnings;
 }

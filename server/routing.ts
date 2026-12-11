@@ -16,6 +16,7 @@ import { haversineMeters } from "../shared/guidance";
 import { MOCK_ROUTE } from "../shared/nav-fixtures";
 import { REROUTE_OK_SPEECH, navRouteOkSpeech } from "./device-actions";
 import type { Logger } from "./logger";
+import { describeNavigationServiceProblem, noteAmapFailure, noteAmapSuccess } from "./navigation-health";
 
 export type NavHandler = ((event: NavRequestEvent) => Promise<void>) & {
   activeRoute(): NavRouteEvent | undefined;
@@ -83,8 +84,10 @@ export function createAmapRouteProvider(options: {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   onFailure?: (reason: string) => void;
+  /** Amap answered a call, whatever it found. */
+  onSuccess?: () => void;
 }): RouteProvider {
-  const { apiKey, fetchImpl = fetch, timeoutMs = DEFAULT_TIMEOUT_MS, onFailure } = options;
+  const { apiKey, fetchImpl = fetch, timeoutMs = DEFAULT_TIMEOUT_MS, onFailure, onSuccess } = options;
   const fail = (reason: string) => {
     onFailure?.(reason);
     throw new Error(`Amap failure: ${reason}`);
@@ -101,6 +104,7 @@ export function createAmapRouteProvider(options: {
           typeof record.infocode === "string" && /^\d{5}$/.test(record.infocode) ? record.infocode : "unknown";
         return fail(`api.${code}`);
       }
+      onSuccess?.();
       return record;
     } catch (error) {
       if (error instanceof Error && error.message.startsWith("Amap failure:")) throw error;
@@ -201,7 +205,15 @@ export function selectRouteProvider(amapApiKey: string, log?: Pick<Logger, "warn
   if (amapApiKey) {
     return createAmapRouteProvider({
       apiKey: amapApiKey,
-      onFailure: (reason) => log?.warn(`Amap navigation failed: ${reason}`)
+      onFailure: (reason) => {
+        log?.warn(`Amap navigation failed: ${reason}`);
+        // A key Amap refuses fails every route: said once, plainly, and on /ready (server/navigation-health.ts).
+        const found = noteAmapFailure(reason);
+        if (found) log?.warn(describeNavigationServiceProblem(found));
+      },
+      onSuccess: () => {
+        if (noteAmapSuccess()) log?.warn("Amap accepts AMAP_API_KEY again: navigation works.");
+      }
     });
   }
   if (!warnedMissingKey) {

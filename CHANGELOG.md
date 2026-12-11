@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Navigation says when the map key is refused.** When Amap refused the relay's `AMAP_API_KEY` (most often because
+  the key's IP allow-list left out the server's address), every route failed and the rider heard "I couldn't plan a
+  route", as if the place were the problem. Now the rider hears that navigation isn't set up on this server, `/ready`
+  warns `navigation-key-rejected` (or `navigation-quota-exhausted` when the daily quota is used up), and the log says
+  once what Amap objected to. All three clear on Amap's next answer, without a restart.
+
 - **A cut reply no longer plays on when the phone is busy.** Over WebRTC, the iPhone and Android apps drop the rest
   of a reply the user cuts short, for a second at most. That second was timed on the clock, so when playout ran late
   (a busy phone, or a slow test machine) the end of the cut reply was still waiting in WebRTC's buffers once the

@@ -9,6 +9,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { navigationServiceProblem } from "./navigation-health";
 
 export type DeviceActionName =
   | "torch.set"
@@ -606,6 +607,10 @@ const FAILURE_SPEECH: Record<string, string> = {
   // controller's device.result reason — one reason code, one truthful line.
   "destination.notFound": "没找到这个地方。",
   "route.unavailable": "路线规划失败。",
+  // The relay's Amap key is refused, or its quota is used up (server/navigation-health.ts): no route can be
+  // planned for anyone, and "路线规划失败" would send the rider off to try other places.
+  "navigation.keyRejected": "这台服务器的导航服务还没配置好，请告诉管理员。",
+  "navigation.quotaExhausted": "今天的导航用量已经用完了，明天再试。",
   "contact.notFound": "通讯录里没找到这个人。",
   "torch.unavailable": "这台设备没有可用的手电筒。",
   "permission.camera": "我没有相机权限，去设置里开启后我再帮你拍。",
@@ -669,6 +674,11 @@ export function deviceFailureSpeech(
   reason: string | undefined
 ): string {
   if (status === "ok") throw new Error("deviceFailureSpeech called for a successful command");
+  // A route the relay could not plan because Amap refuses its key says so, rather than "路线规划失败".
+  const navigation = action === "navigation.start" && reason === "route.unavailable" && navigationServiceProblem();
+  if (navigation) {
+    return FAILURE_SPEECH[navigation.kind === "key-rejected" ? "navigation.keyRejected" : "navigation.quotaExhausted"]!;
+  }
   if (reason && FAILURE_SPEECH[reason]) return FAILURE_SPEECH[reason];
   return `${ACTION_LABELS[action]}操作没成功。`;
 }

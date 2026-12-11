@@ -14,6 +14,17 @@ final class CrashCheckInReachabilityTests: XCTestCase {
         // instead of only after something first asks for it.
         AccessibilityTree.enable()
         let session = AgentSession()
+        // The check-in lasts 15 s on the clock, and a busy CI simulator can take longer than that to lay out the
+        // largest text size: the check-in then moved on to the alarm, and its banner was gone. With the clock
+        // standing still and no tick, the check-in waits for the screen, as a rider's phone never needs it to.
+        session.debugReplaceCrashController(
+            motion: StillMotion(), locate: { $0(nil) },
+            siren: SirenPlayer(play: { _ in }, stop: {}, queued: { 0 }),
+            send: { _ in }, socketReady: { false },
+            post: { _, _, _, done in done(.retryLater) },
+            now: { 1_000 },
+            backgroundTask: NoCrashBackgroundTime(), ticking: ManualCrashTicking(), wallClock: Date.init
+        )
         let crash = session.crashController
         crash.arm()
         defer { crash.disarm() }
@@ -79,4 +90,11 @@ final class CrashCheckInReachabilityTests: XCTestCase {
     private func scrollViews(in root: UIView) -> [UIScrollView] {
         ((root as? UIScrollView).map { [$0] } ?? []) + root.subviews.flatMap(scrollViews)
     }
+}
+
+/// Motion that never reports a sample: the check-in here is started by hand.
+private final class StillMotion: MotionStreaming, @unchecked Sendable {
+    var onSample: ((CrashSample) -> Void)?
+    func start() {}
+    func stop() {}
 }

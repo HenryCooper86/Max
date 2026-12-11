@@ -299,11 +299,13 @@ campaigns, [calling a list of numbers](telephony.md#calling-a-list-of-numbers). 
 `/ready` also returns `warnings`: problems an operator should fix that do not make the relay unready, so they never turn
 the answer into `503`.
 
-| Warning                    | Meaning                                                                                                                        |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `proxy-headers-untrusted`  | A request arrived through a proxy (`X-Forwarded-For` or `Forwarded`) while `RELAY_TRUST_PROXY` is off.                         |
-| `navigation-demo-routes`   | Production without `AMAP_API_KEY`: every route is the built-in demo route, wherever the rider asked to go. Set the Amap key.   |
-| `cloud-secrets-unreadable` | Max Cloud holds a stored model key or webhook secret that no configured `CLOUD_SECRET_KEY` can read. See [cloud.md](cloud.md). |
+| Warning                      | Meaning                                                                                                                                                  |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `proxy-headers-untrusted`    | A request arrived through a proxy (`X-Forwarded-For` or `Forwarded`) while `RELAY_TRUST_PROXY` is off.                                                   |
+| `navigation-demo-routes`     | Production without `AMAP_API_KEY`: every route is the built-in demo route, wherever the rider asked to go. Set the Amap key.                             |
+| `navigation-key-rejected`    | Amap refuses `AMAP_API_KEY`, so every route fails. Most often the key has an IP allow-list (IP白名单) without this server's address. The log says which. |
+| `navigation-quota-exhausted` | The Amap key's daily quota is used up, so every route fails until it resets.                                                                             |
+| `cloud-secrets-unreadable`   | Max Cloud holds a stored model key or webhook secret that no configured `CLOUD_SECRET_KEY` can read. See [cloud.md](cloud.md).                           |
 
 Both endpoints send `Cache-Control: no-store`. A relay with `VOICE_PROVIDER=mock` and `NODE_ENV=production` and no token
 reports `access-control-not-configured` and `503`: that is the check working.

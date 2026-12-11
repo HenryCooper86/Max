@@ -44,6 +44,9 @@ const LINES: Record<string, string> = {
     "The device permission for that is missing. Check it in system settings.",
   "没找到这个地方。": "I couldn't find that place.",
   "路线规划失败。": "I couldn't plan a route.",
+  "这台服务器的导航服务还没配置好，请告诉管理员。":
+    "Navigation isn't set up on this server yet. Please tell the administrator.",
+  "今天的导航用量已经用完了，明天再试。": "Navigation has used up today's quota. Please try again tomorrow.",
   "通讯录里没找到这个人。": "I couldn't find them in your contacts.",
   "这台设备没有可用的手电筒。": "This device doesn't have a torch I can use.",
   "我没有相机权限，去设置里开启后我再帮你拍。": "I don't have camera access. Turn it on in Settings and I'll take it.",

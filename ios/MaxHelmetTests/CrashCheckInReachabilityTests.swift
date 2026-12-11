@@ -41,9 +41,10 @@ final class CrashCheckInReachabilityTests: XCTestCase {
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         controller.view.frame = window.bounds
-        // A busy CI simulator can take seconds to lay out the largest text size; the loop
-        // stops as soon as the banner is there, so the limit costs nothing when it is quick.
-        let deadline = Date().addingTimeInterval(10)
+        // A busy CI simulator can take many seconds to lay out the largest text size (more than 10 s
+        // once on GitHub's macOS runners); the loop stops as soon as the banner is there, so the limit
+        // costs nothing when it is quick.
+        let deadline = Date().addingTimeInterval(30)
         var banner: NSObject?
         while banner == nil, Date() < deadline {
             controller.view.layoutIfNeeded()

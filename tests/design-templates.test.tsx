@@ -25,8 +25,19 @@ import { COLOR_TOKENS, sanitizeThemeOverrides, TEMPLATE_TOKENS } from "../src/li
 const template = (id: string) => findTemplate(id)!;
 
 describe("design templates", () => {
-  it("ships the five templates with unique ids, bilingual copy and visor as the default", () => {
-    expect(TEMPLATES.map((entry) => entry.id)).toEqual(["visor", "daylight", "beacon", "ember", "holo"]);
+  it("ships the ten templates with unique ids, bilingual copy and visor as the default", () => {
+    expect(TEMPLATES.map((entry) => entry.id)).toEqual([
+      "visor",
+      "daylight",
+      "beacon",
+      "ember",
+      "holo",
+      "paper",
+      "blossom",
+      "forest",
+      "ocean",
+      "mono"
+    ]);
     expect(DEFAULT_TEMPLATE_ID).toBe("visor");
     for (const entry of TEMPLATES) {
       expect(entry.label.zh && entry.label.en && entry.description.zh && entry.description.en).toBeTruthy();
@@ -36,7 +47,15 @@ describe("design templates", () => {
       "visor",
       "beacon",
       "ember",
-      "holo"
+      "holo",
+      "forest",
+      "ocean",
+      "mono"
+    ]);
+    expect(TEMPLATES.filter((entry) => entry.scheme === "light").map((entry) => entry.id)).toEqual([
+      "daylight",
+      "paper",
+      "blossom"
     ]);
   });
 

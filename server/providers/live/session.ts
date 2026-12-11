@@ -315,7 +315,7 @@ export function buildLiveInstructions(input: {
     `\n你必须根据模式调整回答长度和安全策略；紧急模式优先生命安全，导航模式只给下一步。` +
     `\n${buildSafetyPrompt(input.rideContext, input.memory)}` +
     line(buildIntentGuidancePrompt(input.memory.lastIntent, { stockLanguageRule: profile.isDefault })) +
-    `\n${buildPersonalityPrompt(input.event.voicePersonality ?? "concise")}` +
+    `\n${buildPersonalityPrompt(input.event.voicePersonality ?? profile.voiceStyle ?? "concise")}` +
     // What the wearer last spoke must not argue with the language chosen in the app.
     `\n[短期记忆] ${buildSessionMemoryPrompt(input.memory, { languagePreference: profile.isDefault && !sessionRule })}。` +
     wakeNote +
@@ -376,7 +376,7 @@ function buildWearableInstructions(input: {
     (sessionRule ? `\n${sessionRule}` : "") +
     `\n${buildSafetyPrompt(input.rideContext, input.memory, "wearer")}` +
     line(buildIntentGuidancePrompt(input.memory.lastIntent, { audience: "wearer" })) +
-    `\n${buildPersonalityPrompt(input.event.voicePersonality ?? "concise")}` +
+    `\n${buildPersonalityPrompt(input.event.voicePersonality ?? profile.voiceStyle ?? "concise")}` +
     `\n[短期记忆] ${buildSessionMemoryPrompt(input.memory, { languagePreference: false })}。` +
     wakeNote +
     (profile.instructions ? `\n\n${profile.instructions}` : "") +
@@ -429,6 +429,7 @@ function buildGeneralInstructions(input: {
 }): string {
   const { profile } = input;
   const inChinese = promptsInChinese(profile);
+  const style = input.event.voicePersonality ?? profile.voiceStyle;
   const sessionRule = buildSessionLanguagePrompt(input.event.language, profile.languages);
   const previous = buildPreviousConversationPrompt(
     input.previousConversation?.turns ?? [],
@@ -453,6 +454,8 @@ function buildGeneralInstructions(input: {
     `\n\n${identityPrompt(profile)}` +
     (profile.instructions ? `\n\n${profile.instructions}` : "") +
     toolRule +
+    // A software assistant talks in the style the listener or the owner picked; with neither, as it always has.
+    (style ? `\n${buildPersonalityPrompt(style, inChinese)}` : "") +
     (sessionRule ? `\n${sessionRule}` : "") +
     wakeNote +
     (input.sessionSections ?? "") +

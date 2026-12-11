@@ -23,6 +23,8 @@ export type DeviceInfo = {
   equalizer: string;
   /** One line on what changes for this device. */
   note: Bilingual;
+  /** A software assistant rather than a wearable: answers without its name by default. */
+  general?: true;
 };
 
 export const DEVICES: readonly DeviceInfo[] = [
@@ -129,6 +131,7 @@ export const DEVICES: readonly DeviceInfo[] = [
     template: "daylight",
     visualizer: "ring",
     equalizer: "flat",
+    general: true,
     note: {
       zh: "放进你自己的产品：不需要唤醒词，能力来自你接入的工具。",
       en: "A voice agent inside your own product: no wake word, and it can do what your tools let it do."

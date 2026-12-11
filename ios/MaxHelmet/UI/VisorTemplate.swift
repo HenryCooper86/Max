@@ -304,8 +304,77 @@ struct VisorTemplate: Equatable, Identifiable {
         lengthOverrides: ["radius-control": 14, "radius-card": 22, "radius-sheet": 30]
     )
 
+    // MARK: reading, consumer, outdoor, service and minimal looks
+    static let paper = define(
+        id: "paper", zh: "纸张", en: "Paper",
+        descZh: "暖白纸感，安静耐读，适合阅读与网站助手",
+        descEn: "Warm cream paper with ink text, calm for reading and websites",
+        scheme: .light,
+        base: [
+            "bg": 0xF6F0E4, "surface-1": 0xFDFAF2, "surface-2": 0xEEE6D6, "surface-3": 0xE2D8C4,
+            "text": 0x1F1A14, "text-2": 0x4A4136, "text-3": 0x6B6052,
+            "accent": 0x1D4A6B, "user": 0x9A3D12, "danger": 0xA8221A, "warn": 0x7A4A00, "ok": 0x1F6035
+        ],
+        lengthOverrides: ["radius-control": 8, "radius-card": 14, "radius-sheet": 20],
+        numberOverrides: ["glow": 0.3]
+    )
+
+    static let blossom = define(
+        id: "blossom", zh: "花语", en: "Blossom",
+        descZh: "柔和粉白，亲切友好，适合大众与儿童助手",
+        descEn: "Soft pink-white and friendly for consumer and kids' assistants",
+        scheme: .light,
+        base: [
+            "bg": 0xFFF1F4, "surface-1": 0xFFFFFF, "surface-2": 0xFBE3EA, "surface-3": 0xF5D0DC,
+            "text": 0x2B1220, "text-2": 0x5C3348, "text-3": 0x805466,
+            "accent": 0xC2185B, "user": 0x0B6B78, "danger": 0xB3121F, "warn": 0x8A4A00, "ok": 0x11663A
+        ],
+        lengthOverrides: ["radius-control": 14, "radius-card": 22, "radius-sheet": 30],
+        numberOverrides: ["glow": 0.45]
+    )
+
+    static let forest = define(
+        id: "forest", zh: "森林", en: "Forest",
+        descZh: "深绿黑底，清新叶绿，适合户外与健康",
+        descEn: "Deep green-black with a fresh leaf accent for outdoors and wellness",
+        scheme: .dark,
+        base: [
+            "bg": 0x0A100C, "surface-1": 0x111A14, "surface-2": 0x17231B, "surface-3": 0x203027,
+            "text": 0xEEF3E8, "text-2": 0xA9B8A8, "text-3": 0x70836F,
+            "accent": 0x7DDC6A, "user": 0xFFB061, "danger": 0xFF6B5B, "warn": 0xFFCB4D, "ok": 0x4FE0A0
+        ]
+    )
+
+    static let ocean = define(
+        id: "ocean", zh: "海洋", en: "Ocean",
+        descZh: "深海蓝底，青碧点缀，沉静的客服与支持",
+        descEn: "Dark navy with sea-teal and coral, calm for support and service",
+        scheme: .dark,
+        base: [
+            "bg": 0x07121F, "surface-1": 0x0C1B2D, "surface-2": 0x112539, "surface-3": 0x1A3350,
+            "text": 0xE6F1FA, "text-2": 0x9FB6CB, "text-3": 0x6C88A2,
+            "accent": 0x3FD6C8, "user": 0xFF8A75, "danger": 0xFF6B6B, "warn": 0xFFC857, "ok": 0x4ADE9A
+        ]
+    )
+
+    static let mono = define(
+        id: "mono", zh: "单色", en: "Mono",
+        descZh: "纯灰阶黑白，极简专业",
+        descEn: "Pure greyscale black and white, minimal and professional",
+        scheme: .dark,
+        base: [
+            "bg": 0x0A0A0A, "surface-1": 0x121212, "surface-2": 0x1B1B1B, "surface-3": 0x262626,
+            "text": 0xF5F5F5, "text-2": 0xA8A8A8, "text-3": 0x717171,
+            "accent": 0xFFFFFF, "user": 0xB8B8B8, "danger": 0xE8675D, "warn": 0xD9A441, "ok": 0x5CC28F
+        ],
+        lengthOverrides: ["radius-control": 6, "radius-card": 10, "radius-sheet": 16],
+        numberOverrides: ["glow": 0]
+    )
+
     static let defaultID = "visor"
-    static let all: [VisorTemplate] = [.visor, .daylight, .beacon, .ember, .holo]
+    static let all: [VisorTemplate] = [
+        .visor, .daylight, .beacon, .ember, .holo, .paper, .blossom, .forest, .ocean, .mono
+    ]
 
     static func find(_ id: String?) -> VisorTemplate? {
         guard let id else { return nil }

@@ -22,13 +22,20 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("stored HUD settings", () => {
   it("keeps supported voice settings", () => {
-    expect(normalizeStoredSettings({ voiceGender: "male", voicePersonality: "rally", testerId: " qa rider " })).toEqual(
+    expect(normalizeStoredSettings({ voiceGender: "male", voiceStyle: "storyteller", testerId: " qa rider " })).toEqual(
       {
         voiceGender: "male",
-        voicePersonality: "rally",
+        voiceStyle: "storyteller",
         testerId: "qa rider"
       }
     );
+  });
+
+  it("keeps a speaking style picked before styles moved to their own key, but not the old default", () => {
+    // Older versions saved "concise" for everyone; only another style was the listener's choice.
+    expect(normalizeStoredSettings({ voicePersonality: "rally" })).toEqual({ voiceStyle: "rally" });
+    expect(normalizeStoredSettings({ voicePersonality: "concise" })).toEqual({});
+    expect(normalizeStoredSettings({ voicePersonality: "rally", voiceStyle: "calm" })).toEqual({ voiceStyle: "calm" });
   });
 
   it("drops malformed or unsupported persisted values", () => {

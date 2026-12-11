@@ -65,7 +65,7 @@ data class HealthAssistant(
     /** One of the relay's device presets (motorcycle-helmet ... wearable); wire value, unvalidated. */
     val deviceProfile: String? = null,
     val deviceLabel: String? = null,
-    /** Design template id the owner chose (visor, daylight, beacon, ember, holo). */
+    /** Design template id the owner chose (visor, daylight, beacon, ember, holo, paper, blossom, forest, ocean, mono). */
     val template: String? = null,
     /** False when the owner pinned the template (and the voice display). */
     val templateSwitching: Boolean = true,

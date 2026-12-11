@@ -7,7 +7,7 @@
 
    Every colour, radius, type size and stroke width below is a token. The
    values in :root are the default "visor" template; src/lib/templates.ts
-   defines the others (daylight, beacon, ember, holo) and writes the active
+   defines the others (daylight, beacon, ember, holo, paper, blossom, forest, ocean, mono) and writes the active
    one onto <html> at runtime. Rules must read tokens, never assume a dark
    page: use --line-hover, --scrim, --on-danger etc. instead of white or black.
 
@@ -9670,8 +9670,11 @@ button.opsCard:disabled {
   }
 
   .buildPreview {
-    /* Not sticky, but still the anchor for the perched bird. */
+    /* Not sticky, but still the anchor for the perched bird. The sticky
+       offset goes too: on a relative box it would push the preview down
+       over the form. */
     position: relative;
+    top: auto;
     order: -1;
   }
 }
@@ -9843,6 +9846,237 @@ button.opsCard:disabled {
 .studioScope .backendChoice:has(input:focus-visible) {
   outline: var(--focus-w) solid var(--accent);
   outline-offset: 2px;
+}
+
+/* Starters: the first choice in the configurator and in Assistant settings. */
+.studioScope .starterChoices {
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+}
+
+.studioScope .starterIcon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: var(--radius-control);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.studioScope .starterChoice.active .starterIcon {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* Speaking styles: text-only cards, so a smaller grid. */
+.studioScope .styleChoices {
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+}
+
+.studioScope .styleChoice {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 10px 12px;
+}
+
+.studioScope textarea.studioTextarea {
+  width: 100%;
+  min-height: 150px;
+  padding: 10px 12px;
+  border: var(--line-w) solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-1);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-15);
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.studioScope textarea.studioTextarea:hover {
+  border-color: var(--line-hover);
+}
+
+.studioScope .studioField.invalid textarea.studioTextarea[aria-invalid] {
+  border-color: var(--danger);
+}
+
+.studioScope .studioCount {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.studioScope .studioHint .linkButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.studioScope .studioNotice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: -12px 0 28px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--warn-soft, var(--surface-2));
+  color: var(--text);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+
+.studioScope .studioNotice svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--warn);
+}
+
+.buildFinish .studioNotice {
+  margin: 0;
+}
+
+/* Assistant settings: the starters, folded away once the assistant is set up. */
+.studioScope .studioStarters {
+  margin: 0 0 32px;
+  padding: 16px;
+  border: var(--line-w) solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface-1);
+}
+
+.studioScope .studioStarters > summary {
+  display: grid;
+  gap: 4px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.studioScope .studioStarters > summary::-webkit-details-marker {
+  display: none;
+}
+
+.studioScope .studioStarters > summary h3 {
+  margin: 0;
+}
+
+.studioScope .studioStarters > summary span {
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+
+.studioScope .studioStarters[open] > summary {
+  margin-bottom: 16px;
+}
+
+/* The configurator's try-out: a short written conversation, read aloud by the browser. */
+.tryIt {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  border: var(--line-w) solid var(--line-strong);
+  border-radius: var(--radius-card);
+  background: var(--surface-1);
+}
+
+.tryItHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tryItHead h3 {
+  margin: 0;
+}
+
+.tryItNote {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+
+.tryItLog {
+  display: grid;
+  max-height: 300px;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.tryItTurn {
+  display: grid;
+  max-width: 85%;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: var(--radius-card);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--fs-15);
+  line-height: 1.5;
+}
+
+.tryItTurn.user {
+  justify-self: end;
+  background: var(--accent-soft);
+}
+
+.tryItTurn.note {
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+
+.tryItSpeaker {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.tryItSamples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tryItSamples .languageChip {
+  gap: 6px;
+}
+
+.tryItAsk {
+  display: flex;
+  gap: 8px;
+}
+
+.tryItAsk .studioInput {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The configurator's plain-language setup steps. */
+.runGuide {
+  display: grid;
+  gap: 10px;
+}
+
+.runGuide h3 {
+  margin: 0;
+}
+
+.runGuide ol {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding-left: 1.4em;
+  color: var(--text);
+  line-height: 1.55;
+}
+
+.runGuide li::marker {
+  color: var(--accent);
+  font-weight: 700;
 }
 
 .studioScope .languageChips {

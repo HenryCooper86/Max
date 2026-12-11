@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Easier to build your own assistant, with more ways to make it yours.**
+  - **Starters.** The configurator at `/build` now opens on twelve ready-made assistants: motorcycle co-pilot, cycling
+    buddy, website guide, customer support, receptionist, shopping assistant, language tutor, bedtime stories, smart home,
+    seeing assistant, fitness coach and companion, or a blank one. Picking one fills in every step: device, name, look,
+    sound, speaking style, greeting and instructions, with the owner's own facts marked in [brackets]. Admin → Assistant
+    settings offers the same starters.
+  - **Personality.** A new step, also in Assistant settings, sets the speaking style, the greeting, what the assistant
+    should know and do, and whether it waits for its name. These were only in the config file before.
+  - **Speaking styles.** Twelve instead of four: calm, cheerful, professional, patient teacher, storyteller, caring,
+    playful and coach join concise, friendly, technical and rally. The owner's choice (`voice.style`) is what the
+    assistant uses until a listener picks their own in Settings. Software assistants now use the style too.
+  - **Five more looks**: Paper, Blossom, Forest, Ocean and Mono, on the web, iOS and Android.
+  - **Try it before you download it.** The configurator's last step lets you talk to the assistant you built: its
+    greeting and example questions, read aloud in its speaking style by the browser's own voice, with no keys and nothing
+    sent anywhere. Then a plain-language guide walks you through running it on your own computer.
+  - On a phone, the configurator's preview no longer overlaps the step below it.
+
 - **Settings, Testing and Admin are separate in the web app.** Settings used to hold the way into Testing and Admin,
   and the demo scenarios and voice diagnostics. Now the voice screen has its own **Testing** button, which opens a
   sheet with the demo scenarios, diagnostics, the conversation log and the way into the Testing workspace, and an

@@ -1,3 +1,4 @@
+import { DEFAULT_VOICE_STYLE, VOICE_STYLES } from "../../shared/voice-styles";
 import { useMemo } from "react";
 import type { VoiceProviderSummary } from "../../shared/agent";
 import { combineHazardLevels } from "../../shared/ride";
@@ -23,12 +24,9 @@ import {
   NETWORK_LABELS_EN,
   PERMISSION_LABELS,
   PERMISSION_LABELS_EN,
-  PERSONALITY_LABELS,
-  PERSONALITY_LABELS_EN,
   RIDE_MODES,
   RIDE_MODE_LABELS,
-  RIDE_MODE_LABELS_EN,
-  VOICE_PERSONALITIES
+  RIDE_MODE_LABELS_EN
 } from "../lib/constants";
 import { usableEqualizerOptions } from "../lib/equalizer";
 import { findTemplate } from "../lib/templates";
@@ -175,12 +173,12 @@ export function WebSettingsSheet({ agent, amapConsent, appearance, onClose }: Pr
           >
             <Segmented
               label={localized(language, "语气风格", "Voice style")}
-              value={agent.voicePersonality}
+              value={agent.voicePersonality ?? assistant.voiceStyle ?? DEFAULT_VOICE_STYLE}
               onChange={agent.setVoicePersonality}
               wrap
-              options={VOICE_PERSONALITIES.map((personality) => ({
-                value: personality,
-                label: (en ? PERSONALITY_LABELS_EN : PERSONALITY_LABELS)[personality]
+              options={VOICE_STYLES.map((style) => ({
+                value: style.id,
+                label: en ? style.label.en : style.label.zh
               }))}
             />
           </Row>

@@ -2,6 +2,7 @@
 // relay auth token. Everything is best-effort — storage being unavailable
 // (private browsing, quota) must never break the voice session.
 
+import { isVoiceStyle } from "../../shared/voice-styles";
 import type { VoiceEqualizer, VoicePersonality, VoiceVisualizer } from "../../shared/agent";
 import { detectLanguage } from "../../shared/language";
 import { DEFAULT_TESTING_CAMPAIGN_ID, DEFAULT_TESTING_TEST_CASE_ID } from "../../shared/testing";
@@ -19,14 +20,14 @@ const SETTINGS_KEY = "max.settings.v1";
 const TOKEN_KEY = "max.relayToken";
 let sessionRelayToken = "";
 const VOICE_GENDERS = new Set<VoiceGender>(["female", "male"]);
-const VOICE_PERSONALITIES = new Set<VoicePersonality>(["concise", "friendly", "technical", "rally"]);
 
 /** Keep the stored conversation bounded so years of rides can't fill the quota. */
 const TRANSCRIPT_CAP = 200;
 
 type StoredSettings = {
   voiceGender?: VoiceGender;
-  voicePersonality?: VoicePersonality;
+  /** The style the listener picked; absent → the owner's default (AssistantSummary.voiceStyle). */
+  voiceStyle?: VoicePersonality;
   /** Voice backend id from AgentHealth.voice.providers; absent = relay default. */
   voiceProvider?: string;
   testerId?: string;
@@ -68,11 +69,10 @@ export function normalizeStoredSettings(value: unknown): StoredSettings {
   if (typeof value.voiceGender === "string" && VOICE_GENDERS.has(value.voiceGender as VoiceGender)) {
     settings.voiceGender = value.voiceGender as VoiceGender;
   }
-  if (
-    typeof value.voicePersonality === "string" &&
-    VOICE_PERSONALITIES.has(value.voicePersonality as VoicePersonality)
-  ) {
-    settings.voicePersonality = value.voicePersonality as VoicePersonality;
+  if (isVoiceStyle(value.voiceStyle)) settings.voiceStyle = value.voiceStyle;
+  // Older versions stored "concise" for everyone, picked or not: only another style was a choice.
+  else if (isVoiceStyle(value.voicePersonality) && value.voicePersonality !== "concise") {
+    settings.voiceStyle = value.voicePersonality;
   }
   if (typeof value.voiceProvider === "string") {
     const voiceProvider = stripControlChars(value.voiceProvider.normalize("NFKC")).trim().slice(0, 64);

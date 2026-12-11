@@ -8,7 +8,8 @@ import {
   loadBuildDraft,
   sameConfig,
   saveBuildDraft,
-  validateDraft
+  validateDraft,
+  BUILD_STEPS
 } from "../src/lib/assistant-config";
 
 const FULL = {
@@ -172,15 +173,19 @@ describe("configurator draft in this browser", () => {
       voiceProvider: "gemini",
       device: "vr-headset"
     };
-    saveBuildDraft({ draft, step: 3 });
+    saveBuildDraft({ draft, step: 3, starter: "receptionist" });
     const restored = loadBuildDraft("en-US")!;
-    expect(restored.step).toBe(3);
+    expect(BUILD_STEPS[restored.step]).toBe("personality");
+    expect(restored.starter).toBe("receptionist");
     expect(restored.draft).toMatchObject({
       name: "Ir",
       wakeNames: ["Hey Ir"],
       voiceProvider: "gemini",
       device: "vr-headset"
     });
+    // A draft saved before the Start and Personality steps existed kept the step's number.
+    values.set("max.build.draft.v1", JSON.stringify({ config: {}, step: 2 }));
+    expect(BUILD_STEPS[loadBuildDraft("en-US")!.step]).toBe("look");
     values.set("max.build.draft.v1", "{not json");
     expect(loadBuildDraft("en-US")).toBeNull();
   });

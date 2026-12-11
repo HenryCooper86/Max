@@ -2847,7 +2847,7 @@ export function createDoubaoProvider(
             }))
           : (context?.previousConversation?.turns ?? [])
       );
-      const speakingStyle = buildPersonalityPrompt(event.voicePersonality ?? "concise");
+      const speakingStyle = buildPersonalityPrompt(event.voicePersonality ?? assistant().voiceStyle ?? "concise");
       // The owner's instructions survive a DOUBAO_SYSTEM_ROLE override, which
       // replaces the persona only, and come before remembered conversation text.
       const instructions = assistant().instructions;

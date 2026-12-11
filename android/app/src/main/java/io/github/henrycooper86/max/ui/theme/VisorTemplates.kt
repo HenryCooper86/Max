@@ -172,8 +172,51 @@ object VisorTemplates {
         )
     )
 
+    val PAPER = define(
+        "paper", VisorScheme.LIGHT,
+        Base(
+            0xF6F0E4, 0xFDFAF2, 0xEEE6D6, 0xE2D8C4, 0x1F1A14, 0x4A4136, 0x6B6052,
+            0x1D4A6B, 0x9A3D12, 0xA8221A, 0x7A4A00, 0x1F6035
+        ),
+        extras = Extras(radii = VisorRadii(8.dp, 14.dp, 20.dp), glow = 0.3f)
+    )
+
+    val BLOSSOM = define(
+        "blossom", VisorScheme.LIGHT,
+        Base(
+            0xFFF1F4, 0xFFFFFF, 0xFBE3EA, 0xF5D0DC, 0x2B1220, 0x5C3348, 0x805466,
+            0xC2185B, 0x0B6B78, 0xB3121F, 0x8A4A00, 0x11663A
+        ),
+        extras = Extras(radii = VisorRadii(14.dp, 22.dp, 30.dp), glow = 0.45f)
+    )
+
+    val FOREST = define(
+        "forest", VisorScheme.DARK,
+        Base(
+            0x0A100C, 0x111A14, 0x17231B, 0x203027, 0xEEF3E8, 0xA9B8A8, 0x70836F,
+            0x7DDC6A, 0xFFB061, 0xFF6B5B, 0xFFCB4D, 0x4FE0A0
+        )
+    )
+
+    val OCEAN = define(
+        "ocean", VisorScheme.DARK,
+        Base(
+            0x07121F, 0x0C1B2D, 0x112539, 0x1A3350, 0xE6F1FA, 0x9FB6CB, 0x6C88A2,
+            0x3FD6C8, 0xFF8A75, 0xFF6B6B, 0xFFC857, 0x4ADE9A
+        )
+    )
+
+    val MONO = define(
+        "mono", VisorScheme.DARK,
+        Base(
+            0x0A0A0A, 0x121212, 0x1B1B1B, 0x262626, 0xF5F5F5, 0xA8A8A8, 0x717171,
+            0xFFFFFF, 0xB8B8B8, 0xE8675D, 0xD9A441, 0x5CC28F
+        ),
+        extras = Extras(radii = VisorRadii(6.dp, 10.dp, 16.dp), glow = 0f)
+    )
+
     const val DEFAULT_ID = "visor"
-    val ALL: List<VisorTemplate> = listOf(VISOR, DAYLIGHT, BEACON, EMBER, HOLO)
+    val ALL: List<VisorTemplate> = listOf(VISOR, DAYLIGHT, BEACON, EMBER, HOLO, PAPER, BLOSSOM, FOREST, OCEAN, MONO)
 
     fun find(id: String?): VisorTemplate? = id?.trim()?.let { key -> ALL.firstOrNull { it.id == key } }
 }

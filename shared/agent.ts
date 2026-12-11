@@ -1,3 +1,4 @@
+import type { VoiceStyleId } from "./voice-styles";
 import type { AdasDirection, AdasSeverity, AdasThreat } from "./adas";
 // Type-only: device-action types originate in server/device-actions.ts and flow
 // outward. The import is erased at build time, so this adds no runtime coupling.
@@ -25,7 +26,8 @@ import type {
 export const PROTOCOL_VERSION = 1;
 
 export type VoiceGender = "female" | "male";
-export type VoicePersonality = "concise" | "friendly" | "technical" | "rally";
+/** How the assistant talks (shared/voice-styles.ts). */
+export type VoicePersonality = VoiceStyleId;
 export type ConnectionState = "offline" | "connecting" | "relay" | "provider" | "ready" | "degraded";
 type ProviderMode = "mock" | "live";
 type NetworkState = "online" | "degraded" | "offline";
@@ -759,6 +761,8 @@ export type AssistantSummary = {
   languages: string[];
   /** The speech-server voice the owner picked; absent → the backend's default. */
   voiceId?: string;
+  /** How the assistant talks unless the listener picks a style (shared/voice-styles.ts); absent → concise. */
+  voiceStyle?: VoicePersonality;
   /** The specific embodied device this build is for — an id from the relay's
    *  device presets (server/device-presets.ts), e.g. "motorcycle-helmet",
    *  "assistive-glasses", "vr-headset". `device` stays the coarse family. */

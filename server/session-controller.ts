@@ -787,7 +787,8 @@ function announcingRelayFacts(
   client: WebSocket,
   plan: () => AudioPlan | undefined,
   resume: () => string | undefined,
-  webRtcOffered: boolean
+  webRtcOffered: boolean,
+  announced: () => void
 ): WebSocket {
   return new Proxy(client, {
     get(target, property) {
@@ -796,6 +797,7 @@ function announcingRelayFacts(
       if (property !== "send") return (value as (...args: unknown[]) => unknown).bind(target);
       return (data: unknown, ...rest: unknown[]) => {
         if (typeof data === "string" && data.startsWith(SESSION_STARTED_PREFIX)) {
+          announced();
           const audio = plan();
           const resumeId = resume();
           try {
@@ -844,6 +846,8 @@ export class AgentSessionController {
   /** What the device said its audio does, in session.start and since. */
   private deviceAudio?: DeviceAudio;
   private sessionStartReceived = false;
+  /** When this session's session.start arrived; cleared once its first session.started is counted. */
+  private sessionStartAt: number | undefined;
   /** Whether this connection was already told that the backend takes no video. */
   private videoRefused = false;
   private providerStarted = false;
@@ -868,7 +872,8 @@ export class AgentSessionController {
         hooks?.recording ? recordingTap(client, hooks.recording, hooks.recordingClient ?? "app") : client,
         () => this.audioPlan,
         () => this.resumeId,
-        hooks?.webRtcOffered === true
+        hooks?.webRtcOffered === true,
+        () => this.sessionAnnounced()
       ),
       {
         serverEvent: (payload, bytes) => {
@@ -911,6 +916,15 @@ export class AgentSessionController {
       state: "relay",
       detail: promptsInChinese() ? "语音中继 WebSocket 已连接" : "Voice relay connected"
     });
+  }
+
+  /** The backend announced the session: count how long it took to come online, once per session. */
+  private sessionAnnounced(): void {
+    if (this.sessionStartAt === undefined) return;
+    const ms = Date.now() - this.sessionStartAt;
+    this.sessionStartAt = undefined;
+    metrics.sessionReady(ms);
+    this.log?.info("voice session ready", { ms });
   }
 
   /**
@@ -962,6 +976,7 @@ export class AgentSessionController {
       if (event.type === "session.start") {
         if (this.sessionStartReceived) throw new Error("session.start has already been received");
         this.sessionStartReceived = true;
+        this.sessionStartAt = Date.now();
         if (event.protocol !== undefined && event.protocol > PROTOCOL_VERSION) {
           // The session still runs: newer clients keep to what an older relay
           // understands. The operator should know the relay is behind.

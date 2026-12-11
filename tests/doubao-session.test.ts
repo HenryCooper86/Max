@@ -113,7 +113,7 @@ describe("createDoubaoProvider — concurrent weather + audio buffering", () => 
     await provider.close();
   });
 
-  it("defers StartSession until weather resolves, then folds it into system_role", async () => {
+  it("waits briefly for the weather and folds it into system_role", async () => {
     let resolveWeather!: () => void;
     const gate = new Promise<void>((resolve) => {
       resolveWeather = resolve;
@@ -155,6 +155,48 @@ describe("createDoubaoProvider — concurrent weather + audio buffering", () => 
     expect(startSession).toContain("21");
 
     await provider.close();
+  });
+
+  it("does not hold StartSession for slow weather; the reading joins once the session has started", async () => {
+    vi.stubEnv("DOUBAO_WEATHER_START_GRACE_MS", "20");
+    let resolveWeather!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      resolveWeather = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        await gate;
+        return {
+          ok: true,
+          json: async () => ({ current: { temperature_2m: 21, weather_code: 0, wind_speed_10m: 5, is_day: 1 } })
+        } as Response;
+      })
+    );
+    const client = { readyState: 1, OPEN: 1, send: vi.fn(), close: vi.fn() };
+    const provider = createDoubaoProvider(client as never, silentLog);
+    await provider.start(START_EVENT);
+    const upstream = upstreamInstances[0]!;
+    upstream.emit("open");
+
+    // The weather is still out: StartSession goes after the grace, without it.
+    await upstream.emit("message", serverFrame(EVENT_CONNECTION_STARTED));
+    const startSession = String(upstream.sent.at(-1));
+    expect(startSession).toContain("system_role");
+    expect(startSession).not.toContain("实时骑行情报");
+
+    await upstream.emit("message", serverFrame(EVENT_SESSION_STARTED, "", { dialog_id: "d1" }));
+    expect(client.send.mock.calls.some(([data]) => String(data).includes('"type":"session.started"'))).toBe(true);
+    const sentBeforeWeather = upstream.sent.length;
+
+    // The reading lands: the model gets it through UpdateConfig.
+    resolveWeather();
+    await vi.waitFor(() => {
+      const later = upstream.sent.slice(sentBeforeWeather).map(String);
+      expect(later.some((frame) => frame.includes("实时骑行情报") && frame.includes("21"))).toBe(true);
+    });
+    await provider.close();
+    vi.unstubAllEnvs();
   });
 
   it("adds bounded authenticated-user history as explicitly untrusted context", async () => {

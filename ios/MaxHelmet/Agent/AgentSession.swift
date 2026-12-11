@@ -220,9 +220,10 @@ final class AgentSession: NSObject, ObservableObject {
     private var webSocket: (any RelaySocket)?
     /// Connect over WebRTC when the relay offers it (the WebRTC audio setting).
     private var preferWebRTC = false
-    /// When WebRTC was last found unusable in this session, on the uptime clock, and whether the relay said it has
-    /// WebRTC off. The WebSocket serves in its place; a reconnect `WebRTCRelaySocket.retryAfter` or more later tries
-    /// WebRTC again, unless the relay has it off. The next start always does.
+    /// When WebRTC was last found unusable on this relay, on the uptime clock, and whether the relay said it has
+    /// WebRTC off. The WebSocket serves in its place; a connection `WebRTCRelaySocket.retryAfter` or more later tries
+    /// WebRTC again, unless the relay has it off. It outlives a stop, so tapping the Visor again soon after does not
+    /// wait out WebRTC's 8 s on a network that lets no UDP through; another relay, or a new launch, starts afresh.
     private var webRTCUnavailable: (at: TimeInterval, relayHasItOff: Bool)?
     private var webRTCClockOffset: TimeInterval = 0
     private var webRTCNow: TimeInterval { ProcessInfo.processInfo.systemUptime + webRTCClockOffset }
@@ -319,6 +320,9 @@ final class AgentSession: NSObject, ObservableObject {
     private var location: CLLocationCoordinate2D?
     private var lastLocationFixAt: TimeInterval = -.infinity
     private var lastLocationSentAt: TimeInterval = -.infinity
+    /// The session.start on the current socket went without a position (there was no fresh fix yet): the first one
+    /// goes to the relay as soon as the session has started.
+    private var locationOwedToRelay = false
 
     /// One AVAudioEngine shared by mic capture and agent playback. iOS only
     /// cancels echo across a single engine (see MicStreamer/PcmPlayer), so this
@@ -799,7 +803,7 @@ final class AgentSession: NSObject, ObservableObject {
     ) {
         guard let generation = lifecycle.begin() else { return }
         self.preferWebRTC = preferWebRTC
-        webRTCUnavailable = nil
+        if url != relayURL { webRTCUnavailable = nil }
         // A sign-in still waiting from a refusal is for the old credential.
         if url != relayURL || authToken != self.authToken { signInDeferred = nil }
         relayURL = url
@@ -883,28 +887,60 @@ final class AgentSession: NSObject, ObservableObject {
         rideSpeed.observe(locationProvider)
         locationProvider.onUpdate = { [weak self] coordinate in
             guard let self, self.lifecycle.accepts(generation) else { return }
-            self.location = coordinate
-            let now = ProcessInfo.processInfo.systemUptime
-            self.lastLocationFixAt = now
-            self.publishRideSpeed()
-            guard self.state.value.connection == .ready, now - self.lastLocationSentAt >= 10 else { return }
-            self.lastLocationSentAt = now
-            let json = buildLocationUpdate(
-                lat: coordinate.latitude, lon: coordinate.longitude,
-                speedKmh: self.rideSpeed.freshGpsSpeedKmh
-            )
-            self.webSocket?.send(.string(json)) { _ in }
+            self.handleLocationFix(coordinate)
         }
-        locationProvider.resolve { [weak self] coordinate in
-            guard let self else { return }
-            guard self.lifecycle.accepts(generation) else { return }
-            self.location = coordinate
-            guard self.connect() else {
-                self.failHandsFreeStart(generation: generation, message: L("st.badRelayURLSettings"))
-                return
+        // The first time, iOS asks for location permission: the microphone's question waits until it is answered,
+        // so the two never stack. After that the relay connection does not wait for a GPS fix (up to 2.5 s with a
+        // cold GPS): a fix that comes later follows in a location.update once the session has started.
+        if locationProvider.asksPermission {
+            locationProvider.resolve { [weak self] coordinate in
+                guard let self else { return }
+                guard self.lifecycle.accepts(generation) else { return }
+                self.location = coordinate
+                self.connectAndStartMic(generation: generation)
             }
-            self.requestMicAndStart(generation: generation)
+        } else {
+            locationProvider.resolve { [weak self] coordinate in
+                guard let self, self.lifecycle.accepts(generation) else { return }
+                self.location = coordinate
+            }
+            connectAndStartMic(generation: generation)
         }
+    }
+
+    private func connectAndStartMic(generation: Int) {
+        guard connect() else {
+            failHandsFreeStart(generation: generation, message: L("st.badRelayURLSettings"))
+            return
+        }
+        requestMicAndStart(generation: generation)
+    }
+
+    private func handleLocationFix(_ coordinate: CLLocationCoordinate2D) {
+        location = coordinate
+        let now = ProcessInfo.processInfo.systemUptime
+        lastLocationFixAt = now
+        publishRideSpeed()
+        if locationOwedToRelay { return sendOwedLocation() }
+        guard state.value.connection == .ready, now - lastLocationSentAt >= 10 else { return }
+        lastLocationSentAt = now
+        let json = buildLocationUpdate(
+            lat: coordinate.latitude, lon: coordinate.longitude, speedKmh: rideSpeed.freshGpsSpeedKmh
+        )
+        webSocket?.send(.string(json)) { _ in }
+    }
+
+    /// A fix that came after session.start went out goes to the relay now, so its weather, place and route
+    /// context do not wait for the next periodic update.
+    private func sendOwedLocation() {
+        guard locationOwedToRelay, state.value.connection == .ready, let location,
+              ProcessInfo.processInfo.systemUptime - lastLocationFixAt <= 15 else { return }
+        locationOwedToRelay = false
+        lastLocationSentAt = ProcessInfo.processInfo.systemUptime
+        let json = buildLocationUpdate(
+            lat: location.latitude, lon: location.longitude, speedKmh: rideSpeed.freshGpsSpeedKmh
+        )
+        webSocket?.send(.string(json)) { _ in }
     }
 
     /// Requests microphone permission (the iOS analogue of the Android RECORD_AUDIO
@@ -1356,13 +1392,15 @@ final class AgentSession: NSObject, ObservableObject {
             $0.feedbackFloorId = self.transcriptTurn
         }
         let current = state.value
+        let startLocation = ProcessInfo.processInfo.systemUptime - lastLocationFixAt <= 15 ? location : nil
+        locationOwedToRelay = startLocation == nil
         task.send(.string(buildSessionStart(
             voiceGender: current.voiceGender,
             voicePersonality: current.voicePersonality,
             rideMode: current.rideContext.mode,
             scenario: current.rideContext.scenario,
-            lat: ProcessInfo.processInfo.systemUptime - lastLocationFixAt <= 15 ? location?.latitude : nil,
-            lon: ProcessInfo.processInfo.systemUptime - lastLocationFixAt <= 15 ? location?.longitude : nil,
+            lat: startLocation?.latitude,
+            lon: startLocation?.longitude,
             testerId: testerId.isEmpty ? "ios-native" : testerId,
             testerRegion: TimeZone.current.identifier,
             testingCampaignId: testingCampaignId,
@@ -1723,6 +1761,7 @@ final class AgentSession: NSObject, ObservableObject {
                 $0.connection = .ready
                 $0.statusText = mode == "mock" ? L("st.mockRoute") : L("st.doubaoLive")
             }
+            sendOwedLocation()
             // A reconnect sends this back, so the conversation carries on (docs/protocol.md, Resuming).
             resumeId = resume
             warnIfRelayIsAhead(relayProtocol)
@@ -2435,6 +2474,9 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate, RideLocationS
         manager.distanceFilter = kCLDistanceFilterNone
     }
 
+    /// iOS has not asked for location permission yet: the next lookup shows its question.
+    var asksPermission: Bool { manager.authorizationStatus == .notDetermined }
+
     func resolve(_ completion: @escaping (CLLocationCoordinate2D?) -> Void) {
         generation += 1
         let owner = generation
@@ -2699,6 +2741,10 @@ extension AgentSession: VoiceResilienceActions {
     /// a whole relay session runs without the network.
     func debugUseSockets(_ factory: @escaping (URLRequest) -> any RelaySocket) {
         debugSocketFactory = factory
+    }
+    /// Tests: a GPS fix, as the session's location stream delivers it.
+    func debugLocationFix(latitude: Double, longitude: Double) {
+        handleLocationFix(CLLocationCoordinate2D(latitude: latitude, longitude: longitude))
     }
     /// Tests: the relay socket that was opened (the upgrade finished).
     func debugSocketOpened(_ task: any RelaySocket) { handleSocketOpened(task) }

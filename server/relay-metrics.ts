@@ -12,6 +12,8 @@ export type RelayMetrics = {
   maxSpeechLatencyMsTotal: number;
   activeSessions: number;
   totalSessions: number;
+  sessionsReady: number;
+  sessionReadyMsTotal: number;
   rejectedUpgrades: number;
   upstreamFailures: number;
   upstreamReconnects: number;
@@ -33,6 +35,8 @@ const counters: RelayMetrics = {
   maxSpeechLatencyMsTotal: 0,
   activeSessions: 0,
   totalSessions: 0,
+  sessionsReady: 0,
+  sessionReadyMsTotal: 0,
   rejectedUpgrades: 0,
   upstreamFailures: 0,
   upstreamReconnects: 0,
@@ -55,6 +59,11 @@ export const relayMetrics = {
   sessionOpened() {
     counters.activeSessions += 1;
     counters.totalSessions += 1;
+  },
+  /** A voice session came online: `ms` from the client's session.start to the relay's session.started. */
+  sessionReady(ms: number) {
+    counters.sessionsReady += 1;
+    counters.sessionReadyMsTotal += Math.max(0, Math.round(ms));
   },
   sessionClosed() {
     counters.activeSessions = Math.max(0, counters.activeSessions - 1);
@@ -120,6 +129,8 @@ export type MetricsWindow = {
   maxSpeechLatencyMsTotal: number;
   minutes: number;
   sessionsStarted: number;
+  sessionsReady: number;
+  sessionReadyMsTotal: number;
   rejectedUpgrades: number;
   upstreamFailures: number;
   upstreamReconnects: number;
@@ -153,6 +164,8 @@ export function metricsWindow(now = Date.now()): MetricsWindow {
     maxSpeechLatencyMsTotal: delta("maxSpeechLatencyMsTotal"),
     minutes: Math.min(METRICS_WINDOW_MINUTES, Math.max(1, Math.round((now - baseAt) / 60_000))),
     sessionsStarted: delta("totalSessions"),
+    sessionsReady: delta("sessionsReady"),
+    sessionReadyMsTotal: delta("sessionReadyMsTotal"),
     rejectedUpgrades: delta("rejectedUpgrades"),
     upstreamFailures: delta("upstreamFailures"),
     upstreamReconnects: delta("upstreamReconnects"),

@@ -128,4 +128,25 @@ class AgentSessionWebRtcTest {
         waitFor("a reconnect") { opened.size == 3 }
         assertEquals(listOf(true, false, false), askedWebRtc)
     }
+
+    @Test fun `tapping again soon after WebRTC timed out goes straight to the WebSocket`() {
+        readyAfterFallback("webrtc connect timeout")
+        session.stop()
+        looper.idle()
+        session.start("ws://relay.test/agent", allowSelfSignedTls = false, preferWebRtc = true)
+        waitFor("the next start's socket") { opened.size == 3 }
+        assertEquals(listOf(true, false, false), askedWebRtc)
+
+        // A minute later, or on another relay, WebRTC is tried again.
+        ShadowSystemClock.advanceBy(Duration.ofMillis(WEBRTC_RETRY_AFTER_MS))
+        assertTrue(session.wantsWebRtc())
+    }
+
+    @Test fun `another relay is asked for WebRTC even after this one had it off`() {
+        readyAfterFallback(WebRtcUnavailableException.OFF_REASON)
+        session.stop()
+        looper.idle()
+        session.start("ws://other.test/agent", allowSelfSignedTls = false, preferWebRtc = true)
+        assertTrue(session.wantsWebRtc())
+    }
 }

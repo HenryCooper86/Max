@@ -56,17 +56,33 @@ final class AgentSessionWebRTCTests: XCTestCase {
         XCTAssertTrue(session.wantsWebRTC)
     }
 
-    func testARelayWithWebRTCOffIsNotAskedAgainWithinASession() {
+    func testARelayWithWebRTCOffIsNotAskedAgain() {
         session.debugUseSockets { _ in FakeRelaySocket() }
         session.start(url: "ws://127.0.0.1:9/agent", allowSelfSignedTls: false, preferWebRTC: true)
         XCTAssertTrue(session.wantsWebRTC)
         session.debugWebRTCUnavailable(relayHasItOff: true)
         session.debugAdvanceWebRTCClock(by: 10 * 60)
         XCTAssertFalse(session.wantsWebRTC)
-        // The next start asks again.
+        // Not by the next start on the same relay either.
         session.stop()
         session.start(url: "ws://127.0.0.1:9/agent", allowSelfSignedTls: false, preferWebRTC: true)
+        XCTAssertFalse(session.wantsWebRTC)
+        // Another relay is asked.
+        session.stop()
+        session.start(url: "ws://127.0.0.1:10/agent", allowSelfSignedTls: false, preferWebRTC: true)
         XCTAssertTrue(session.wantsWebRTC)
+    }
+
+    func testTappingAgainSoonAfterWebRTCTimedOutGoesStraightToTheWebSocket() {
+        session.debugUseSockets { _ in FakeRelaySocket() }
+        session.start(url: "ws://127.0.0.1:9/agent", allowSelfSignedTls: false, preferWebRTC: true)
+        // The network let no UDP through: WebRTC gave up after its 8 s.
+        session.debugWebRTCUnavailable(relayHasItOff: false)
+        session.stop()
+        session.start(url: "ws://127.0.0.1:9/agent", allowSelfSignedTls: false, preferWebRTC: true)
+        XCTAssertFalse(session.wantsWebRTC, "a new start within a minute does not wait for WebRTC again")
+        session.debugAdvanceWebRTCClock(by: WebRTCRelaySocket.retryAfter)
+        XCTAssertTrue(session.wantsWebRTC, "a minute later it tries WebRTC again")
     }
 }
 

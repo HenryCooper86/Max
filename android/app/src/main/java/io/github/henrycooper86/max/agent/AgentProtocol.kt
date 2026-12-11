@@ -41,9 +41,22 @@ enum class VoicePersonality(val wire: String, private val text: Str) {
     CONCISE("concise", Str.TONE_CONCISE),
     FRIENDLY("friendly", Str.TONE_FRIENDLY),
     TECHNICAL("technical", Str.TONE_TECHNICAL),
-    RALLY("rally", Str.TONE_RALLY);
+    RALLY("rally", Str.TONE_RALLY),
+    CALM("calm", Str.TONE_CALM),
+    CHEERFUL("cheerful", Str.TONE_CHEERFUL),
+    PROFESSIONAL("professional", Str.TONE_PROFESSIONAL),
+    TEACHER("teacher", Str.TONE_TEACHER),
+    STORYTELLER("storyteller", Str.TONE_STORYTELLER),
+    CARING("caring", Str.TONE_CARING),
+    PLAYFUL("playful", Str.TONE_PLAYFUL),
+    COACH("coach", Str.TONE_COACH);
 
     val label: String get() = tr(text)
+
+    companion object {
+        /** The style for a wire id, or null when absent or unknown. */
+        fun fromWire(value: String?): VoicePersonality? = entries.firstOrNull { it.wire == value }
+    }
 }
 
 /**
@@ -549,7 +562,8 @@ private fun parseManeuverSteps(array: JSONArray): List<ManeuverStep>? {
 /** Client → server session.start payload (validated by server/session-controller.ts). */
 fun buildSessionStart(
     voiceGender: VoiceGender,
-    voicePersonality: VoicePersonality,
+    /** The listener's explicit pick; null omits the key so the owner's default applies. */
+    voicePersonality: VoicePersonality?,
     rideMode: RideMode,
     scenario: DemoScenario,
     lat: Double?,
@@ -579,7 +593,7 @@ fun buildSessionStart(
         put("sampleRate", MicStreamer.SAMPLE_RATE)
         put("channels", 1)
         put("voiceGender", voiceGender.wire)
-        put("voicePersonality", voicePersonality.wire)
+        voicePersonality?.let { put("voicePersonality", it.wire) }
         put("rideMode", rideMode.wire)
         put("scenario", scenario.wire)
         voiceProvider?.takeIf { it.isNotBlank() }?.let { put("voiceProvider", it) }

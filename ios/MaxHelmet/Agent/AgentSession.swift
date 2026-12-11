@@ -31,7 +31,8 @@ final class AgentSession: NSObject, ObservableObject {
         /// but rider audio frames are withheld (ChatGPT-style mute).
         var micMuted = false
         var voiceGender: VoiceGender = .female
-        var voicePersonality: VoicePersonality = .concise
+        /// The listener's own speaking style; nil follows the owner's (`/health` assistant.voiceStyle).
+        var voicePersonality: VoicePersonality?
         var voiceLevel: Float = 0
         /// Voice backend id the rider picked (relay `/health.voice.providers`),
         /// sent as `voiceProvider` in session.start. Nil = relay default.

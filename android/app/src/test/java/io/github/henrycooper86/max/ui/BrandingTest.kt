@@ -31,6 +31,16 @@ class BrandingTest {
     }
 
     @Test
+    fun `health keeps a valid owner voiceStyle and drops an unknown one`() {
+        assertEquals(
+            io.github.henrycooper86.max.agent.VoicePersonality.STORYTELLER,
+            parseHealth("""{"assistant":{"voiceStyle":"storyteller"}}""")!!.assistant?.voiceStyle
+        )
+        assertNull(parseHealth("""{"assistant":{"voiceStyle":"shouty"}}""")!!.assistant?.voiceStyle)
+        assertNull(parseHealth("""{"assistant":{"name":"A"}}""")!!.assistant?.voiceStyle)
+    }
+
+    @Test
     fun `provider descriptionZh is read when present and null when absent or empty`() {
         val providers = parseHealth(
             """{"voice":{"providers":[

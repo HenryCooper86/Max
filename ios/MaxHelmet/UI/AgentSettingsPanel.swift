@@ -366,7 +366,7 @@ struct SettingsPanel: View {
             VisorSegmentedRow(
                 title: L("set.voice.style"),
                 options: VoicePersonality.allCases.map { VisorSegmentOption(value: $0, label: $0.label) },
-                selection: state.voicePersonality
+                selection: state.voicePersonality ?? VisorTheme.shared.ownerVoiceStyle ?? .concise
             ) { viewModel.setVoicePersonality($0) }
             VisorSegmentedRow(
                 title: L("set.voice.mode"),

@@ -58,6 +58,8 @@ struct AssistantBranding: Equatable {
     var logoUrl: String?
     /// Voice display style the owner chose (validated against `VoiceVisualizer`).
     var visualizer: String?
+    /// How the assistant talks unless the listener picks a style (a `VoicePersonality` id).
+    var voiceStyle: String?
 }
 
 @Observable
@@ -79,6 +81,8 @@ final class VisorTheme {
     var deviceProfile: String?
     var deviceLabel: String?
     var wakePhrase: String?
+    /// The owner's speaking style, shown as the choice until the listener picks one.
+    var ownerVoiceStyle: VoicePersonality?
 
     /// The relay's own logo when it serves a PNG (nil: use the bundled mark).
     private(set) var customLogo: UIImage?
@@ -216,6 +220,7 @@ final class VisorTheme {
         templateSwitching = branding.templateSwitching
         themeOverrides = branding.theme
         relayVisualizer = branding.visualizer
+        ownerVoiceStyle = VoicePersonality.parse(branding.voiceStyle)
         recompute()
     }
 
@@ -229,6 +234,7 @@ final class VisorTheme {
         templateSwitching = nil
         themeOverrides = nil
         relayVisualizer = nil
+        ownerVoiceStyle = nil
         relayAccent = nil
         customLogo = nil
         logoAttemptKey = nil

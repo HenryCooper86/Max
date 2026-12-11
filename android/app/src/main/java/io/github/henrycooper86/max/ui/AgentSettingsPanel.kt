@@ -147,7 +147,10 @@ internal fun SettingsPanel(
         SettingsRow(tr(Str.VOICE_SOUND)) {
             SegmentedControl(VoiceGender.entries, state.voiceGender, { it.label }, viewModel::setVoiceGender)
         }
-        SegmentedRow(tr(Str.VOICE_TONE), VoicePersonality.entries, state.voicePersonality, { it.label }, viewModel::setVoicePersonality)
+        VoiceStyleRows(
+            state.voicePersonality ?: viewModel.ownerVoiceStyle ?: VoicePersonality.CONCISE,
+            viewModel::setVoicePersonality
+        )
         SegmentedRow(
             tr(Str.MODE), RideMode.entries, state.rideContext.mode, { it.label }, viewModel::setRideMode,
             selectedColor = { if (it == RideMode.EMERGENCY) c.danger else c.accent }
@@ -462,5 +465,24 @@ private fun LanguageSection(viewModel: MainViewModel) {
             { when (it) { LanguagePreference.SYSTEM -> tr(Str.LANG_FOLLOW); LanguagePreference.ZH -> tr(Str.LANG_ZH); LanguagePreference.EN -> tr(Str.LANG_EN) } },
             viewModel::selectLanguage
         )
+    }
+}
+
+/** The 12 speaking styles as wrapped rows of three segments, so none overflows a phone. */
+@Composable
+private fun VoiceStyleRows(selected: VoicePersonality, onSelect: (VoicePersonality) -> Unit) {
+    SettingsBlock {
+        Text(tr(Str.VOICE_TONE), color = Visor.colors.text, style = VisorType.body)
+        Column(
+            Modifier.fillMaxWidth().semantics { contentDescription = tr(Str.VOICE_TONE) },
+            verticalArrangement = Arrangement.spacedBy(VisorSpace.x2)
+        ) {
+            VoicePersonality.entries.chunked(3).forEach { row ->
+                SegmentedControl(
+                    row, selected.takeIf { it in row }, { it.label }, onSelect,
+                    modifier = Modifier.fillMaxWidth(), fill = true
+                )
+            }
+        }
     }
 }

@@ -76,6 +76,26 @@ class AgentProtocolTest {
         assertEquals(PROTOCOL_VERSION, start.getInt("protocol"))
     }
 
+    @Test
+    fun `session start omits voicePersonality when no style was picked`() {
+        fun start(p: VoicePersonality?) = JSONObject(
+            buildSessionStart(VoiceGender.FEMALE, p, RideMode.RIDE, DemoScenario.COMMUTE, null, null)
+        )
+        assertEquals(false, start(null).has("voicePersonality"))
+        assertEquals("coach", start(VoicePersonality.COACH).getString("voicePersonality"))
+    }
+
+    @Test
+    fun `voice personality has the twelve shared wire ids in order`() {
+        assertEquals(
+            listOf("concise", "friendly", "technical", "rally", "calm", "cheerful", "professional", "teacher", "storyteller", "caring", "playful", "coach"),
+            VoicePersonality.entries.map { it.wire }
+        )
+        assertEquals(VoicePersonality.CARING, VoicePersonality.fromWire("caring"))
+        assertNull(VoicePersonality.fromWire("nope"))
+        assertNull(VoicePersonality.fromWire(null))
+    }
+
     private fun started(fields: String) = parseAgentEvent(
         """{"type":"session.started","provider":"openai","mode":"live","capabilities":{},$fields}"""
     ) as AgentEvent.SessionStarted

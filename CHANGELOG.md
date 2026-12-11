@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **The iOS and Android apps have the twelve speaking styles too, and follow the owner's.** Until a listener picks a
+  style in Settings, the apps no longer send one, so the relay uses the owner's `voice.style`; Settings shows it as the
+  current choice. Android lays the twelve out in rows of three so they fit a phone.
+
 - **Easier to build your own assistant, with more ways to make it yours.**
   - **Starters.** The configurator at `/build` now opens on twelve ready-made assistants: motorcycle co-pilot, cycling
     buddy, website guide, customer support, receptionist, shopping assistant, language tutor, bedtime stories, smart home,

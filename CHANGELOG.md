@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Settings, Testing and Admin are separate in the web app.** Settings used to hold the way into Testing and Admin,
+  and the demo scenarios and voice diagnostics. Now the voice screen has its own **Testing** button, which opens a
+  sheet with the demo scenarios, diagnostics, the conversation log and the way into the Testing workspace, and an
+  **Admin** button for administrators. Settings keeps only the rider's own settings. The assistant settings (Studio)
+  are under Admin. The logo at the top of the app, its sign-in page and its workspaces now goes to the website's home
+  page, and in the app's header it is a little larger, in the sign-in page's proportion.
+
 - **Navigation says when the map key is refused.** When Amap refused the relay's `AMAP_API_KEY` (most often because
   the key's IP allow-list left out the server's address), every route failed and the rider heard "I couldn't plan a
   route", as if the place were the problem. Now the rider hears that navigation isn't set up on this server, `/ready`

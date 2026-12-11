@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { AssistantProvider } from "../src/components/AssistantContext";
-import { BrandMark } from "../src/components/VisorVisual";
+import { BrandHomeLink, BrandMark } from "../src/components/VisorVisual";
 import { applyBrandFavicon, brandLogoPath, DEFAULT_ASSISTANT, resolveAssistant } from "../src/lib/assistant";
 
 describe("owner logo path", () => {
@@ -59,6 +59,13 @@ describe("brand mark", () => {
     expect(builtIn).toMatch(/<img[^>]*class="brandLogo loginMark"/);
     expect(builtIn).toMatch(/Hummingbird/);
     expect(builtIn).not.toContain("visorMark");
+  });
+
+  it("links to the website's home page wherever the app shows it", () => {
+    const link = renderToStaticMarkup(<BrandHomeLink className="loginMark" />);
+    expect(link).toMatch(/^<a class="brandHome" href="\/" aria-label="首页">/);
+    // The image inside stays decorative: the link's label names where it goes.
+    expect(link).toMatch(/<img[^>]*class="brandLogo loginMark"[^>]*alt=""/);
   });
 });
 

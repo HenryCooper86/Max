@@ -1,5 +1,14 @@
 import { MusicPlaybackCard } from "./components/MusicPlaybackCard";
-import { ArrowBendUpRight, ChatCircleText, GearSix, Microphone, NavigationArrow, X } from "@phosphor-icons/react";
+import {
+  ArrowBendUpRight,
+  ChatCircleText,
+  Flask,
+  GearSix,
+  Microphone,
+  NavigationArrow,
+  ShieldCheck,
+  X
+} from "@phosphor-icons/react";
 import {
   lazy,
   Suspense,
@@ -14,7 +23,7 @@ import {
 import type { VoiceVisualizer } from "../shared/agent";
 import { combineHazardLevels } from "../shared/ride";
 import { AssistantProvider } from "./components/AssistantContext";
-import { BrandMark, VisorVisual, VoiceStateReadout } from "./components/VisorVisual";
+import { BrandHomeLink, VisorVisual, VoiceStateReadout } from "./components/VisorVisual";
 import {
   clearInviteFromUrl,
   InvitationWhileSignedIn,
@@ -25,6 +34,7 @@ import {
 import { NavigationPanel } from "./components/NavigationPanel";
 import { VoiceNotice } from "./components/VoiceNotice";
 import { VoiceTranscript } from "./components/VoiceTranscript";
+import { TestingSheet } from "./components/TestingSheet";
 import { WebSettingsSheet } from "./components/WebSettingsSheet";
 import { LanguageProvider, useLanguage } from "./components/LanguageToggle";
 import { surfaceAfterAuthentication, type AppSurface } from "./components/admin/admin-model";
@@ -61,10 +71,17 @@ function AppContent() {
   const locationQuery = location.params.toString();
   const [surface, setSurface] = useState<AppSurface>(() => location.workspace ?? "voice");
   const [captionsOpen, setCaptionsOpen] = useState(false);
-  const settingsButtonRef = useRef<HTMLButtonElement>(null);
+  // Settings, Testing and Admin each have their own button on the voice screen; leaving a workspace gives focus back
+  // to the button that opened it.
+  const testingButtonRef = useRef<HTMLButtonElement>(null);
+  const adminButtonRef = useRef<HTMLButtonElement>(null);
+  const [testingSheetOpen, setTestingSheetOpen] = useState(false);
   const closeSettings = useCallback(() => setSurface("voice"), []);
   const openSettings = useCallback(() => setSurface("settings"), []);
+  const openTestingSheet = useCallback(() => setTestingSheetOpen(true), []);
+  const closeTestingSheet = useCallback(() => setTestingSheetOpen(false), []);
   const openTesting = useCallback(() => {
+    setTestingSheetOpen(false);
     setWorkspaceLocation("overview", {}, false, "testing");
     setSurface("testing");
   }, []);
@@ -72,18 +89,15 @@ function AppContent() {
     setWorkspaceLocation("overview", {}, false, "admin");
     setSurface("admin");
   }, []);
-  const openStudio = useCallback(() => {
-    setWorkspaceLocation("studio", {}, false, "admin");
-    setSurface("admin");
-  }, []);
   const closeWorkspace = useCallback(() => {
     if (!window.dispatchEvent(new Event("admin:beforeleave", { cancelable: true }))) return false;
     window.dispatchEvent(new Event("admin:didleave"));
+    const from = location.workspace;
     leaveWorkspaceLocation();
     setSurface("voice");
-    window.requestAnimationFrame(() => settingsButtonRef.current?.focus());
+    window.requestAnimationFrame(() => (from === "admin" ? adminButtonRef : testingButtonRef).current?.focus());
     return true;
-  }, []);
+  }, [location.workspace]);
 
   useEffect(() => {
     if (location.workspace) {
@@ -365,7 +379,7 @@ function AppContent() {
           className={`voiceTopbar ${sessionLive ? "online" : starting ? "starting" : sessionInactive ? "inactive" : "offline"}`}
         >
           <div className="voiceBrand">
-            <BrandMark />
+            <BrandHomeLink />
             <span className="voiceWordmark">{assistant.name}</span>
           </div>
           <div className="voiceRelay" role="status">
@@ -462,10 +476,20 @@ function AppContent() {
               {localized(language, "演示偏航", "Demo detour")}
             </button>
           ) : null}
-          <button ref={settingsButtonRef} type="button" onClick={openSettings} aria-haspopup="dialog">
+          <button type="button" onClick={openSettings} aria-haspopup="dialog">
             <GearSix size={18} weight="regular" aria-hidden="true" />
             {t("voice.settings")}
           </button>
+          <button ref={testingButtonRef} type="button" onClick={openTestingSheet} aria-haspopup="dialog">
+            <Flask size={18} weight="regular" aria-hidden="true" />
+            {t("voice.testing")}
+          </button>
+          {authUser.role === "admin" ? (
+            <button ref={adminButtonRef} type="button" onClick={openAdmin}>
+              <ShieldCheck size={18} weight="regular" aria-hidden="true" />
+              {t("voice.admin")}
+            </button>
+          ) : null}
         </nav>
 
         <div className="voicePrimaryControls">
@@ -502,9 +526,6 @@ function AppContent() {
         <WebSettingsSheet
           agent={agent}
           amapConsent={amapConsent}
-          onOpenTesting={openTesting}
-          onOpenAdmin={authUser.role === "admin" ? openAdmin : undefined}
-          onOpenStudio={authUser.role === "admin" ? openStudio : undefined}
           appearance={{
             templateId: appearance.template.id,
             pinned: assistant.templateSwitching === false,
@@ -514,6 +535,9 @@ function AppContent() {
           }}
           onClose={closeSettings}
         />
+      ) : null}
+      {testingSheetOpen && surface === "voice" ? (
+        <TestingSheet agent={agent} onOpenTesting={openTesting} onClose={closeTestingSheet} />
       ) : null}
     </main>
   );

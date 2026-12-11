@@ -270,6 +270,29 @@ time,
   height: 40px;
 }
 
+/* The logo at the top of the app, its sign-in and its workspaces links to the website's home page. */
+.brandHome {
+  display: flex;
+  flex: none;
+  border-radius: 24%;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.brandHome:hover {
+  opacity: 0.85;
+}
+
+.brandHome:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* In the app's own header the logo is twice the name's height, as on the sign-in page (30 px beside 15 px). */
+.voiceBrand .brandLogo {
+  width: 34px;
+  height: 34px;
+}
+
 .brandLogo.loginMark {
   width: 30px;
   height: 30px;
@@ -2083,42 +2106,6 @@ time,
 
 .settingsList > .settingsMetrics + * {
   border-top: var(--line-w) solid var(--line);
-}
-
-/* Testing & diagnostics: a collapsed row, then plain sections when open. */
-.settingsDisclosure {
-  margin-top: 24px;
-}
-
-.settingsDisclosure > summary {
-  display: flex;
-  min-height: 56px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 12px 16px;
-  border-radius: var(--radius-card);
-  background: var(--surface-2);
-  cursor: pointer;
-  list-style: none;
-}
-
-.settingsDisclosure > summary::-webkit-details-marker {
-  display: none;
-}
-
-.settingsDisclosure > summary:hover {
-  background: var(--surface-3);
-}
-
-.settingsDisclosureCaret {
-  flex: none;
-  color: var(--text-3);
-  transition: transform var(--dur) var(--ease-out);
-}
-
-.settingsDisclosure[open] .settingsDisclosureCaret {
-  transform: rotate(180deg);
 }
 
 .settingsScenarioGrid {

@@ -85,17 +85,9 @@ def test_custom_voice_goes_to_the_cloning_engine_and_is_resampled(parts):
     assert dominant_hz(chunks, 22050) == pytest.approx(pitch_for(voice.id), abs=8)
 
 
-def test_pitch_depends_on_the_voice(parts):
-    store, voice, _ = parts
-    other = store.create(
-        audio=good_wav(),
-        name="B",
-        transcript="x y",
-        consent=True,
-        consent_statement=STATEMENT,
-        consent_speaker="B",
-    )
-    assert pitch_for(voice.id) != pitch_for(other.id)
+def test_pitch_depends_on_the_voice():
+    # Fixed ids: the store's are random, and two of them share one of the 400 pitches about once in 400 runs.
+    assert pitch_for("v_0000000001") != pitch_for("v_0000000002")
 
 
 def test_same_rate_is_not_resampled(parts):

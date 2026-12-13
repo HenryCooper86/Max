@@ -278,10 +278,22 @@ function Backends() {
   );
 }
 
+/** A small count as a word, so a heading follows the list under it: "Ten design templates", "十个设计模板". */
+const COUNT_WORDS = {
+  zh: ["零", "一", "两", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二"],
+  en: ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"]
+};
+
+function countWord(count: number, language: "zh" | "en"): string {
+  return COUNT_WORDS[language][count] ?? String(count);
+}
+
 function LookAndSound() {
   const { language } = useLanguage();
   const say = (zh: string, en: string) => localized(language, zh, en);
   const en = language === "en-US";
+  const templates = TEMPLATES.length;
+  const displays = VISUALIZERS.length;
   return (
     <section className="siteSection" aria-labelledby="look">
       <SectionHead
@@ -291,7 +303,7 @@ function LookAndSound() {
       />
       <div className="lookGrid revealStagger" data-reveal="">
         <div>
-          <h3>{say("五个设计模板", "Five design templates")}</h3>
+          <h3>{say(`${countWord(templates, "zh")}个设计模板`, `${countWord(templates, "en")} design templates`)}</h3>
           <ul className="lookList">
             {TEMPLATES.map((template) => (
               <li key={template.id}>
@@ -304,7 +316,13 @@ function LookAndSound() {
           </ul>
         </div>
         <div>
-          <h3>{say("五种语音显示", "Five voice displays")}</h3>
+          <h3>{say(`${countWord(displays, "zh")}种语音显示`, `${countWord(displays, "en")} voice displays`)}</h3>
+          <p className="lookNote">
+            {say(
+              "它也直接显示助手在做什么，不用文字：连接时一道扫光，聆听和说话时随声音起伏，思考时三个点。",
+              "It also shows what the assistant is doing, with no status text: a sweep while it connects, the voice while it listens and speaks, three dots while it thinks."
+            )}
+          </p>
           <ul className="lookList">
             {VISUALIZERS.map((entry) => (
               <li key={entry.id}>

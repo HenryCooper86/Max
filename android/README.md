@@ -306,7 +306,8 @@ The emulator forwards the host Mac's microphone, so the full voice loop is testa
   `session.started` without `videoInput`. Like the field, the camera is not turned on while the bike
   is moving; turning it off always works. One camera is used at a time: live video is not turned on
   during a recording, and a photo or a recording asked for by voice ends it.
-- Tool activity: `tool.activity` events show as a short status line ("Using get weather…"). The
+- Tool activity: while a `tool.activity` is in flight the Visor shows thinking (three dots), with no written
+  status; only a tool that failed is written out. The
   app declares no client tools, so an unexpected `tool.call` is answered at once with an
   `unknown tool` error, as the protocol requires.
 - Heat and battery saver (the same tiers as iOS): at severe phone temperature video recording

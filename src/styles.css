@@ -9143,10 +9143,15 @@ button.opsCard:disabled {
   line-height: 1.4;
 }
 
-.lookEq > p {
+.lookEq > p,
+.lookNote {
   margin: 8px 0 16px;
   color: var(--text-2);
   font-size: var(--fs-15);
+}
+
+.lookNote {
+  margin-bottom: 0;
 }
 
 /* Studio walkthrough */

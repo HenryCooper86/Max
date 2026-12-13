@@ -131,6 +131,12 @@ describe("landing page", () => {
     expect(html).toContain("/video/phone-android.mp4");
     expect(html).toContain("在 iOS 模拟器中录制");
     expect(html).toContain("在 Android 模拟器中录制");
+    // The third recording walks through the design templates and links to their list on the page.
+    expect(html).toContain("/video/phone-templates.mp4");
+    expect(html).toContain("/video/phone-templates.jpg");
+    expect(html).toContain("逐个切换设计模板的录屏");
+    expect(html).toContain('href="#look"');
+    expect(html).toContain('id="look"');
     expect(html).toContain("尚未上架 App Store 或 Google Play");
     expect(html).toContain(`${REPOSITORY_URL}/tree/main/ios`);
     expect(html).toContain(`${REPOSITORY_URL}/tree/main/android`);

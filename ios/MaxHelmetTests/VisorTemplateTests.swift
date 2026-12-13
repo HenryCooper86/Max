@@ -223,7 +223,25 @@ final class VisorTemplateTests: XCTestCase {
 
 final class VoiceVisualizerTests: XCTestCase {
     func testIdsAndValidation() {
-        XCTAssertEqual(VoiceVisualizer.allCases.map(\.rawValue), ["wave", "bars", "mirror", "dots", "ring"])
+        XCTAssertEqual(
+            VoiceVisualizer.allCases.map(\.rawValue),
+            ["wave", "bars", "mirror", "dots", "ring", "curve", "ribbon", "pulse", "beads", "halo"]
+        )
+        XCTAssertEqual(VoiceVisualizer.parse("halo"), .halo)
+        // Every style has its own name in both languages.
+        XCTAssertEqual(Set(VoiceVisualizer.allCases.map(\.labelEn)).count, VoiceVisualizer.allCases.count)
+        XCTAssertEqual(Set(VoiceVisualizer.allCases.map(\.labelZh)).count, VoiceVisualizer.allCases.count)
+        // The centre line and the thinking dots follow the style.
+        XCTAssertEqual(VoiceVisualizer.allCases.filter(\.isCentred), [.mirror, .ribbon, .pulse])
+        XCTAssertEqual(VoiceVisualizer.allCases.filter { !$0.showsThinkingDots }, [.ring])
+        XCTAssertEqual(VoiceVisualizer.allCases.filter(\.isHiddenWhileThinking), [.pulse])
+        // The pulse folds the bins outward from the middle.
+        let ramp = (0..<Spectrum.bins).map(Double.init)
+        XCTAssertEqual(Spectrum.pillValue(ramp, 5), 1.5, accuracy: 1e-9)
+        XCTAssertEqual(Spectrum.pillValue(ramp, 6), 1.5, accuracy: 1e-9)
+        XCTAssertEqual(Spectrum.pillValue(ramp, 0), 21.5, accuracy: 1e-9)
+        XCTAssertEqual(Spectrum.pillValue(ramp, Spectrum.pills - 1), 21.5, accuracy: 1e-9)
+        XCTAssertEqual(Spectrum.pillValue([0.4], 0), 0, accuracy: 1e-9)
         XCTAssertEqual(VoiceVisualizer.parse("dots"), .dots)
         XCTAssertNil(VoiceVisualizer.parse("DOTS"))
         XCTAssertNil(VoiceVisualizer.parse("spiral"))

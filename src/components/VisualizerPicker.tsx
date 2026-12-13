@@ -10,6 +10,12 @@ const PREVIEW_W = 64;
 const PREVIEW_H = 30;
 const CENTER = PREVIEW_H / 2;
 const column = (index: number) => 14 + index * 3.1;
+const POINTS = FRAME.map((value, i) => ({ x: column(i) + 1, value }));
+const xy = (x: number, y: number) => `${x.toFixed(1)} ${y.toFixed(1)}`;
+/** Six capsules for the pulse preview: the frame folded outward from the middle. */
+const PILLS = [2, 1, 0, 0, 1, 2].map(
+  (out) => (FRAME.slice(out * 4, out * 4 + 4).reduce((sum, v) => sum + v, 0) / 4) * 1.6
+);
 
 function PreviewContent({ style }: { style: VoiceVisualizer }) {
   switch (style) {
@@ -46,6 +52,58 @@ function PreviewContent({ style }: { style: VoiceVisualizer }) {
             ))
           )}
         </>
+      );
+    case "curve":
+      return (
+        <path
+          d={`M${xy(POINTS[0]!.x, 24)}${POINTS.map((p) => `L${xy(p.x, 23 - p.value * 16)}`).join("")}L${xy(POINTS[PREVIEW_BINS - 1]!.x, 24)}Z`}
+        />
+      );
+    case "ribbon":
+      return (
+        <path
+          d={`M${POINTS.map((p) => xy(p.x, CENTER - 1 - p.value * 9)).join("L")}L${[...POINTS]
+            .reverse()
+            .map((p) => xy(p.x, CENTER + 1 + p.value * 9))
+            .join("L")}Z`}
+        />
+      );
+    case "pulse":
+      return (
+        <>
+          {PILLS.map((value, k) => {
+            const half = Math.max(2, Math.min(1, value) * 10);
+            return <rect key={k} x={15 + k * 6} width="4" y={CENTER - half} height={half * 2} rx="2" />;
+          })}
+        </>
+      );
+    case "beads":
+      return (
+        <>
+          {POINTS.map((p, i) => (
+            <rect
+              key={`stem-${i}`}
+              x={p.x - 0.3}
+              width="0.6"
+              y={22 - p.value * 15}
+              height={2 + p.value * 15}
+              opacity="0.4"
+            />
+          ))}
+          {POINTS.map((p, i) => (
+            <circle key={i} cx={p.x} cy={22 - p.value * 15} r="1.3" />
+          ))}
+        </>
+      );
+    case "halo":
+      return (
+        <path
+          d={`M${Array.from({ length: 24 }, (_, k) => {
+            const angle = (k / 24) * Math.PI * 2 - Math.PI / 2;
+            const radius = 7 + (FRAME[k < 12 ? k : 23 - k] ?? 0) * 6;
+            return xy(PREVIEW_W / 2 + Math.cos(angle) * radius, CENTER + Math.sin(angle) * radius);
+          }).join("L")}Z`}
+        />
       );
     case "ring":
       return (

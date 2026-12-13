@@ -260,6 +260,12 @@ private func drawVisor(
             in: &context, lens: lens, mode: mode, tint: tint, level: level, style: style,
             spectrum: spectrum, reduceMotion: reduceMotion, clock: clock, palette: palette
         )
+        if mode == .thinking, style.showsThinkingDots {
+            drawThinkingDots(
+                in: &context, glass: glass, lineWidth: max(2, lens.height * 0.02), tint: tint,
+                t: t, still: reduceMotion, clearing: nil
+            )
+        }
         return
     }
 
@@ -329,20 +335,11 @@ private func drawVisor(
         // draws them all lit: thinking stays unmistakable as a still frame.
         let flat = wave { _ in 0 }
         context.stroke(polyline(flat), with: .color(palette.textTertiary.opacity(0.5)), style: style)
-        let dotR = max(3, glass.height * 0.05)
-        let gap = dotR * 3.75
-        for i in 0..<3 {
-            let lift = thinkingDotLift(index: i, t: t, still: reduceMotion)
-            let cx = glass.midX + (CGFloat(i) - 1) * gap
-            let cy = midY - CGFloat(lift) * dotR * 0.9
-            // Clear the baseline behind each dot so the line reads as passing through them.
-            let halo = dotR + lineW
-            context.fill(Path(ellipseIn: CGRect(x: cx - halo, y: cy - halo, width: halo * 2, height: halo * 2)), with: .color(palette.glass))
-            context.fill(
-                Path(ellipseIn: CGRect(x: cx - dotR, y: cy - dotR, width: dotR * 2, height: dotR * 2)),
-                with: .color(tint.opacity(0.3 + 0.7 * lift))
-            )
-        }
+        // Clear the baseline behind each dot so the line reads as passing through them.
+        drawThinkingDots(
+            in: &context, glass: glass, lineWidth: lineW, tint: tint, t: t, still: reduceMotion,
+            clearing: palette.glass
+        )
 
     case .speaking:
         let swell = 0.78 + 0.22 * sin(t * 2.3)
@@ -367,6 +364,32 @@ private func drawVisor(
     }
 }
 
+/// Three dots that pulse in sequence at the middle of the lens: thinking, in
+/// every voice display style. `clearing` wipes what is behind each dot first.
+private func drawThinkingDots(
+    in context: inout GraphicsContext, glass: CGRect, lineWidth: CGFloat, tint: Color,
+    t: Double, still: Bool, clearing: Color?
+) {
+    let dotR: CGFloat = max(3, glass.height * 0.05)
+    let gap: CGFloat = dotR * 3.75
+    for i in 0..<3 {
+        let lift = thinkingDotLift(index: i, t: t, still: still)
+        let cx: CGFloat = glass.midX + (CGFloat(i) - 1) * gap
+        let cy: CGFloat = glass.midY - CGFloat(lift) * dotR * 0.9
+        if let clearing {
+            let halo: CGFloat = dotR + lineWidth
+            context.fill(
+                Path(ellipseIn: CGRect(x: cx - halo, y: cy - halo, width: halo * 2, height: halo * 2)),
+                with: .color(clearing)
+            )
+        }
+        context.fill(
+            Path(ellipseIn: CGRect(x: cx - dotR, y: cy - dotR, width: dotR * 2, height: dotR * 2)),
+            with: .color(tint.opacity(0.3 + 0.7 * lift))
+        )
+    }
+}
+
 /// How far (0...1) a thinking dot is into its rise: the three take turns, 0.15 s
 /// apart on a 1.1 s cycle, as on the web. `still` is the Reduce Motion frame.
 func thinkingDotLift(index: Int, t: Double, still: Bool) -> Double {
@@ -380,7 +403,7 @@ func thinkingDotLift(index: Int, t: Double, still: Bool) -> Double {
     return 0
 }
 
-// MARK: - spectrum styles (bars, mirror, dots, ring)
+// MARK: - spectrum styles (every one but the wave)
 
 // Geometry in the web's 480x200 lens space, scaled to the lens rect.
 private enum SpectrumGeometry {
@@ -390,7 +413,12 @@ private enum SpectrumGeometry {
     static let dotRows = 9, dotStep = 12.0
     static let spokes = Spectrum.bins * 2
     static let ringInner = 36.0, ringReach = 46.0
+    static let pillStep = step * 2, pillWidth = 14.0
+    static let beadRadius = 4.5
+    static let haloInner = 46.0, haloReach = 38.0
     static func columnX(_ i: Int) -> Double { left + Double(i) * step + (step - barWidth) / 2 }
+    static func columnMid(_ i: Int) -> Double { columnX(i) + barWidth / 2 }
+    static func pillX(_ p: Int) -> Double { left + Double(p) * pillStep + (pillStep - pillWidth) / 2 }
     static func spokeAngle(_ k: Int) -> Double { Double(k) / Double(spokes) * 2 * .pi - .pi / 2 }
     /// Spokes mirror the bins left/right so low frequencies sit at the top.
     static func spokeBin(_ k: Int) -> Int { k < Spectrum.bins ? k : spokes - 1 - k }
@@ -417,10 +445,24 @@ private func drawSpectrumStyle(
     let k = lens.width / G.w
     func px(_ x: Double) -> CGFloat { lens.minX + CGFloat(x) * k }
     func py(_ y: Double) -> CGFloat { lens.minY + CGFloat(y) * k }
+    let thinking = mode == .thinking
+    // While thinking the spectrum dims, so the dots over it carry the state.
+    let tint = thinking && style.showsThinkingDots ? tint.opacity(0.45) : tint
+
+    if style.isCentred {
+        var base = Path()
+        base.move(to: CGPoint(x: px(G.left - 8), y: py(G.mid)))
+        base.addLine(to: CGPoint(x: px(G.left + Double(Spectrum.bins) * G.step + 8), y: py(G.mid)))
+        context.stroke(base, with: .color(palette.glassStroke), lineWidth: 1)
+    }
 
     switch style {
     case .wave:
         break
+    case .curve, .ribbon, .pulse, .beads, .halo:
+        if !(thinking && style.isHiddenWhileThinking) {
+            drawSpectrumShape(style, values: values, in: &context, lens: lens, tint: tint)
+        }
     case .bars:
         for i in 0..<Spectrum.bins {
             let height = max(2, values[i] * G.barMax)
@@ -431,10 +473,6 @@ private func drawSpectrumStyle(
             context.fill(Path(roundedRect: cap, cornerRadius: 1.5 * k), with: .color(tint.opacity(0.7)))
         }
     case .mirror:
-        var base = Path()
-        base.move(to: CGPoint(x: px(G.left - 8), y: py(G.mid)))
-        base.addLine(to: CGPoint(x: px(G.left + Double(Spectrum.bins) * G.step + 8), y: py(G.mid)))
-        context.stroke(base, with: .color(palette.glassStroke), lineWidth: 1)
         for i in 0..<Spectrum.bins {
             let half = max(1, values[i] * G.mirrorHalf)
             let r = CGRect(x: px(G.columnX(i)), y: py(G.mid - half), width: CGFloat(G.barWidth) * k, height: CGFloat(half * 2) * k)
@@ -480,5 +518,98 @@ private func drawSpectrumStyle(
         tick.move(to: CGPoint(x: px(58), y: py(G.mid - 22)))
         tick.addLine(to: CGPoint(x: px(58), y: py(G.mid + 22)))
         context.stroke(tick, with: .color(palette.danger), style: StrokeStyle(lineWidth: max(2, 4 * k), lineCap: .round))
+    }
+}
+
+/// Carries `path` on from `points[0]`, where it already is: a quadratic through
+/// each point to the midpoint before the next, then a line to the last.
+private func addSmooth(_ path: inout Path, through points: [CGPoint]) {
+    guard points.count > 1 else { return }
+    if points.count > 2 {
+        for i in 1..<(points.count - 1) {
+            let p = points[i]
+            let q = points[i + 1]
+            path.addQuadCurve(to: CGPoint(x: (p.x + q.x) / 2, y: (p.y + q.y) / 2), control: p)
+        }
+    }
+    path.addLine(to: points[points.count - 1])
+}
+
+/// One frame of the curve, ribbon, pulse, beads or halo in `lens`, which is the
+/// web's 480x200 lens space scaled. The settings preview draws with it too.
+func drawSpectrumShape(
+    _ style: VoiceVisualizer, values: [Double], in context: inout GraphicsContext, lens: CGRect, tint: Color
+) {
+    typealias G = SpectrumGeometry
+    guard values.count >= Spectrum.bins else { return }
+    let k: CGFloat = lens.width / CGFloat(G.w)
+    func point(_ x: Double, _ y: Double) -> CGPoint {
+        CGPoint(x: lens.minX + CGFloat(x) * k, y: lens.minY + CGFloat(y) * k)
+    }
+    let soft: Color = tint.opacity(0.22)
+    let outline = StrokeStyle(lineWidth: max(1.2, 2.5 * k), lineCap: .round, lineJoin: .round)
+    let bins: Range<Int> = 0..<Spectrum.bins
+
+    switch style {
+    case .curve:
+        // A line over the top of the spectrum, and the area under it.
+        let top: [CGPoint] = bins.map { i in point(G.columnMid(i), G.barBase - max(2, values[i] * G.barMax)) }
+        var line = Path()
+        line.move(to: top[0])
+        addSmooth(&line, through: top)
+        var area = line
+        area.addLine(to: point(G.columnMid(Spectrum.bins - 1), G.barBase))
+        area.addLine(to: point(G.columnMid(0), G.barBase))
+        area.closeSubpath()
+        context.fill(area, with: .color(soft))
+        context.stroke(line, with: .color(tint), style: outline)
+    case .ribbon:
+        // One band, as far above the centre line as below it.
+        let halves: [Double] = bins.map { i in max(1.5, values[i] * G.mirrorHalf) }
+        let top: [CGPoint] = bins.map { i in point(G.columnMid(i), G.mid - halves[i]) }
+        let bottom: [CGPoint] = bins.reversed().map { i in point(G.columnMid(i), G.mid + halves[i]) }
+        var band = Path()
+        band.move(to: top[0])
+        addSmooth(&band, through: top)
+        band.addLine(to: bottom[0])
+        addSmooth(&band, through: bottom)
+        band.closeSubpath()
+        context.fill(band, with: .color(soft))
+        context.stroke(band, with: .color(tint), style: outline)
+    case .pulse:
+        for p in 0..<Spectrum.pills {
+            let half: Double = max(G.pillWidth / 2, Spectrum.pillValue(values, p) * G.mirrorHalf)
+            let origin = point(G.pillX(p), G.mid - half)
+            let rect = CGRect(x: origin.x, y: origin.y, width: CGFloat(G.pillWidth) * k, height: CGFloat(half * 2) * k)
+            context.fill(Path(roundedRect: rect, cornerRadius: CGFloat(G.pillWidth / 2) * k), with: .color(tint))
+        }
+    case .beads:
+        let r: CGFloat = CGFloat(G.beadRadius) * k
+        for i in bins {
+            let y: Double = G.barBase - G.beadRadius - values[i] * (G.barMax - G.beadRadius)
+            let centre = point(G.columnMid(i), y)
+            let foot = point(G.columnMid(i), G.barBase)
+            let stem = CGRect(x: centre.x - k, y: centre.y, width: 2 * k, height: foot.y - centre.y)
+            context.fill(Path(stem), with: .color(tint.opacity(0.35)))
+            context.fill(Path(ellipseIn: CGRect(x: centre.x - r, y: centre.y - r, width: r * 2, height: r * 2)), with: .color(tint))
+        }
+    case .halo:
+        // A closed outline round the centre that swells with the spectrum.
+        let ring: [CGPoint] = (0..<G.spokes).map { s in
+            let radius: Double = G.haloInner + values[G.spokeBin(s)] * G.haloReach
+            let a: Double = G.spokeAngle(s)
+            return point(G.w / 2 + cos(a) * radius, G.mid + sin(a) * radius)
+        }
+        func between(_ a: CGPoint, _ b: CGPoint) -> CGPoint { CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2) }
+        var loop = Path()
+        loop.move(to: between(ring[G.spokes - 1], ring[0]))
+        for s in 0..<G.spokes {
+            loop.addQuadCurve(to: between(ring[s], ring[(s + 1) % G.spokes]), control: ring[s])
+        }
+        loop.closeSubpath()
+        context.fill(loop, with: .color(soft))
+        context.stroke(loop, with: .color(tint), style: outline)
+    case .wave, .bars, .mirror, .dots, .ring:
+        break
     }
 }

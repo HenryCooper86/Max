@@ -1,18 +1,55 @@
 package io.github.henrycooper86.max.ui
 
+import io.github.henrycooper86.max.AppLanguageReset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 class VoiceDisplayTest {
+    @get:Rule val language = AppLanguageReset()
+
     @Test
-    fun `five styles with web ids`() {
-        assertEquals(listOf("wave", "bars", "mirror", "dots", "ring"), VoiceStyle.entries.map { it.wire })
+    fun `ten styles with web ids`() {
+        assertEquals(
+            listOf("wave", "bars", "mirror", "dots", "ring", "curve", "ribbon", "pulse", "beads", "halo"),
+            VoiceStyle.entries.map { it.wire }
+        )
+        assertEquals(VoiceStyle.HALO, VoiceStyle.fromWire("halo"))
         assertEquals(VoiceStyle.BARS, VoiceStyle.fromWire(" Bars "))
         assertNull(VoiceStyle.fromWire("equalizer"))
         assertNull(VoiceStyle.fromWire(null))
+    }
+
+    @Test
+    fun `every style has its own name and description in both languages`() {
+        for (language in AppLanguage.entries) {
+            Localization.forTest(language)
+            assertEquals(VoiceStyle.entries.size, VoiceStyle.entries.map { it.label }.toSet().size)
+            assertEquals(VoiceStyle.entries.size, VoiceStyle.entries.map { it.description }.toSet().size)
+            VoiceStyle.entries.forEach { assertTrue(it.name, it.label.isNotBlank() && it.description.isNotBlank()) }
+        }
+    }
+
+    @Test
+    fun `the centre line and the thinking dots follow the style`() {
+        assertEquals(setOf(VoiceStyle.MIRROR, VoiceStyle.RIBBON, VoiceStyle.PULSE), VoiceStyle.entries.filter { it.centred }.toSet())
+        assertEquals(listOf(VoiceStyle.RING), VoiceStyle.entries.filterNot { it.showsThinkingDots })
+        assertEquals(listOf(VoiceStyle.PULSE), VoiceStyle.entries.filter { it.hiddenWhileThinking })
+    }
+
+    @Test
+    fun `the pulse folds the bins outward from the middle`() {
+        val values = FloatArray(SPECTRUM_BINS) { it.toFloat() }
+        // The two middle capsules take the lowest four bins, the outermost two the highest four.
+        assertEquals(1.5f, pillValue(values, 5), 1e-6f)
+        assertEquals(1.5f, pillValue(values, 6), 1e-6f)
+        assertEquals(21.5f, pillValue(values, 0), 1e-6f)
+        assertEquals(21.5f, pillValue(values, PULSE_PILLS - 1), 1e-6f)
+        for (k in 0 until PULSE_PILLS) assertEquals(pillValue(values, k), pillValue(values, PULSE_PILLS - 1 - k), 1e-6f)
+        assertEquals(0f, pillValue(FloatArray(3), 0), 0f)
     }
 
     @Test

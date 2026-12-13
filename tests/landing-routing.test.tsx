@@ -170,10 +170,11 @@ describe("landing page", () => {
     const html = render(false);
     // The headings are made from the lists, so they cannot fall behind when a template is added.
     expect(TEMPLATES).toHaveLength(10);
-    expect(VISUALIZERS).toHaveLength(5);
+    expect(VISUALIZERS).toHaveLength(10);
     expect(html).toContain("十个设计模板");
-    expect(html).toContain("五种语音显示");
+    expect(html).toContain("十种语音显示");
     expect(html).not.toContain("五个设计模板");
+    expect(html).not.toContain("五种语音显示");
     for (const template of TEMPLATES) expect(html).toContain(template.label.zh);
     for (const display of VISUALIZERS) expect(html).toContain(display.label.zh);
     expect(html).toContain("不用文字");

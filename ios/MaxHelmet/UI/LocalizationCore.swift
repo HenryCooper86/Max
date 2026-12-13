@@ -123,6 +123,11 @@ extension LocalizationTable {
         ("viz.mirror", "镜像", "Mirror"),
         ("viz.dots", "点阵", "Dots"),
         ("viz.ring", "环形", "Ring"),
+        ("viz.curve", "曲线", "Curve"),
+        ("viz.ribbon", "丝带", "Ribbon"),
+        ("viz.pulse", "脉冲", "Pulse"),
+        ("viz.beads", "珠串", "Beads"),
+        ("viz.halo", "光环", "Halo"),
         // templates
         ("tpl.visor", "护目镜 Visor", "Visor"),
         ("tpl.visor.desc", "默认深色界面，一种信号色", "The default dark look with one signal colour"),

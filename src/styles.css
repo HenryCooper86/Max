@@ -516,11 +516,33 @@ time,
   stroke-dasharray: 2 6;
 }
 
-/* Spectrum styles (bars, mirror, dots, ring): drawn in the stage colour,
-   with the peak caps and ring core taking the hazard tint when one is up. */
+/* Spectrum styles (every one but the wave): drawn in the stage colour, with
+   the peak caps, ring core, beads and outlines taking the hazard tint when
+   one is up. */
+.visorSpectrum {
+  transition: opacity var(--dur) var(--ease-out);
+}
+
 .visorSpectrum rect,
 .visorSpectrum circle {
   fill: currentColor;
+}
+
+.visorSpectrum .visorArea {
+  fill: currentColor;
+  opacity: 0.22;
+}
+
+.visorSpectrum .visorTrace {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.visorSpectrum .visorStem {
+  opacity: 0.35;
 }
 
 .visorSpectrum.ring line {
@@ -540,8 +562,12 @@ time,
   opacity: 0.6;
 }
 
-.visorStage:is(.hazard-caution, .hazard-critical) :is(.visorCap, .visorRingCore) {
+.visorStage:is(.hazard-caution, .hazard-critical) :is(.visorCap, .visorRingCore, .visorBead) {
   fill: var(--visor-tint);
+  stroke: var(--visor-tint);
+}
+
+.visorStage:is(.hazard-caution, .hazard-critical) .visorTrace {
   stroke: var(--visor-tint);
 }
 
@@ -551,8 +577,14 @@ time,
 }
 
 .visorStage.viz-ring .visorTicks,
-.visorStage.viz-ring .visorDots {
+.visorStage.viz-ring .visorDots,
+.visorStage.viz-halo .visorTicks {
   display: none;
+}
+
+/* The capsules sit where the thinking dots go, so they step aside for them. */
+.visorStage.viz-pulse.thinking .visorSpectrum {
+  opacity: 0;
 }
 
 .visorStage.offline .visorSpectrum {
@@ -2632,7 +2664,7 @@ time,
   }
 }
 
-/* Settings → Appearance → Voice display: five small lenses. */
+/* Settings → Appearance → Voice display: one small lens per style. */
 .vizPicker {
   display: grid;
   min-width: 0;
@@ -2690,7 +2722,8 @@ time,
 }
 
 .vizPreview.wave .vizPreviewMark,
-.vizPreview.ring .vizPreviewMark {
+.vizPreview.ring .vizPreviewMark,
+.vizPreview.halo .vizPreviewMark {
   fill: none;
   stroke: var(--text-2);
   stroke-width: 1.4;
@@ -2702,7 +2735,8 @@ time,
 }
 
 .vizOption.active .vizPreview.wave .vizPreviewMark,
-.vizOption.active .vizPreview.ring .vizPreviewMark {
+.vizOption.active .vizPreview.ring .vizPreviewMark,
+.vizOption.active .vizPreview.halo .vizPreviewMark {
   fill: none;
   stroke: var(--accent);
 }

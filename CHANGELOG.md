@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **The homepage shows the ten design templates in the iOS app.** The apps section has a third recording next to the
+  iPhone and Android demo rides: the iOS app's settings, switching through each template under Appearance, recorded in
+  the iOS Simulator. It links to the list of templates further down the page.
+
 - **The website and the README say what the product now has.** The landing page's heading still said "Five design
   templates" above a list of ten; the headings for templates and voice displays are now counted from the lists, so they
   cannot fall behind again. The page and the README also say that the voice display shows what the assistant is doing

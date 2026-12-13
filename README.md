@@ -31,9 +31,9 @@ few lines of JavaScript, and the agent can call your own code and APIs while it 
   secret, origin allowlists and rate limits.
 - **Every platform.** A web SDK with a ready-made widget, native iOS and Android clients, a Python reference device
   client and an embedded Linux client, all speaking the same [documented protocol](docs/protocol.md).
-- **A look of its own.** Ten design templates and five voice displays, or your own colours and logo. The apps and the
-  widget show connecting, listening, thinking and speaking on the voice display (the Visor) instead of writing status
-  text; screen readers still hear every state.
+- **A look of its own.** Ten design templates and five voice displays, or your own colours and logo. The apps, the
+  widget and the Cloud console's Test tab show connecting, listening, thinking and speaking on the voice display (the
+  Visor) instead of writing status text; screen readers still hear every state.
 - **Try it with no keys.** The keyless demo backend runs the whole loop, tools included, before you sign up for
   anything.
 

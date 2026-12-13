@@ -5,7 +5,8 @@
 - **The Cloud console's Test tab shows its status on the Visor too.** It wrote "Connecting…", "Listening", "Thinking"
   and "Speaking" under the microphone button. A Visor above the button now draws them, follows the voice level, and
   shows thinking while a tool call is in flight. "Muted", "Ended" and "Something went wrong" are still written, the
-  timer stays, and screen readers hear every state. The tool lines in the conversation log are unchanged.
+  timer stays, and screen readers hear every state. The tool lines in the conversation log are unchanged. The README
+  and `docs/cloud.md` say so, and the homepage's two Test tab recordings are made again with the Visor.
 
 - **The homepage shows the ten design templates in the iOS app.** The apps section has a third recording next to the
   iPhone and Android demo rides: the iOS app's settings, switching through each template under Appearance, recorded in

@@ -110,6 +110,9 @@ their website in a few minutes, without writing a backend:
 - **Test.** Before adding a model key, select the visitor’s question to explore a scripted sample for the project's template.
   The support sample shows an order lookup, a simulated result, and the agent's reply. Samples run locally, use no minutes,
   and leave the onboarding checklist and draft test status unchanged. Add a model key to start a real voice or text session. Starting with unsaved edits saves the draft first.
+  While a test runs, a Visor above the microphone button shows what the agent is doing: a sweep while it connects, the
+  voice while it listens and speaks, three dots while it thinks or a tool call is in flight. The tab writes only the
+  timer, "Muted", "Ended", errors and the tool lines in the conversation log; screen readers still hear every state.
   The test runs the selected revision and its actual tools, including webhook calls that may change data at the
   destination. Test minutes count toward the project's balance and live spending limit. Studio revision tests
   skip conversation history, memory, post-call analysis, conversation webhooks, and trace export.

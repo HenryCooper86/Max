@@ -787,7 +787,7 @@ private struct TemplateSwatch: View {
     }
 }
 
-/// The five voice display styles as selectable tiles with a still preview.
+/// The voice display styles as selectable tiles with a still preview.
 private struct VisualizerPicker: View {
     let selected: VoiceVisualizer
     let onSelect: (VoiceVisualizer) -> Void
@@ -858,6 +858,13 @@ struct VisualizerPreview: View {
             drawColumns(style, values: values, in: &context, size: size, tint: tint, line: line)
         case .ring:
             drawRing(values: values, in: &context, size: size, tint: tint)
+        case .curve, .ribbon, .pulse, .beads, .halo:
+            // The visor's own drawing, in a lens half as wide again as the tile
+            // so the figure fills it.
+            let width: CGFloat = size.width * 1.5
+            let height: CGFloat = width / 2.4
+            let lens = CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
+            drawSpectrumShape(style, values: values, in: &context, lens: lens, tint: tint)
         }
     }
 

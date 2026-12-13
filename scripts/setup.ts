@@ -4,6 +4,7 @@ import readline from "node:readline/promises";
 import { EQUALIZER_PRESETS } from "../server/audio-eq";
 import { DEVICE_PRESETS, devicePreset, isKnownDevice } from "../server/device-presets";
 import { VOICE_PROVIDERS } from "../server/providers/catalog";
+import { VOICE_VISUALIZERS } from "../shared/agent";
 import { localPipelineSettings } from "../server/providers/live/pipeline";
 import { runAsScript } from "./run-as-script";
 
@@ -90,7 +91,7 @@ export function mergeProfile(current: Record<string, unknown>, answers: ProfileA
   } else if (answers.wakeNames.length) {
     profile.wake = { ...wake, names: answers.wakeNames };
   }
-  if (["wave", "bars", "mirror", "dots", "ring"].includes(answers.visualizer)) profile.visualizer = answers.visualizer;
+  if ((VOICE_VISUALIZERS as readonly string[]).includes(answers.visualizer)) profile.visualizer = answers.visualizer;
   if (EQUALIZER_PRESETS.some((preset) => preset.id === answers.equalizer)) {
     const voice = isRecord(current.voice) ? current.voice : {};
     const equalizer = isRecord(voice.equalizer) ? voice.equalizer : {};
@@ -235,7 +236,7 @@ async function main(): Promise<void> {
     (device === currentDevice ? currentEqualizer : "") || chosenDevice.equalizer
   );
   const visualizer = await ask(
-    "Voice display (wave, bars, mirror, dots, ring)",
+    `Voice display (${VOICE_VISUALIZERS.join(", ")})`,
     text(keptLook.visualizer) || chosenDevice.visualizer
   );
 

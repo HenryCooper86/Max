@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Ten voice displays.** Five styles join `wave`, `bars`, `mirror`, `dots` and `ring` in the web, iOS and Android apps:
+  `curve` (a smooth line over the spectrum, filled beneath), `ribbon` (a soft band about the centre line), `pulse`
+  (rounded capsules that grow from the middle outward), `beads` (a bead on a stem for every band) and `halo` (a closed
+  outline that swells round the centre). Each shows every state, has a still frame for reduced motion, and can be set
+  as the relay's `visualizer` or picked under Settings → Appearance. The list of ids now lives in one place
+  (`VOICE_VISUALIZERS` in `shared/agent.ts`), which the relay and the setup script read. On iOS and Android, thinking
+  now shows the three dots over every style except the ring, as the web app does; before, only the wave drew them.
+
 - **The Cloud console's Test tab shows its status on the Visor too.** It wrote "Connecting…", "Listening", "Thinking"
   and "Speaking" under the microphone button. A Visor above the button now draws them, follows the voice level, and
   shows thinking while a tool call is in flight. "Muted", "Ended" and "Something went wrong" are still written, the

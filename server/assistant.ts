@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { VOICE_VISUALIZERS } from "../shared/agent";
 import type { AssistantDevice, AssistantSummary, VoiceEqualizer, VoiceVisualizer } from "../shared/agent";
 import { normalizeEqualizer } from "./audio-eq";
 import { devicePreset, type DevicePreset } from "./device-presets";
@@ -294,7 +295,7 @@ const PERSONA_KEYS = [
   "persona"
 ] as const;
 
-const VISUALIZERS: readonly VoiceVisualizer[] = ["wave", "bars", "mirror", "dots", "ring"];
+const VISUALIZERS: readonly VoiceVisualizer[] = VOICE_VISUALIZERS;
 
 const HAN = /\p{Script=Han}/u;
 

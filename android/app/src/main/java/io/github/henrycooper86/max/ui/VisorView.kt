@@ -319,12 +319,31 @@ internal fun VisorView(
             }
         }
 
+        // Three dots that pulse in sequence, the same figure as the web client's. With animations
+        // off all three are lit. [clear] wipes the line behind each dot.
+        fun thinkingDots(clear: Boolean) {
+            val dotR = lensH * 0.045f
+            val gap = dotR * 3.75f
+            for (i in 0..2) {
+                val lift = thinkingDotLift(i, dots, animationsOff)
+                val centre = Offset((x0 + x1) / 2f + (i - 1) * gap, cy - lift * dotR * 0.9f)
+                if (clear) drawCircle(surface, dotR + stroke, centre)
+                drawCircle(tintAnimated.copy(alpha = 0.3f + 0.7f * lift), dotR, centre)
+            }
+        }
+
         if (style != VoiceStyle.WAVE) {
             val frame = if (animationsOff) synthesizeSpectrum(still, spectrumMode, level, 1.2f) else display
             val caps = if (animationsOff) still else peaks
             val unit = lensW / 480f
-            if (style == VoiceStyle.MIRROR) drawLine(baseline, Offset(left, cy), Offset(left + lensW, cy), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
-            drawSpectrum(style, frame, caps, tintAnimated.copy(alpha = if (mode == VisorMode.OFFLINE) 0.5f else 1f), left, top, unit)
+            val thinking = mode == VisorMode.THINKING
+            if (style.centred) drawLine(baseline, Offset(left, cy), Offset(left + lensW, cy), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
+            if (!(thinking && style.hiddenWhileThinking)) {
+                // While thinking the spectrum dims, so the dots over it carry the state.
+                val alpha = if (mode == VisorMode.OFFLINE) 0.5f else if (thinking && style.showsThinkingDots) 0.45f else 1f
+                drawSpectrum(style, frame, caps, tintAnimated.copy(alpha = alpha), left, top, unit)
+            }
+            if (thinking && style.showsThinkingDots) thinkingDots(clear = false)
             if (mode == VisorMode.OFFLINE) {
                 val tick = lensH * 0.26f
                 drawLine(tickColor, Offset((x0 + x1) / 2f, cy - tick), Offset((x0 + x1) / 2f, cy + tick), strokeWidth = stroke, cap = StrokeCap.Round)
@@ -348,15 +367,8 @@ internal fun VisorView(
                 // The line settles to a dim baseline and three dots pulse in sequence, the same
                 // figure as the web client's. With animations off all three are lit.
                 drawLine(baseline, Offset(x0, cy), Offset(x1, cy), strokeWidth = stroke, cap = StrokeCap.Round)
-                val dotR = lensH * 0.045f
-                val gap = dotR * 3.75f
-                for (i in 0..2) {
-                    val lift = thinkingDotLift(i, dots, animationsOff)
-                    val centre = Offset((x0 + x1) / 2f + (i - 1) * gap, cy - lift * dotR * 0.9f)
-                    // Clear the baseline behind each dot so the line reads as passing through them.
-                    drawCircle(surface, dotR + stroke, centre)
-                    drawCircle(tintAnimated.copy(alpha = 0.3f + 0.7f * lift), dotR, centre)
-                }
+                // Clear the baseline behind each dot so the line reads as passing through them.
+                thinkingDots(clear = true)
             }
             VisorMode.LISTENING, VisorMode.SPEAKING -> {
                 // A fainter echo trails the main line for body.
@@ -426,13 +438,96 @@ private const val DOT_STEP = 12f
 private const val RING_SPOKES = SPECTRUM_BINS * 2
 private const val RING_INNER = 36f
 private const val RING_REACH = 46f
+private const val PILL_STEP = SPECTRUM_STEP * 2f
+private const val PILL_WIDTH = 14f
+private const val BEAD_RADIUS = 4.5f
+private const val HALO_INNER = 46f
+private const val HALO_REACH = 38f
+
+/**
+ * Carries a path through [n] points: a quadratic through each point to the midpoint before the
+ * next, then a line to the last. [start] moves to the first point; otherwise the path is joined
+ * to it with a line.
+ */
+private fun Path.smoothThrough(n: Int, start: Boolean, point: (Int) -> Offset) {
+    val first = point(0)
+    if (start) moveTo(first.x, first.y) else lineTo(first.x, first.y)
+    for (i in 1 until n - 1) {
+        val p = point(i)
+        val q = point(i + 1)
+        quadraticTo(p.x, p.y, (p.x + q.x) / 2f, (p.y + q.y) / 2f)
+    }
+    val last = point(n - 1)
+    lineTo(last.x, last.y)
+}
 
 /** Draws one frame of a spectrum style; [left]/[top] is the lens origin and [u] the pixels per lens unit. */
 private fun DrawScope.drawSpectrum(style: VoiceStyle, values: FloatArray, peaks: FloatArray, color: Color, left: Float, top: Float, u: Float) {
     fun px(x: Float) = left + x * u
     fun py(y: Float) = top + y * u
     fun columnX(i: Int) = SPECTRUM_LEFT + i * SPECTRUM_STEP + (SPECTRUM_STEP - BAR_WIDTH) / 2f
+    fun columnMid(i: Int) = columnX(i) + BAR_WIDTH / 2f
+    val soft = color.copy(alpha = color.alpha * 0.22f)
+    val outline = Stroke(2.5f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
     when (style) {
+        VoiceStyle.CURVE -> {
+            // A line over the top of the spectrum, and the area under it.
+            fun top(i: Int) = Offset(px(columnMid(i)), py(BAR_BASE - max(2f, values[i] * BAR_MAX)))
+            val area = Path().apply {
+                smoothThrough(SPECTRUM_BINS, start = true, ::top)
+                lineTo(px(columnMid(SPECTRUM_BINS - 1)), py(BAR_BASE))
+                lineTo(px(columnMid(0)), py(BAR_BASE))
+                close()
+            }
+            drawPath(area, soft)
+            drawPath(Path().apply { smoothThrough(SPECTRUM_BINS, start = true, ::top) }, color, style = outline)
+        }
+        VoiceStyle.RIBBON -> {
+            // One band, as far above the centre line as below it.
+            fun half(i: Int) = max(1.5f, values[i] * MIRROR_HALF)
+            val band = Path().apply {
+                smoothThrough(SPECTRUM_BINS, start = true) { i -> Offset(px(columnMid(i)), py(MID - half(i))) }
+                smoothThrough(SPECTRUM_BINS, start = false) { j ->
+                    val i = SPECTRUM_BINS - 1 - j
+                    Offset(px(columnMid(i)), py(MID + half(i)))
+                }
+                close()
+            }
+            drawPath(band, soft)
+            drawPath(band, color, style = outline)
+        }
+        VoiceStyle.PULSE -> for (k in 0 until PULSE_PILLS) {
+            val half = max(PILL_WIDTH / 2f, pillValue(values, k) * MIRROR_HALF)
+            val x = SPECTRUM_LEFT + k * PILL_STEP + (PILL_STEP - PILL_WIDTH) / 2f
+            drawRoundRect(color, Offset(px(x), py(MID - half)), Size(PILL_WIDTH * u, half * 2f * u), CornerRadius(PILL_WIDTH / 2f * u))
+        }
+        VoiceStyle.BEADS -> for (i in 0 until SPECTRUM_BINS) {
+            val y = BAR_BASE - BEAD_RADIUS - values[i] * (BAR_MAX - BEAD_RADIUS)
+            drawRect(color.copy(alpha = color.alpha * 0.35f), Offset(px(columnMid(i) - 1f), py(y)), Size(2f * u, (BAR_BASE - y) * u))
+            drawCircle(color, BEAD_RADIUS * u, Offset(px(columnMid(i)), py(y)))
+        }
+        VoiceStyle.HALO -> {
+            // A closed outline round the centre that swells with the spectrum.
+            fun point(k: Int): Offset {
+                val spoke = ((k % RING_SPOKES) + RING_SPOKES) % RING_SPOKES
+                val radius = HALO_INNER + values[if (spoke < SPECTRUM_BINS) spoke else RING_SPOKES - 1 - spoke] * HALO_REACH
+                val angle = spoke.toFloat() / RING_SPOKES * 2f * PI.toFloat() - PI.toFloat() / 2f
+                return Offset(px(240f + cos(angle) * radius), py(MID + sin(angle) * radius))
+            }
+            val loop = Path().apply {
+                val from = point(-1)
+                val to = point(0)
+                moveTo((from.x + to.x) / 2f, (from.y + to.y) / 2f)
+                for (k in 0 until RING_SPOKES) {
+                    val p = point(k)
+                    val q = point(k + 1)
+                    quadraticTo(p.x, p.y, (p.x + q.x) / 2f, (p.y + q.y) / 2f)
+                }
+                close()
+            }
+            drawPath(loop, soft)
+            drawPath(loop, color, style = outline)
+        }
         VoiceStyle.BARS -> for (i in 0 until SPECTRUM_BINS) {
             val h = max(2f, values[i] * BAR_MAX)
             drawRoundRect(color, Offset(px(columnX(i)), py(BAR_BASE - h)), Size(BAR_WIDTH * u, h * u), CornerRadius(2f * u))

@@ -106,9 +106,77 @@ const columnX = (index: number) => SPECTRUM_LEFT + index * SPECTRUM_STEP + (SPEC
 const spokeAngle = (index: number) => (index / RING_SPOKES) * Math.PI * 2 - Math.PI / 2;
 /** Spokes mirror the bins left/right so low frequencies sit at the top. */
 const spokeBin = (index: number) => (index < SPECTRUM_BINS ? index : RING_SPOKES - 1 - index);
+/** Styles drawn about the centre line, which the lens then marks. */
+const CENTRED: ReadonlySet<VoiceVisualizer> = new Set<VoiceVisualizer>(["wave", "mirror", "ribbon", "pulse"]);
 const BINS = Array.from({ length: SPECTRUM_BINS }, (_, index) => index);
 const DOT_ROW_INDEXES = Array.from({ length: DOT_ROWS }, (_, row) => row);
 const SPOKES = Array.from({ length: RING_SPOKES }, (_, index) => index);
+
+// Curve, ribbon and beads sit on the same 24 column centres as the bars. Pulse
+// folds the bins into 12 wide capsules, low frequencies in the middle. Halo
+// bends the bins round the centre like the ring, as one closed outline.
+const columnMid = (index: number) => columnX(index) + BAR_WIDTH / 2;
+const PILLS = SPECTRUM_BINS / 2;
+const PILL_STEP = SPECTRUM_STEP * 2;
+const PILL_WIDTH = 14;
+const PILL_INDEXES = Array.from({ length: PILLS }, (_, index) => index);
+const pillX = (index: number) => SPECTRUM_LEFT + index * PILL_STEP + (PILL_STEP - PILL_WIDTH) / 2;
+const BEAD_RADIUS = 4.5;
+const HALO_INNER = 46;
+const HALO_REACH = 38;
+const REST = new Float32Array(SPECTRUM_BINS);
+
+/** A capsule's level: the mean of its four bins, counted outward from the middle. */
+function pillValue(values: Float32Array, index: number): number {
+  const out = index < PILLS / 2 ? PILLS / 2 - 1 - index : index - PILLS / 2;
+  const from = out * 4;
+  return ((values[from] ?? 0) + (values[from + 1] ?? 0) + (values[from + 2] ?? 0) + (values[from + 3] ?? 0)) / 4;
+}
+
+type Point = readonly [number, number];
+const at = ([x, y]: Point) => `${x.toFixed(1)} ${y.toFixed(1)}`;
+const between = (a: Point, b: Point): Point => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+
+/** Carries a path on from `points[0]` through the rest: a quadratic through
+ *  each point to the midpoint before the next, then a line to the last. */
+function smoothOn(points: Point[]): string {
+  let d = "";
+  for (let i = 1; i < points.length - 1; i += 1) d += `Q${at(points[i]!)} ${at(between(points[i]!, points[i + 1]!))}`;
+  return `${d}L${at(points[points.length - 1]!)}`;
+}
+
+/** The curve: a line over the top of the spectrum, and the area under it. */
+function curveShape(values: Float32Array): { trace: string; area: string } {
+  const top = BINS.map((i): Point => [columnMid(i), BAR_BASE - Math.max(2, (values[i] ?? 0) * BAR_MAX)]);
+  const trace = `M${at(top[0]!)}${smoothOn(top)}`;
+  const last = SPECTRUM_BINS - 1;
+  return { trace, area: `${trace}L${at([columnMid(last), BAR_BASE])}L${at([columnMid(0), BAR_BASE])}Z` };
+}
+
+/** The ribbon: one band, as far above the centre line as below it. */
+function ribbonShape(values: Float32Array): string {
+  const half = (i: number) => Math.max(1.5, (values[i] ?? 0) * MIRROR_HALF);
+  const top = BINS.map((i): Point => [columnMid(i), MID - half(i)]);
+  const bottom = BINS.map((i): Point => [columnMid(i), MID + half(i)]).reverse();
+  return `M${at(top[0]!)}${smoothOn(top)}L${at(bottom[0]!)}${smoothOn(bottom)}Z`;
+}
+
+/** The halo: a closed outline round the centre that swells with the spectrum. */
+function haloShape(values: Float32Array): string {
+  const points = SPOKES.map((k): Point => {
+    const radius = HALO_INNER + (values[spokeBin(k)] ?? 0) * HALO_REACH;
+    const angle = spokeAngle(k);
+    return [W / 2 + Math.cos(angle) * radius, MID + Math.sin(angle) * radius];
+  });
+  let d = `M${at(between(points[RING_SPOKES - 1]!, points[0]!))}`;
+  for (let k = 0; k < RING_SPOKES; k += 1) {
+    d += `Q${at(points[k]!)} ${at(between(points[k]!, points[(k + 1) % RING_SPOKES]!))}`;
+  }
+  return `${d}Z`;
+}
+
+const beadY = (value: number) => BAR_BASE - BEAD_RADIUS - value * (BAR_MAX - BEAD_RADIUS);
+const pillHalf = (value: number) => Math.max(PILL_WIDTH / 2, value * MIRROR_HALF);
 
 type SpectrumNodes = {
   bars: (SVGRectElement | null)[];
@@ -116,6 +184,8 @@ type SpectrumNodes = {
   dots: (SVGCircleElement | null)[];
   spokes: (SVGLineElement | null)[];
   core: SVGCircleElement | null;
+  area: SVGPathElement | null;
+  trace: SVGPathElement | null;
 };
 
 /** Write one frame of `values` (and peak caps) onto the style's elements. */
@@ -138,7 +208,29 @@ function drawSpectrum(style: VoiceVisualizer, nodes: SpectrumNodes, values: Floa
         const dot = nodes.dots[i * DOT_ROWS + row];
         dot?.setAttribute("opacity", row < lit ? "1" : row === peak ? "0.7" : "0.14");
       }
+    } else if (style === "beads") {
+      const y = beadY(value);
+      nodes.dots[i]?.setAttribute("cy", y.toFixed(1));
+      nodes.bars[i]?.setAttribute("y", y.toFixed(1));
+      nodes.bars[i]?.setAttribute("height", (BAR_BASE - y).toFixed(1));
     }
+  }
+  if (style === "pulse") {
+    for (let k = 0; k < PILLS; k += 1) {
+      const half = pillHalf(pillValue(values, k));
+      nodes.bars[k]?.setAttribute("y", (MID - half).toFixed(1));
+      nodes.bars[k]?.setAttribute("height", (half * 2).toFixed(1));
+    }
+  }
+  if (style === "curve") {
+    const shape = curveShape(values);
+    nodes.trace?.setAttribute("d", shape.trace);
+    nodes.area?.setAttribute("d", shape.area);
+  }
+  if (style === "ribbon" || style === "halo") {
+    const d = style === "ribbon" ? ribbonShape(values) : haloShape(values);
+    nodes.trace?.setAttribute("d", d);
+    nodes.area?.setAttribute("d", d);
   }
   if (style === "ring") {
     let sum = 0;
@@ -166,7 +258,7 @@ function analyserSource(mode: SpectrumMode): "mic" | "playback" | null {
   return null;
 }
 
-/** Bars, mirror, dots and ring: one requestAnimationFrame loop that reads a
+/** Every style but the wave: one requestAnimationFrame loop that reads a
  *  live analyser when it has sound and synthesises a spectrum otherwise. It
  *  pauses while the tab is hidden and, with reduced motion, draws a single
  *  representative frame per state instead of animating. */
@@ -181,7 +273,15 @@ function SpectrumLayer({
   voiceLevel: number;
   getAnalyser?: Props["getAnalyser"];
 }) {
-  const nodes = useRef<SpectrumNodes>({ bars: [], caps: [], dots: [], spokes: [], core: null });
+  const nodes = useRef<SpectrumNodes>({
+    bars: [],
+    caps: [],
+    dots: [],
+    spokes: [],
+    core: null,
+    area: null,
+    trace: null
+  });
   const live = useRef({ mode, voiceLevel, getAnalyser });
   useEffect(() => {
     live.current = { mode, voiceLevel, getAnalyser };
@@ -274,6 +374,72 @@ function SpectrumLayer({
       </g>
     );
   }
+  if (style === "curve" || style === "ribbon" || style === "halo") {
+    const rest = style === "curve" ? curveShape(REST) : null;
+    const outline = style === "ribbon" ? ribbonShape(REST) : style === "halo" ? haloShape(REST) : "";
+    return (
+      <g className={`visorSpectrum ${style}`}>
+        <path
+          className="visorArea"
+          d={rest ? rest.area : outline}
+          ref={(element) => {
+            nodes.current.area = element;
+          }}
+        />
+        <path
+          className="visorTrace"
+          d={rest ? rest.trace : outline}
+          ref={(element) => {
+            nodes.current.trace = element;
+          }}
+        />
+      </g>
+    );
+  }
+  if (style === "pulse") {
+    return (
+      <g className="visorSpectrum pulse">
+        {PILL_INDEXES.map((k) => (
+          <rect
+            key={k}
+            ref={set(nodes.current.bars, k)}
+            x={pillX(k)}
+            width={PILL_WIDTH}
+            y={MID - PILL_WIDTH / 2}
+            height={PILL_WIDTH}
+            rx={PILL_WIDTH / 2}
+          />
+        ))}
+      </g>
+    );
+  }
+  if (style === "beads") {
+    return (
+      <g className="visorSpectrum beads">
+        {BINS.map((i) => (
+          <rect
+            key={`stem-${i}`}
+            className="visorStem"
+            ref={set(nodes.current.bars, i)}
+            x={columnMid(i) - 1}
+            width={2}
+            y={beadY(0)}
+            height={BAR_BASE - beadY(0)}
+          />
+        ))}
+        {BINS.map((i) => (
+          <circle
+            key={i}
+            className="visorBead"
+            ref={set(nodes.current.dots, i)}
+            cx={columnMid(i)}
+            cy={beadY(0)}
+            r={BEAD_RADIUS}
+          />
+        ))}
+      </g>
+    );
+  }
   if (style === "dots") {
     return (
       <g className="visorSpectrum dots">
@@ -326,7 +492,7 @@ function SpectrumLayer({
 /** The Visor: a wide lens whose waveform is the assistant's live state. It is
  *  also the product mark, so it stays device-agnostic — the same lens reads as
  *  a helmet visor or a pair of glasses. The waveform can be drawn in several
- *  styles (wave, bars, mirror, dots, ring); all react to the same states. */
+ *  styles (see VOICE_VISUALIZERS); all react to the same states. */
 export function VisorVisual(props: Props) {
   const { connected, voiceLevel, hazardLevel = "normal", visualizer = "wave", getAnalyser } = props;
   const id = useId().replace(/:/g, "");
@@ -359,9 +525,7 @@ export function VisorVisual(props: Props) {
               <line key={x} x1={x} x2={x} y1={H - 30} y2={H - (x === W / 2 ? 42 : 36)} />
             ))}
           </g>
-          {visualizer === "wave" || visualizer === "mirror" ? (
-            <line className="visorBaseline" x1="0" x2={W} y1={MID} y2={MID} />
-          ) : null}
+          {CENTRED.has(visualizer) ? <line className="visorBaseline" x1="0" x2={W} y1={MID} y2={MID} /> : null}
           {visualizer === "wave" ? (
             <g className="visorWave">
               <g className="visorWaveTrack slow">

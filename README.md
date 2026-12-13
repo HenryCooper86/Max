@@ -31,7 +31,7 @@ few lines of JavaScript, and the agent can call your own code and APIs while it 
   secret, origin allowlists and rate limits.
 - **Every platform.** A web SDK with a ready-made widget, native iOS and Android clients, a Python reference device
   client and an embedded Linux client, all speaking the same [documented protocol](docs/protocol.md).
-- **A look of its own.** Ten design templates and five voice displays, or your own colours and logo. The apps, the
+- **A look of its own.** Ten design templates and ten voice displays, or your own colours and logo. The apps, the
   widget and the Cloud console's Test tab show connecting, listening, thinking and speaking on the voice display (the
   Visor) instead of writing status text; screen readers still hear every state.
 - **Try it with no keys.** The keyless demo backend runs the whole loop, tools included, before you sign up for
@@ -272,8 +272,8 @@ every key.
 ```
 
 The look is two keys in that file. `template` picks one of ten design templates (`visor`, `daylight`, `beacon`, `ember`,
-`holo`, `paper`, `blossom`, `forest`, `ocean`, `mono`) and `visualizer` one of five voice displays (`wave`, `bars`,
-`mirror`, `dots`, `ring`); the web, iOS and Android apps follow both. The voice display also carries the status: a
+`holo`, `paper`, `blossom`, `forest`, `ocean`, `mono`) and `visualizer` one of ten voice displays (`wave`, `bars`,
+`mirror`, `dots`, `ring`, `curve`, `ribbon`, `pulse`, `beads`, `halo`); the web, iOS and Android apps follow both. The voice display also carries the status: a
 sweep while the session connects, the voice while the assistant listens and speaks, three dots while it thinks or looks
 something up. The apps write words only for what a person has to read, such as a dropped connection or a muted
 microphone.

@@ -11,13 +11,27 @@ import kotlin.math.sin
 // client's src/lib/visualizer.ts. One signal, several looks. Android has no analyser tap,
 // so the spectrum is always synthesised from the session state and the microphone level.
 
-/** The five looks of the visor's live display. [wire] is the id the relay's /health uses. */
+/** The ten looks of the visor's live display. [wire] is the id the relay's /health uses. */
 enum class VoiceStyle(val wire: String, private val text: Str, private val blurb: Str) {
     WAVE("wave", Str.VS_WAVE, Str.VS_WAVE_D),
     BARS("bars", Str.VS_BARS, Str.VS_BARS_D),
     MIRROR("mirror", Str.VS_MIRROR, Str.VS_MIRROR_D),
     DOTS("dots", Str.VS_DOTS, Str.VS_DOTS_D),
-    RING("ring", Str.VS_RING, Str.VS_RING_D);
+    RING("ring", Str.VS_RING, Str.VS_RING_D),
+    CURVE("curve", Str.VS_CURVE, Str.VS_CURVE_D),
+    RIBBON("ribbon", Str.VS_RIBBON, Str.VS_RIBBON_D),
+    PULSE("pulse", Str.VS_PULSE, Str.VS_PULSE_D),
+    BEADS("beads", Str.VS_BEADS, Str.VS_BEADS_D),
+    HALO("halo", Str.VS_HALO, Str.VS_HALO_D);
+
+    /** Drawn about the centre line, which the lens then marks. */
+    val centred: Boolean get() = this == MIRROR || this == RIBBON || this == PULSE
+
+    /** Whether the three thinking dots are drawn over it. The ring's core sits in their place. */
+    val showsThinkingDots: Boolean get() = this != RING
+
+    /** The capsules sit where the thinking dots go, so they step aside for them. */
+    val hiddenWhileThinking: Boolean get() = this == PULSE
 
     val label: String get() = tr(text)
     val description: String get() = tr(blurb)
@@ -42,6 +56,17 @@ enum class SpectrumMode { IDLE, CONNECTING, READY, LISTENING, THINKING, SPEAKING
 
 /** Bars across the lens. */
 const val SPECTRUM_BINS = 24
+
+/** The pulse folds the bins into this many wide capsules, low frequencies in the middle. */
+const val PULSE_PILLS = SPECTRUM_BINS / 2
+
+/** A capsule's level: the mean of its four bins, counted outward from the middle. */
+fun pillValue(values: FloatArray, index: Int): Float {
+    val out = if (index < PULSE_PILLS / 2) PULSE_PILLS / 2 - 1 - index else index - PULSE_PILLS / 2
+    var sum = 0f
+    for (i in out * 4 until out * 4 + 4) sum += values.getOrElse(i) { 0f }
+    return sum / 4f
+}
 
 private fun bump(x: Float, center: Float, width: Float): Float {
     val d = x - center

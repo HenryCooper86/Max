@@ -827,7 +827,19 @@ export type VoiceEqualizerOptions = {
 
 /** How the live voice display is drawn. Like a media player's visualiser:
  *  the same signal, a different look. */
-export type VoiceVisualizer = "wave" | "bars" | "mirror" | "dots" | "ring";
+export const VOICE_VISUALIZERS = [
+  "wave",
+  "bars",
+  "mirror",
+  "dots",
+  "ring",
+  "curve",
+  "ribbon",
+  "pulse",
+  "beads",
+  "halo"
+] as const;
+export type VoiceVisualizer = (typeof VOICE_VISUALIZERS)[number];
 
 /** "demo" needs no credentials; "live" is one realtime speech-to-speech
  *  socket; "pipeline" chains speech-to-text → chat model → text-to-speech. */

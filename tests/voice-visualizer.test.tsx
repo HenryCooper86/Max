@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { VOICE_VISUALIZERS } from "../shared/agent";
 import { LanguageProvider } from "../src/components/LanguageToggle";
 import { VisorVisual } from "../src/components/VisorVisual";
 import { VisualizerPicker } from "../src/components/VisualizerPicker";
@@ -22,8 +23,22 @@ const frame = (mode: SpectrumMode, level: number, t: number) =>
   synthesizeSpectrum(new Float32Array(SPECTRUM_BINS), mode, level, t);
 
 describe("visualiser styles", () => {
-  it("knows exactly the five contract ids", () => {
-    expect(VISUALIZERS.map((entry) => entry.id)).toEqual(["wave", "bars", "mirror", "dots", "ring"]);
+  it("knows exactly the ten contract ids, in the contract's order", () => {
+    expect(VISUALIZERS.map((entry) => entry.id)).toEqual([
+      "wave",
+      "bars",
+      "mirror",
+      "dots",
+      "ring",
+      "curve",
+      "ribbon",
+      "pulse",
+      "beads",
+      "halo"
+    ]);
+    expect(VISUALIZERS.map((entry) => entry.id)).toEqual([...VOICE_VISUALIZERS]);
+    expect(new Set(VISUALIZERS.map((entry) => entry.label.en)).size).toBe(VISUALIZERS.length);
+    expect(new Set(VISUALIZERS.map((entry) => entry.label.zh)).size).toBe(VISUALIZERS.length);
     expect(isVisualizer("bars")).toBe(true);
     expect(isVisualizer("Bars")).toBe(false);
     expect(isVisualizer("matrix")).toBe(false);
@@ -136,9 +151,47 @@ describe("voice display rendering", () => {
     expect(render("mirror")).toContain("visorSpectrum mirror");
     expect(render("dots").match(/<circle/g)!.length).toBeGreaterThanOrEqual(SPECTRUM_BINS * 9);
     expect(render("ring").match(/<line/g)!.length).toBeGreaterThanOrEqual(SPECTRUM_BINS * 2);
-    for (const style of ["bars", "mirror", "dots", "ring"] as const) {
-      expect(render(style)).not.toContain("visorWavePrimary");
-      expect(render(style)).toContain("visorRim");
+    for (const style of VISUALIZERS.map((entry) => entry.id).filter((id) => id !== "wave")) {
+      expect(render(style), style).not.toContain("visorWavePrimary");
+      expect(render(style), style).toContain("visorRim");
+      expect(render(style), style).toContain(`visorSpectrum ${style}`);
+    }
+  });
+
+  it("draws the curve, ribbon and halo as one outline with its area", () => {
+    const paths = (html: string, name: string) => [...html.matchAll(new RegExp(`class="${name}" d="([^"]+)"`, "g"))];
+    for (const style of ["curve", "ribbon", "halo"] as const) {
+      const html = render(style);
+      const [area] = paths(html, "visorArea");
+      const [trace] = paths(html, "visorTrace");
+      expect(area?.[1], style).toMatch(/^M[\d. ]+Q.*Z$/);
+      expect(trace?.[1], style).toMatch(/^M[\d. ]+Q/);
+      // Every coordinate stays inside the 480 by 200 lens.
+      for (const [, x, y] of area![1]!.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)) {
+        expect(Number(x), style).toBeGreaterThanOrEqual(9);
+        expect(Number(x), style).toBeLessThanOrEqual(471);
+        expect(Number(y), style).toBeGreaterThanOrEqual(9);
+        expect(Number(y), style).toBeLessThanOrEqual(191);
+      }
+    }
+    // The curve's line is open; its area closes down to the baseline. The other two are closed outlines.
+    expect(paths(render("curve"), "visorTrace")[0]![1]).not.toMatch(/Z$/);
+    expect(paths(render("ribbon"), "visorTrace")[0]![1]).toMatch(/Z$/);
+    expect(paths(render("halo"), "visorTrace")[0]![1]).toMatch(/Z$/);
+  });
+
+  it("draws the pulse as twelve capsules and the beads as one bead and stem per bin", () => {
+    const pulse = render("pulse");
+    expect(pulse.match(/<rect[^>]*rx="7"/g)).toHaveLength(SPECTRUM_BINS / 2);
+    const beads = render("beads");
+    expect(beads.match(/class="visorBead"/g)).toHaveLength(SPECTRUM_BINS);
+    expect(beads.match(/class="visorStem"/g)).toHaveLength(SPECTRUM_BINS);
+  });
+
+  it("marks the centre line only for the styles drawn about it", () => {
+    for (const style of ["mirror", "ribbon", "pulse"] as const) expect(render(style)).toContain("visorBaseline");
+    for (const style of ["bars", "dots", "ring", "curve", "beads", "halo"] as const) {
+      expect(render(style), style).not.toContain("visorBaseline");
     }
   });
 
@@ -148,7 +201,9 @@ describe("voice display rendering", () => {
         <VisualizerPicker value="dots" onSelect={() => {}} />
       </LanguageProvider>
     );
-    expect(html.match(/type="radio"/g)).toHaveLength(5);
+    expect(html.match(/type="radio"/g)).toHaveLength(10);
+    expect(html.match(/class="vizPreview [a-z]+"/g)).toHaveLength(10);
+    expect(html).not.toContain("NaN");
     expect(html).toMatch(/checked="" value="dots"/);
   });
 });

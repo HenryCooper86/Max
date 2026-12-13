@@ -524,6 +524,16 @@ enum class Str(val zh: String, val en: String) {
     VS_DOTS_D("点阵式电平，亮起峰值点", "A dot-matrix level meter with a lit peak"),
     VS_RING("环形", "Ring"),
     VS_RING_D("围绕圆心的放射线", "Spokes radiating around a core"),
+    VS_CURVE("曲线", "Curve"),
+    VS_CURVE_D("频谱上方的一条平滑曲线，下方填色", "A smooth line over the spectrum, filled beneath"),
+    VS_RIBBON("丝带", "Ribbon"),
+    VS_RIBBON_D("沿中线起伏的一条柔和色带", "A soft band that swells about the centre line"),
+    VS_PULSE("脉冲", "Pulse"),
+    VS_PULSE_D("从中间向两侧伸展的圆角胶囊", "Rounded capsules that grow from the middle outward"),
+    VS_BEADS("珠串", "Beads"),
+    VS_BEADS_D("每个频段一颗立在细杆上的珠子", "A bead on a stem for every band"),
+    VS_HALO("光环", "Halo"),
+    VS_HALO_D("围绕圆心起伏的闭合轮廓", "A closed outline that swells around the centre"),
     ;
 
     fun text(language: AppLanguage, vararg args: Pair<String, Any?>): String {

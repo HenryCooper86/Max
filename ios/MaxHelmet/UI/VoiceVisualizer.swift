@@ -1,14 +1,21 @@
 import Foundation
 
 // The live voice display's styles and the spectrum that drives them. A port of
-// src/lib/visualizer.ts: one signal, five looks. The spectrum is synthesised
+// src/lib/visualizer.ts: one signal, ten looks. The spectrum is synthesised
 // from the session state and the microphone level (no FFT, no audio taps), so
 // every style animates in every state.
 
 enum VoiceVisualizer: String, CaseIterable, Identifiable, Equatable {
-    case wave, bars, mirror, dots, ring
+    case wave, bars, mirror, dots, ring, curve, ribbon, pulse, beads, halo
 
     var id: String { rawValue }
+
+    /// Drawn about the centre line, which the lens then marks.
+    var isCentred: Bool { self == .mirror || self == .ribbon || self == .pulse }
+    /// Whether the three thinking dots are drawn over it. The ring's core sits in their place.
+    var showsThinkingDots: Bool { self != .ring }
+    /// The capsules sit where the thinking dots go, so they step aside for them.
+    var isHiddenWhileThinking: Bool { self == .pulse }
     static let `default`: VoiceVisualizer = .wave
 
     /// Name in the active language ("波形" / "Wave").
@@ -16,7 +23,7 @@ enum VoiceVisualizer: String, CaseIterable, Identifiable, Equatable {
     var labelZh: String { L("viz." + rawValue, in: .zh) }
     var labelEn: String { L("viz." + rawValue, in: .en) }
 
-    /// Validates a wire string; anything but the five ids is nil.
+    /// Validates a wire string; anything but the ten ids is nil.
     static func parse(_ value: Any?) -> VoiceVisualizer? {
         guard let s = value as? String else { return nil }
         return VoiceVisualizer(rawValue: s)
@@ -38,6 +45,16 @@ enum SpectrumMode: Equatable {
 enum Spectrum {
     /// Bars across the lens.
     static let bins = 24
+    /// The pulse folds the bins into this many wide capsules, low frequencies in the middle.
+    static let pills = bins / 2
+
+    /// A capsule's level: the mean of its four bins, counted outward from the middle.
+    static func pillValue(_ values: [Double], _ index: Int) -> Double {
+        let out = index < pills / 2 ? pills / 2 - 1 - index : index - pills / 2
+        var sum = 0.0
+        for i in (out * 4)..<(out * 4 + 4) where i < values.count { sum += values[i] }
+        return sum / 4
+    }
 
     private static func bump(_ x: Double, _ center: Double, _ width: Double) -> Double {
         exp(-pow(x - center, 2) / (2 * width * width))

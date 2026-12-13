@@ -14,7 +14,12 @@ export const VISUALIZERS: ReadonlyArray<{ id: VoiceVisualizer; label: Bilingual 
   { id: "bars", label: { zh: "频谱", en: "Bars" } },
   { id: "mirror", label: { zh: "镜像", en: "Mirror" } },
   { id: "dots", label: { zh: "点阵", en: "Dots" } },
-  { id: "ring", label: { zh: "环形", en: "Ring" } }
+  { id: "ring", label: { zh: "环形", en: "Ring" } },
+  { id: "curve", label: { zh: "曲线", en: "Curve" } },
+  { id: "ribbon", label: { zh: "丝带", en: "Ribbon" } },
+  { id: "pulse", label: { zh: "脉冲", en: "Pulse" } },
+  { id: "beads", label: { zh: "珠串", en: "Beads" } },
+  { id: "halo", label: { zh: "光环", en: "Halo" } }
 ];
 
 const DEFAULT_VISUALIZER: VoiceVisualizer = "wave";

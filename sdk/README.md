@@ -511,7 +511,8 @@ along the line while the session connects (until the relay says it has started),
 the voice while the assistant listens, three dots lift in turn while it thinks or looks something up, and bars move
 while it speaks. Under `prefers-reduced-motion` each of the four keeps a still frame of its own. Only a failure
 ("Something went wrong") and an ended session are written next to it. Screen readers hear every status from a hidden
-live region, in the words of `strings.status`. To show words of your own, listen for `voice-agent:status`.
+live region, in the words of `strings.status`. To show words of your own, listen for `voice-agent:status`. Before
+0.3.0 the header wrote every status.
 
 DOM events (bubbling, composed): `voice-agent:status` (`{ status }`),
 `voice-agent:transcript` (`{ transcript, item }`), `voice-agent:toolcall`
@@ -610,6 +611,7 @@ with its own protocol version.
 
 | SDK   | Protocol | Works with relays                                 |
 | ----- | -------- | ------------------------------------------------- |
+| 0.3.x | 1        | any relay that speaks protocol 1 (0.2.0 or newer) |
 | 0.2.x | 1        | any relay that speaks protocol 1 (0.2.0 or newer) |
 | 0.1.x | 1        | any relay that speaks protocol 1 (0.2.0 or newer) |
 

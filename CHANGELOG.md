@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **The web SDK is 0.3.0.** It is the first SDK version with the widget's Visor (below): the panel no longer writes
+  the routine statuses, which a page that styled or relied on that text will notice, so the number moves to 0.3. It
+  also carries the WebRTC changes made since 0.2.1. The wire protocol is still 1.
+
 - **The Visor shows what the assistant is doing; the apps no longer write it out.** On the web, iOS and Android, the
   lines "Connecting", "Listening…", "Max is thinking…", "Max is responding" and "Looking that up…" are gone from the
   screen. The Visor shows each state instead: a sweep while it connects, the wave while it listens and replies, and

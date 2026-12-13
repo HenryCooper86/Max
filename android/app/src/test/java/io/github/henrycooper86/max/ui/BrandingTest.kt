@@ -100,13 +100,13 @@ class BrandingTest {
     }
 
     @Test
-    fun `orbCaption uses the assistant name`() {
+    fun `the visor's spoken state uses the assistant name`() {
         val state = io.github.henrycooper86.max.agent.AgentSession.State(
             handsFree = true,
             connection = io.github.henrycooper86.max.agent.ConnectionState.READY,
             turnState = io.github.henrycooper86.max.agent.TurnState.THINKING
         )
-        assertEquals("Aria 思考中…", orbCaption(state, "Aria"))
-        assertEquals("Max 思考中…", orbCaption(state))
+        assertEquals("Aria 思考中…", visorSpokenState(state, "Aria"))
+        assertEquals("Max 思考中…", visorSpokenState(state))
     }
 }

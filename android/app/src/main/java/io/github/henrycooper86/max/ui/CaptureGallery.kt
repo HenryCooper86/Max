@@ -128,6 +128,6 @@ private fun CaptureThumbnail(capture: Capture, modifier: Modifier) {
     }
     bitmap?.let { Image(it.asImageBitmap(), if (capture.video) tr(Str.VIDEO_PREVIEW) else tr(Str.PHOTO), modifier) }
         ?: Box(modifier.background(Visor.colors.surface2), contentAlignment = Alignment.Center) {
-            Text(tr(Str.PREVIEW_LOADING), color = Visor.colors.textTertiary, style = VisorType.caption)
+            VisorSweep(tr(Str.PREVIEW_LOADING), width = 40.dp)
         }
 }

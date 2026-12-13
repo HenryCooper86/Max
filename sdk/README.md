@@ -506,6 +506,13 @@ visible focus ring, a live transcript region, light and dark themes
 from `prefers-color-scheme`, and no motion under `prefers-reduced-motion`.
 Changing connection attributes takes effect at the next session.
 
+The panel does not write what the assistant is doing: a small Visor in its header draws it. A bright stretch runs
+along the line while the session connects (until the relay says it has started), the line lights up and rises with
+the voice while the assistant listens, three dots lift in turn while it thinks or looks something up, and bars move
+while it speaks. Under `prefers-reduced-motion` each of the four keeps a still frame of its own. Only a failure
+("Something went wrong") and an ended session are written next to it. Screen readers hear every status from a hidden
+live region, in the words of `strings.status`. To show words of your own, listen for `voice-agent:status`.
+
 DOM events (bubbling, composed): `voice-agent:status` (`{ status }`),
 `voice-agent:transcript` (`{ transcript, item }`), `voice-agent:toolcall`
 (`{ callId, name, arguments }`), `voice-agent:error` (`{ error }`),
@@ -549,6 +556,7 @@ el.strings = {
   label: "Ask Acme", // the `label` attribute still wins over this
   mute: "Hush",
   typeMessage: "Ask a question",
+  // Read to screen readers; only `error` and `closed` are also written in the panel.
   status: { thinking: "One moment" }, // idle, connecting, ready, listening, hearing, thinking, speaking, error, closed
   errors: { usage_limit: "Upgrade your plan to keep talking." } // microphone, token, connection, relay, audio, usage_limit, unauthorized
 };
@@ -569,7 +577,7 @@ Set these custom properties on the element (or an ancestor's rule targeting `voi
 
 | Property         | Default (light / dark) | Used for                                                        |
 | ---------------- | ---------------------- | --------------------------------------------------------------- |
-| `--va-accent`    | `#2f6df6`              | The button, focus rings. The `accent` attribute sets it too.    |
+| `--va-accent`    | `#2f6df6`              | The button, the Visor, focus rings. The `accent` attribute too. |
 | `--va-on-accent` | `#ffffff`              | Icon on the button.                                             |
 | `--va-bg`        | `#ffffff` / `#1b1e24`  | Panel background.                                               |
 | `--va-fg`        | `#14161a` / `#f1f3f7`  | Text.                                                           |
@@ -580,8 +588,9 @@ Set these custom properties on the element (or an ancestor's rule targeting `voi
 
 If you change `--va-bg` or `--va-error`, keep the text at 4.5:1 or better against the panel.
 
-Parts for `::part()` styling: `root`, `panel`, `header`, `status`, `mute`, `close`, `lines`, `sound`, `note`, `input`,
-`send` and `button` (the round mic button).
+Parts for `::part()` styling: `root`, `panel`, `header`, `visor` (the drawing of what the assistant is doing), `status`
+(the words beside it, there only for a failure or an ended session), `mute`, `close`, `lines`, `sound`, `note`,
+`input`, `send` and `button` (the round mic button).
 
 ```css
 voice-agent::part(button) {

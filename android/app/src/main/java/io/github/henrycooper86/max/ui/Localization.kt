@@ -88,6 +88,7 @@ enum class Str(val zh: String, val en: String) {
     CONN_DEGRADED("降级", "Degraded"),
     MIC_MUTED("麦克风已静音", "Microphone muted"),
     TAP_VISOR("点按镜面开始对话", "Tap the visor to start"),
+    HINT_END("再点一次镜面结束对话", "Tap the visor again to end"),
     NOT_CONNECTED("未连接", "Not connected"),
     RELAY_UNSET("未配置语音中继", "Relay not configured"),
     RELAY_UNSET_BODY("这个版本没有中继地址。请在「设置 › 连接」里填写你的中继地址。", "This build has no relay address. Enter your relay's address under Settings › Connection."),

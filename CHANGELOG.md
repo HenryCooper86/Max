@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- **The Visor shows what the assistant is doing; the apps no longer write it out.** On the web, iOS and Android, the
+  lines "Connecting", "Listening…", "Max is thinking…", "Max is responding" and "Looking that up…" are gone from the
+  screen. The Visor shows each state instead: a sweep while it connects, the wave while it listens and replies, and
+  three dots while it thinks or looks something up (the iOS and Android apps now draw the same three dots as the web).
+  - Words stay where you have to read them: the greeting and how to start, one quiet line on how to stop or what to
+    say, a dropped connection and its reason, a muted or paused microphone, and hazard call-outs.
+  - Screen readers still hear the state. On the web it is a hidden live line; on iOS and Android it is the Visor's
+    value for VoiceOver and TalkBack.
+  - The Visor no longer shows listening before the assistant can hear. All three apps used to switch to listening as
+    soon as the relay socket opened; they now keep the connecting sweep until the session has started.
+  - While a session connects, the status badge at the top is its dot alone. Before a session, the iOS badge reads "Not
+    connected" in a neutral colour instead of a red "Offline". The first start on iOS no longer shows a dropped
+    connection behind the location question.
+  - Loading is the same sweep: the web workspace while it loads, the Android map and gallery previews, and the iOS
+    music card. With reduced motion (or Android animations off) each state has its own still frame.
+  - The embeddable widget (`<voice-agent>`) follows. Its panel header has a small Visor in place of the words
+    "Connecting", "Listening", "Thinking" and "Speaking", and a tool lookup shows as thinking. Only "Something went
+    wrong" and "Session ended" are still written there. `strings.status` is unchanged and is what screen readers
+    hear; a page that wants words of its own can show them from the `voice-agent:status` event. The drawing is the
+    new `visor` part; the `status` part is now empty except for those two messages.
+
 - **Your profile is in the top-right corner of the web app.** After signing in on the website, the voice screen shows
   who is signed in at the top right. Its menu has the account controls that used to sit inside Testing and
   Administration: copy the app token (administrators and reviewers), change the password, clear memory and sign out.

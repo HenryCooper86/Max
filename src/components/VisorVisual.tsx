@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import type { HazardLevel, VoiceVisualizer } from "../../shared/agent";
+import type { ConnectionState, HazardLevel, VoiceVisualizer } from "../../shared/agent";
 import {
   ANALYSER_SILENCE,
   SPECTRUM_BINS,
@@ -424,8 +424,31 @@ export function BrandHomeLink({ className = "" }: { className?: string }) {
   );
 }
 
-/** The text under the Visor: a greeting before the session starts, then the
- *  live state with one line of guidance. */
+/** Whether a session that has been asked for is still coming up. The relay
+ *  socket opens before the assistant's own session does, so "socket open, mic
+ *  open" is not yet "ready": until `session.started` the Visor keeps scanning
+ *  rather than claim it is listening. */
+export function sessionSettingUp({
+  starting,
+  listening,
+  connected,
+  connectionState
+}: {
+  starting: boolean;
+  listening: boolean;
+  connected: boolean;
+  connectionState: ConnectionState;
+}): boolean {
+  if (starting) return true;
+  if (!listening || !connected) return false;
+  return connectionState === "connecting" || connectionState === "relay" || connectionState === "provider";
+}
+
+/** The words under the Visor. The Visor itself shows what the session is doing
+ *  (connecting, listening, thinking, replying), so nothing here repeats that in
+ *  writing: there is a greeting before the session starts, one line of guidance
+ *  while it runs, and a headline only for what the wearer has to read — a
+ *  dropped connection or a hazard. The state is still spoken to screen readers. */
 export function VoiceStateReadout({
   connected,
   turnState,
@@ -440,17 +463,20 @@ export function VoiceStateReadout({
   const assistant = useAssistant();
   const name = assistant.name;
 
-  if (!connected && sessionState) {
-    const starting = sessionState === "starting";
+  if (!connected && sessionState === "starting") {
     return (
-      <div className={`voiceReadout ${starting ? "starting" : "welcome"}`} aria-live="polite">
-        {/* Keyed by what they say, so a new line arrives instead of swapping in place. */}
-        <h1 key={starting ? "starting" : "welcome"} className="voiceReadoutState">
-          {starting ? t("voice.connecting") : t("voice.welcome", { name })}
-        </h1>
-        <p key={starting ? "starting-hint" : "welcome-hint"} className="voiceReadoutHint">
-          {starting ? t("voice.setupHint") : t(deviceCopyKey("voice.startHint", assistant.device))}
-        </p>
+      <div className="voiceReadout starting" aria-live="polite">
+        <h1 className="visuallyHidden">{t("voice.connecting")}</h1>
+        {notice}
+      </div>
+    );
+  }
+
+  if (!connected && sessionState) {
+    return (
+      <div className="voiceReadout welcome" aria-live="polite">
+        <h1 className="voiceReadoutState">{t("voice.welcome", { name })}</h1>
+        <p className="voiceReadoutHint">{t(deviceCopyKey("voice.startHint", assistant.device))}</p>
         {notice}
       </div>
     );
@@ -468,22 +494,19 @@ export function VoiceStateReadout({
 
   const hazard = hazardLevel !== "normal" ? hazardLevel : null;
   const stateCaption = t(`voice.state.${turnState}`, { name });
-  const caption = hazard ? `${t(`voice.hazard.${hazard}`)} · ${stateCaption}` : stateCaption;
-  const hint =
-    turnState === "thinking" || turnState === "speaking"
-      ? t("voice.interruptHint")
-      : assistant.wakeWordEnabled
-        ? t("voice.wakeHint", { wake: assistant.wakePhrase })
-        : t("voice.openMicHint");
+  const hazardCaption = hazard ? t(`voice.hazard.${hazard}`) : null;
+  const hint = assistant.wakeWordEnabled ? t("voice.wakeHint", { wake: assistant.wakePhrase }) : t("voice.openMicHint");
 
   return (
     <div className={`voiceReadout ${hazard ? `hazard-${hazard}` : turnState}`} aria-live="polite">
-      <h1 key={caption} className="voiceReadoutState">
-        {caption}
-      </h1>
-      <p key={hint} className="voiceReadoutHint">
-        {hint}
-      </p>
+      {/* Read out, not shown: the Visor is the visible state. */}
+      <h1 className="visuallyHidden">{hazardCaption ? `${hazardCaption} · ${stateCaption}` : stateCaption}</h1>
+      {hazardCaption ? (
+        <p className="voiceReadoutState" aria-hidden="true">
+          {hazardCaption}
+        </p>
+      ) : null}
+      <p className="voiceReadoutHint">{hint}</p>
       {notice}
     </div>
   );

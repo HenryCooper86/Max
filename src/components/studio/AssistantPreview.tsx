@@ -53,7 +53,7 @@ export function visorPropsFor(frame: DemoFrame) {
 
 /**
  * A scripted session in a scoped copy of the assistant's look: its mark and
- * name, the live Visor in its voice display style, the state line, captions,
+ * name, the live Visor in its voice display style, the greeting, captions,
  * a safety alert and a device action. No relay, no microphone.
  */
 export function AssistantPreview({
@@ -115,7 +115,8 @@ export function AssistantPreview({
       <div className="previewLens">
         <VisorVisual {...visor} visualizer={identity.visualizer} />
       </div>
-      <p className="previewState">{state}</p>
+      {/* As in the app: a greeting before the session, then the Visor alone says what is happening. */}
+      <p className="previewState">{frame.phase === "idle" ? state : <span className="visuallyHidden">{state}</span>}</p>
       {frame.action && ActionIcon ? (
         <p className="previewAction">
           <ActionIcon size={16} weight="bold" aria-hidden="true" />

@@ -851,6 +851,20 @@ time,
   text-wrap: balance;
 }
 
+/* The Visor says what a running session is doing, so the words under it come
+   and go (a greeting, one line of guidance, a hazard). The readout keeps the
+   height of the greeting it starts with, and the Visor stays where it is. */
+@media not ((orientation: landscape) and (max-height: 560px)) {
+  .voiceFace:not(.voiceWithPanels) > .voiceReadout {
+    min-height: calc(1.25 * clamp(1.625rem, 6vw, var(--fs-32)) + 8px + 1.5 * var(--fs-15));
+  }
+}
+
+/* With no headline above it, the guidance sits directly under the Visor. */
+.voiceReadout > .visuallyHidden + .voiceReadoutHint {
+  margin-top: 0;
+}
+
 /* ---- Hazard banner ----------------------------------------------------- */
 .hazardBanner {
   display: grid;
@@ -8110,8 +8124,7 @@ button.opsCard:disabled {
   font-size: var(--fs-15);
 }
 
-.adminWorkspace p.adminWorkspaceLoading[role="status"]::before,
-.workspaceSpinner {
+.adminWorkspace p.adminWorkspaceLoading[role="status"]::before {
   content: "";
   width: 18px;
   height: 18px;
@@ -8137,8 +8150,9 @@ button.opsCard:disabled {
   font-size: var(--fs-15);
 }
 
-.workspaceSpinner {
-  display: inline-block;
+/* The workspace loads behind a small Visor, scanning. */
+.workspaceBootStatus .visorStage {
+  width: min(280px, 64vw);
 }
 
 /* Account controls in the profile menu */
@@ -8717,6 +8731,8 @@ button.opsCard:disabled {
 }
 
 .previewState {
+  position: relative;
+  min-height: 1.3em;
   margin: 0;
   font: 600 var(--fs-17) / 1.3 var(--font-display);
   text-align: center;

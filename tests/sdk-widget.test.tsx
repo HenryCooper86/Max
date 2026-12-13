@@ -309,15 +309,88 @@ describe("lifecycle", () => {
     expect(el.agent).toBeUndefined();
   });
 
-  it("shows the status text and mirrors client events as DOM events", async () => {
+  it("tells screen readers the status and mirrors client events as DOM events", async () => {
     const el = mount({ relay: "https://r.example.com" });
     const seen: string[] = [];
     el.addEventListener("voice-agent:status", (e) => seen.push((e as CustomEvent<{ status: string }>).detail.status));
     const agent = await open(el);
     agent.setStatus("thinking");
-    expect(q(el, ".state").textContent).toBe("Thinking");
     expect(q(el, '[role="status"]').textContent).toBe("Thinking");
     expect(seen).toEqual(["listening", "thinking"]);
+  });
+
+  it("draws the routine states on the Visor and never writes them", async () => {
+    const el = mount({ relay: "https://r.example.com" });
+    const agent = await open(el);
+    const looks: Array<[VoiceAgentStatus, string, string]> = [
+      ["connecting", "connecting", "Connecting"],
+      ["ready", "rest", "Ready"],
+      ["listening", "listening", "Listening"],
+      ["hearing", "listening", "Hearing you"],
+      ["thinking", "thinking", "Thinking"],
+      ["speaking", "speaking", "Speaking"]
+    ];
+    for (const [status, look, spoken] of looks) {
+      agent.setStatus(status);
+      expect(q<HTMLElement>(el, ".root").dataset.visor, status).toBe(look);
+      expect(q(el, ".state").textContent, status).toBe("");
+      expect(q(el, '[role="status"]').textContent, status).toBe(spoken);
+    }
+    // The drawing is for the eye only: the hidden status line is what a screen reader gets.
+    expect(q(el, ".visor").getAttribute("aria-hidden")).toBe("true");
+    expect(q(el, ".visor").textContent?.trim()).toBe("");
+  });
+
+  it("keeps the words a person has to read: a failure and an ended session", async () => {
+    const el = mount({ relay: "https://r.example.com" });
+    const agent = await open(el);
+    agent.setStatus("error");
+    expect(q(el, ".state").textContent).toBe("Something went wrong");
+    expect(q<HTMLElement>(el, ".root").dataset.visor).toBe("rest");
+    agent.setStatus("closed");
+    expect(q(el, ".state").textContent).toBe("Session ended");
+    expect(q(el, '[role="status"]').textContent).toBe("Session ended");
+  });
+
+  it("shows a lookup as thinking until it ends, and not over a voice", async () => {
+    const el = mount({ relay: "https://r.example.com" });
+    const agent = await open(el);
+    const visor = () => q<HTMLElement>(el, ".root").dataset.visor;
+    const activity = (callId: string, state: string) =>
+      agent.emit("toolactivity", { type: "tool.activity", callId, name: "lookup", where: "server", state });
+
+    activity("a", "started");
+    activity("b", "started");
+    expect(visor()).toBe("thinking");
+    expect(q(el, '[role="status"]').textContent).toBe("Thinking");
+    agent.setStatus("speaking");
+    expect(visor()).toBe("speaking");
+    agent.setStatus("listening");
+    expect(visor()).toBe("thinking");
+    activity("a", "succeeded");
+    expect(visor()).toBe("thinking");
+    activity("b", "failed");
+    expect(visor()).toBe("listening");
+    expect(q(el, '[role="status"]').textContent).toBe("Listening");
+
+    // One that never reports back does not outlast its turn, or the session.
+    activity("c", "started");
+    agent.setStatus("hearing");
+    agent.setStatus("listening");
+    expect(visor()).toBe("listening");
+    activity("d", "started");
+    agent.setStatus("closed");
+    expect(visor()).toBe("rest");
+  });
+
+  it("holds the Visor at connecting until the session is ready", async () => {
+    const el = mount({ relay: "https://r.example.com" });
+    const agent = await open(el);
+    agent.setStatus("connecting");
+    expect(q<HTMLElement>(el, ".root").dataset.visor).toBe("connecting");
+    agent.emit("level", { mic: 0.8, output: 0 });
+    expect(q<HTMLElement>(el, ".root").dataset.visor).toBe("connecting");
+    expect(q<HTMLElement>(el, ".root").style.getPropertyValue("--level")).toBe("0.8");
   });
 
   it("renders transcript lines and updates them in place", async () => {
@@ -860,7 +933,7 @@ describe("localisation", () => {
     expect(q(el, "input").getAttribute("aria-label")).toBe("输入消息");
     expect(q(el, ".close").getAttribute("aria-label")).toBe("关闭");
     expect(q(el, ".mute").textContent).toBe("静音");
-    expect(q(el, ".state").textContent).toBe("空闲");
+    expect(q(el, ".state").textContent).toBe("");
     expect(q(el, '[role="status"]').textContent).toBe("空闲");
   });
 
@@ -890,16 +963,16 @@ describe("localisation", () => {
     expect(fab(el).getAttribute("aria-label")).toBe("与助手对话");
     el.removeAttribute("lang");
     el.setAttribute("language", "zh");
-    expect(q(el, ".state").textContent).toBe("空闲");
+    expect(q(el, '[role="status"]').textContent).toBe("空闲");
     el.setAttribute("language", "en");
-    expect(q(el, ".state").textContent).toBe("Idle");
+    expect(q(el, '[role="status"]').textContent).toBe("Idle");
   });
 
   it("applies strings overrides at once and keeps the label attribute above them", () => {
     const el = mount({ label: "Ask Max" });
     el.strings = { label: "ignored", mute: "Hush", status: { idle: "Ready when you are" } };
     expect(fab(el).getAttribute("aria-label")).toBe("Ask Max");
-    expect(q(el, ".state").textContent).toBe("Ready when you are");
+    expect(q(el, '[role="status"]').textContent).toBe("Ready when you are");
     expect(q(el, ".mute").textContent).toBe("Hush");
     expect(q(el, ".close").textContent).toBe("Close");
     el.removeAttribute("label");
@@ -909,7 +982,7 @@ describe("localisation", () => {
   it("ignores undefined and unknown override entries", () => {
     const el = mount();
     el.strings = { mute: undefined, nonsense: "x", status: { idle: undefined } } as never;
-    expect(q(el, ".state").textContent).toBe("Idle");
+    expect(q(el, '[role="status"]').textContent).toBe("Idle");
   });
 });
 

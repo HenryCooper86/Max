@@ -13,7 +13,7 @@ enum VisorMode: Equatable {
     case connecting
     /// Accent line driven by the mic level.
     case listening
-    /// A pulsing line.
+    /// The line settles and three dots pulse in sequence.
     case thinking
     /// A fuller, livelier waveform.
     case speaking
@@ -21,18 +21,38 @@ enum VisorMode: Equatable {
     case offline
 }
 
+/// The Visor is the only place the session's progress is shown, so each mode
+/// has to be true: the lens does not listen before the assistant can hear.
 func visorMode(_ state: AgentSession.State) -> VisorMode {
     guard state.handsFree else { return .idle }
     switch state.connection {
     case .offline, .degraded: return .offline
-    case .connecting, .provider: return .connecting
-    case .relay, .ready:
+    // The relay socket opens before the assistant's own session does: until
+    // `session.started` it is still connecting, not listening.
+    case .connecting, .relay, .provider: return .connecting
+    case .ready:
         switch state.turnState {
         case .thinking: return .thinking
         case .speaking: return .speaking
-        case .listening, .hearing: return .listening
-        case .idle: return .idle
+        case .hearing: return .listening
+        // A lookup in progress is the assistant at work, whatever turn the
+        // relay last reported; the wearer's own voice still shows at once.
+        case .listening: return state.toolActivityBusy ? .thinking : .listening
+        case .idle: return state.toolActivityBusy ? .thinking : .idle
         }
+    }
+}
+
+/// What the Visor is showing, in words, for VoiceOver: the lens says it to
+/// everyone else. Nil when the words under the Visor already cover it.
+func visorSpokenState(_ state: AgentSession.State, name: String) -> String? {
+    guard state.handsFree else { return nil }
+    switch visorMode(state) {
+    case .connecting: return L("conn.connecting")
+    case .listening: return state.turnState == .hearing ? L("turn.hearing") : L("turn.listening")
+    case .thinking: return state.toolActivityBusy ? L("tool.activity.busy") : L("turn.thinking", ("name", name))
+    case .speaking: return L("turn.speaking", ("name", name))
+    case .idle, .offline: return nil
     }
 }
 
@@ -61,6 +81,8 @@ struct VisorView: View {
     let hazard: HazardLevel
     /// Whether a hands-free session is active, including a connection attempt.
     let handsFree: Bool
+    /// What the lens is showing, in words, for VoiceOver (see `visorSpokenState`).
+    var spokenState: String?
     /// The stage this view fills (also its hit target).
     let stage: CGSize
     /// Drawing style of the live voice display (wave is the original line).
@@ -115,7 +137,47 @@ struct VisorView: View {
         .contentShape(Rectangle())
         .accessibilityLabel(helmetToggleAccessibilityLabel(handsFree: handsFree))
         .accessibilityHint(helmetToggleAccessibilityHint(handsFree: handsFree))
-        .accessibilityValue(helmetToggleAccessibilityValue(handsFree: handsFree))
+        .accessibilityValue(helmetToggleAccessibilityValue(handsFree: handsFree, spokenState: spokenState))
+    }
+}
+
+/// Something is loading: the Visor's connecting sweep on its own, in place of
+/// a written "Loading…". `label` is what VoiceOver reads.
+struct VisorSweep: View {
+    let label: String
+    var width: CGFloat = 72
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        // Read the theme here (not inside Canvas) so a template change redraws.
+        let baseline = Visor.lineStrong
+        let bright = Visor.accent
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
+            let t = helmetMotionTime(elapsed: timeline.date.timeIntervalSinceReferenceDate, reduceMotion: reduceMotion)
+            Canvas { context, size in
+                let lineW: CGFloat = 2.5
+                let x0 = lineW, x1 = size.width - lineW, y = size.height / 2
+                guard x1 > x0 else { return }
+                let stroke = StrokeStyle(lineWidth: lineW, lineCap: .round)
+                var base = Path()
+                base.move(to: CGPoint(x: x0, y: y))
+                base.addLine(to: CGPoint(x: x1, y: y))
+                context.stroke(base, with: .color(baseline), style: stroke)
+                // The same bright segment the lens sweeps while it connects; at rest mid-line with motion reduced.
+                let span = 0.24
+                let head = reduceMotion ? 0.5 + span / 2 : (t * 0.7).truncatingRemainder(dividingBy: 1 + span)
+                let from = max(0, head - span), to = min(1, head)
+                guard to > from else { return }
+                var segment = Path()
+                segment.move(to: CGPoint(x: x0 + (x1 - x0) * from, y: y))
+                segment.addLine(to: CGPoint(x: x0 + (x1 - x0) * to, y: y))
+                context.stroke(segment, with: .color(bright), style: stroke)
+            }
+        }
+        .frame(width: width, height: 12)
+        .accessibilityElement()
+        .accessibilityLabel(label)
     }
 }
 
@@ -238,7 +300,9 @@ private func drawVisor(
         let flat = wave { _ in 0 }
         context.stroke(polyline(flat), with: .color(palette.textTertiary.opacity(0.7)), style: style)
         let span = 0.24
-        let head = (t * 0.7).truncatingRemainder(dividingBy: 1 + span)
+        // With motion reduced the bright segment rests mid-lens, so the still
+        // frame is not mistaken for an idle or a dropped line.
+        let head = reduceMotion ? 0.5 + span / 2 : (t * 0.7).truncatingRemainder(dividingBy: 1 + span)
         let seg = (0...steps).compactMap { i -> CGPoint? in
             let u = Double(i) / Double(steps)
             guard u >= head - span, u <= head else { return nil }
@@ -260,11 +324,25 @@ private func drawVisor(
         context.stroke(polyline(main), with: .color(tint), style: style)
 
     case .thinking:
-        let pulse = 0.5 + 0.5 * sin(t * 3.4)
-        let pts = wave { u in envelope(u) * (0.07 + 0.10 * pulse) * sin(u * 9 - t * 4.0) }
-        var s = style
-        s.lineWidth = lineW * (1.0 + 0.5 * pulse)
-        context.stroke(polyline(pts), with: .color(tint.opacity(0.55 + 0.45 * pulse)), style: s)
+        // The line settles to a dim baseline and three dots pulse in sequence,
+        // the same figure as the web client's. With motion reduced, `still`
+        // draws them all lit: thinking stays unmistakable as a still frame.
+        let flat = wave { _ in 0 }
+        context.stroke(polyline(flat), with: .color(palette.textTertiary.opacity(0.5)), style: style)
+        let dotR = max(3, glass.height * 0.05)
+        let gap = dotR * 3.75
+        for i in 0..<3 {
+            let lift = thinkingDotLift(index: i, t: t, still: reduceMotion)
+            let cx = glass.midX + (CGFloat(i) - 1) * gap
+            let cy = midY - CGFloat(lift) * dotR * 0.9
+            // Clear the baseline behind each dot so the line reads as passing through them.
+            let halo = dotR + lineW
+            context.fill(Path(ellipseIn: CGRect(x: cx - halo, y: cy - halo, width: halo * 2, height: halo * 2)), with: .color(palette.glass))
+            context.fill(
+                Path(ellipseIn: CGRect(x: cx - dotR, y: cy - dotR, width: dotR * 2, height: dotR * 2)),
+                with: .color(tint.opacity(0.3 + 0.7 * lift))
+            )
+        }
 
     case .speaking:
         let swell = 0.78 + 0.22 * sin(t * 2.3)
@@ -287,6 +365,19 @@ private func drawVisor(
         tick.addLine(to: CGPoint(x: x0 - inset * 0.05, y: midY + halfH * 0.55))
         context.stroke(tick, with: .color(palette.danger), style: StrokeStyle(lineWidth: lineW * 1.4, lineCap: .round))
     }
+}
+
+/// How far (0...1) a thinking dot is into its rise: the three take turns, 0.15 s
+/// apart on a 1.1 s cycle, as on the web. `still` is the Reduce Motion frame.
+func thinkingDotLift(index: Int, t: Double, still: Bool) -> Double {
+    if still { return 1 }
+    let cycle = 1.1
+    let local = ((t - Double(index) * 0.15).truncatingRemainder(dividingBy: cycle) + cycle)
+        .truncatingRemainder(dividingBy: cycle) / cycle
+    // Up by 40% of the cycle, back down by 80%, at rest for the remainder.
+    if local < 0.4 { return 0.5 - 0.5 * cos(.pi * local / 0.4) }
+    if local < 0.8 { return 0.5 + 0.5 * cos(.pi * (local - 0.4) / 0.4) }
+    return 0
 }
 
 // MARK: - spectrum styles (bars, mirror, dots, ring)

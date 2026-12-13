@@ -86,7 +86,7 @@ class LocalizationTest {
         assertEquals("Helmet", DeviceKind.HELMET.noun)
         assertEquals("Bars", VoiceStyle.BARS.label)
         assertEquals("Daylight", io.github.henrycooper86.max.ui.theme.VisorTemplates.DAYLIGHT.name)
-        assertEquals("Aria is thinking…", orbCaption(
+        assertEquals("Aria is thinking…", visorSpokenState(
             io.github.henrycooper86.max.agent.AgentSession.State(
                 handsFree = true,
                 connection = io.github.henrycooper86.max.agent.ConnectionState.READY,

@@ -84,7 +84,7 @@ struct MusicPlaybackCard: View {
                 }
                 .disabled(model.busy)
                 Button(L("music.useQQ")) { model.useQQMusic() }.visorFont(.caption).foregroundStyle(Visor.textSecondary).frame(minHeight: 44)
-                if model.busy { ProgressView(L("music.preparingLong")).visorFont(.caption) }
+                if model.busy { VisorSweep(label: L("music.preparingLong")) }
             }
     }
 

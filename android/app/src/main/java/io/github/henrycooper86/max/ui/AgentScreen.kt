@@ -107,7 +107,6 @@ import io.github.henrycooper86.max.agent.HazardLevel
 import io.github.henrycooper86.max.agent.Speaker
 import io.github.henrycooper86.max.agent.TURN_FLAG_REASONS
 import io.github.henrycooper86.max.agent.TranscriptItem
-import io.github.henrycooper86.max.agent.TurnState
 import io.github.henrycooper86.max.agent.MAX_TEXT_INPUT_CHARS
 import io.github.henrycooper86.max.agent.TypedInputMode
 import io.github.henrycooper86.max.agent.toolStatusText
@@ -127,14 +126,6 @@ import io.github.henrycooper86.max.ui.theme.VisorTheme
 import io.github.henrycooper86.max.ui.theme.VisorType
 import java.text.SimpleDateFormat
 import java.util.Date
-
-private fun turnCaption(turn: TurnState, name: String): String = when (turn) {
-    TurnState.IDLE -> tr(Str.TURN_IDLE)
-    TurnState.LISTENING -> tr(Str.TURN_LISTENING)
-    TurnState.HEARING -> tr(Str.TURN_HEARING)
-    TurnState.THINKING -> tr(Str.TURN_THINKING, "name" to name)
-    TurnState.SPEAKING -> tr(Str.TURN_SPEAKING, "name" to name)
-}
 
 /** Caption prefixes for a non-normal fused hazard. */
 private fun hazardCaption(level: HazardLevel): String? = when (level) {
@@ -180,25 +171,51 @@ private fun settledState(state: AgentSession.State): AgentSession.State {
     return if (offline && !lasted) state.copy(connection = ConnectionState.CONNECTING, statusText = "") else state
 }
 
-/** The single caption under the visor. */
-internal fun orbCaption(state: AgentSession.State, assistantName: String = DEFAULT_ASSISTANT_NAME): String {
-    if (!state.handsFree) return tr(Str.TAP_VISOR)
-    val caption = if (state.voiceCaptureDown) {
-        tr(Str.VOICE_DOWN)
-    } else if (state.audioPaused) {
-        tr(Str.AUDIO_PAUSED)
-    } else if (state.micMuted) {
-        tr(Str.MIC_MUTED)
-    } else {
-        when (state.connection) {
-            ConnectionState.READY -> turnCaption(state.turnState, assistantName)
-            else -> connectionLabel(state.connection)
+/** Whether the connection is still coming up (the socket, then the assistant's own session). */
+internal fun connectionInProgress(state: ConnectionState): Boolean =
+    state == ConnectionState.CONNECTING || state == ConnectionState.RELAY || state == ConnectionState.PROVIDER
+
+/**
+ * The headline under the visor during a session, for what the wearer has to read: the microphone
+ * is down, paused or muted, the connection dropped, or a hazard. Connecting, listening, thinking
+ * and replying are the Visor's to show, so they have no headline: null.
+ */
+internal fun sessionHeadline(state: AgentSession.State): String? {
+    if (!state.handsFree) return null
+    val caption = when {
+        state.voiceCaptureDown -> tr(Str.VOICE_DOWN)
+        state.audioPaused -> tr(Str.AUDIO_PAUSED)
+        state.micMuted -> tr(Str.MIC_MUTED)
+        state.connection == ConnectionState.OFFLINE || state.connection == ConnectionState.DEGRADED ->
+            connectionLabel(state.connection)
+        else -> null
+    }
+    // A non-normal fused hazard leads the headline, and stands alone when nothing follows it.
+    val presentedHazard = if (isHazardPresentationActive(state)) state.fusedHazard else HazardLevel.NORMAL
+    val hazardPrefix = hazardCaption(presentedHazard) ?: return caption
+    return if (caption != null) "$hazardPrefix · $caption" else hazardPrefix
+}
+
+/**
+ * The quiet line under the headline. Before a session: why the last one ended if it failed, else
+ * how to start. During one: why it is not working (the relay's reason for a drop, a tool that did
+ * not finish), else how to end it. It never reports progress; the Visor does.
+ */
+internal fun sessionHint(state: AgentSession.State, name: String, wakePhrase: String?): String {
+    if (!state.handsFree) {
+        return endedSessionNotice(state, name) ?: when {
+            wakePhrase.isNullOrBlank() -> tr(Str.TAP_VISOR)
+            else -> tr(Str.HINT_WAKE, "caption" to tr(Str.TAP_VISOR), "wake" to wakePhrase)
         }
     }
-    // A non-normal fused hazard leads the caption.
-    val presentedHazard = if (isHazardPresentationActive(state)) state.fusedHazard else HazardLevel.NORMAL
-    val hazardPrefix = hazardCaption(presentedHazard)
-    return if (hazardPrefix != null) "$hazardPrefix · $caption" else caption
+    val toolStatus = state.toolStatus
+    val troubled = state.voiceCaptureDown || state.audioPaused ||
+        state.connection == ConnectionState.OFFLINE || state.connection == ConnectionState.DEGRADED
+    return when {
+        toolStatus != null && toolStatus.failed -> toolStatusText(toolStatus)
+        troubled -> relocalize(state.statusText)
+        else -> tr(Str.HINT_END)
+    }
 }
 
 /**
@@ -348,7 +365,8 @@ private fun AgentScreenContent(
                         dimmed = state.micMuted,
                         onTap = onToggleHandsFree,
                         width = width,
-                        style = viewModel.voiceStyle
+                        style = viewModel.voiceStyle,
+                        spokenState = visorSpokenState(state, name)
                     )
                     val (birdWidth, birdOffset) = mascotPlacement(width)
                     Mascot(
@@ -431,8 +449,8 @@ private fun connectionTone(state: AgentSession.State): Color {
     val c = Visor.colors
     return when {
         !state.handsFree -> c.textTertiary
-        state.connection == ConnectionState.READY || state.connection == ConnectionState.RELAY -> c.ok
-        state.connection == ConnectionState.CONNECTING || state.connection == ConnectionState.PROVIDER -> c.warn
+        state.connection == ConnectionState.READY -> c.ok
+        connectionInProgress(state.connection) -> c.warn
         else -> c.danger
     }
 }
@@ -462,9 +480,16 @@ private fun TopBar(state: AgentSession.State, name: String, viewModel: MainViewM
             if (state.bluetoothRouted) {
                 Icon(Icons.Filled.Headset, contentDescription = tr(Str.BLUETOOTH_AUDIO), tint = c.textSecondary, modifier = Modifier.size(16.dp))
             }
-            Box(Modifier.size(8.dp).clip(CircleShape).background(tone))
-            Text(
-                text = topBarStatus(state, setupRequired),
+            // While it connects the status is its dot alone: the Visor's sweep shows the
+            // progress, and TalkBack still gets the words.
+            val status = topBarStatus(state, setupRequired)
+            val connecting = tr(Str.CONN_CONNECTING)
+            Box(
+                Modifier.size(8.dp).clip(CircleShape).background(tone)
+                    .then(if (status.isEmpty()) Modifier.semantics { contentDescription = connecting } else Modifier)
+            )
+            if (status.isNotEmpty()) Text(
+                text = status,
                 color = c.textSecondary,
                 style = VisorType.caption,
                 maxLines = 1
@@ -493,8 +518,12 @@ private fun Modifier.developerModeSwitch(on: Boolean, name: String, onSwitch: ()
         .pointerInput(Unit) { detectTapGestures(onLongPress = { switch() }) }
 }
 
-/** The connection state at the top bar: the live state, or why there is none. */
+/**
+ * The connection state at the top bar: the settled state, or why there is none. Empty while a
+ * session is still connecting, which the Visor shows.
+ */
 internal fun topBarStatus(state: AgentSession.State, relaySetupRequired: Boolean): String = when {
+    state.handsFree && connectionInProgress(state.connection) -> ""
     state.handsFree -> connectionLabel(state.connection)
     relaySetupRequired -> tr(Str.RELAY_UNSET)
     else -> tr(Str.NOT_CONNECTED)
@@ -537,25 +566,13 @@ private fun DevModeNotice(viewModel: MainViewModel) {
 private fun SessionReadout(state: AgentSession.State, name: String, wakePhrase: String?) {
     val c = Visor.colors
     // Idle: greet, then why the last session ended if it failed, else how to start.
-    // Live: the turn state, then relay detail.
-    val idle = !state.handsFree
-    val headline = if (idle) tr(Str.GREETING, "name" to name) else orbCaption(state, name)
-    val hint = when {
-        idle -> endedSessionNotice(state, name) ?: when {
-            wakePhrase.isNullOrBlank() -> orbCaption(state, name)
-            else -> tr(Str.HINT_WAKE, "caption" to orbCaption(state, name), "wake" to wakePhrase)
-        }
-        // A running tool says what the wait is for, ahead of the relay's own detail.
-        state.toolStatus != null -> toolStatusText(state.toolStatus)
-        // While a turn is in flight the relay's detail only rewords the headline
-        // ("Max 思考中…" / "Max 正在思考"); it adds something only while waiting.
-        state.connection == ConnectionState.READY &&
-            state.turnState != TurnState.IDLE && state.turnState != TurnState.LISTENING -> ""
-        else -> relocalize(state.statusText)
-    }.takeIf { it != headline }.orEmpty()
+    // Live: the Visor shows what the session is doing, so a headline appears only for what the
+    // wearer has to read (see sessionHeadline), over one quiet line of guidance.
+    val headline = if (!state.handsFree) tr(Str.GREETING, "name" to name) else sessionHeadline(state).orEmpty()
+    val hint = sessionHint(state, name, wakePhrase).takeIf { it != headline }.orEmpty()
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(VisorSpace.x1)) {
+        // Both lines are always laid out, so the pills below hold their position as the words come and go.
         FitLine(headline, c.text, VisorType.headline)
-        // Always one line tall, so the pills below hold their position as the hint comes and goes.
         FitLine(hint, c.textSecondary, VisorType.body, minLines = 1)
     }
 }

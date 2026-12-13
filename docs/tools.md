@@ -600,7 +600,8 @@ agent.on("toolactivity", ({ name, state }) => {
 });
 ```
 
-The relay's status line also reads "Ava is using get_order_status" while a tool runs.
+The relay's `status` event also carries "Ava is using get_order_status" while a tool runs. Max's own apps and the
+widget do not write it: they show thinking on the Visor until the tool is done.
 
 ## Trying tools without a model
 

@@ -95,7 +95,7 @@ The embedded RDK X5 client runs the helmet audio, camera, local HUD, and ADAS de
 - Native iOS and Android clients that reuse the same `/agent` relay protocol as the web HUD, with a width-capped, centered HUD that reads the same on phones and tablets/iPad.
 - Mobile main screen — helmet session control, optional captions, and a settings sheet for rider preferences (声音 / 语气 / 模式).
 - Mobile settings sheet — tap the gear to reach account, relay connection, demo scenarios, diagnostics, and log export. Self-signed trust is available only in Debug builds.
-- Turn-state HUD — the helmet shows when Max is listening, heard the rider, is thinking, or is replying.
+- Turn-state HUD — the Visor shows when Max is connecting, listening, hearing the rider, thinking or replying. It draws each state and does not write it; words are kept for what the rider must read (a dropped connection, a muted microphone, hazards).
 - Ride intelligence modes — switch between 骑行 / 导航 / 停车 / 紧急 so Max changes response length and safety behavior.
 - Scenario-driven mock demos — 通勤、横风、低油、小队、紧急、ADAS scenes exercise realistic rider context without Doubao credentials.
 - Ride pulse summary — a first-glance `态势摘要` card fuses mode, scenario, weather risk, network, battery, and the current rider focus into normal / caution / critical guidance.

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The website and the README say what the product now has.** The landing page's heading still said "Five design
+  templates" above a list of ten; the headings for templates and voice displays are now counted from the lists, so they
+  cannot fall behind again. The page and the README also say that the voice display shows what the assistant is doing
+  without status text. The Android and iOS READMEs, `docs/tools.md` and `docs/max-helmet.md` no longer describe written
+  status lines that the apps stopped showing.
+
 - **The web SDK is 0.3.0.** It is the first SDK version with the widget's Visor (below): the panel no longer writes
   the routine statuses, which a page that styled or relied on that text will notice, so the number moves to 0.3. It
   also carries the WebRTC changes made since 0.2.1. The wire protocol is still 1.

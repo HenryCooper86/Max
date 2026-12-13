@@ -9,6 +9,8 @@ import { findTemplate } from "../src/lib/agent-templates";
 import { DEVICES } from "../src/lib/device-catalog";
 import { REPOSITORY_URL, resolveRoute } from "../src/lib/routes";
 import { demoFrame, scriptForDevice, scriptLength } from "../src/lib/scripted-demo";
+import { TEMPLATES } from "../src/lib/templates";
+import { VISUALIZERS } from "../src/lib/visualizer";
 
 const at = (pathname: string, hash = "", search = "") => resolveRoute({ pathname, hash, search });
 
@@ -156,6 +158,19 @@ describe("landing page", () => {
     for (const name of ["Doubao Realtime", "OpenAI Realtime", "Grok Voice", "Gemini Live", "Local models"]) {
       expect(html).toContain(name);
     }
+  });
+
+  it("counts the design templates and voice displays it lists, and says the display shows the status", () => {
+    const html = render(false);
+    // The headings are made from the lists, so they cannot fall behind when a template is added.
+    expect(TEMPLATES).toHaveLength(10);
+    expect(VISUALIZERS).toHaveLength(5);
+    expect(html).toContain("十个设计模板");
+    expect(html).toContain("五种语音显示");
+    expect(html).not.toContain("五个设计模板");
+    for (const template of TEMPLATES) expect(html).toContain(template.label.zh);
+    for (const display of VISUALIZERS) expect(html).toContain(display.label.zh);
+    expect(html).toContain("不用文字");
   });
 
   it("links the public repository", () => {

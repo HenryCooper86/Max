@@ -339,6 +339,77 @@ describe("a running Studio test", () => {
     expect(refreshRelease).toHaveBeenCalledTimes(2);
   });
 
+  it("draws the routine states on the Visor and writes only what must be read", async () => {
+    vi.stubGlobal("window", { setInterval, clearInterval });
+    const handlers = new Map<string, (payload: never) => void>();
+    vi.spyOn(VoiceAgent.prototype, "start").mockResolvedValue();
+    vi.spyOn(VoiceAgent.prototype, "on").mockImplementation((type, callback) => {
+      handlers.set(type, callback as (payload: never) => void);
+      return () => undefined;
+    });
+    let muted = false;
+    vi.spyOn(VoiceAgent.prototype, "muted", "get").mockImplementation(() => muted);
+    const page = await mount(props({}));
+    const send = async (type: string, payload: unknown) => act(async () => handlers.get(type)!(payload as never));
+    const visor = () =>
+      String(page.find((node) => String(node.props.className ?? "").startsWith("visorStage")).props.className);
+    const status = () => page.findByProps({ className: "cxsTestStatus" });
+    const spoken = () => status().findByProps({ role: "status" }).props.children as string;
+    // What a sighted tester can read in the status line: everything but the screen-reader line and the timer.
+    const written = () =>
+      status()
+        .findAll((node) => node.type === "span" && node.props["aria-hidden"] === "true")
+        .map((node) => node.props.children as string);
+
+    expect(visor()).toContain(" idle ");
+    expect(written()).toEqual([]);
+    expect(spoken()).toBe("还没开始");
+
+    await act(async () => page.findByProps({ className: "cxsTestMic" }).props.onClick());
+    expect(visor()).toContain(" connecting ");
+    expect(written()).toEqual([]);
+    expect(spoken()).toBe("正在连接…");
+
+    const routine: Array<[VoiceAgentEvents["status"], string, string]> = [
+      ["listening", " listening ", "正在听"],
+      ["hearing", " listening ", "正在听"],
+      ["thinking", " thinking ", "正在思考"],
+      ["speaking", " speaking ", "正在说话"]
+    ];
+    for (const [next, look, words] of routine) {
+      await send("status", next);
+      expect(visor(), next).toContain(look);
+      expect(written(), next).toEqual([]);
+      expect(spoken(), next).toBe(words);
+    }
+
+    // A tool call in flight is thinking, until it ends.
+    await send("status", "listening");
+    const lookup = { type: "tool.activity", callId: "c1", name: "check_order", where: "server" };
+    await send("toolactivity", { ...lookup, state: "started" });
+    expect(visor()).toContain(" thinking ");
+    expect(spoken()).toBe("正在思考");
+    await send("toolactivity", { ...lookup, state: "succeeded", durationMs: 12 });
+    expect(visor()).toContain(" listening ");
+
+    // The voice level reaches the Visor.
+    await send("level", { mic: 0.62, output: 0 });
+    const amp = () =>
+      page.find((node) => String(node.props.className ?? "").startsWith("visorStage")).props.style["--visor-amp"];
+    const loud = amp();
+    await send("level", { mic: 0, output: 0 });
+    expect(loud).toBeGreaterThan(amp());
+
+    // Words stay for a muted microphone and an ended test.
+    muted = true;
+    await send("status", "ready");
+    expect(written()).toEqual(["已静音"]);
+    expect(visor()).toContain(" ready ");
+    await act(async () => page.findByProps({ className: "cxsTestMic" }).props.onClick());
+    expect(written()).toEqual(["已结束"]);
+    expect(visor()).toContain(" idle ");
+  });
+
   it("drops the not-started placeholder from the text box once the test is running", async () => {
     vi.stubGlobal("window", { setInterval, clearInterval });
     let deliver!: (status: VoiceAgentEvents["status"]) => void;

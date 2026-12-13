@@ -21,6 +21,8 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
   background: var(--surface-1);
+  /* The Visor's glow stays inside the card. */
+  overflow: hidden;
 }
 .cxsTestMic {
   width: 88px;
@@ -46,11 +48,16 @@
   outline: 3px solid var(--accent);
   outline-offset: 3px;
 }
+.cxsTestStage .visorStage {
+  width: min(240px, 78%);
+}
 .cxsTestStatus {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
+  /* Holds its line while it has no words, so the controls do not move when the timer or "Muted" comes and goes. */
+  min-height: 1.5em;
   margin: 0;
   color: var(--text);
   font-size: var(--fs-15);

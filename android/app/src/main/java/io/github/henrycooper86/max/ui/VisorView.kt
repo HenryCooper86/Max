@@ -42,11 +42,13 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.henrycooper86.max.agent.AgentSession
 import io.github.henrycooper86.max.agent.ConnectionState
 import io.github.henrycooper86.max.agent.TurnState
+import io.github.henrycooper86.max.agent.toolStatusText
 import io.github.henrycooper86.max.ui.theme.Visor
 import io.github.henrycooper86.max.ui.theme.VisorMotion
 import kotlin.math.PI
@@ -56,20 +58,82 @@ import kotlin.math.sin
 /** What the visor's waveform line is saying about the session. */
 internal enum class VisorMode { IDLE, CONNECTING, LISTENING, THINKING, SPEAKING, OFFLINE }
 
+/**
+ * The Visor is the only place the session's progress is shown, so each mode has to be true: the
+ * lens does not listen before the assistant can hear.
+ */
 internal fun visorMode(state: AgentSession.State): VisorMode {
     if (!state.handsFree) return VisorMode.IDLE
     return when (state.connection) {
         ConnectionState.OFFLINE, ConnectionState.DEGRADED -> VisorMode.OFFLINE
-        ConnectionState.CONNECTING, ConnectionState.PROVIDER -> VisorMode.CONNECTING
-        ConnectionState.RELAY, ConnectionState.READY -> when {
+        // The relay socket opens before the assistant's own session does: until session.started
+        // it is still connecting, not listening.
+        ConnectionState.CONNECTING, ConnectionState.RELAY, ConnectionState.PROVIDER -> VisorMode.CONNECTING
+        ConnectionState.READY -> when {
             state.micMuted -> VisorMode.IDLE
-            else -> when (state.turnState) {
-                TurnState.IDLE -> VisorMode.IDLE
-                TurnState.LISTENING, TurnState.HEARING -> VisorMode.LISTENING
-                TurnState.THINKING -> VisorMode.THINKING
-                TurnState.SPEAKING -> VisorMode.SPEAKING
+            else -> {
+                // A tool at work is the assistant thinking, whatever turn the relay last
+                // reported; the wearer's own voice still shows at once.
+                val working = state.toolStatus?.failed == false
+                when (state.turnState) {
+                    TurnState.IDLE -> if (working) VisorMode.THINKING else VisorMode.IDLE
+                    TurnState.LISTENING -> if (working) VisorMode.THINKING else VisorMode.LISTENING
+                    TurnState.HEARING -> VisorMode.LISTENING
+                    TurnState.THINKING -> VisorMode.THINKING
+                    TurnState.SPEAKING -> VisorMode.SPEAKING
+                }
             }
         }
+    }
+}
+
+/**
+ * What the Visor is showing, in words, for TalkBack: the lens says it to everyone else. Null when
+ * the words under the Visor already cover it.
+ */
+internal fun visorSpokenState(state: AgentSession.State, assistantName: String = DEFAULT_ASSISTANT_NAME): String? {
+    if (!state.handsFree) return null
+    return when (visorMode(state)) {
+        VisorMode.CONNECTING -> tr(Str.CONN_CONNECTING)
+        VisorMode.LISTENING -> tr(if (state.turnState == TurnState.HEARING) Str.TURN_HEARING else Str.TURN_LISTENING)
+        VisorMode.THINKING -> state.toolStatus?.takeIf { !it.failed }?.let(::toolStatusText)
+            ?: tr(Str.TURN_THINKING, "name" to assistantName)
+        VisorMode.SPEAKING -> tr(Str.TURN_SPEAKING, "name" to assistantName)
+        VisorMode.IDLE, VisorMode.OFFLINE -> null
+    }
+}
+
+/**
+ * How far (0..1) a thinking dot is into its rise at [cycle] (0..1 over 1.1 s): the three take
+ * turns, 0.15 s apart, as on the web. [still] is the frame drawn with animations off.
+ */
+internal fun thinkingDotLift(index: Int, cycle: Float, still: Boolean): Float {
+    if (still) return 1f
+    val local = ((cycle - index * (0.15f / 1.1f)) % 1f + 1f) % 1f
+    // Up by 40% of the cycle, back down by 80%, at rest for the remainder.
+    return when {
+        local < 0.4f -> 0.5f - 0.5f * cos(PI.toFloat() * local / 0.4f)
+        local < 0.8f -> 0.5f + 0.5f * cos(PI.toFloat() * (local - 0.4f) / 0.4f)
+        else -> 0f
+    }
+}
+
+/** Where the connecting sweep's bright window is centred (0..1 along the line); mid-line with animations off. */
+internal fun sweepHead(sweep: Float, still: Boolean): Float = if (still) 0.5f else -0.2f + 1.4f * sweep
+
+/** A dim baseline from [x0] to [x1] with a bright window centred at [head] (0..1): the Visor's "working on it". */
+internal fun DrawScope.drawSweepLine(x0: Float, x1: Float, cy: Float, stroke: Float, baseline: Color, color: Color, head: Float) {
+    drawLine(baseline, Offset(x0, cy), Offset(x1, cy), strokeWidth = stroke, cap = StrokeCap.Round)
+    val steps = 72
+    val span = x1 - x0
+    for (i in 0 until steps) {
+        val a = (1f - abs((i + 0.5f) / steps - head) / 0.2f).coerceIn(0f, 1f)
+        if (a > 0f) drawLine(
+            color.copy(alpha = color.alpha * a),
+            Offset(x0 + i.toFloat() / steps * span, cy),
+            Offset(x0 + (i + 1).toFloat() / steps * span, cy),
+            strokeWidth = stroke, cap = StrokeCap.Butt
+        )
     }
 }
 
@@ -125,7 +189,9 @@ internal fun VisorView(
     onTap: () -> Unit,
     width: Dp,
     modifier: Modifier = Modifier,
-    style: VoiceStyle = VoiceStyle.WAVE
+    style: VoiceStyle = VoiceStyle.WAVE,
+    /** What the lens is showing, in words, for TalkBack (see [visorSpokenState]). */
+    spokenState: String? = null
 ) {
     val c = Visor.colors
     val metrics = Visor.metrics
@@ -145,17 +211,15 @@ internal fun VisorView(
     val breath by transition.animateFloat(
         0f, 1f, infiniteRepeatable(tween(3200, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "visorBreath"
     )
-    val pulse by transition.animateFloat(
-        0f, 1f, infiniteRepeatable(tween(720, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "visorPulse"
+    val dots by transition.animateFloat(
+        0f, 1f, infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart), label = "visorDots"
     )
 
     // Spectrum styles (everything but the wave): one frame clock drives a synthesised spectrum,
     // smoothed with peak caps. With animations off (animator scale 0) a single still frame per
     // state is drawn instead. The clock is read in the draw phase, so frames never recompose.
     val context = LocalContext.current
-    val animationsOff = remember {
-        runCatching { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }.getOrDefault(false)
-    }
+    val animationsOff = remember { animationsOff(context) }
     val spectrumMode = spectrumModeOf(mode, handsFree)
     val spectrumModeNow by rememberUpdatedState(spectrumMode)
     val levelNow by rememberUpdatedState(level)
@@ -191,7 +255,10 @@ internal fun VisorView(
             .width(width)
             .height(width * 0.6f)
             .alpha(if (dimmed) 0.55f else 1f)
-            .semantics { contentDescription = if (handsFree) tr(Str.HF_END) else tr(Str.HF_START) }
+            .semantics {
+                contentDescription = if (handsFree) tr(Str.HF_END) else tr(Str.HF_START)
+                if (spokenState != null) stateDescription = spokenState
+            }
             // No ripple: it is drawn as the canvas's rectangle, which shows its
             // corners around a capsule. The lens itself reacts to the tap.
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onTap)
@@ -273,29 +340,23 @@ internal fun VisorView(
                 )
             }
             VisorMode.CONNECTING -> {
-                // Dim baseline with a bright window sweeping across it.
-                drawLine(baseline, Offset(x0, cy), Offset(x1, cy), strokeWidth = stroke, cap = StrokeCap.Round)
-                val head = -0.2f + 1.4f * sweep
-                for (i in 0 until steps) {
-                    val xm = (i + 0.5f) / steps
-                    val d = abs(xm - head)
-                    val a = (1f - d / 0.2f).coerceIn(0f, 1f)
-                    if (a > 0f) drawLine(
-                        tintAnimated.copy(alpha = a),
-                        Offset(x0 + i.toFloat() / steps * span, cy),
-                        Offset(x0 + (i + 1).toFloat() / steps * span, cy),
-                        strokeWidth = stroke, cap = StrokeCap.Butt
-                    )
-                }
+                // Dim baseline with a bright window sweeping across it; with animations off the
+                // window rests mid-lens, so the still frame is not mistaken for an idle line.
+                drawSweepLine(x0, x1, cy, stroke, baseline, tintAnimated, sweepHead(sweep, animationsOff))
             }
             VisorMode.THINKING -> {
-                // Pulse: a low swell that breathes in amplitude and brightness.
-                val e = energy * (0.55f + 0.9f * pulse)
-                drawPath(
-                    wavePath(e, phase * 0.6f),
-                    tintAnimated.copy(alpha = 0.45f + 0.55f * pulse),
-                    style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
+                // The line settles to a dim baseline and three dots pulse in sequence, the same
+                // figure as the web client's. With animations off all three are lit.
+                drawLine(baseline, Offset(x0, cy), Offset(x1, cy), strokeWidth = stroke, cap = StrokeCap.Round)
+                val dotR = lensH * 0.045f
+                val gap = dotR * 3.75f
+                for (i in 0..2) {
+                    val lift = thinkingDotLift(i, dots, animationsOff)
+                    val centre = Offset((x0 + x1) / 2f + (i - 1) * gap, cy - lift * dotR * 0.9f)
+                    // Clear the baseline behind each dot so the line reads as passing through them.
+                    drawCircle(surface, dotR + stroke, centre)
+                    drawCircle(tintAnimated.copy(alpha = 0.3f + 0.7f * lift), dotR, centre)
+                }
             }
             VisorMode.LISTENING, VisorMode.SPEAKING -> {
                 // A fainter echo trails the main line for body.
@@ -322,6 +383,30 @@ internal fun VisorView(
                 )
             }
         }
+    }
+}
+
+/** Whether the system has animations switched off (animator scale 0). */
+private fun animationsOff(context: android.content.Context): Boolean =
+    runCatching { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }.getOrDefault(false)
+
+/**
+ * Something is loading: the Visor's connecting sweep on its own, in place of a written
+ * "Loading…". [label] is what TalkBack reads.
+ */
+@Composable
+internal fun VisorSweep(label: String, modifier: Modifier = Modifier, width: Dp = 72.dp) {
+    val c = Visor.colors
+    val context = LocalContext.current
+    val still = remember { animationsOff(context) }
+    val sweep by rememberInfiniteTransition(label = "sweep").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Restart), label = "sweepHead"
+    )
+    val baseline = c.lineStrong
+    val color = c.accent
+    Canvas(modifier.width(width).height(12.dp).semantics { contentDescription = label }) {
+        val stroke = 2.5.dp.toPx()
+        drawSweepLine(stroke, size.width - stroke, size.height / 2f, stroke, baseline, color, sweepHead(sweep, still))
     }
 }
 

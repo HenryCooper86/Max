@@ -8,7 +8,7 @@
  */
 
 import { VoiceAgent, VoiceAgentError } from "./client.js";
-import type { ClientTool, VoiceAgentOptions } from "./client.js";
+import type { ClientTool, VoiceAgentOptions, VoiceAgentStatus } from "./client.js";
 import type { ImageSource } from "./image.js";
 import type { TranscriptItem, VoiceGender } from "./protocol.js";
 import { resolveLocale, resolveStrings } from "./widget-strings.js";
@@ -97,7 +97,61 @@ const TEMPLATE = `
   }
   .panel[hidden] { display: none; }
   header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--va-line); }
+  .status { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .state { color: var(--va-muted); font-size: 12px; }
+  .state:empty { display: none; }
+  /* The Visor: what the assistant is doing, drawn instead of written. */
+  .visor {
+    position: relative; flex: none; width: 64px; height: 24px; border-radius: 12px;
+    border: 1px solid var(--va-line); overflow: hidden;
+  }
+  .visor > * { position: absolute; left: 10px; right: 10px; top: 0; bottom: 0; }
+  .visor .base { top: 50%; bottom: auto; height: 2px; margin-top: -1px; border-radius: 1px; background: var(--va-muted); opacity: 0.35; }
+  .visor .track { overflow: hidden; }
+  .visor .sweep {
+    position: absolute; left: 0; top: 50%; width: 40%; height: 2px; margin-top: -1px; border-radius: 1px;
+    background: linear-gradient(90deg, transparent, var(--va-accent) 35%, var(--va-accent) 65%, transparent);
+    transform: translateX(75%); opacity: 0;
+  }
+  .visor .dots, .visor .bars { display: flex; align-items: center; justify-content: center; opacity: 0; }
+  .visor .dots { gap: 4px; }
+  .visor .dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--va-accent); transform: translateY(-3px); }
+  .visor .bars { gap: 3px; }
+  .visor .bars i {
+    width: 2px; height: 16px; border-radius: 1px; background: var(--va-accent);
+    transform: scaleY(calc(0.1 + var(--level, 0) * var(--k)));
+    transition: transform 0.08s linear;
+  }
+  .visor .bars i:nth-child(1), .visor .bars i:nth-child(9) { --k: 0.3; }
+  .visor .bars i:nth-child(2), .visor .bars i:nth-child(8) { --k: 0.55; }
+  .visor .bars i:nth-child(3), .visor .bars i:nth-child(7) { --k: 0.75; }
+  .visor .bars i:nth-child(4), .visor .bars i:nth-child(6) { --k: 0.9; }
+  .visor .bars i:nth-child(5) { --k: 1; }
+  /* Connecting: a bright stretch runs along the line. */
+  .root[data-visor="connecting"] .sweep { opacity: 1; animation: sweep 1.4s linear infinite; }
+  /* Listening: the line is lit and rises with the voice. */
+  .root[data-visor="listening"] .base { background: var(--va-accent); opacity: 1; }
+  .root[data-visor="listening"] .bars { opacity: 1; }
+  /* Thinking: three dots lift in turn. */
+  .root[data-visor="thinking"] .dots { opacity: 1; }
+  .root[data-visor="thinking"] .dots i { animation: lift 1.1s ease-in-out infinite; }
+  .root[data-visor="thinking"] .dots i:nth-child(2) { animation-delay: 0.15s; }
+  .root[data-visor="thinking"] .dots i:nth-child(3) { animation-delay: 0.3s; }
+  /* Speaking: the bars keep moving, whatever the level. */
+  .root[data-visor="speaking"] .bars { opacity: 1; }
+  .root[data-visor="speaking"] .bars i { transition: none; animation: talk 0.9s ease-in-out infinite; }
+  .root[data-visor="speaking"] .bars i:nth-child(odd) { animation-duration: 0.7s; }
+  .root[data-visor="speaking"] .bars i:nth-child(3n) { animation-delay: -0.3s; }
+  .root[data-visor="speaking"] .bars i:nth-child(3n + 1) { animation-delay: -0.55s; }
+  @keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+  @keyframes lift {
+    0%, 80%, 100% { transform: translateY(0); opacity: 0.3; }
+    40% { transform: translateY(-3px); opacity: 1; }
+  }
+  @keyframes talk {
+    0%, 100% { transform: scaleY(calc(var(--k) * 0.3)); }
+    50% { transform: scaleY(calc(var(--k) * (0.75 + var(--level, 0) * 0.25))); }
+  }
   .lines { list-style: none; margin: 0; padding: 12px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 64px; }
   .lines li { max-width: 88%; padding: 8px 10px; border-radius: 12px; background: var(--va-user); overflow-wrap: anywhere; }
   .lines li[data-role="agent"] { align-self: flex-start; border: 1px solid var(--va-line); background: transparent; }
@@ -142,7 +196,7 @@ const TEMPLATE = `
     transform: scale(calc(1 + var(--level, 0) * 0.6)); opacity: calc(var(--level, 0) * 0.55);
     transition: transform 0.08s linear, opacity 0.08s linear;
   }
-  .root[data-status="connecting"] .ring, .root[data-status="thinking"] .ring {
+  .root[data-visor="connecting"] .ring, .root[data-visor="thinking"] .ring {
     animation: pulse 1.2s ease-in-out infinite;
   }
   @keyframes pulse { 50% { opacity: 0.35; transform: scale(1.25); } }
@@ -152,12 +206,24 @@ const TEMPLATE = `
     .fab, .ring { transition: none; animation: none !important; }
     .ring { transform: none; }
     .fab:hover { transform: none; }
+    /* Each state keeps a still frame of its own: a lit stretch, a lit line, three dots, a row of bars. */
+    .visor .sweep, .visor .dots i, .visor .bars i { transition: none; animation: none !important; }
+    .root[data-visor="listening"] .bars { opacity: 0; }
+    .root[data-visor="speaking"] .bars i { transform: scaleY(calc(var(--k) * 0.8)); }
   }
 </style>
 <div class="root" part="root">
   <section class="panel" part="panel" role="dialog" aria-modal="false" tabindex="-1" hidden>
     <header part="header">
-      <span class="state" part="status"></span>
+      <span class="status">
+        <span class="visor" part="visor" aria-hidden="true">
+          <span class="base"></span>
+          <span class="track"><span class="sweep"></span></span>
+          <span class="dots"><i></i><i></i><i></i></span>
+          <span class="bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        </span>
+        <span class="state" part="status"></span>
+      </span>
       <span class="actions">
         <button class="small mute" part="mute" type="button" aria-pressed="false"></button>
         <button class="small close" part="close" type="button"></button>
@@ -186,6 +252,33 @@ const TEMPLATE = `
   </button>
   <span class="sr" role="status"></span>
 </div>`;
+
+/** What the Visor draws. `rest` is the plain line: nothing going on, or nothing a drawing should claim. */
+type VisorLook = "rest" | "connecting" | "listening" | "thinking" | "speaking";
+
+/**
+ * A status as the Visor shows it. Hearing is listening with a voice in it; a lookup in flight is thinking, unless
+ * the user or the assistant is speaking; a session with the microphone off rests.
+ */
+function visorLook(status: VoiceAgentStatus, lookingUp: boolean): VisorLook {
+  switch (status) {
+    case "connecting":
+    case "thinking":
+    case "speaking":
+      return status;
+    case "hearing":
+      return "listening";
+    case "listening":
+      return lookingUp ? "thinking" : "listening";
+    case "ready":
+      return lookingUp ? "thinking" : "rest";
+    default:
+      return "rest";
+  }
+}
+
+/** The statuses a person has to read: the rest is the Visor's to show. */
+const WRITTEN: ReadonlySet<VoiceAgentStatus> = new Set<VoiceAgentStatus>(["error", "closed"]);
 
 function select<T extends Element>(root: ParentNode, selector: string): T {
   const found = root.querySelector<T>(selector);
@@ -225,6 +318,8 @@ export class VoiceAgentElement extends ElementBase {
   #tools: ClientTool[] = [];
   #off: Array<() => void> = [];
   #lines = new Map<string, HTMLLIElement>();
+  /** Tool calls that have started and not finished: the Visor thinks while there is one. */
+  #lookups = new Set<string>();
   #strings: WidgetStringOverrides = {};
   #error: VoiceAgentError | undefined;
   /** The last try to start had nothing to start with; the panel stays up to say so. */
@@ -602,6 +697,7 @@ export class VoiceAgentElement extends ElementBase {
     this.#agent?.destroy();
     this.#dirty = false;
     this.#lines.clear();
+    this.#lookups.clear();
     this.#ui.list.replaceChildren();
     this.#releaseThumbnails();
     this.#error = undefined;
@@ -618,6 +714,11 @@ export class VoiceAgentElement extends ElementBase {
         emit("transcript", { transcript, item });
       }),
       agent.on("toolcall", (call) => emit("toolcall", call)),
+      agent.on("toolactivity", ({ callId, state }) => {
+        if (state === "started") this.#lookups.add(callId);
+        else this.#lookups.delete(callId);
+        this.#renderStatus();
+      }),
       agent.on("error", (error) => {
         this.#error = error;
         this.#notice = undefined;
@@ -634,7 +735,7 @@ export class VoiceAgentElement extends ElementBase {
         this.#renderStatus();
         emit("video", { active, ...(source ? { source } : {}) });
       }),
-      agent.on("level", ({ mic, output }) => this.#ui.fab.style.setProperty("--level", String(Math.max(mic, output))))
+      agent.on("level", ({ mic, output }) => this.#ui.wrap.style.setProperty("--level", String(Math.max(mic, output))))
     ];
     this.#agent = agent;
     this.#renderNote();
@@ -645,13 +746,19 @@ export class VoiceAgentElement extends ElementBase {
     const ui = this.#ui;
     const status = this.#agent?.status ?? "idle";
     const active = this.#active();
+    // A lookup belongs to the turn it started in: it is over once the session is, or the user speaks again.
+    if (!active || status === "hearing") this.#lookups.clear();
+    const look = visorLook(status, this.#lookups.size > 0);
     ui.wrap.dataset.status = status;
+    ui.wrap.dataset.visor = look;
     ui.fab.setAttribute("aria-pressed", String(active));
     const t = this.#t();
     ui.panel.hidden =
       this.#dismissed || (!active && status !== "error" && this.#lines.size === 0 && !this.#setupFailed);
-    ui.state.textContent = t.status[status];
-    ui.live.textContent = t.status[status];
+    // The Visor shows the routine states; words are kept for the two a person has to read. Screen readers hear all.
+    const spoken = look === "thinking" ? t.status.thinking : t.status[status];
+    ui.state.textContent = WRITTEN.has(status) ? t.status[status] : "";
+    if (ui.live.textContent !== spoken) ui.live.textContent = spoken;
     const muted = this.#agent?.muted ?? false;
     ui.mute.setAttribute("aria-pressed", String(muted));
     ui.mute.textContent = muted ? t.unmute : t.mute;
@@ -680,7 +787,7 @@ export class VoiceAgentElement extends ElementBase {
     ui.camera.setAttribute("aria-pressed", String(showing === "camera"));
     ui.screen.setAttribute("aria-pressed", String(showing === "screen"));
     ui.screen.hidden = typeof navigator === "undefined" || !navigator.mediaDevices?.getDisplayMedia;
-    if (!active) ui.fab.style.setProperty("--level", "0");
+    if (!active) ui.wrap.style.setProperty("--level", "0");
   }
 
   #renderLine(item: TranscriptItem): void {

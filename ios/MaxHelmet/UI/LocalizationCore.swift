@@ -19,6 +19,7 @@ extension LocalizationTable {
         ("dev.p.wearable", "可穿戴设备", "Wearable"),
         // connection + turn
         ("conn.offline", "离线", "Offline"),
+        ("conn.notStarted", "未连接", "Not connected"),
         ("conn.connecting", "连接中", "Connecting"),
         ("conn.relay", "中继在线", "Relay online"),
         ("conn.provider", "代理握手", "Agent handshake"),
@@ -43,6 +44,7 @@ extension LocalizationTable {
         ("a11y.toggle.hint.start", "开启免提会话", "Starts a hands-free session"),
         ("a11y.toggle.value.on", "免提已开启", "Hands-free on"),
         ("a11y.toggle.value.off", "免提未开启", "Hands-free off"),
+        ("a11y.toggle.value.state", "{value}，{state}", "{value}, {state}"),
         ("a11y.bluetooth", "蓝牙音频", "Bluetooth audio"),
         ("a11y.connection", "连接状态：{state}", "Connection: {state}"),
         ("a11y.utility.label", "会话状态和工具", "Session status and tools"),

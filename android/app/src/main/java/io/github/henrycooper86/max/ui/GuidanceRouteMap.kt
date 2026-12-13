@@ -109,11 +109,13 @@ private fun NativeGuidanceMap(guidance: NavGuidanceState, detailed: Boolean, fol
         AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize(), update = {
             runCatching { renderer.update(guidance, detailed, followsRider) }.onFailure { failed = true }
         })
+        // Loading is the Visor's sweep; only a failure is said in words.
         if (!loaded || failed) Surface(color = Visor.colors.surface2) {
-            Text(
-                if (failed) tr(Str.MAP_FAILED) else tr(Str.MAP_LOADING),
-                Modifier.padding(8.dp), color = Visor.colors.textSecondary, style = VisorType.caption
-            )
+            if (failed) {
+                Text(tr(Str.MAP_FAILED), Modifier.padding(8.dp), color = Visor.colors.textSecondary, style = VisorType.caption)
+            } else {
+                VisorSweep(tr(Str.MAP_LOADING), Modifier.padding(8.dp))
+            }
         }
     }
     if (!detailed) VisorButton(tr(Str.VIEW_FULL_ROUTE), { renderer.fit() }, style = VisorButtonStyle.GHOST)

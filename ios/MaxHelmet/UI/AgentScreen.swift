@@ -15,22 +15,29 @@ private func connectionLabel(_ state: ConnectionState) -> String {
     }
 }
 
-/// Dot colour for the connection badge.
-private func connectionTone(_ state: ConnectionState) -> Color {
+/// Whether the connection is still coming up (socket, then the assistant's session).
+func connectionInProgress(_ state: ConnectionState) -> Bool {
     switch state {
-    case .relay, .ready: return Visor.ok
-    case .connecting, .provider: return Visor.warn
-    case .offline, .degraded: return Visor.danger
+    case .connecting, .relay, .provider: return true
+    case .offline, .ready, .degraded: return false
     }
 }
 
-private func turnCaption(_ turn: TurnState, name: String) -> String {
-    switch turn {
-    case .idle: return L("turn.idle")
-    case .listening: return L("turn.listening")
-    case .hearing: return L("turn.hearing")
-    case .thinking: return L("turn.thinking", ("name", name))
-    case .speaking: return L("turn.speaking", ("name", name))
+/// The connection badge's words. Before a session there is nothing to be
+/// offline from: it says "not connected", in a neutral tone. While a session
+/// connects it has no words (nil), only its dot: the Visor shows the progress.
+func connectionBadgeLabel(_ state: AgentSession.State) -> String? {
+    guard state.handsFree else { return L("conn.notStarted") }
+    return connectionInProgress(state.connection) ? nil : connectionLabel(state.connection)
+}
+
+/// Dot colour for the connection badge.
+private func connectionTone(_ state: AgentSession.State) -> Color {
+    guard state.handsFree else { return Visor.textTertiary }
+    switch state.connection {
+    case .ready: return Visor.ok
+    case .connecting, .relay, .provider: return Visor.warn
+    case .offline, .degraded: return Visor.danger
     }
 }
 
@@ -52,10 +59,13 @@ func crashCountdownSeconds(windowS: Double, sinceT: TimeInterval, now: TimeInter
     return max(0, Int(remaining.rounded()))
 }
 
-/// The headline under the visor — the main words on the clean screen.
-/// An elevated fused hazard prefixes it with the safety call-out.
-func readoutHeadline(_ state: AgentSession.State, name: String) -> String {
-    let base: String
+/// The headline under the visor, for what the wearer has to read: the greeting
+/// before a session, and during one only what the Visor cannot say by itself
+/// (the microphone is muted or paused, the connection dropped, a hazard).
+/// Connecting, listening, thinking and replying are the Visor's to show, so
+/// they have no headline: nil.
+func readoutHeadline(_ state: AgentSession.State, name: String) -> String? {
+    let base: String?
     if !state.handsFree {
         base = L("main.hello", ("name", name))
     } else if state.audioRecoveryFailed {
@@ -66,19 +76,28 @@ func readoutHeadline(_ state: AgentSession.State, name: String) -> String {
         base = L("main.muted")
     } else if state.networkWaiting {
         base = L("main.networkWaiting")
-    } else if state.connection == .ready {
-        base = turnCaption(state.turnState, name: name)
-    } else {
+    } else if state.connection == .offline || state.connection == .degraded {
         base = connectionLabel(state.connection)
+    } else {
+        base = nil
     }
     let presentedHazard = isHazardPresentationActive(state) ? state.fusedHazard : .normal
     switch presentedHazard {
     case .normal: return base
-    case .caution: return L("main.hazard.caution") + base
-    case .critical: return L("main.hazard.critical") + base
+    case .caution: return hazardHeadline(L("main.hazard.caution"), base)
+    case .critical: return hazardHeadline(L("main.hazard.critical"), base)
     }
 }
 
+/// A hazard call-out leads whatever else the headline says. Its string ends in
+/// the separator it uses before a second part, which a call-out alone drops.
+private func hazardHeadline(_ callout: String, _ base: String?) -> String {
+    if let base { return callout + base }
+    return callout.trimmingCharacters(in: CharacterSet(charactersIn: " ·"))
+}
+
+/// The quiet line under the headline: how to start, how to stop, or why the
+/// last session ended. It never reports progress; the Visor does.
 func readoutHint(_ state: AgentSession.State, wakePhrase: String?) -> String {
     if !state.handsFree {
         // A session that ended in an error says why until the rider starts another.
@@ -86,10 +105,7 @@ func readoutHint(_ state: AgentSession.State, wakePhrase: String?) -> String {
         if let wakePhrase, !wakePhrase.isEmpty { return L("hint.wake", ("wake", wakePhrase)) }
         return L("hint.start")
     }
-    if state.audioRecoveryFailed { return L("hint.end") }
-    if state.micMuted { return L("hint.unmute") }
-    // A relay-side lookup can take seconds; say so instead of looking stuck.
-    if state.toolActivityBusy && !state.audioInterrupted { return L("tool.activity.busy") }
+    if state.micMuted && !state.audioRecoveryFailed { return L("hint.unmute") }
     return L("hint.end")
 }
 
@@ -101,8 +117,12 @@ func helmetToggleAccessibilityHint(handsFree: Bool) -> String {
     handsFree ? L("a11y.toggle.hint.stop") : L("a11y.toggle.hint.start")
 }
 
-func helmetToggleAccessibilityValue(handsFree: Bool) -> String {
-    handsFree ? L("a11y.toggle.value.on") : L("a11y.toggle.value.off")
+/// The Visor's value for VoiceOver: whether hands-free is on and, since the
+/// lens is the only place the session's progress is shown, what it is showing.
+func helmetToggleAccessibilityValue(handsFree: Bool, spokenState: String? = nil) -> String {
+    let base = handsFree ? L("a11y.toggle.value.on") : L("a11y.toggle.value.off")
+    guard handsFree, let spokenState, !spokenState.isEmpty else { return base }
+    return L("a11y.toggle.value.state", ("value", base), ("state", spokenState))
 }
 
 /// The voice-mode main screen: wordmark and connection state on top, the Visor
@@ -154,6 +174,7 @@ struct AgentScreen: View {
                             dimmed: state.micMuted,
                             hazard: presentedHazard,
                             handsFree: state.handsFree,
+                            spokenState: visorSpokenState(state, name: Visor.assistantName),
                             stage: stage,
                             style: Visor.visualizer,
                             animationsPaused: state.thermalShedding,
@@ -363,18 +384,22 @@ struct TopBar: View {
                 }
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(connectionTone(state.connection))
+                        .fill(connectionTone(state))
                         .frame(width: 6, height: 6)
-                    Text(connectionLabel(state.connection))
-                        .visorFont(.caption, .medium)
-                        .foregroundStyle(Visor.textSecondary)
-                        .lineLimit(1)
+                    // While it connects the badge is its dot alone: the Visor's
+                    // sweep shows the progress, and VoiceOver still gets the words.
+                    if let label = connectionBadgeLabel(state) {
+                        Text(label)
+                            .visorFont(.caption, .medium)
+                            .foregroundStyle(Visor.textSecondary)
+                            .lineLimit(1)
+                    }
                 }
                 .padding(.horizontal, Visor.Space.s3 - 2)
                 .frame(minHeight: 28)
                 .overlay(Capsule().strokeBorder(Visor.line, lineWidth: Visor.hairline))
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel(L("a11y.connection", ("state", connectionLabel(state.connection))))
+                .accessibilityLabel(L("a11y.connection", ("state", connectionBadgeLabel(state) ?? L("conn.connecting"))))
             }
         }
         .frame(maxWidth: .infinity, minHeight: HudMetrics.topBarHeight)
@@ -549,14 +574,18 @@ private struct DeviceNoticeBanner: View {
 
 // MARK: - readout under the visor
 
-/// Greeting / state headline with a quiet hint beneath it.
+/// The words under the visor: a headline when there is something to read
+/// (see `readoutHeadline`) and a quiet hint. The Visor shows the session's
+/// progress, so while a session runs normally only the hint is here.
 private struct StateReadout: View {
-    let headline: String
+    let headline: String?
     let hint: String
 
     var body: some View {
         VStack(spacing: 6) {
-            Text(headline)
+            // The headline's line is always laid out, so the hint and the pill
+            // row keep their place as a headline comes and goes.
+            Text(headline ?? " ")
                 .visorFont(.title, .semibold)
                 .foregroundStyle(Visor.text)
                 .multilineTextAlignment(.center)
@@ -564,6 +593,8 @@ private struct StateReadout: View {
                 // headline never pushes the pill row down.
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+                .opacity(headline == nil ? 0 : 1)
+                .accessibilityHidden(headline == nil)
             Text(hint)
                 .visorFont(.subhead)
                 .foregroundStyle(Visor.textSecondary)

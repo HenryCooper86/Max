@@ -22,7 +22,7 @@ import {
 import type { VoiceVisualizer } from "../shared/agent";
 import { combineHazardLevels } from "../shared/ride";
 import { AssistantProvider } from "./components/AssistantContext";
-import { BrandHomeLink, VisorVisual, VoiceStateReadout } from "./components/VisorVisual";
+import { BrandHomeLink, VisorVisual, VoiceStateReadout, sessionSettingUp } from "./components/VisorVisual";
 import {
   clearInviteFromUrl,
   InvitationWhileSignedIn,
@@ -310,7 +310,15 @@ function AppContent() {
   // microphone is open. Ending hands-free keeps the relay socket warm on
   // purpose (a quick restart, and it closes itself when idle), but to the
   // wearer the session is over — the screen must say so, not "connected".
-  const sessionLive = agent.connected && listening;
+  // It is not live until the assistant's own session has started: the socket
+  // and the microphone open first, and the Visor keeps scanning until then.
+  const settingUp = sessionSettingUp({
+    starting,
+    listening,
+    connected: agent.connected,
+    connectionState: agent.connectionState
+  });
+  const sessionLive = agent.connected && listening && !settingUp;
   const sessionInactive = !listening && !starting;
   const authKnown = agent.health !== null;
   const authEnabled = agent.health?.auth?.enabled ?? false;
@@ -349,9 +357,16 @@ function AppContent() {
       <Suspense
         fallback={
           <main className="adminWorkspace workspaceBoot" aria-busy="true">
+            {/* Loading is the Visor's scan, as it is when a session connects. */}
             <div className="workspaceBootStatus" role="status">
-              <span className="workspaceSpinner" aria-hidden="true" />
-              {localized(language, "正在加载工作区…", "Loading workspace…")}
+              <VisorVisual
+                connected={false}
+                listening={false}
+                voiceLevel={0}
+                turnState="idle"
+                sessionState="starting"
+              />
+              <span className="visuallyHidden">{localized(language, "正在加载工作区…", "Loading workspace…")}</span>
             </div>
           </main>
         }
@@ -366,7 +381,7 @@ function AppContent() {
     );
   }
 
-  const sessionPhase = starting ? "starting" : sessionInactive ? "inactive" : undefined;
+  const sessionPhase = settingUp ? "starting" : sessionInactive ? "inactive" : undefined;
   const micLive = listening || starting;
 
   return branded(
@@ -376,7 +391,7 @@ function AppContent() {
         aria-label={deviceAssistantCopy(t, language, "voice.assistantLabel", assistant, { name: assistant.name })}
       >
         <header
-          className={`voiceTopbar ${sessionLive ? "online" : starting ? "starting" : sessionInactive ? "inactive" : "offline"}`}
+          className={`voiceTopbar ${sessionLive ? "online" : settingUp ? "starting" : sessionInactive ? "inactive" : "offline"}`}
         >
           <div className="voiceBrand">
             <BrandHomeLink />
@@ -385,13 +400,16 @@ function AppContent() {
           <div className="voiceTopbarEnd">
             <div className="voiceRelay" role="status">
               <span className="voiceRelayDot" aria-hidden="true" />
-              {sessionLive
-                ? t("voice.sessionConnected")
-                : starting
-                  ? t("voice.connectingShort")
-                  : sessionInactive
-                    ? t("voice.sessionInactive")
-                    : t("voice.offline")}
+              {sessionLive ? (
+                t("voice.sessionConnected")
+              ) : settingUp ? (
+                // The blinking dot and the Visor's scan say it; the words are for screen readers.
+                <span className="visuallyHidden">{t("voice.connecting")}</span>
+              ) : sessionInactive ? (
+                t("voice.sessionInactive")
+              ) : (
+                t("voice.offline")
+              )}
             </div>
             <ProfileMenu
               user={authUser}
@@ -497,10 +515,10 @@ function AppContent() {
         <div className="voicePrimaryControls">
           <button
             type="button"
-            className={`voiceMicButton${micLive ? " active" : ""}${starting ? " starting" : ""}`}
+            className={`voiceMicButton${micLive ? " active" : ""}${settingUp ? " starting" : ""}`}
             aria-pressed={micLive}
             aria-label={
-              starting ? t("voice.connecting") : listening ? t("voice.stopHandsFree") : t("voice.startHandsFree")
+              starting ? t("voice.cancelStart") : listening ? t("voice.stopHandsFree") : t("voice.startHandsFree")
             }
             onClick={toggleHandsFreeSession}
           >
@@ -509,15 +527,9 @@ function AppContent() {
             </span>
             <span className="voiceMicText">
               <span className="voiceMicLabel">
-                {starting
-                  ? t("voice.connectingShort")
-                  : listening
-                    ? t("voice.stopHandsFree")
-                    : t("voice.startHandsFree")}
+                {starting ? t("voice.cancelStart") : listening ? t("voice.stopHandsFree") : t("voice.startHandsFree")}
               </span>
-              <span className="voiceMicState">
-                {starting ? t("voice.setupShort") : listening ? t("voice.micLive") : t("voice.micOff")}
-              </span>
+              <span className="voiceMicState">{listening ? t("voice.micLive") : t("voice.micOff")}</span>
             </span>
             <kbd aria-hidden="true">{t("voice.spaceKey")}</kbd>
           </button>

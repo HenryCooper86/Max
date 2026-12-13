@@ -60,11 +60,45 @@ class VisorThemeTest {
         assertEquals(VisorMode.OFFLINE, visorMode(state(connection = ConnectionState.DEGRADED)))
         assertEquals(VisorMode.CONNECTING, visorMode(state(connection = ConnectionState.CONNECTING)))
         assertEquals(VisorMode.CONNECTING, visorMode(state(connection = ConnectionState.PROVIDER)))
+        assertEquals(
+            "socket open, the assistant's session not started: still connecting",
+            VisorMode.CONNECTING, visorMode(state(connection = ConnectionState.RELAY, turn = TurnState.LISTENING))
+        )
         assertEquals(VisorMode.LISTENING, visorMode(state(turn = TurnState.LISTENING)))
         assertEquals(VisorMode.LISTENING, visorMode(state(turn = TurnState.HEARING)))
         assertEquals(VisorMode.THINKING, visorMode(state(turn = TurnState.THINKING)))
         assertEquals(VisorMode.SPEAKING, visorMode(state(turn = TurnState.SPEAKING)))
         assertEquals(VisorMode.IDLE, visorMode(state(turn = TurnState.LISTENING, muted = true)))
+    }
+
+    @Test
+    fun `a tool at work shows as thinking unless the wearer is speaking`() {
+        val working = io.github.henrycooper86.max.agent.ToolStatus("find_fuel", failed = false)
+        assertEquals(VisorMode.THINKING, visorMode(state(turn = TurnState.LISTENING).copy(toolStatus = working)))
+        assertEquals(VisorMode.THINKING, visorMode(state(turn = TurnState.IDLE).copy(toolStatus = working)))
+        assertEquals(VisorMode.LISTENING, visorMode(state(turn = TurnState.HEARING).copy(toolStatus = working)))
+        assertEquals(VisorMode.SPEAKING, visorMode(state(turn = TurnState.SPEAKING).copy(toolStatus = working)))
+        val failed = io.github.henrycooper86.max.agent.ToolStatus("find_fuel", failed = true)
+        assertEquals(VisorMode.LISTENING, visorMode(state(turn = TurnState.LISTENING).copy(toolStatus = failed)))
+    }
+
+    @Test
+    fun `thinking dots take turns and hold still with animations off`() {
+        assertEquals(0f, thinkingDotLift(0, 0f, still = false), 1e-5f)
+        assertEquals("at the top 40% in", 1f, thinkingDotLift(0, 0.4f, still = false), 1e-5f)
+        assertEquals("the next dot follows 0.15 s later", 1f, thinkingDotLift(1, 0.4f + 0.15f / 1.1f, still = false), 1e-4f)
+        assertEquals("at rest for the last fifth", 0f, thinkingDotLift(0, 0.9f, still = false), 1e-5f)
+        for (index in 0..2) {
+            assertEquals(1f, thinkingDotLift(index, 0.7f, still = true), 0f)
+            for (step in 0..40) assertTrue(thinkingDotLift(index, step / 40f, still = false) in 0f..1f)
+        }
+    }
+
+    @Test
+    fun `the connecting sweep rests mid-lens with animations off`() {
+        assertEquals(0.5f, sweepHead(0f, still = true), 0f)
+        assertEquals(-0.2f, sweepHead(0f, still = false), 1e-6f)
+        assertEquals(1.2f, sweepHead(1f, still = false), 1e-6f)
     }
 
     @Test

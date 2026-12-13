@@ -852,6 +852,10 @@ final class AgentSession: NSObject, ObservableObject {
         #endif
         update {
             $0.handsFree = true
+            // Connecting from the first frame: the first start waits on the
+            // location question before it opens the relay, and the Visor
+            // behind that question must not read as a dropped connection.
+            $0.connection = .connecting
             $0.turnState = .listening
             $0.micMuted = false
             $0.bluetoothRouted = bluetoothRouted

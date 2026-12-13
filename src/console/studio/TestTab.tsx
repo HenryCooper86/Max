@@ -2,6 +2,8 @@ import "./test-tab.css";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { VoiceAgent, VoiceAgentError } from "../../../sdk/src/index";
 import type { VoiceAgentStatus } from "../../../sdk/src/index";
+import { VisorVisual } from "../../components/VisorVisual";
+import type { TurnState } from "../../components/VisorVisual";
 import { findTemplate } from "../../lib/agent-templates";
 import { ApiError } from "../api";
 import { useSay } from "../hooks";
@@ -12,8 +14,11 @@ import type { StudioTabProps } from "./types";
 
 type Say = (zh: string, en: string) => string;
 
-/** The status in words. `started` is false before the first start. */
-function statusText(say: Say, status: VoiceAgentStatus, started: boolean, muted: boolean): string {
+/**
+ * The status in words, for screen readers. `started` is false before the first start; `lookingUp` is true while a
+ * tool call is in flight.
+ */
+function statusText(say: Say, status: VoiceAgentStatus, started: boolean, muted: boolean, lookingUp: boolean): string {
   if (!started) return say("还没开始", "Not started yet");
   if (muted && status !== "connecting" && status !== "error" && status !== "closed" && status !== "idle") {
     return say("已静音", "Muted");
@@ -23,6 +28,7 @@ function statusText(say: Say, status: VoiceAgentStatus, started: boolean, muted:
       return say("正在连接…", "Connecting…");
     case "ready":
     case "listening":
+      return lookingUp ? say("正在思考", "Thinking") : say("正在听", "Listening");
     case "hearing":
       return say("正在听", "Listening");
     case "thinking":
@@ -34,6 +40,30 @@ function statusText(say: Say, status: VoiceAgentStatus, started: boolean, muted:
     default:
       return say("已结束", "Ended");
   }
+}
+
+/**
+ * The part of the status a tester has to read: the microphone is muted, the test failed or it ended. Connecting,
+ * listening, thinking and speaking are the Visor's to show, so they are not written.
+ */
+function writtenStatus(say: Say, status: VoiceAgentStatus, started: boolean, muted: boolean): string {
+  if (!started || status === "connecting") return "";
+  if (status === "error") return say("出错了", "Something went wrong");
+  if (status === "closed" || status === "idle") return say("已结束", "Ended");
+  return muted ? say("已静音", "Muted") : "";
+}
+
+/** The same status as the Visor draws it. A tool call in flight is thinking, unless someone is speaking. */
+function visorState(status: VoiceAgentStatus, started: boolean, lookingUp: boolean) {
+  if (!started || status === "idle" || status === "closed" || status === "error") {
+    return { connected: false, listening: false, turnState: "idle" as TurnState, sessionState: "inactive" as const };
+  }
+  if (status === "connecting") {
+    return { connected: false, listening: true, turnState: "idle" as TurnState, sessionState: "starting" as const };
+  }
+  const turnState: TurnState =
+    status === "ready" ? (lookingUp ? "thinking" : "idle") : status === "listening" && lookingUp ? "thinking" : status;
+  return { connected: true, listening: status !== "ready", turnState };
 }
 
 /** What to do about a microphone that did not open, from the browser's own error name. */
@@ -183,6 +213,7 @@ export function TestTab({
   const [status, setStatus] = useState<VoiceAgentStatus>("idle");
   const [started, setStarted] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [level, setLevel] = useState(0);
   const [error, setError] = useState("");
   const [text, setText] = useState("");
   const [connectedAt, setConnectedAt] = useState<number | undefined>();
@@ -224,6 +255,7 @@ export function TestTab({
     releaseAgent();
     setStatus("closed");
     setMuted(false);
+    setLevel(0);
     setConnectedAt(undefined);
     void refreshRelease();
   }, [releaseAgent, refreshRelease]);
@@ -238,6 +270,7 @@ export function TestTab({
     setError("");
     setState(EMPTY_TEST_STATE);
     setMuted(false);
+    setLevel(0);
     setConnectedAt(undefined);
     const { language, draftRevision, expectedLiveRevision } = target;
     setTestTarget({ draftRevision, expectedLiveRevision });
@@ -276,6 +309,8 @@ export function TestTab({
       agent.on("toolactivity", (event) =>
         setState((s) => applyAgentEvent(s, { type: "toolactivity", event, at: Date.now() }))
       ),
+      // In steps of a twentieth: fine enough for the Visor, and a steady level renders nothing.
+      agent.on("level", ({ mic, output }) => setLevel(Math.round(Math.max(mic, output) * 20) / 20)),
       agent.on("error", (problem) => setError(errorText(say, problem)))
     ];
     setStarted(true);
@@ -321,7 +356,9 @@ export function TestTab({
   }
 
   const elapsed = connectedAt !== undefined ? formatElapsed(now - connectedAt) : "00:00";
-  const statusLine = statusText(say, status, started, muted);
+  const lookingUp = state.entries.some((entry) => entry.kind === "tool" && entry.state === "started");
+  const spokenStatus = statusText(say, status, started, muted, lookingUp);
+  const written = writtenStatus(say, status, started, muted);
   const micLabel = live ? say("停止测试", "Stop the test") : say("开始测试，对着麦克风说话", "Start the test and talk");
 
   return (
@@ -356,6 +393,7 @@ export function TestTab({
       ) : null}
 
       <div className="cxsTestStage">
+        <VisorVisual {...visorState(status, started, lookingUp)} voiceLevel={live ? level : 0} />
         <button
           type="button"
           className="cxsTestMic"
@@ -367,8 +405,12 @@ export function TestTab({
         >
           <span aria-hidden="true">{live ? "■" : "🎤"}</span>
         </button>
-        <p className="cxsTestStatus" role="status" aria-live="polite">
-          <span>{statusLine}</span>
+        {/* The Visor above draws the routine states. Screen readers get them here; only what must be read is shown. */}
+        <p className="cxsTestStatus">
+          <span className="visuallyHidden" role="status" aria-live="polite">
+            {spokenStatus}
+          </span>
+          {written ? <span aria-hidden="true">{written}</span> : null}
           {active ? <span className="cxsTestTimer">{elapsed}</span> : null}
         </p>
         <div className="cxsTestControls">

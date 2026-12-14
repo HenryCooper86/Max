@@ -51,14 +51,15 @@ internal fun deviceMarkRes(profile: String): Int = when (profile) {
 
 /**
  * The assistant's mark: the owner's PNG logo when the relay serves one (already decoded in
- * [logo]), otherwise the bundled mark for the device. A custom SVG logo cannot be drawn without
- * an extra dependency, so it falls back to the device mark too.
+ * [logo]), Max's [hummingbird], or the bundled mark for the device. A custom SVG logo cannot be drawn
+ * without an extra dependency, so it falls back to the device mark too.
  */
 @Composable
 fun DeviceLogo(
     profile: String?,
     kind: DeviceKind?,
     logo: Bitmap? = null,
+    hummingbird: Boolean = false,
     size: Dp = 28.dp,
     contentDescription: String? = null,
     modifier: Modifier = Modifier
@@ -68,6 +69,7 @@ fun DeviceLogo(
     if (logo != null) {
         Image(logo.asImageBitmap(), contentDescription = null, modifier = mod, contentScale = ContentScale.Crop)
     } else {
-        Image(painterResource(deviceMarkRes(deviceMarkProfile(profile, kind))), contentDescription = null, modifier = mod)
+        val mark = if (hummingbird) R.drawable.ic_hummingbird else deviceMarkRes(deviceMarkProfile(profile, kind))
+        Image(painterResource(mark), contentDescription = null, modifier = mod)
     }
 }

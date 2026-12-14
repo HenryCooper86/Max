@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Max's own mark, converted from brand/hummingbird.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <path android:pathData="M33 27C27 17 18 11 7 9c3 11 11 19 22 23z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="7"
+                android:startY="9"
+                android:endX="33"
+                android:endY="32"
+                android:startColor="#C6F432"
+                android:endColor="#2FD08A" />
+        </aapt:attr>
+    </path>
+    <path android:pathData="M43 20c-5-3-11-1-13 4C24 31 17 41 12 55l9-5c9-4 17-11 21-20l1-3 16-6z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="50"
+                android:startY="18"
+                android:endX="14"
+                android:endY="56">
+                <item android:offset="0" android:color="#2FD08A" />
+                <item android:offset="0.55" android:color="#12B0A0" />
+                <item android:offset="1" android:color="#1C7FD0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:pathData="M36.6,24a1.9,1.9 0 1 0 3.8,0a1.9,1.9 0 1 0 -3.8,0z"
+        android:fillColor="#0B0C0E" />
+    <path
+        android:pathData="M38.5,23.4a0.6,0.6 0 1 0 1.2,0a0.6,0.6 0 1 0 -1.2,0z"
+        android:fillColor="#FFFFFF" />
+</vector>

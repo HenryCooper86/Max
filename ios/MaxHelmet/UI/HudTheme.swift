@@ -86,6 +86,8 @@ final class VisorTheme {
 
     /// The relay's own logo when it serves a PNG (nil: use the bundled mark).
     private(set) var customLogo: UIImage?
+    /// Whether the relay's logo is Max's hummingbird; nil until it has said.
+    private(set) var relayShowsHummingbird: Bool?
     /// "<relay><path>" of the last logo request, so a health refresh does not refetch.
     var logoAttemptKey: String?
 
@@ -149,6 +151,9 @@ final class VisorTheme {
         return label
     }
     var deviceMark: DeviceMark { DeviceMark.resolve(profile: deviceProfile, kind: deviceKind) }
+    /// Max's own mark rather than the device's. Until the relay has answered,
+    /// the assistant's name decides.
+    var showsHummingbird: Bool { relayShowsHummingbird ?? (assistantName == Self.defaultAssistantName) }
 
     private func recompute() {
         visualizer = VoiceVisualizer.resolve(relay: relayVisualizer, viewer: viewerVisualizer, templateSwitching: templateSwitching)
@@ -186,7 +191,12 @@ final class VisorTheme {
         language = Loc.resolve(choice: choice)
     }
 
-    func setCustomLogo(_ image: UIImage?) { customLogo = image }
+    /// What the relay's logo turned out to be; nil forgets the last answer.
+    func applyLogo(_ result: RelayHealthClient.LogoResult?) {
+        customLogo = nil
+        relayShowsHummingbird = result.map { $0 == .hummingbird }
+        if case let .png(data) = result { customLogo = UIImage(data: data) }
+    }
 
     /// Parses `#RRGGBB` (the leading `#` is optional). Anything else is nil.
     static func parseHex(_ text: String) -> UInt32? {
@@ -236,7 +246,7 @@ final class VisorTheme {
         relayVisualizer = nil
         ownerVoiceStyle = nil
         relayAccent = nil
-        customLogo = nil
+        applyLogo(nil)
         logoAttemptKey = nil
         recompute()
     }

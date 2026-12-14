@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -45,6 +46,30 @@ describe("device logos", () => {
   it("still shows the device for a Max moved to another device", () => {
     const glasses = assistantProfileFrom({ name: "Max", device: "sunglasses" });
     expect(assistantLogo(glasses)?.path).toMatch(/brand\/devices\/sunglasses\.svg$/);
+  });
+});
+
+// The apps cannot draw an SVG they are served. They know Max's own by its hash and draw a bundled copy.
+describe("the hummingbird in the apps", () => {
+  const svg = fs.readFileSync("brand/hummingbird.svg");
+
+  it("is recognised by both, in the version the relay serves", () => {
+    const hash = createHash("sha256").update(svg).digest("hex");
+    for (const file of [
+      "ios/MaxHelmet/Agent/RelayHealthClient.swift",
+      "android/app/src/main/java/io/github/henrycooper86/max/agent/HealthClient.kt"
+    ])
+      expect(fs.readFileSync(file, "utf8"), file).toContain(`"${hash}"`);
+  });
+
+  it("is the same drawing in both", () => {
+    expect(fs.readFileSync("ios/MaxHelmet/Assets.xcassets/hummingbird.imageset/hummingbird.svg").equals(svg)).toBe(
+      true
+    );
+    const android = fs.readFileSync("android/app/src/main/res/drawable/ic_hummingbird.xml", "utf8");
+    const paths = [...svg.toString().matchAll(/<path d="([^"]+)"/g)].map((match) => match[1]!);
+    expect(paths).toHaveLength(2);
+    for (const drawn of [...paths, ...svg.toString().match(/#[0-9A-F]{6}/g)!]) expect(android).toContain(drawn);
   });
 });
 

@@ -465,7 +465,7 @@ private fun TopBar(state: AgentSession.State, name: String, viewModel: MainViewM
         verticalAlignment = Alignment.CenterVertically
     ) {
         DeviceLogo(
-            viewModel.deviceProfile, viewModel.deviceKind, viewModel.logoBitmap, size = 28.dp,
+            viewModel.deviceProfile, viewModel.deviceKind, viewModel.logoBitmap, viewModel.showsHummingbird, size = 28.dp,
             modifier = Modifier.developerModeSwitch(viewModel.devMode, name, viewModel::toggleDevMode)
         )
         Spacer(Modifier.width(VisorSpace.x2))

@@ -77,6 +77,32 @@ class MainViewModelAccountTest {
 
     private fun LocalRelay.logouts() = requests.filter { it.path == "/auth/logout" }
 
+    /** The bird for Max, the device for an assistant of someone else's whose logo cannot be drawn. */
+    @Test
+    fun `the mark follows the relay's logo`() {
+        fun serve(relay: LocalRelay, name: String, svg: String) {
+            relay.reply = { request ->
+                when {
+                    request.path == "/health" ->
+                        LocalRelay.Reply(200, """{"assistant":{"name":"$name","device":"helmet","logoUrl":"/brand/logo?v=$name"}}""")
+                    request.path.startsWith("/brand/logo") -> LocalRelay.Reply(200, svg, "image/svg+xml")
+                    else -> LocalRelay.Reply(404, "")
+                }
+            }
+        }
+        serve(issuer, "Max", java.io.File("../../brand/hummingbird.svg").readText())
+        serve(other, "Nova", "<svg/>")
+        val model = MainViewModel(ApplicationProvider.getApplicationContext<Application>())
+        assertTrue("before any relay has answered", model.showsHummingbird)
+        model.updateRelayUrl(other.agentUrl)
+        await("the other assistant") { model.assistantName == "Nova" }
+        assertFalse(model.showsHummingbird)
+        model.updateRelayUrl(issuer.agentUrl)
+        await("Max's mark") { model.assistantName == "Max" && issuer.requests.any { it.path.startsWith("/brand/logo") } }
+        settle()
+        assertTrue(model.showsHummingbird)
+    }
+
     @Test
     fun `another relay's address is not handed the session`() {
         val model = signedInAtIssuer()

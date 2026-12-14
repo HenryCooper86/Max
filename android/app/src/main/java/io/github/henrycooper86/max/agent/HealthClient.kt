@@ -11,6 +11,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
+import java.security.MessageDigest
 
 /**
  * Best-effort GET /health against the relay (same base-URL derivation and
@@ -43,8 +44,9 @@ class HealthClient(
 
     /**
      * Downloads the owner's logo (a path on the relay, never another host) and decodes it when
-     * the relay serves it as image/png. [LogoAnswer.None] means this address has no PNG to show
-     * (SVG, another format, missing, too large): the bundled device mark is shown and the address
+     * the relay serves it as image/png. An SVG cannot be drawn, but Max's own is recognised
+     * ([LogoAnswer.Hummingbird]) and the bundled copy drawn. [LogoAnswer.None] means there is
+     * nothing to show (another SVG or format, missing, too large): the bundled device mark is shown and the address
      * is not asked again. A failed request is [LogoAnswer.Retry], asked again on the next health
      * refresh. [onResult] runs on the main thread.
      */
@@ -62,7 +64,9 @@ class HealthClient(
                         if (body.contentLength() > MAX_LOGO_BYTES) return@use LogoAnswer.None
                         val bytes = body.source().let { src -> src.request(MAX_LOGO_BYTES + 1); src.buffer.readByteArray() }
                         if (bytes.size > MAX_LOGO_BYTES) LogoAnswer.None
-                        else decodeLogo(bytes)?.let(LogoAnswer::Image) ?: LogoAnswer.None
+                        else if (logoFormat(r.header("Content-Type")) == LogoFormat.SVG) {
+                            if (isHummingbird(bytes)) LogoAnswer.Hummingbird else LogoAnswer.None
+                        } else decodeLogo(bytes)?.let(LogoAnswer::Image) ?: LogoAnswer.None
                     }
                 }.getOrElse { LogoAnswer.Retry }
                 deliver { onResult(answer) }
@@ -86,6 +90,8 @@ enum class LogoFormat { PNG, SVG, OTHER }
 /** What a logo request came to. */
 sealed interface LogoAnswer {
     data class Image(val bitmap: Bitmap) : LogoAnswer
+    /** Max's own mark, which the app carries as a vector. */
+    data object Hummingbird : LogoAnswer
     /** The relay has no logo this app can show at this address; it is not asked again. */
     data object None : LogoAnswer
     /** The request failed on the way (no connection, a server error); asked again later. */
@@ -94,17 +100,23 @@ sealed interface LogoAnswer {
 
 /**
  * The answer a logo response's status and type settle without its body, or null for a PNG to
- * decode. Only a 404 (what the relay sends when it has no logo) or a served image this app
+ * decode or an SVG to recognise. Only a 404 (what the relay sends when it has no logo) or a served image this app
  * cannot draw mean "no logo"; any other failure may pass, so it is tried again.
  */
 internal fun logoAnswerFor(status: Int, contentType: String?): LogoAnswer? = when {
     status == 404 -> LogoAnswer.None
     status !in 200..299 -> LogoAnswer.Retry
-    logoFormat(contentType) != LogoFormat.PNG -> LogoAnswer.None
+    logoFormat(contentType) == LogoFormat.OTHER -> LogoAnswer.None
     else -> null
 }
 
 internal const val MAX_LOGO_BYTES = 2L * 1024 * 1024
+
+/** SHA-256 of brand/hummingbird.svg, drawn here as ic_hummingbird. tests/brand-logo.test.ts keeps them in step. */
+private const val HUMMINGBIRD_SHA256 = "cfa1c5aa132df53c4d2c9a3f673866e45e19b81eb7da96e5c511874888a075f9"
+
+internal fun isHummingbird(svg: ByteArray): Boolean =
+    MessageDigest.getInstance("SHA-256").digest(svg).joinToString("") { "%02x".format(it) } == HUMMINGBIRD_SHA256
 
 /** Classifies a Content-Type header: only PNG can be decoded without an extra dependency. */
 fun logoFormat(contentType: String?): LogoFormat = when (contentType?.substringBefore(';')?.trim()?.lowercase()) {
@@ -124,16 +136,17 @@ private fun decodeLogo(bytes: ByteArray): Bitmap? {
 }
 
 /** Process-wide in-memory logo cache keyed by relay base + logo path; remembers addresses with no
- *  logo to show ([LogoAnswer.None]) so they are not refetched. A failed request is not remembered. */
+ *  image to show ([LogoAnswer.None], [LogoAnswer.Hummingbird]) so they are not refetched. A failed request is not remembered. */
 object LogoCache {
     private val bitmaps = LinkedHashMap<String, Bitmap>()
-    private val unsupported = HashSet<String>()
+    private val imageless = HashMap<String, LogoAnswer>()
 
     @Synchronized fun get(key: String): Bitmap? = bitmaps[key]
-    @Synchronized fun isUnsupported(key: String): Boolean = key in unsupported
+    /** The answer remembered for an address that has no image to show. */
+    @Synchronized fun imageless(key: String): LogoAnswer? = imageless[key]
     @Synchronized fun put(key: String, bitmap: Bitmap) {
         bitmaps[key] = bitmap
         while (bitmaps.size > 4) bitmaps.remove(bitmaps.keys.first())
     }
-    @Synchronized fun markUnsupported(key: String) { unsupported += key }
+    @Synchronized fun putImageless(key: String, answer: LogoAnswer) { imageless[key] = answer }
 }

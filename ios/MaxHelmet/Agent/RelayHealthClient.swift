@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// One selectable voice backend advertised by the relay's `/health`.
@@ -76,7 +77,9 @@ final class RelayHealthClient: NSObject {
     /// What `/brand/logo` returned.
     enum LogoResult: Equatable {
         case png(Data)
-        /// SVG (or anything else): not renderable natively; use the bundled mark.
+        /// Max's own mark, which the app carries in its assets.
+        case hummingbird
+        /// Another SVG (or anything else): not renderable natively; use the bundled mark.
         case unsupported
     }
 
@@ -114,9 +117,18 @@ final class RelayHealthClient: NSObject {
     static let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47]
     static let maxLogoBytes = 2_000_000
 
+    /// SHA-256 of brand/hummingbird.svg, the same file as the `hummingbird`
+    /// asset. tests/brand-logo.test.ts keeps them in step.
+    static let hummingbirdSHA256 = "cfa1c5aa132df53c4d2c9a3f673866e45e19b81eb7da96e5c511874888a075f9"
+
     /// Classifies a logo response by Content-Type, then verifies the PNG magic.
+    /// An SVG cannot be drawn from its data, but Max's own is recognised.
     static func classifyLogo(contentType: String?, data: Data) -> LogoResult {
         let type = (contentType ?? "").split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased()
+        if type == "image/svg+xml" {
+            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            return digest == hummingbirdSHA256 ? .hummingbird : .unsupported
+        }
         guard type == "image/png", data.count <= maxLogoBytes,
               Array(data.prefix(4)) == pngSignature else { return .unsupported }
         return .png(data)

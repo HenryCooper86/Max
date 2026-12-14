@@ -34,6 +34,9 @@
 
 - **An expired turn instruction stays silent.** With Doubao, a prompt that went out of date while it was being made could
   still be shown, with a notice that the voice was unavailable, if its timer fired just before the clock.
+- **The phone apps show Max's hummingbird.** They cannot draw an SVG logo they are served, so stock Max showed a
+  motorcycle helmet in the top bar and in Settings. Both apps now recognise Max's own mark and draw a bundled copy. An
+  owner's PNG logo is shown as before, and an owner's SVG still gives the device's mark.
 - **The website works at every width and loads less.** Below 1180 px the header's links move into a menu; they used to run
   off the edge. Each public page is its own download: `/pricing` loads 312 KB of script instead of 556 KB. A link to a
   section of the homepage lands on it on a first visit too.

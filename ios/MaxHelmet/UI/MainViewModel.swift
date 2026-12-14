@@ -217,24 +217,22 @@ final class MainViewModel: ObservableObject {
         }
     }
 
-    /// Fetches the owner's logo when the relay serves a PNG; an SVG (or a
-    /// failure) leaves the bundled device mark. One attempt per relay+path.
+    /// Fetches the relay's logo: the owner's PNG, or Max's hummingbird. Another
+    /// SVG leaves the bundled device mark. One attempt per relay+path.
     private func refreshLogo(path: String?, relayURL: String) {
         let theme = VisorTheme.shared
         guard let path, !path.isEmpty else {
-            theme.setCustomLogo(nil)
+            theme.applyLogo(nil)
             theme.logoAttemptKey = nil
             return
         }
         let key = relayURL + path
         guard theme.logoAttemptKey != key else { return }
         theme.logoAttemptKey = key
-        theme.setCustomLogo(nil)
+        theme.applyLogo(nil)
         healthClient.fetchLogo(relayURL: relayURL, allowSelfSignedTls: allowSelfSigned, path: path) { result in
             guard theme.logoAttemptKey == key else { return }
-            if case let .png(data) = result, let image = UIImage(data: data) {
-                theme.setCustomLogo(image)
-            }
+            theme.applyLogo(result)
         }
     }
 

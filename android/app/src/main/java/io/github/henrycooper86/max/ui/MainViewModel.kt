@@ -340,9 +340,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var wearerVisualizer by mutableStateOf(uiPrefs.getString(KEY_WEARER_VISUALIZER, null))
         private set
 
-    /** The owner's PNG logo once downloaded (in memory only); null = show the bundled device mark. */
+    /** The owner's PNG logo once downloaded (in memory only); null = show a bundled mark. */
     var logoBitmap by mutableStateOf<android.graphics.Bitmap?>(null)
         private set
+    /** Whether the relay's logo is Max's hummingbird; null until it has said. */
+    private var relayShowsHummingbird by mutableStateOf<Boolean?>(null)
+    /** Max's own mark rather than the device's. Until the relay has answered, the assistant's name decides. */
+    val showsHummingbird: Boolean
+        get() = relayShowsHummingbird ?: (assistantName == DEFAULT_ASSISTANT_NAME)
     private var logoKey: String? = null
 
     /** Default -> relay -> wearer -> relay overrides -> relay accent, resolved. */
@@ -455,22 +460,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         voiceBackends = info.voice
     }
 
-    /** Shows the owner's PNG logo for [path] (cached in memory); SVG and failures keep the bundled mark. */
+    /** Shows the owner's PNG logo for [path] (cached in memory), or the bundled mark the relay's answer calls for. */
     private fun applyLogo(path: String?) {
         val base = AuthClient.authBaseUrl(relayUrl.trim())
-        if (path == null || base == null || relaySetupRequired(relayUrl)) { logoKey = null; logoBitmap = null; return }
+        if (path == null || base == null || relaySetupRequired(relayUrl)) {
+            logoKey = null; logoBitmap = null; relayShowsHummingbird = null
+            return
+        }
         val key = base + path
         if (key == logoKey) return
         logoKey = key
         logoBitmap = LogoCache.get(key)
-        if (logoBitmap != null || LogoCache.isUnsupported(key)) return
+        relayShowsHummingbird = LogoCache.imageless(key)?.let { it == LogoAnswer.Hummingbird }
+        if (logoBitmap != null || relayShowsHummingbird != null) return
         healthClient.fetchLogo(relayUrl.trim(), allowSelfSigned, path) { answer ->
             when (answer) {
                 is LogoAnswer.Image -> {
                     LogoCache.put(key, answer.bitmap)
                     if (logoKey == key) logoBitmap = answer.bitmap
                 }
-                LogoAnswer.None -> LogoCache.markUnsupported(key)
+                LogoAnswer.Hummingbird, LogoAnswer.None -> {
+                    LogoCache.putImageless(key, answer)
+                    if (logoKey == key) relayShowsHummingbird = answer == LogoAnswer.Hummingbird
+                }
                 // Not remembered: the next health refresh asks again.
                 LogoAnswer.Retry -> if (logoKey == key) logoKey = null
             }

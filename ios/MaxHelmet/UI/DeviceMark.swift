@@ -32,25 +32,32 @@ enum DeviceMark: String, CaseIterable, Equatable {
 }
 
 /// The assistant's mark: the owner's PNG logo from the relay when there is
-/// one, otherwise the bundled device mark. Rounded square.
+/// one, Max's hummingbird, or the bundled device mark. The bird stands free;
+/// the others are rounded squares.
 struct AssistantMarkView: View {
     var size: CGFloat = 28
 
     var body: some View {
         let theme = VisorTheme.shared
-        Group {
-            if let logo = theme.customLogo {
-                Image(uiImage: logo).resizable().scaledToFill()
-            } else {
-                Image(theme.deviceMark.assetName).resizable().scaledToFit()
+        if theme.customLogo == nil, theme.showsHummingbird {
+            Image("hummingbird").resizable().scaledToFit()
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        } else {
+            Group {
+                if let logo = theme.customLogo {
+                    Image(uiImage: logo).resizable().scaledToFill()
+                } else {
+                    Image(theme.deviceMark.assetName).resizable().scaledToFit()
+                }
             }
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+                    .strokeBorder(Visor.line, lineWidth: Visor.hairline)
+            )
+            .accessibilityHidden(true)
         }
-        .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-                .strokeBorder(Visor.line, lineWidth: Visor.hairline)
-        )
-        .accessibilityHidden(true)
     }
 }

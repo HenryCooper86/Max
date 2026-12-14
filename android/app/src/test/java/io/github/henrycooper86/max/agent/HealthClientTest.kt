@@ -82,6 +82,15 @@ class HealthClientTest {
         assertNull(relay.requests.single().headers["authorization"])
     }
 
+    @Test
+    fun `max's own svg is recognised, and only that one`() {
+        val hummingbird = java.io.File("../../brand/hummingbird.svg").readText()
+        relay.reply = { LocalRelay.Reply(200, hummingbird, "image/svg+xml") }
+        assertEquals(LogoAnswer.Hummingbird, fetchLogo())
+        relay.reply = { LocalRelay.Reply(200, hummingbird.replace("#1C7FD0", "#FF0000"), "image/svg+xml") }
+        assertEquals(LogoAnswer.None, fetchLogo())
+    }
+
     /** Only "there is no logo" is remembered; a failure on the way is asked again on the next refresh. */
     @Test
     fun `a missing logo is final and a failed request is tried again`() {
@@ -97,9 +106,9 @@ class HealthClientTest {
     }
 
     @Test
-    fun `the status and type alone settle every answer but a png`() {
+    fun `the status and type alone settle every answer but an image to read`() {
         assertEquals(LogoAnswer.None, logoAnswerFor(404, "application/json"))
-        assertEquals(LogoAnswer.None, logoAnswerFor(200, "image/svg+xml"))
+        assertNull(logoAnswerFor(200, "image/svg+xml"))
         assertEquals(LogoAnswer.None, logoAnswerFor(200, "text/html"))
         assertEquals(LogoAnswer.Retry, logoAnswerFor(500, "image/png"))
         assertEquals(LogoAnswer.Retry, logoAnswerFor(429, null))

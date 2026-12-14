@@ -219,6 +219,31 @@ final class VisorTemplateTests: XCTestCase {
         XCTAssertEqual(RelayHealthClient.classifyLogo(contentType: "image/svg+xml", data: png), .unsupported)
         XCTAssertEqual(RelayHealthClient.classifyLogo(contentType: "image/png", data: Data("<svg/>".utf8)), .unsupported)
     }
+
+    func testMaxsOwnLogoIsRecognisedAndOnlyThatOne() throws {
+        let file = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("brand/hummingbird.svg")
+        let svg = try Data(contentsOf: file)
+        XCTAssertEqual(RelayHealthClient.classifyLogo(contentType: "image/svg+xml", data: svg), .hummingbird)
+        XCTAssertEqual(RelayHealthClient.classifyLogo(contentType: "image/svg+xml", data: svg + Data(" ".utf8)), .unsupported)
+        XCTAssertNotNil(UIImage(named: "hummingbird", in: Bundle(for: VisorTheme.self), compatibleWith: nil))
+    }
+
+    /// The bird for Max, the device for an assistant of someone else's whose logo cannot be drawn.
+    func testTheMarkFollowsTheRelaysLogo() {
+        let theme = VisorTheme(defaults: freshDefaults())
+        XCTAssertTrue(theme.showsHummingbird, "before any relay has answered")
+        theme.apply(AssistantBranding(name: "Nova"))
+        XCTAssertFalse(theme.showsHummingbird)
+        theme.applyLogo(.hummingbird)
+        XCTAssertTrue(theme.showsHummingbird)
+        theme.apply(AssistantBranding(name: "Max"))
+        theme.applyLogo(.unsupported)
+        XCTAssertFalse(theme.showsHummingbird, "a Max on another device shows that device")
+        theme.applyLogo(nil)
+        XCTAssertTrue(theme.showsHummingbird)
+    }
 }
 
 final class VoiceVisualizerTests: XCTestCase {

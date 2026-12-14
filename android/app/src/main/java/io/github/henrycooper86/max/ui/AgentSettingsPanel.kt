@@ -309,7 +309,7 @@ private fun AssistantSection(viewModel: MainViewModel) {
     val backends = viewModel.voiceBackends
     SettingsGroup(tr(Str.ASSISTANT)) {
         SettingsRow(tr(Str.NAME)) {
-            DeviceLogo(viewModel.deviceProfile, viewModel.deviceKind, viewModel.logoBitmap, size = 28.dp, contentDescription = tr(Str.LOGO_DESC, "name" to viewModel.assistantName))
+            DeviceLogo(viewModel.deviceProfile, viewModel.deviceKind, viewModel.logoBitmap, viewModel.showsHummingbird, size = 28.dp, contentDescription = tr(Str.LOGO_DESC, "name" to viewModel.assistantName))
             Text(viewModel.assistantName, color = c.textSecondary, style = VisorType.body)
         }
         SettingsRow(tr(Str.DEVICE)) { Text(deviceDisplayName(viewModel.deviceProfile, viewModel.deviceLabel, viewModel.deviceKind), color = c.textSecondary, style = VisorType.body) }

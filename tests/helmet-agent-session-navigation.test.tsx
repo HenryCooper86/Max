@@ -335,6 +335,48 @@ describe("the rider's location follows every fix", () => {
     return { socket, fixAt };
   }
 
+  it("sends a location that was found after the session started, though the app knows it by then", async () => {
+    let found: PositionCallback | undefined;
+    let onFix: PositionCallback | undefined;
+    act(() => agent.stopMic());
+    vi.stubGlobal("navigator", {
+      language: "en-US",
+      geolocation: {
+        getCurrentPosition: (callback: PositionCallback) => {
+          found = callback;
+        },
+        watchPosition: (callback: PositionCallback) => {
+          onFix = callback;
+          return 1;
+        },
+        clearWatch: () => {}
+      }
+    });
+    const fix = () =>
+      ({
+        coords: { latitude: 31.2304, longitude: 121.4737, accuracy: 10 },
+        timestamp: Date.now()
+      }) as GeolocationPosition;
+    // The relay session has started; the user still has the browser's microphone question open.
+    capture.ensureMic.mockImplementationOnce(async () => {
+      found?.(fix());
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    let starting: Promise<void> | undefined;
+    act(() => {
+      starting = agent.startMic();
+    });
+    await advance(2_000);
+    await act(async () => starting);
+    expect(agent.listening).toBe(true);
+    const socket = Socket.instances.at(-1)!;
+    expect(socket.sent.filter((event) => event.type === "session.start").at(-1)).not.toHaveProperty("lat");
+    act(() => onFix?.(fix()));
+    expect(socket.sent.filter((event) => event.type === "location.update")).toEqual([
+      { type: "location.update", lat: 31.2304, lon: 121.4737 }
+    ]);
+  });
+
   it("sends a coarse fix as a location update but does not use it to guide", async () => {
     const { socket, fixAt } = await listenWithPositionWatch();
     // Navigation is waiting for a first fix.

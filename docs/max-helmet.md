@@ -460,14 +460,14 @@ With the newer Speech console, set `DOUBAO_API_KEY`. Legacy app credentials (`DO
 
 ### Weather
 
-Live weather uses [Open-Meteo](https://open-meteo.com/), which is free and needs no API key. The rider's coordinates come from the browser's geolocation prompt. If the rider declines, the live Doubao provider falls back to server-side default weather so the HUD remains useful during demos. Set an explicit default location with:
+Live weather uses [Open-Meteo](https://open-meteo.com/), which is free and needs no API key. The rider's coordinates come from the browser's geolocation prompt. If the rider declines, there is no weather, and Max says so when asked. Where every device is in one place, such as a venue, you can set that place for riders who share no location:
 
 ```bash
 DEFAULT_RIDER_LAT=
 DEFAULT_RIDER_LON=
 ```
 
-If these are blank, Max uses a built-in Seoul demo fallback. Real rider coordinates always take priority when browser geolocation is granted.
+Max then says that the weather is for the default place, not where the rider is. Real rider coordinates always take priority when browser geolocation is granted.
 
 Live sessions also re-fetch weather mid-ride every `WEATHER_REFRESH_MS` (default 10 minutes; `0` disables) and push the update to the HUD and hazard fusion, so a long ride doesn't keep showing the session-start snapshot.
 

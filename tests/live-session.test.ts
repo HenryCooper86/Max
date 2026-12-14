@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LIVE_CAPABILITIES } from "../shared/agent";
+import { config as appConfig } from "../server/config";
 import { createLogger } from "../server/logger";
 import type { EngineConfig, EngineEvents, EngineResponseMode, VoiceEngine } from "../server/providers/live/engine";
 import { createGeminiLiveEngine } from "../server/providers/live/gemini-live";
@@ -594,8 +595,42 @@ describe("live voice session", () => {
     expect(engine().config.instructions).not.toContain("20°C");
   });
 
+  it("says it has no weather until a location comes, then has the weather there at once", async () => {
+    const { client, provider, engine } = await open("manual-capable");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.of("weather")).toEqual([]);
+    expect(engine().config.instructions).toContain("没有任何天气数据");
+
+    await provider.updateLocation!(31.23, 121.47);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.of("weather")).toHaveLength(1);
+    expect(engine().instructions.at(-1)).toContain("骑手当前位置晴，20°C。");
+    expect(engine().instructions.at(-1)).not.toContain("没有任何天气数据");
+
+    // Around the corner is the same weather; another city is not.
+    await provider.updateLocation!(31.24, 121.47);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.of("weather")).toHaveLength(1);
+    await provider.updateLocation!(39.9, 116.4);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.of("weather")).toHaveLength(2);
+  });
+
+  it("calls the weather of the owner's default place just that, also after a refresh", async () => {
+    appConfig.defaultWeatherLocation = { lat: 1, lon: 2, source: "configured" };
+    try {
+      const { client, engine } = await open("manual-capable");
+      await vi.advanceTimersByTimeAsync(appConfig.weatherRefreshMs);
+      expect(client.of("weather")).toHaveLength(2);
+      expect(engine().instructions.at(-1)).toContain("服务默认地点晴");
+      expect(engine().instructions.at(-1)).not.toContain("骑手当前位置晴");
+    } finally {
+      appConfig.defaultWeatherLocation = undefined;
+    }
+  });
+
   it("folds weather into the instructions once it arrives", async () => {
-    const { client, engine } = await open("manual-capable");
+    const { client, engine } = await open("manual-capable", { start: { lat: 31.23, lon: 121.47 } });
     await vi.advanceTimersByTimeAsync(0);
     expect(client.of("weather")).toHaveLength(1);
     expect(engine().instructions.at(-1)).toContain("实时骑行情报");

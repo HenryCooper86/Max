@@ -46,7 +46,7 @@ export function describeConfig(): string[] {
       .map((entry) => entry.id)
       .join(", ")} · per-session switching ${config.voiceProviderSwitching ? "on" : "off"}`,
     `Provider credentials: ${credentialStatus()}`,
-    `Weather context: Open-Meteo best-effort + ${config.defaultWeatherLocation.source} fallback`,
+    `Weather context: Open-Meteo, for users who share their location${config.defaultWeatherLocation ? "; for others the default place" : ""}`,
     `Weather mid-ride refresh: ${config.weatherRefreshMs ? `every ${Math.round(config.weatherRefreshMs / 60000)} min` : "off"}`,
     `Wake word ("${assistant().wake.label}"): ${wakeWordActive(config.wakeWord) ? "on" : "off"}`,
     `Usage limit: ${usageLimitLine()}`,

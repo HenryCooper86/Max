@@ -16,6 +16,11 @@
   `PUBLIC_DEMO_CONCURRENT`). The relay enforces every limit and keeps no recording or transcript. The assistant is told that
   it does not know where the visitor is, and gives no weather. Off by default. See
   [the public demo](docs/configuration.md#public-demo).
+- **No made-up weather.** A user who shared no location got the weather of a place built into the relay (Seoul), and the
+  assistant could call it the weather where they are. There is now no weather until the app sends a location, and the
+  assistant says so. `DEFAULT_RIDER_LAT` and `DEFAULT_RIDER_LON` still set a place for such users; its weather is
+  named as that place's. A location that arrives after the session started now brings the weather at once on every
+  backend.
 - **The assistant hears you in noise.** The `pipeline` and `local` backends and the app demo found speech by its
   loudness, and missed it once engine or street noise came within about 10 dB. They now use Silero VAD, a small neural
   network that runs inside the relay and needs nothing installed.

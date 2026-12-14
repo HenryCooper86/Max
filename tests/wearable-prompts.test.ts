@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { assistantProfileFrom, setAssistantProfileForTests } from "../server/assistant";
-import { buildToolGroundingPrompt, buildWearerWeatherPrompt, promptAudience } from "../server/prompts";
+import { buildToolGroundingPrompt, buildNoWeatherPrompt, buildWeatherPrompt, promptAudience } from "../server/prompts";
 import { buildLiveInstructions } from "../server/providers/live/session";
 import type { SessionStartEvent } from "../server/providers/types";
 import { RiderLocationContext } from "../server/rider-location";
@@ -145,11 +145,25 @@ describe("wearer wording of the shared rules", () => {
   });
 
   it("gives the weather without riding advice", () => {
-    const text = buildWearerWeatherPrompt("rider", "晴，18°C，微风。");
+    const reading = { summary: "晴，18°C，微风。", riderAdvice: "路面湿滑，骑行小心。" };
+    const text = buildWeatherPrompt("wearer", "rider", reading);
     expect(text).toContain("[实时天气] 用户当前位置晴，18°C，微风。");
     for (const word of RIDING_WORDS) expect(text, word).not.toContain(word);
-    expect(buildWearerWeatherPrompt("configured", "晴。")).toContain("默认位置");
-    expect(buildWearerWeatherPrompt("demo", "晴。")).toContain("演示位置");
+    expect(buildWeatherPrompt("rider", "rider", reading)).toContain(
+      "[实时骑行情报] 骑手当前位置晴，18°C，微风。路面湿滑"
+    );
+  });
+
+  it("never passes the weather of the owner's default place off as the user's", () => {
+    const reading = { summary: "晴。", riderAdvice: "" };
+    for (const audience of ["rider", "wearer"] as const) {
+      const text = buildWeatherPrompt(audience, "configured", reading);
+      expect(text).toContain("服务默认地点晴。");
+      expect(text).toContain("所在地的天气");
+      expect(text).not.toContain("当前位置晴");
+      expect(buildNoWeatherPrompt(audience)).toContain("没有任何天气数据");
+    }
+    for (const word of RIDING_WORDS) expect(buildNoWeatherPrompt("wearer"), word).not.toContain(word);
   });
 
   it("names the wearer, not a rider, in the location rule", () => {

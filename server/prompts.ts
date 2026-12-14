@@ -124,7 +124,7 @@ export function buildToolGroundingPrompt(audience: PromptAudience = "rider"): st
     "除此之外没有工具：没有实时交通、附近地点搜索、车辆控制或诊断、小队消息、其他第三方音乐应用。" +
     "拨号和短信必须由骑手在手机上确认，你只说正在准备，不要说已经拨通或已经发送。" +
     "任何动作只有在系统明确返回成功之后才可以说已完成；系统没有回应之前，不要描述结果。" +
-    "导航路线、路名、转弯方向和距离只能来自系统导航提示，不要自己编造。骑手当前位置可来自系统的手机实时定位，无需启动导航；没有最新定位时如实说明，不得把默认或演示天气地点当作骑手位置。" +
+    "导航路线、路名、转弯方向和距离只能来自系统导航提示，不要自己编造。骑手当前位置可来自系统的手机实时定位，无需启动导航；没有最新定位时如实说明，不得把默认天气地点当作骑手位置。" +
     "骑手在录像或导航后说‘取消’、‘停一下’或 cancel it 时，系统会根据当前动作处理；你必须等待系统结果，不能自行声称已经停止。"
   );
 }
@@ -141,7 +141,7 @@ const WEARER_TOOL_GROUNDING =
   "除了这些设备动作和系统提供给你的工具之外，你没有其他能力：没有实时交通、附近地点搜索、其他第三方音乐应用。" +
   "拨号和短信必须由用户在手机上确认，你只说正在准备，不要说已经拨通或已经发送。" +
   "任何动作只有在系统明确返回成功之后才可以说已完成；系统没有回应之前，不要描述结果。" +
-  "导航路线、路名、转弯方向和距离只能来自系统导航提示，不要自己编造。用户当前位置可来自系统的手机实时定位，无需启动导航；没有最新定位时如实说明，不得把默认或演示天气地点当作用户位置。" +
+  "导航路线、路名、转弯方向和距离只能来自系统导航提示，不要自己编造。用户当前位置可来自系统的手机实时定位，无需启动导航；没有最新定位时如实说明，不得把默认天气地点当作用户位置。" +
   "用户在录像或导航后说‘取消’、‘停一下’或 cancel it 时，系统会根据当前动作处理；你必须等待系统结果，不能自行声称已经停止。";
 
 /** The wording a device's rules use: a helmet's wearer is riding, nobody else is. */
@@ -149,10 +149,32 @@ export function promptAudience(profile: { preset: { family: string } }): PromptA
   return profile.preset.family === "helmet" ? "rider" : "wearer";
 }
 
-/** Live weather for a wearer who is not riding: the facts, without the riding advice. */
-export function buildWearerWeatherPrompt(location: "rider" | "configured" | "demo", summary: string): string {
-  const label = location === "rider" ? "用户当前位置" : location === "configured" ? "默认位置" : "演示位置";
-  return `\n\n[实时天气] ${label}${summary}当对方询问天气或风力时，只基于这条真实数据简短回答。`;
+/** Live weather: with the riding advice for a rider, and the facts alone for anybody else. */
+export function buildWeatherPrompt(
+  audience: PromptAudience,
+  source: "rider" | "configured",
+  weather: { summary: string; riderAdvice: string }
+): string {
+  const riding = audience === "rider";
+  const who = riding ? "骑手" : "用户";
+  const place = source === "rider" ? `${who}当前位置` : "服务默认地点";
+  return (
+    `\n\n[${riding ? "实时骑行情报" : "实时天气"}] ${place}${weather.summary}${riding ? weather.riderAdvice : ""}` +
+    `当${who}询问天气或风力时，只基于这条真实数据简短回答。` +
+    // Without this the model calls it the weather "where you are".
+    (source === "rider"
+      ? ""
+      : `${who}没有提供位置，这不是${who}所在地的天气：回答时必须说明这是默认地点的天气，不要说成“你那里”或“当前位置”。`)
+  );
+}
+
+/** For a session with no place to give the weather of. */
+export function buildNoWeatherPrompt(audience: PromptAudience): string {
+  const who = audience === "rider" ? "骑手" : "用户";
+  return (
+    `\n\n[天气] 还没有收到${who}的位置，所以没有任何天气数据。被问到天气或风力时如实说明，` +
+    `请${who}允许应用使用定位；不要猜测天气，也不要猜测${who}在哪里。`
+  );
 }
 
 const SESSION_LANGUAGE_NAMES: Record<string, { zh: string; en: string }> = {

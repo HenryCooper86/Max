@@ -9,6 +9,7 @@ import {
 } from "../../../shared/agent";
 import { type AdasSeverity } from "../../../shared/adas";
 import {
+  approxDistanceKm,
   buildDeviceContextSummary,
   buildRideContextSummary,
   combineHazardLevels,
@@ -43,6 +44,7 @@ import {
   type AssistantProfile
 } from "../../assistant";
 import { config as appConfig } from "../../config";
+import type { WeatherLocation } from "../../runtime-config";
 import {
   branchTaken,
   collected,
@@ -71,7 +73,8 @@ import {
   buildSessionLanguagePrompt,
   buildToolGroundingPrompt,
   TOOL_ANNOUNCE_RULE,
-  buildWearerWeatherPrompt,
+  buildNoWeatherPrompt,
+  buildWeatherPrompt,
   promptAudience,
   sessionLanguage
 } from "../../prompts";
@@ -512,8 +515,9 @@ export function createLiveProvider(
   let rideContext: RideContext = { mode: "ride", scenario: "commute" };
   let memory: SessionMemory = createSessionMemory("ride");
   let weatherRole = "";
-  let weatherLocation: { lat: number; lon: number; source: "rider" | "configured" | "demo" } =
-    appConfig.defaultWeatherLocation;
+  /** None until the app sends a location, unless the owner set a place for users who share none. */
+  let weatherLocation: WeatherLocation | undefined = appConfig.defaultWeatherLocation;
+  let placeUnknown = false;
   let weatherEpoch = 0;
   let weatherTimer: NodeJS.Timeout | undefined;
   const riderLocation = new RiderLocationContext(appConfig.amapApiKey);
@@ -813,7 +817,8 @@ export function createLiveProvider(
       rideContext,
       memory,
       previousConversation,
-      weatherRole,
+      weatherRole:
+        weatherRole || general || placeUnknown || weatherLocation ? weatherRole : buildNoWeatherPrompt(audience()),
       locationRole: riderLocation.isFresh() ? riderLocation.role(audience()) : "",
       wakeWord: wakeWordEnabled,
       trustedContext,
@@ -2236,14 +2241,12 @@ export function createLiveProvider(
   // ---- Weather --------------------------------------------------------------
 
   async function refreshWeather(announce: boolean): Promise<void> {
-    const epoch = ++weatherEpoch;
     const location = weatherLocation;
+    if (!location) return;
+    const epoch = ++weatherEpoch;
     try {
       const weather = await fetchWeather(location.lat, location.lon);
       if (closed || epoch !== weatherEpoch) return;
-      const riding = audience() === "rider";
-      const label =
-        location.source === "rider" ? "骑手当前位置" : location.source === "configured" ? "默认位置" : "演示位置";
       send({
         type: "weather",
         description: weather.description,
@@ -2253,14 +2256,11 @@ export function createLiveProvider(
         riskLevel: weather.riskLevel,
         riderAdvice: weather.riderAdvice
       });
-      weatherRole = riding
-        ? `\n\n[实时骑行情报] ${label}${weather.summary}` +
-          `${weather.riderAdvice}当对方询问天气或风力时，只基于这条真实数据简短回答。`
-        : buildWearerWeatherPrompt(location.source, weather.summary);
+      weatherRole = buildWeatherPrompt(audience(), location.source, weather);
       if (announce) {
         status(
           "ready",
-          `已接入${location.source === "rider" ? "实时" : label}天气：${weather.description} ${weather.temperatureC}°C`
+          `已接入${location.source === "rider" ? "实时" : "默认地点"}天气：${weather.description} ${weather.temperatureC}°C`
         );
       }
       refreshInstructions();
@@ -3364,6 +3364,7 @@ export function createLiveProvider(
       previousConversation = context?.previousConversation;
       captureNavigationStop = context?.captureNavigationStop;
       trustedContext = context?.trustedContext;
+      placeUnknown = Boolean(context?.placeUnknown);
       sessionContext = context;
       sessionTools = context?.sessionTools ?? [];
       builtinTools = createBuiltinTools();
@@ -3449,7 +3450,7 @@ export function createLiveProvider(
         durationTimer.unref?.();
       }
 
-      if (general || context?.placeUnknown) return;
+      if (general || placeUnknown) return;
       void refreshWeather(true);
       if (appConfig.weatherRefreshMs > 0) {
         weatherTimer = setInterval(() => void refreshWeather(false), appConfig.weatherRefreshMs);
@@ -3573,7 +3574,14 @@ export function createLiveProvider(
         rideContext = { ...rideContext, speedKmh: speed };
         emitRideContext();
       }
+      const previous = weatherLocation;
       weatherLocation = { lat, lon, source: "rider" };
+      // The first location, or one far enough away for other weather (20 km), does not wait for the next refresh.
+      if (previous?.source !== "rider" || approxDistanceKm(previous, weatherLocation) >= 20) {
+        // What is known is another place's.
+        weatherRole = "";
+        void refreshWeather(false);
+      }
       await riderLocation.update(lat, lon);
       refreshInstructions();
     },

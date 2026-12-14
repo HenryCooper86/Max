@@ -285,7 +285,11 @@ export function WebSettingsSheet({ agent, amapConsent, appearance, onClose }: Pr
           ) : (
             <Row
               label={t("settings.weather")}
-              detail={localized(language, "开启免提后接入定位天气。", "Turn on hands-free to load location weather.")}
+              detail={localized(
+                language,
+                "开启免提并允许定位后显示当地天气。",
+                "Turn on hands-free and allow location to see local weather."
+              )}
             />
           )}
         </Section>

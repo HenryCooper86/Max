@@ -14,7 +14,8 @@ import {
   buildLanguageInteractionPrompt,
   buildSessionLanguagePrompt,
   buildToolGroundingPrompt,
-  buildWearerWeatherPrompt,
+  buildNoWeatherPrompt,
+  buildWeatherPrompt,
   promptAudience,
   sessionLanguage
 } from "../prompts";
@@ -34,6 +35,7 @@ import { DOUBAO_CAPABILITIES } from "../../shared/agent";
 import { type AdasSeverity } from "../../shared/adas";
 import { containsWakePhrase, WAKE_FOLLOWUP_MAX_CHAIN_MS, WAKE_FOLLOWUP_WINDOW_MS } from "../../shared/wake";
 import { config as appConfig } from "../config";
+import type { WeatherLocation } from "../runtime-config";
 import {
   DEVICE_ACTION_TIERS,
   DeviceActivityContext,
@@ -614,7 +616,8 @@ export function createDoubaoProvider(
   // Where the rider is, for weather. Seeded at session.start, then kept fresh
   // by mid-ride location.update events so a long ride's weather doesn't stay
   // pinned to the start point.
-  let weatherLocation: { lat: number; lon: number; source: "rider" | "configured" | "demo" } | undefined;
+  let weatherLocation: WeatherLocation | undefined;
+  let placeUnknown = false;
   let weatherRequestEpoch = 0;
   // Wake-word ("Max") gating. The rider transcript for the current turn
   // accumulates in riderTurnText; addressedUntil holds the conversation window.
@@ -1273,6 +1276,12 @@ export function createDoubaoProvider(
     };
   }
 
+  /** The weather the model has, or that it has none. */
+  function weatherRole(): string {
+    if (currentWeatherRole || general || placeUnknown || weatherLocation) return currentWeatherRole;
+    return buildNoWeatherPrompt(promptAudience(assistant()));
+  }
+
   /** What the model is told of where the wearer is: nothing, for a software assistant. */
   function locationRole(): string {
     return general ? "" : riderLocation.role();
@@ -1285,7 +1294,7 @@ export function createDoubaoProvider(
     const full = buildDoubaoSessionConfig(
       currentDoubaoConfig(
         config,
-        config.baseSystemRole + currentWeatherRole + locationRole() + buildPhoneSpeedPrompt(phoneSpeedKmh),
+        config.baseSystemRole + weatherRole() + locationRole() + buildPhoneSpeedPrompt(phoneSpeedKmh),
         false
       )
     );
@@ -2075,11 +2084,7 @@ export function createDoubaoProvider(
         windSpeedKmh: weather.windSpeedKmh,
         riskLevel: weather.riskLevel
       });
-      currentWeatherRole =
-        promptAudience(assistant()) === "rider"
-          ? `\n\n[实时骑行情报] 骑手当前位置${weather.summary}` +
-            `${weather.riderAdvice}当骑手询问天气或风力时，只基于这条实时数据简短回答。`
-          : buildWearerWeatherPrompt("rider", weather.summary);
+      currentWeatherRole = buildWeatherPrompt(promptAudience(assistant()), location.source, weather);
       updateProviderConfig();
     } catch {
       if (!closedByProvider && epoch === weatherRequestEpoch) {
@@ -2190,8 +2195,8 @@ export function createDoubaoProvider(
           // Fold in the concurrently-fetched weather if it is back within a short grace, then start the
           // session. Doubao sends nothing until StartSession, so waiting here only defers our own next send.
           await settledWithin(config.weatherRolePromise, WEATHER_START_GRACE_MS);
-          weatherRoleAtStart = currentWeatherRole;
-          let systemRole = config.baseSystemRole + currentWeatherRole + locationRole();
+          weatherRoleAtStart = weatherRole();
+          let systemRole = config.baseSystemRole + weatherRoleAtStart + locationRole();
           if (resumedSession) {
             // Context replay for an in-place upstream reconnect: same ride, same
             // conversation — carry the live session memory forward and stop the
@@ -2223,7 +2228,7 @@ export function createDoubaoProvider(
           providerDialogId = stringField(sessionPayload, "dialog_id") ?? providerDialogId;
           sessionReady = true;
           // Weather that came back after StartSession went out joins now.
-          if (currentWeatherRole !== weatherRoleAtStart) updateProviderConfig();
+          if (weatherRole() !== weatherRoleAtStart) updateProviderConfig();
           // A fresh upstream session carries on no reply of the old one, nor its turn: what the
           // close handler had to show of them is shown, and the next turn begins at the next AsrInfo.
           // Until then nothing is under way for a relay line to cut, and nothing to truncate.
@@ -2940,14 +2945,14 @@ export function createDoubaoProvider(
       // Best-effort: fold live weather for the rider's location into the agent
       // context so weather questions are answered with real data. A failure
       // here never blocks the session — the agent just answers generically.
-      // Always resolved: a rider location wins, otherwise the configured or demo
-      // fallback (see config.resolveDefaultWeatherLocation), so there is no
-      // "no weather location" branch to handle here.
+      // The rider's own location wins, then the place the owner set. With neither
+      // there is no weather until the app sends a location (updateLocation).
       // A software assistant gets neither: it has no use for the user's position, and looking
       // it up would spend the relay owner's quota.
       // Nor does anybody whose place will stay unknown.
+      placeUnknown = Boolean(context?.placeUnknown);
       const initialLocation =
-        general || context?.placeUnknown
+        general || placeUnknown
           ? undefined
           : typeof event.lat === "number" && typeof event.lon === "number"
             ? { lat: event.lat, lon: event.lon, source: "rider" as const }
@@ -2969,12 +2974,6 @@ export function createDoubaoProvider(
         try {
           const weather = await fetchRiderWeather(initialLocation.lat, initialLocation.lon);
           if (closedByProvider || initialWeatherEpoch !== weatherRequestEpoch) return currentWeatherRole;
-          const locationLabel =
-            initialLocation.source === "rider"
-              ? "骑手当前位置"
-              : initialLocation.source === "configured"
-                ? "默认位置"
-                : "演示位置";
           sendClient({
             type: "weather",
             description: weather.description,
@@ -2987,13 +2986,9 @@ export function createDoubaoProvider(
           sendClient({
             type: "status",
             state: "ready",
-            detail: `已接入${initialLocation.source === "rider" ? "实时" : locationLabel}天气：${weather.description} ${weather.temperatureC}°C`
+            detail: `已接入${initialLocation.source === "rider" ? "实时" : "默认地点"}天气：${weather.description} ${weather.temperatureC}°C`
           });
-          currentWeatherRole =
-            promptAudience(assistant()) === "rider"
-              ? `\n\n[实时骑行情报] ${locationLabel}${weather.summary}` +
-                `${weather.riderAdvice}当骑手询问天气或风力时，只基于这条真实数据简短回答。`
-              : buildWearerWeatherPrompt(initialLocation.source, weather.summary);
+          currentWeatherRole = buildWeatherPrompt(promptAudience(assistant()), initialLocation.source, weather);
           return currentWeatherRole;
         } catch {
           if (closedByProvider || initialWeatherEpoch !== weatherRequestEpoch) return currentWeatherRole;
@@ -3008,7 +3003,7 @@ export function createDoubaoProvider(
       // (kept fresh by location.update events). UpdateConfig keeps the model's
       // location and weather context aligned
       // with the HUD during the same live session.
-      if (initialLocation && appConfig.weatherRefreshMs > 0) {
+      if (!general && !placeUnknown && appConfig.weatherRefreshMs > 0) {
         weatherRefreshTimer = setInterval(() => void refreshWeather("interval"), appConfig.weatherRefreshMs);
       }
 

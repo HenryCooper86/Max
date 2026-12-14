@@ -1,17 +1,11 @@
 import "dotenv/config";
 import { resolveVoiceProviderId, type VoiceProviderId } from "./providers/catalog";
-type WeatherLocation = {
+
+/** Where a weather reading is from: the user's own place, or the one the owner set for users who share none. */
+export type WeatherLocation = {
   lat: number;
   lon: number;
-  source: "configured" | "demo";
-};
-
-const DEMO_WEATHER_LOCATION = {
-  // Seoul City Hall, close to the Lightsail test region and useful for demos
-  // when browser geolocation is denied.
-  lat: 37.5665,
-  lon: 126.978,
-  source: "demo" as const
+  source: "rider" | "configured";
 };
 
 /** Backend configuration resolved from environment variables at startup. */
@@ -121,15 +115,16 @@ function resolveBoundedInt(raw: string | undefined, fallback: number, min: numbe
   return Math.min(max, Math.max(min, Math.round(value)));
 }
 
-function resolveDefaultWeatherLocation(): WeatherLocation {
+/** Undefined unless the owner set one: weather from anywhere else would be taken for the user's own. */
+function resolveDefaultWeatherLocation(): WeatherLocation | undefined {
   const latValue = process.env.DEFAULT_RIDER_LAT?.trim() || process.env.WEATHER_DEFAULT_LAT?.trim();
   const lonValue = process.env.DEFAULT_RIDER_LON?.trim() || process.env.WEATHER_DEFAULT_LON?.trim();
-  if (!latValue || !lonValue) return DEMO_WEATHER_LOCATION;
+  if (!latValue || !lonValue) return undefined;
 
   const lat = Number(latValue);
   const lon = Number(lonValue);
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return DEMO_WEATHER_LOCATION;
-  if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return DEMO_WEATHER_LOCATION;
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return undefined;
+  if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return undefined;
   return { lat, lon, source: "configured" };
 }
 

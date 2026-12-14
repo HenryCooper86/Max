@@ -305,6 +305,8 @@ export function useHelmetAgent() {
   const testingRunIdRef = useRef(storedSettings.testingRunId ?? "");
   const testingAssignmentIdRef = useRef(storedSettings.testingAssignmentId ?? "");
   const locationRef = useRef<RiderLocation | null>(null);
+  /** What this relay session was told: a location found after session.start is still owed to it. */
+  const relayLocationRef = useRef<RiderLocation | null>(null);
   // Timestamp of the newest fix accepted into locationRef. Survives hands-free
   // restarts, so an older cached fix can never roll the position back.
   const lastLocationAtRef = useRef<number | null>(null);
@@ -755,6 +757,7 @@ export function useHelmetAgent() {
         // restored/previous-session turn could tag the wrong turn.
         setFeedbackFloorId(transcriptTurnRef.current);
         const location = locationRef.current;
+        relayLocationRef.current = location;
         const sessionEqualizer = equalizerForSession(
           equalizerRef.current,
           equalizerOptionsRef.current,
@@ -1604,7 +1607,6 @@ export function useHelmetAgent() {
     if (typeof navigator === "undefined" || !navigator.geolocation?.watchPosition) return;
 
     let lastSentAt = 0;
-    let lastSent: RiderLocation | null = locationRef.current;
     const watchId = navigator.geolocation.watchPosition(
       (position) => {
         const next = { lat: position.coords.latitude, lon: position.coords.longitude };
@@ -1626,17 +1628,18 @@ export function useHelmetAgent() {
         lastLocationAtRef.current = timestamp;
         locationRef.current = next;
         const now = Date.now();
-        if (now - lastSentAt < LOCATION_UPDATE_MIN_INTERVAL_MS) return;
+        const lastSent = relayLocationRef.current;
+        if (lastSent && now - lastSentAt < LOCATION_UPDATE_MIN_INTERVAL_MS) return;
         if (lastSent && approxDistanceKm(lastSent, next) < LOCATION_UPDATE_MIN_MOVE_KM) return;
         const socket = socketRef.current;
         if (socket?.readyState === WebSocket.OPEN) {
           socket.send(JSON.stringify({ type: "location.update", lat: next.lat, lon: next.lon }));
           lastSentAt = now;
-          lastSent = next;
+          relayLocationRef.current = next;
         }
       },
       () => {
-        /* denied/unavailable — session-start coordinates (or the server default) stay in effect */
+        /* denied/unavailable — session-start coordinates, if any, stay in effect */
       },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 10_000 }
     );

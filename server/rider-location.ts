@@ -13,7 +13,7 @@ export function asksCurrentLocation(text: string): boolean {
 }
 
 /** Session-local, never persisted or logged. Only device fixes count as rider
- * location; configured/demo weather coordinates must never enter this class. */
+ * location; the owner's default weather place must never enter this class. */
 export class RiderLocationContext {
   private fix?: GeoPoint & { receivedAt: number };
   private address?: { point: GeoPoint; text: string };
@@ -44,7 +44,7 @@ export class RiderLocationContext {
 
   role(audience: PromptAudience = "rider"): string {
     const who = audience === "rider" ? "骑手" : "用户";
-    return `\n\n[手机实时定位] ${this.answer()}这是手机提供的位置，与导航是否启动无关。只能复述此定位，不得猜测街道、门牌或地点；默认/演示天气地点不是${who}位置。`;
+    return `\n\n[手机实时定位] ${this.answer()}这是手机提供的位置，与导航是否启动无关。只能复述此定位，不得猜测街道、门牌或地点；默认天气地点不是${who}位置。`;
   }
 
   async update(lat: number, lon: number): Promise<void> {

@@ -43,8 +43,8 @@ class MainActivity : ComponentActivity(), DeviceActivityHost {
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
             // Mic is required; location, Bluetooth, and notifications are
-            // best-effort (the relay falls back to demo weather without
-            // coordinates, and audio falls back to the phone mic/speaker).
+            // best-effort (without coordinates there is no
+            // weather, and audio falls back to the phone mic/speaker).
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 viewModel.toggleHandsFree()
             }

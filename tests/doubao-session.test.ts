@@ -43,6 +43,7 @@ const { MockWebSocket, upstreamInstances } = vi.hoisted(() => {
 vi.mock("ws", () => ({ WebSocket: MockWebSocket }));
 
 import { assistantProfileFrom, DEFAULT_ASSISTANT_PROFILE, setAssistantProfileForTests } from "../server/assistant";
+import { config as appConfig } from "../server/config";
 import { createDoubaoProvider } from "../server/providers/doubao";
 import type { ProviderSessionContext, SessionStartEvent } from "../server/providers/types";
 import type { ResumeState } from "../server/session-resume";
@@ -641,16 +642,49 @@ describe("createDoubaoProvider — carrying a conversation across a dropped conn
     }
   });
 
-  it("looks up no weather for someone whose place nobody knows", async () => {
+  it("looks up no weather without a place, and says so unless the place will stay unknown", async () => {
     setAssistantProfileForTests(DEFAULT_ASSISTANT_PROFILE);
-    const lookups = async (context: ProviderSessionContext) => {
-      const { provider } = await open(context, { lat: undefined, lon: undefined }, false);
-      const asked = vi.mocked(fetch).mock.calls.length;
+    const nowhere = { lat: undefined, lon: undefined };
+    const roleOf = (upstream: { sent: unknown[] }) =>
+      metadataOf(upstream.sent.at(-1) as Buffer).dialog.system_role as string;
+
+    const app = await open({}, nowhere, false);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(roleOf(app.upstream)).toContain("没有任何天气数据");
+    await app.provider.close();
+
+    // The homepage demo has its own wording, and no location to allow.
+    const demo = await open({ placeUnknown: true }, nowhere, false);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(roleOf(demo.upstream)).not.toContain("没有任何天气数据");
+    await demo.provider.close();
+  });
+
+  it("calls the weather of the owner's default place just that, also after a refresh", async () => {
+    setAssistantProfileForTests(DEFAULT_ASSISTANT_PROFILE);
+    appConfig.defaultWeatherLocation = { lat: 1, lon: 2, source: "configured" };
+    const refreshMs = appConfig.weatherRefreshMs;
+    appConfig.weatherRefreshMs = 30;
+    try {
+      const { provider, upstream } = await open({}, { lat: undefined, lon: undefined });
+      const before = upstream.sent.length;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => ({
+          ok: true,
+          json: async () => ({ current: { temperature_2m: 21, weather_code: 0, wind_speed_10m: 5, is_day: 1 } })
+        }))
+      );
+      await vi.waitFor(() => expect(upstream.sent.length).toBeGreaterThan(before));
+      const role = metadataOf(upstream.sent.at(-1) as Buffer).dialog.system_role as string;
+      expect(role).toContain("服务默认地点");
+      expect(role).toContain("所在地的天气");
+      expect(role).not.toContain("[实时骑行情报] 骑手当前位置");
       await provider.close();
-      return asked;
-    };
-    expect(await lookups({})).toBeGreaterThan(0);
-    expect(await lookups({ placeUnknown: true })).toBe(0);
+    } finally {
+      appConfig.defaultWeatherLocation = undefined;
+      appConfig.weatherRefreshMs = refreshMs;
+    }
   });
 
   it("is told what the owner's backend or the relay says about the session", async () => {

@@ -1,4 +1,4 @@
-import { Check, Copy, Pause, Play } from "@phosphor-icons/react";
+import { Pause, Play } from "@phosphor-icons/react";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { VoiceVisualizer } from "../../shared/agent";
 import { ArchitectureDiagram } from "../architecture/Diagram";
@@ -10,10 +10,11 @@ import { VisorVisual } from "../components/VisorVisual";
 import { VisualizerPreview } from "../components/VisualizerPicker";
 import { VoiceEqualizerPanel } from "../components/VoiceEqualizerPanel";
 import { SETUP_COMMANDS } from "../lib/assistant-config";
-import { BACKENDS, BUILT_IN_EQUALIZER, DEVICES, deviceLogoUrl, findDevice } from "../lib/device-catalog";
+import { BACKENDS, builtInEqualizerFor, DEVICES, deviceLogoUrl, findDevice } from "../lib/device-catalog";
 import { localized } from "../lib/i18n";
 import { APP_PATH, ARCHITECTURE_PATH, BUILD_PATH, REPOSITORY_URL } from "../lib/routes";
 import { useOnScreen, useScrollReveal, useSectionMood, useTyped } from "./motion";
+import { CopyButton } from "./CopyButton";
 import { PhoneAppsSection } from "./PhoneAppsSection";
 import { StudioSection } from "./StudioSection";
 import { VoiceStage } from "./VoiceStage";
@@ -21,30 +22,6 @@ import { Mascot, mascotMoodFor } from "../components/Mascot";
 import { useScriptedDemo } from "../lib/scripted-demo";
 import { TEMPLATES } from "../lib/templates";
 import { VISUALIZERS } from "../lib/visualizer";
-
-/** Copies text and says so for a moment. */
-export function CopyButton({ text, label }: { text: string; label: string }) {
-  const { language } = useLanguage();
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      type="button"
-      className="siteButton quiet small"
-      onClick={() => {
-        void navigator.clipboard?.writeText(text).then(
-          () => {
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1600);
-          },
-          () => setCopied(false)
-        );
-      }}
-    >
-      {copied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
-      {copied ? localized(language, "已复制", "Copied") : label}
-    </button>
-  );
-}
 
 function Hero({
   signedIn,
@@ -338,7 +315,7 @@ function LookAndSound() {
           <h3>{say("十段均衡器", "A ten-band equaliser")}</h3>
           <p>{say("十五个预设，也可以自己调。", "Fifteen presets, or set each band yourself.")}</p>
           <VoiceEqualizerPanel
-            options={{ ...BUILT_IN_EQUALIZER, adjustable: false, default: { preset: "wind" } }}
+            options={{ ...builtInEqualizerFor(language), adjustable: false, default: { preset: "wind" } }}
             value={null}
             onChange={() => {}}
             enabled

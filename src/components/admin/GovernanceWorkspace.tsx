@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import type { TesterSessionSummary } from "../../../shared/agent";
 import {
+  DEFAULT_TESTING_POLICY,
+  DEFAULT_TESTING_POLICY_DESCRIPTION_ZH,
   findTestingTestCase,
   TESTING_PLATFORMS,
   type TestingAssignment,
@@ -689,7 +691,11 @@ function PolicyWorkbenchView({ user, data }: Omit<Props, "view">) {
           <div className="activePolicyCard">
             <span>{localized(language, "当前生效策略", "Active policy")}</span>
             <strong>{activePolicy.version}</strong>
-            <p>{activePolicy.description}</p>
+            <p>
+              {activePolicy.description === DEFAULT_TESTING_POLICY.description
+                ? localized(language, DEFAULT_TESTING_POLICY_DESCRIPTION_ZH, activePolicy.description)
+                : activePolicy.description}
+            </p>
             <small>
               {localized(language, "已批准基线：", "Approved baseline: ")}
               {data.operations?.approvedBaselineBuild ?? localized(language, "尚未选择", "Not selected")}

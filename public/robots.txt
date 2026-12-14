@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Disallow: /auth/
+Disallow: /testing/
+Disallow: /v1/
+Disallow: /cloud/
+Disallow: /telephony/
+Disallow: /health
+Disallow: /ready
+Disallow: /metrics

@@ -1,9 +1,10 @@
 // Top-level surfaces. The public landing page is the root; the assistant app
 // (sign-in gate, voice HUD, Testing and Admin workspaces) lives under /app;
 // the public configurator is /build, what it costs is /pricing, and how it is built is /architecture. The relay
-// serves index.html for every path, so this is decided in the browser before anything heavy loads.
+// serves index.html for these paths (status 404 for any other, which shows the not-found page), so this is decided
+// in the browser before anything heavy loads. server/public-pages.ts lists the same paths for the relay.
 
-type Surface = "landing" | "build" | "pricing" | "architecture" | "app" | "console";
+type Surface = "landing" | "build" | "pricing" | "architecture" | "app" | "console" | "notFound";
 
 export const APP_PATH = "/app";
 export const BUILD_PATH = "/build";
@@ -37,5 +38,5 @@ export function resolveRoute(location: { pathname: string; hash: string; search?
   if (path === "/" && new URLSearchParams(location.search ?? "").has("invite")) {
     return { surface: "app", redirect: `${APP_PATH}${location.search ?? ""}${location.hash}` };
   }
-  return { surface: "landing" };
+  return { surface: path === "/" ? "landing" : "notFound" };
 }

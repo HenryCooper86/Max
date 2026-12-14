@@ -1,7 +1,6 @@
 import express from "express";
 import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import http from "node:http";
-import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { existsSync, promises as fsPromises } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -175,7 +174,8 @@ import type { AgentProvider, ProviderTelemetry } from "./providers/types";
 import { AgentSessionController } from "./session-controller";
 import { markClientActivity, startWatchdog, trackClient } from "./watchdog";
 import type { Logger } from "./logger";
-import { staticCacheControl } from "./static-cache";
+import { cloudPublicUrl, relayPublicUrl } from "./cloud/context";
+import { registerClientRoutes } from "./public-pages";
 import { analysisModelFromEnv } from "./conversation-analysis";
 import { summarizeMemory } from "./memory-summary";
 import {
@@ -1798,22 +1798,9 @@ registerAmapRoutes(app);
 // Vite dev server handles this instead and proxies /health and /agent here.
 const clientDir = fileURLToPath(new URL("../dist", import.meta.url));
 if (existsSync(clientDir)) {
-  app.use(
-    express.static(clientDir, {
-      setHeaders: (res, filePath) => {
-        // Vite's content-hashed bundles (…/assets/) are safe to cache forever.
-        // Fixed-name fonts revalidate so a deploy can safely replace them;
-        // content-hashed bundles remain immutable for one year.
-        res.setHeader("Cache-Control", staticCacheControl(filePath));
-      }
-    })
-  );
-  app.use((_req, res) => {
-    // The HTML shell points at hashed bundles and must revalidate so a deploy
-    // never leaves a returning rider pinned to yesterday's asset names.
-    res.setHeader("Cache-Control", "no-cache, max-age=0, must-revalidate");
-    res.sendFile(path.join(clientDir, "index.html"));
-  });
+  // The address canonical links and previews carry is the operator's own
+  // setting, never the Host header, which any client can choose.
+  registerClientRoutes(app, clientDir, () => relayPublicUrl() ?? cloudPublicUrl());
 }
 
 // Keep malformed/oversized JSON failures machine-readable and avoid Express's

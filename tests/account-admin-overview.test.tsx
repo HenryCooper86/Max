@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import type { TesterSessionSummary, TestingStats } from "../shared/agent";
 import type { TestingOperationsSnapshot, TestingPolicy, TestingRun } from "../shared/testing";
 import { AdminOverview } from "../src/components/admin/AdminOverview";
+import { LanguageProvider } from "../src/components/LanguageToggle";
 import { useAdminTestingData, type AdminTestingData } from "../src/components/admin/useAdminTestingData";
 import type { ApiResult } from "../src/lib/api-client";
 import {
@@ -211,6 +212,33 @@ afterEach(async () => {
 });
 
 describe("AdminOverview (administration home)", () => {
+  it("counts one account and one invite in the singular in English", async () => {
+    vi.stubGlobal("localStorage", { getItem: () => "en-US", setItem: () => undefined });
+    const now = Date.now();
+    const mount = async (users: AuthUser[], invites: InviteInfo[]) => {
+      vi.mocked(adminAccountApi.fetchOverview).mockResolvedValueOnce(success(accountOverview(users, invites)));
+      await act(async () => {
+        renderer = create(
+          <LanguageProvider>
+            <AdminOverview
+              user={accountUser("admin")}
+              onAuthenticationExpired={vi.fn()}
+              onOpenAccounts={vi.fn()}
+              onOpenAudit={vi.fn()}
+            />
+          </LanguageProvider>
+        );
+      });
+      await flush();
+      return text(renderer!.root);
+    };
+    expect(await mount([accountUser("admin")], [accountInvite("1234567890123456", now + 86_400_000)])).toContain(
+      "1 account · 1 usable invite"
+    );
+    await act(async () => renderer?.unmount());
+    expect(await mount([accountUser("admin"), accountUser("alice")], [])).toContain("2 accounts · 0 usable invites");
+  });
+
   it("summarizes accounts, usable vs expired invites and recent account activity", async () => {
     const now = Date.now();
     vi.mocked(adminAccountApi.fetchOverview).mockResolvedValueOnce(

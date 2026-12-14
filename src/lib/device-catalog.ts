@@ -331,3 +331,34 @@ export const BUILT_IN_EQUALIZER: VoiceEqualizerOptions = {
     preset("soft", "Soft", "Gentle highs for sensitive ears.", [1, 1, 1, 0, 0, -1, -2, -3, -4, -5], -1)
   ]
 };
+
+const EQUALIZER_PRESET_ZH: Record<string, { label: string; description: string }> = {
+  flat: { label: "平直", description: "保持语音后端输出的原样。" },
+  clarity: { label: "清晰", description: "提亮辅音，让语音更容易听清。" },
+  wind: { label: "头盔 · 风噪", description: "压低被风声和引擎声盖住的低频，把人声频段推出来。" },
+  "open-ear": { label: "开放式眼镜", description: "补上小型开放式扬声器丢失的厚度。" },
+  outdoor: { label: "户外", description: "声音靠前、音量更大，适合街头和山路。" },
+  warm: { label: "温暖", description: "更柔和圆润，适合安静的房间和长时间收听。" },
+  quiet: { label: "安静", description: "音量更低、更轻柔，不打扰身边的人。" },
+  night: { label: "夜间", description: "平滑低沉，磨去刺耳的棱角。" },
+  loud: { label: "响亮", description: "低频和高频更饱满，音量更大。" },
+  "bass-boost": { label: "低音增强", description: "低频更有分量。" },
+  "treble-boost": { label: "高音增强", description: "更明亮，空气感更足。" },
+  vocal: { label: "人声", description: "中频靠前，像播音员的声音。" },
+  radio: { label: "收音机", description: "小喇叭收音机的声音。" },
+  telephone: { label: "电话", description: "窄频带，像电话线路里的声音。" },
+  soft: { label: "柔和", description: "高频温和，适合敏感的耳朵。" }
+};
+
+const BUILT_IN_EQUALIZER_ZH: VoiceEqualizerOptions = {
+  ...BUILT_IN_EQUALIZER,
+  presets: BUILT_IN_EQUALIZER.presets.map((entry) => {
+    const zh = EQUALIZER_PRESET_ZH[entry.id];
+    return zh ? { ...entry, label: zh.label, description: zh.description } : entry;
+  })
+};
+
+/** The built-in equaliser offer with preset names and notes in the interface language. */
+export function builtInEqualizerFor(language: string): VoiceEqualizerOptions {
+  return language === "en-US" ? BUILT_IN_EQUALIZER : BUILT_IN_EQUALIZER_ZH;
+}

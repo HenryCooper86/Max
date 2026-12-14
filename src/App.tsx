@@ -263,8 +263,14 @@ function AppContent() {
   const assistantKey = JSON.stringify(agent.health?.assistant ?? null);
   const assistant = useMemo(() => resolveAssistant(JSON.parse(assistantKey)), [assistantKey]);
   useEffect(() => {
-    document.title = assistant.name;
-  }, [assistant.name]);
+    const area =
+      surface === "testing"
+        ? localized(language, "测试", "Testing")
+        : surface === "admin"
+          ? localized(language, "管理", "Administration")
+          : null;
+    document.title = area ? `${area} · ${assistant.name}` : assistant.name;
+  }, [assistant.name, surface, language]);
   useEffect(() => {
     applyBrandFavicon(document, assistant.logoUrl);
   }, [assistant.logoUrl]);

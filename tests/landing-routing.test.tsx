@@ -15,10 +15,11 @@ import { VISUALIZERS } from "../src/lib/visualizer";
 const at = (pathname: string, hash = "", search = "") => resolveRoute({ pathname, hash, search });
 
 describe("top-level routing", () => {
-  it("shows the landing page at / and anything unknown", () => {
+  it("shows the landing page at / and a not-found page for anything unknown", () => {
     expect(at("/")).toEqual({ surface: "landing" });
     expect(at("")).toEqual({ surface: "landing" });
-    expect(at("/nope")).toEqual({ surface: "landing" });
+    expect(at("/nope")).toEqual({ surface: "notFound" });
+    expect(at("/robots.txt")).toEqual({ surface: "notFound" });
     expect(at("/pricing")).toEqual({ surface: "pricing" });
     expect(at("/pricing/")).toEqual({ surface: "pricing" });
     expect(at("/", "#demo")).toEqual({ surface: "landing" });
@@ -28,7 +29,7 @@ describe("top-level routing", () => {
     expect(at("/app")).toEqual({ surface: "app" });
     expect(at("/app/")).toEqual({ surface: "app" });
     expect(at("/app", "#/admin/studio")).toEqual({ surface: "app" });
-    expect(at("/application")).toEqual({ surface: "landing" });
+    expect(at("/application")).toEqual({ surface: "notFound" });
   });
 
   it("shows the configurator at /build", () => {

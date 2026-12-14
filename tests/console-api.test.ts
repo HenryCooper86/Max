@@ -23,7 +23,7 @@ describe("console routes", () => {
     expect(resolveRoute({ pathname: "/console", hash: "" })).toEqual({ surface: "console" });
     expect(resolveRoute({ pathname: "/console/", hash: "" })).toEqual({ surface: "console" });
     expect(resolveRoute({ pathname: "/console/x", hash: "#usage" })).toEqual({ surface: "console" });
-    expect(resolveRoute({ pathname: "/consoles", hash: "" })).toEqual({ surface: "landing" });
+    expect(resolveRoute({ pathname: "/consoles", hash: "" })).toEqual({ surface: "notFound" });
   });
 });
 

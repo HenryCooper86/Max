@@ -58,7 +58,7 @@
 
   --text: #f2f4f5;
   --text-2: #a3abb3;
-  --text-3: #6b737c;
+  --text-3: #7e858d;
 
   --accent: #c6f432;
   --on-accent: #0b0c0e;
@@ -7142,8 +7142,15 @@ button.opsCard:disabled {
     padding: 6px;
     border-color: transparent;
   }
-  .profileMenu > summary :is(span, svg:last-child) {
+  .profileMenu > summary svg:last-child {
     display: none;
+  }
+  .profileMenu > summary span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .adminWorkspaceContent {
     padding: 18px 14px 32px;
@@ -8311,10 +8318,19 @@ button.opsCard:disabled {
 }
 
 @media (max-width: 560px) {
-  .adminWorkspace .workspaceSwitch,
+  .adminWorkspace .workspaceSwitch {
+    display: none;
+  }
+
+  /* Hidden to the eye only: display:none would leave the icon button with no name. */
   .adminBackLabel,
   .profileMenu > summary span {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .adminWorkspaceBrand h1 > span {
@@ -8428,6 +8444,43 @@ button.opsCard:disabled {
   align-items: center;
   gap: 10px;
   margin-left: auto;
+}
+
+.siteNav a,
+.siteHeaderActions a {
+  white-space: nowrap;
+}
+
+/* Shown only where the nav no longer fits (see the max-width: 1180px block). */
+.siteMenuButton {
+  display: none;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: var(--line-w) solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.siteMenuButton:hover {
+  background: var(--surface-2);
+}
+
+.sitePageFallback {
+  min-height: 70dvh;
+}
+
+.notFoundPage {
+  padding: 64px 0 96px;
+}
+
+.notFoundPage .siteButton {
+  margin-top: 28px;
 }
 
 .siteButton {
@@ -9824,11 +9877,40 @@ button.opsCard:disabled {
   }
 }
 
-@media (max-width: 720px) {
-  .siteNav {
-    display: none;
+/* The widest header (English, signed in) fits from 1181px; below that the nav is a panel under the header. */
+@media (max-width: 1180px) {
+  .siteMenuButton {
+    display: inline-flex;
   }
 
+  .siteNav {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    left: 0;
+    display: none;
+    max-height: calc(100dvh - 64px);
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 8px var(--site-gutter) 16px;
+    overflow-y: auto;
+    border-bottom: var(--line-w) solid var(--line);
+    background: var(--surface-1);
+  }
+
+  .siteNav[data-open] {
+    display: flex;
+  }
+
+  .siteNav a {
+    display: flex;
+    min-height: 44px;
+    align-items: center;
+  }
+}
+
+@media (max-width: 720px) {
   .deviceList,
   .lookGrid,
   .howSteps {
@@ -9841,6 +9923,10 @@ button.opsCard:disabled {
 }
 
 @media (max-width: 400px) {
+  .siteHeaderActions {
+    gap: 6px;
+  }
+
   .siteHeaderActions .languageToggle button {
     padding: 0 8px;
   }

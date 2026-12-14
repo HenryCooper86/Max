@@ -112,7 +112,7 @@ export function AdminOverview({
           <span>
             {hasData
               ? language === "en-US"
-                ? `${users.length} accounts · ${usableInvites.length} usable invites`
+                ? `${users.length} ${users.length === 1 ? "account" : "accounts"} · ${usableInvites.length} usable ${usableInvites.length === 1 ? "invite" : "invites"}`
                 : `${users.length} 个账号 · ${usableInvites.length} 个可用邀请`
               : status === "loading"
                 ? localized(language, "正在加载账号数据…", "Loading account data…")

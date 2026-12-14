@@ -2,12 +2,14 @@ import { act } from "react";
 import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TestingStats } from "../shared/agent";
-import type {
-  TestingAuditEvent,
-  TestingOperationsSnapshot,
-  TestingPolicy,
-  TestingRun,
-  TestingRunRequirement
+import {
+  DEFAULT_TESTING_POLICY,
+  DEFAULT_TESTING_POLICY_DESCRIPTION_ZH,
+  type TestingAuditEvent,
+  type TestingOperationsSnapshot,
+  type TestingPolicy,
+  type TestingRun,
+  type TestingRunRequirement
 } from "../shared/testing";
 import { GovernanceWorkspace } from "../src/components/admin/GovernanceWorkspace";
 import { ReleaseValidation } from "../src/components/admin/ReleaseValidation";
@@ -906,6 +908,21 @@ describe("GovernanceWorkspace", () => {
     }
     locationStub?.restore();
     locationStub = null;
+  });
+
+  it("shows the built-in policy's description in Chinese, and an owner's own description as written", async () => {
+    const builtIn = { ...policy("v1"), description: DEFAULT_TESTING_POLICY.description };
+    await act(async () => {
+      renderer = create(governanceRender("policy", "admin", governanceData({ ...operations(builtIn), audit: [] })));
+    });
+    const card = mounted().root.findByProps({ className: "activePolicyCard" });
+    expect(text(card)).toContain(DEFAULT_TESTING_POLICY_DESCRIPTION_ZH);
+    expect(text(card)).not.toContain("Risk-weighted");
+
+    await act(async () => {
+      mounted().update(governanceRender("policy", "admin", governanceData({ ...operations(policy("v1")), audit: [] })));
+    });
+    expect(text(mounted().root.findByProps({ className: "activePolicyCard" }))).toContain("策略 v1");
   });
 
   it("keeps an unsaved draft across same-version and new-version polls, blocking publish until refreshed", async () => {

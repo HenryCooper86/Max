@@ -32,11 +32,11 @@ import {
   type BuildStep,
   type DraftField
 } from "../lib/assistant-config";
-import { BUILT_IN_EQUALIZER, findBackend, findDevice } from "../lib/device-catalog";
+import { builtInEqualizerFor, findBackend, findDevice } from "../lib/device-catalog";
 import { localized } from "../lib/i18n";
 import { APP_PATH, REPOSITORY_URL } from "../lib/routes";
 import { STUDIO_LOGO_MAX_BYTES } from "../lib/studio-api";
-import { CopyButton } from "./LandingPage";
+import { CopyButton } from "./CopyButton";
 import { useScrollReveal } from "./motion";
 
 type StepId = BuildStep;
@@ -267,7 +267,12 @@ export function BuildPage() {
             {stepId === "identity" ? <IdentityFields draft={draft} onChange={update} errors={shownErrors} /> : null}
             {stepId === "look" ? <LookFields draft={draft} onChange={update} errors={shownErrors} logo={logo} /> : null}
             {stepId === "sound" ? (
-              <SoundFields draft={draft} onChange={update} errors={shownErrors} equalizer={BUILT_IN_EQUALIZER} />
+              <SoundFields
+                draft={draft}
+                onChange={update}
+                errors={shownErrors}
+                equalizer={builtInEqualizerFor(language)}
+              />
             ) : null}
             {stepId === "backend" ? <BackendChooser draft={draft} onChange={update} /> : null}
             {stepId === "finish" ? (

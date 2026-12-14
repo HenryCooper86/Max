@@ -359,6 +359,9 @@ export const TESTING_PLATFORMS: readonly TestingPlatform[] = ["web", "ios", "and
  *  the enum changed. Embedded opts in when it is genuinely a release target. */
 export const REQUIRED_TESTING_PLATFORMS: TestingPlatform[] = ["web", "ios", "android"];
 
+/** Shown in place of the built-in policy's English description when the interface is Chinese. */
+export const DEFAULT_TESTING_POLICY_DESCRIPTION_ZH = "按风险加权的跨平台发布证据与同组回归对比策略。";
+
 export const DEFAULT_TESTING_POLICY: TestingPolicy = {
   version: TESTING_POLICY_VERSION,
   createdAt: Date.UTC(2026, 6, 15),

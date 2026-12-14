@@ -8863,6 +8863,88 @@ button.opsCard:disabled {
   color: var(--user);
 }
 
+/* A real conversation, where the relay offers one: the button above the preview, then in its place. */
+.demoStage {
+  display: grid;
+  min-width: 0;
+  gap: 20px;
+}
+
+.demoTalk {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+
+.demoTalk p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+
+.demoTalk .demoTalkError {
+  color: var(--danger);
+}
+
+.liveDemo .siteLogo {
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+
+.liveDemoTime {
+  flex: none;
+  color: var(--text-2);
+  font-size: var(--fs-17);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.liveDemoTime[data-low] {
+  color: var(--warn);
+}
+
+.liveDemo .previewCaptions li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Over: the lines that were said, without room for more. */
+.liveDemo:has(.liveDemoEnd) .previewCaptions {
+  min-height: 0;
+}
+
+.liveDemoActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.liveDemoEnd {
+  display: grid;
+  gap: 18px;
+  padding-top: 10px;
+  text-align: center;
+}
+
+.liveDemoEnd > div:first-child {
+  border-radius: var(--radius-control);
+  outline-offset: 6px;
+}
+
+.liveDemoEnd strong {
+  font-size: var(--fs-17);
+}
+
+.liveDemoEnd p {
+  margin: 6px 0 0;
+  color: var(--text-2);
+  font-size: var(--fs-15);
+  line-height: 1.5;
+}
+
 /* Devices: a two-column list, each with its mark. */
 .deviceList {
   display: grid;

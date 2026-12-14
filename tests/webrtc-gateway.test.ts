@@ -603,6 +603,49 @@ describe("a connected peer as a session's socket", () => {
     expect(seen.texts).toEqual([]);
   });
 
+  it("drops what the model has yet to send of a silenced reply, and nothing of the next one", async () => {
+    const client = await connect(gatewayFor());
+    const status = (state: string) => client.socket.send(JSON.stringify({ type: "status", state, detail: "" }));
+    const clear = async (rest: boolean) => {
+      const before = client.audio.length;
+      client.socket.send(tone(100));
+      await until(() => client.audio.length >= before + 5, "speech to start");
+      client.events.send(JSON.stringify({ type: "transport.clear", ...(rest ? { rest } : {}) }));
+      return settled(client.audio, 300);
+    };
+    status("speaking");
+    const silenced = await clear(true);
+    client.socket.send(tone(20));
+    // A tool call in the middle of the reply does not bring it back.
+    status("thinking");
+    client.socket.send(tone(20));
+    expect(await settled(client.audio, 300)).toBe(silenced);
+
+    status("listening");
+    status("thinking");
+    status("speaking");
+    client.socket.send(tone(10));
+    expect(await settled(client.audio, 300)).toBeGreaterThanOrEqual(silenced + 10);
+
+    // A client that only follows the relay's cut may be late: the next reply goes on.
+    const followed = await clear(false);
+    client.socket.send(tone(10));
+    expect(await settled(client.audio, 300)).toBeGreaterThanOrEqual(followed + 10);
+
+    // Silenced, and then asked something else.
+    const again = await clear(true);
+    client.events.send(JSON.stringify({ type: "text.input", text: "and tomorrow?" }));
+    await sleep(100);
+    client.socket.send(tone(10));
+    expect(await settled(client.audio, 300)).toBeGreaterThanOrEqual(again + 10);
+
+    // With no reply under way there is nothing to wait for the end of.
+    status("ready");
+    const idle = await clear(true);
+    client.socket.send(tone(10));
+    expect(await settled(client.audio, 300)).toBeGreaterThanOrEqual(idle + 10);
+  });
+
   it("drops queued speech when the user says or types something", async () => {
     const client = await connect(gatewayFor());
     for (const event of [

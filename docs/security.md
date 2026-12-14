@@ -141,6 +141,32 @@ startup when a live backend or Max Cloud runs with the setting off, and logs one
 `proxy-headers-untrusted` to `warnings` on `/ready`) the first time a request arrives with `X-Forwarded-For` or
 `Forwarded` while it is off.
 
+### The public demo
+
+`PUBLIC_DEMO=on` lets strangers talk to the assistant on your account with the voice provider. It is off by default.
+Assume that somebody will write a script for it.
+
+- **Who gets in.** `POST /v1/demo-session` gives out a token for one conversation, valid for one minute. The request
+  must come from the relay's own page: its `Origin` must name the host it was sent to. A script can forge that, so the
+  limits below do not depend on it. One address gets 10 tokens a minute. A token is spent by its first connection, and
+  opens a WebSocket only, so that strangers cannot fill the relay's WebRTC sessions.
+- **How long.** The limits are checked again when the connection opens. The relay ends the conversation itself when its
+  time is up. It reserves all the time a conversation may take when it opens and gives back the rest at the end, so
+  conversations side by side cannot pass the daily limit. After a crash, reserved time counts as used.
+- **How much.** Audio that arrives faster than real time is dropped, so a script cannot send an hour of it in a minute.
+- **What it can do.** Listen and answer. The relay takes the start of the session and of the microphone from the client
+  and drops every other event: text, pictures, video, location, navigation, device results, crash alerts and QA
+  reports. The client cannot choose the voice backend, add context or tools, resume a conversation, register a device
+  or report a crash over HTTP. Your tools, webhooks, MCP servers and knowledge base are not there.
+- **What is kept.** No recording, no transcript, no memory and no conversation record, whatever the relay is set to
+  keep of other conversations. The log has the time and length of each conversation, and the usage report has the
+  minutes. Visitors' addresses are kept in memory until the end of the day, and are not in the demo's file or log
+  lines. Your voice provider hears the conversation, and its own terms apply.
+
+What the limits do not stop: somebody with many addresses can use up the day's time, and then no other visitor gets a
+conversation until midnight UTC. Set `PUBLIC_DEMO_DAILY_MINUTES` to what you are willing to pay for every day, and set
+a spending limit with your voice provider too. A restart gives visitors their own time back, but not the day's.
+
 ### Login backoff
 
 The per-IP limit does not stop a guesser who spreads attempts over many addresses, and a lock on the account name alone

@@ -73,13 +73,13 @@ it is not built; see [not built yet](#not-built-yet).
 
 ### Reaching users
 
-| Capability                     | Max | Notes                                                                       |
-| ------------------------------ | --- | --------------------------------------------------------------------------- |
-| Web widget and JavaScript SDK  | Yes | One script tag, a React hook, or the `VoiceAgent` class.                    |
-| Native iOS and Android clients | Yes | Source included.                                                            |
-| Devices and embedded Linux     | Yes | A Python reference client, an embedded client, a documented audio contract. |
-| WebRTC transport               | Yes | For the web SDK, with fallback to the WebSocket. See [WebRTC](webrtc.md).   |
-| Avatars                        | No  |                                                                             |
+| Capability                     | Max | Notes                                                                                         |
+| ------------------------------ | --- | --------------------------------------------------------------------------------------------- |
+| Web widget and JavaScript SDK  | Yes | One script tag, a React hook, or the `VoiceAgent` class.                                      |
+| Native iOS and Android clients | Yes | Source included.                                                                              |
+| Devices and embedded Linux     | Yes | A Python reference client, an embedded client, a documented audio contract.                   |
+| WebRTC transport               | Yes | In the web, iOS and Android clients, with fallback to the WebSocket. See [WebRTC](webrtc.md). |
+| Avatars                        | No  |                                                                                               |
 
 ## What Max does that hosted platforms usually do not
 
@@ -136,8 +136,7 @@ In rough order of how much they would matter to most users:
 7. **Warm transfers on Telnyx, and a conversation with the person first.** On Twilio the person who picks up hears a
    summary the assistant wrote; on direct SIP the assistant tells them itself. Either way the caller comes back when
    nobody takes the call, but the assistant does not answer that person's questions before connecting the two.
-8. **WebRTC in the native iOS and Android clients.** The web SDK has it; the native clients use the WebSocket.
-9. **Avatars.**
+8. **Avatars.**
 
 Phone calls currently apply to the relay's own assistant only. Max Cloud projects have their own conversation
 history in the console, with how long each answer took to begin, a [conversation webhook](cloud.md#the-studio) of

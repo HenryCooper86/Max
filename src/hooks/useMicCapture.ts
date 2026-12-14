@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import { createPacketWindow, recordDroppedFrame, recordSentFrame, type PacketWindow } from "../../shared/audio";
+import type { AgentSocket } from "../lib/agent-socket";
 import { isHeldBack, keepRunning } from "../lib/audio-context";
 import { createVoiceAnalyser } from "../lib/visualizer";
 import { DEFAULT_AUDIO_PROCESSING, DEFAULT_PACKET_STATS, SAMPLE_RATE } from "../lib/constants";
@@ -11,7 +12,7 @@ import { readAudioProcessingSettings } from "../lib/utils";
 import type { AudioProcessingState, PacketStats, WorkletMessage } from "../types";
 
 type Params = {
-  socketRef: MutableRefObject<WebSocket | null>;
+  socketRef: MutableRefObject<AgentSocket | null>;
   transmittingRef: MutableRefObject<boolean>;
   providerReadyRef: MutableRefObject<boolean>;
   /** Loudness of every captured 20 ms frame, as the relay receives it. */
@@ -156,6 +157,9 @@ export function useMicCapture({ socketRef, transmittingRef, providerReadyRef, on
         stream.getTracks().forEach((track) => track.stop());
         throw new Error("麦克风已在启动过程中被释放");
       }
+      // Unheard until it is listened to. WebRTC sends the track itself, so a start that was stopped at the permission
+      // prompt must not leave it live.
+      stream.getAudioTracks().forEach((track) => (track.enabled = transmittingRef.current));
       let audioContext: AudioContext | null = null;
       let workletNode: AudioWorkletNode | null = null;
       try {
@@ -282,6 +286,9 @@ export function useMicCapture({ socketRef, transmittingRef, providerReadyRef, on
 
   const getMicAnalyser = useCallback(() => analyserRef.current, []);
 
+  /** The open microphone's track, which WebRTC sends in place of the frames. */
+  const getMicTrack = useCallback(() => streamRef.current?.getAudioTracks()[0], []);
+
   /** What the open microphone track reports right now. The `audioProcessing` state says the same a render later. */
   const readAudioProcessing = useCallback((): AudioProcessingState => {
     const track = streamRef.current?.getAudioTracks()[0];
@@ -291,6 +298,7 @@ export function useMicCapture({ socketRef, transmittingRef, providerReadyRef, on
   return {
     voiceLevel,
     getMicAnalyser,
+    getMicTrack,
     packetStats,
     setPacketStats,
     audioProcessing,

@@ -1369,7 +1369,7 @@ describe("webrtc transport", () => {
     const over = await startedRtc();
     over.agent.interrupt();
     expect(over.clear).toHaveBeenCalledTimes(1);
-    expect(over.socket.ofType("transport.clear")).toHaveLength(1);
+    expect(over.socket.ofType("transport.clear")).toEqual([{ type: "transport.clear", rest: true }]);
 
     const plain = await started();
     plain.calls.length = 0;

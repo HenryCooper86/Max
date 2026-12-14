@@ -203,6 +203,29 @@ Behind Caddy, nginx or any other proxy, `RELAY_TRUST_PROXY=on` is required: with
 address and one of them can use up the login and connection limits for everyone. See
 [deployment](deployment.md#reverse-proxy-with-tls).
 
+### Public demo
+
+With `PUBLIC_DEMO=on`, a visitor of the relay's own homepage can talk to the assistant without an account. It uses the
+configured `VOICE_PROVIDER`, and you pay for it. Every limit is the relay's own.
+
+| Variable                    | Default | What it does                                                                                                                 |
+| --------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `PUBLIC_DEMO`               | `off`   | `on` puts a "Talk to Max" button in the homepage's demo section.                                                             |
+| `PUBLIC_DEMO_SECONDS`       | `60`    | Conversation time for one visitor a day, in one conversation or several (5 to 600). A visitor is an address, or an IPv6 /64. |
+| `PUBLIC_DEMO_DAILY_MINUTES` | `60`    | Conversation time for all visitors together a day (1 to 1440).                                                               |
+| `PUBLIC_DEMO_CONCURRENT`    | `3`     | Demo conversations at the same time (1 to 100).                                                                              |
+
+- Days are UTC. A conversation counts as at least 5 seconds.
+- A value the relay cannot use is reported in the startup log, and the default is used.
+- The button is shown only while the voice backend has its credentials.
+- The day's total is kept in `public-demo.json` in the relay's data directory. If that file cannot be read, nobody is
+  let in and `/ready` lists `public-demo-storage-unavailable`. Repair or delete the file, then restart the relay.
+- Demo minutes are in the [usage report](usage-and-billing.md#see-usage) as `public-demo`. `USAGE_MONTHLY_MINUTES` does
+  not apply to them.
+- Behind a reverse proxy, set `RELAY_TRUST_PROXY=on`, or all visitors share one visitor's time.
+
+What a demo conversation can do is in [security](security.md#the-public-demo).
+
 ### Map tiles (Amap)
 
 With `AMAP_JS_KEY` and `AMAP_JS_SECRET` set, the web app draws the route on an Amap map. The map's requests go through
@@ -344,7 +367,7 @@ the noise between words drops by more than 20 dB.
 
 ### WebRTC
 
-Set `WEBRTC=on` to let web clients send audio over WebRTC instead of the WebSocket. See [WebRTC transport](webrtc.md).
+Set `WEBRTC=on` to let clients choose WebRTC instead of the WebSocket for their audio. See [WebRTC transport](webrtc.md).
 
 | Variable              | Default | What it does                                                                                      |
 | --------------------- | ------- | ------------------------------------------------------------------------------------------------- |

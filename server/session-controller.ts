@@ -44,6 +44,7 @@ import {
 } from "./user-memory";
 import { redactText } from "./redact";
 import type { HelmetPeer } from "./companion-registry";
+import { DemoTraffic, demoSessionStart } from "./public-demo";
 import { isResumeId, resumeStore } from "./session-resume";
 import type { ToolDefinition } from "./tools";
 import { createNoiseSuppressor, type NoiseSuppressor } from "./noise-suppression";
@@ -64,6 +65,9 @@ export type AgentSessionHooks = {
    *  in the relay's own QA evidence. Every QA recorder ignores a session that
    *  was never begun. */
   privateSession?: boolean;
+  /** A visitor of the public demo (server/public-demo.ts): the session hears the microphone and answers, and does
+   *  nothing else. Its client's other events are dropped, and the conversation is kept nowhere to be resumed. */
+  publicDemo?: boolean;
   /** Whose conversations this socket may resume, beyond its user id: a Max
    *  Cloud project must never pick up another project's conversation. */
   resumeScope?: string;
@@ -850,6 +854,8 @@ export class AgentSessionController {
   private sessionStartAt: number | undefined;
   /** Whether this connection was already told that the backend takes no video. */
   private videoRefused = false;
+  /** What a public demo's client may still send. */
+  private readonly demoTraffic?: DemoTraffic;
   private providerStarted = false;
   private audioActive = false;
   /** The client has sent audio.stop, and no audio.start since. */
@@ -869,6 +875,7 @@ export class AgentSessionController {
     private readonly authenticatedUser?: { id: string; username: string },
     private readonly hooks?: AgentSessionHooks
   ) {
+    if (hooks?.publicDemo) this.demoTraffic = new DemoTraffic();
     this.provider = providerFactory(
       announcingRelayFacts(
         hooks?.recording ? recordingTap(client, hooks.recording, hooks.recordingClient ?? "app") : client,
@@ -881,6 +888,7 @@ export class AgentSessionController {
         serverEvent: (payload, bytes) => {
           metrics.serverEvent(bytes);
           this.hooks?.onServerEvent?.(payload);
+          if (this.demoTraffic) this.answerDeviceCommand(payload);
           recordTesterServerEvent(this.relaySessionId, payload, bytes);
           const memoryKey = this.authenticatedUser?.id ?? this.tokenUserMemoryKey;
           if (memoryKey) recordUserMemoryEvent(memoryKey, withoutPersonalData(payload));
@@ -947,6 +955,14 @@ export class AgentSessionController {
 
   private async processMessage(data: RawData, isBinary: boolean) {
     try {
+      if (this.demoTraffic) {
+        if (isBinary) {
+          if (!this.demoTraffic.audio(normalizeRawData(data).byteLength)) return;
+        } else if (!this.demoTraffic.message()) {
+          this.terminate(1008, "too many messages");
+          return;
+        }
+      }
       if (isBinary) {
         if (!this.providerStarted) throw new Error("session.start must complete before audio");
         if (!this.audioActive) {
@@ -978,7 +994,9 @@ export class AgentSessionController {
         this.terminate(1008, "device registration unauthorized");
         return;
       }
-      const event = parseClientEvent(data);
+      let event = parseClientEvent(data);
+      if (this.demoTraffic && !this.demoTraffic.allows(event.type)) return;
+      if (this.demoTraffic && event.type === "session.start") event = demoSessionStart(event);
       if (event.type === "session.start") {
         if (this.sessionStartReceived) throw new Error("session.start has already been received");
         this.sessionStartReceived = true;
@@ -1042,8 +1060,12 @@ export class AgentSessionController {
         // A resume id only opens the conversation of the same user of the same
         // deployment. Anonymous sessions have the id alone, which is unguessable.
         const resumeOwner = `${this.hooks?.resumeScope ?? ""}\n${userId ?? ""}`;
-        const resumed = resumeStore.load(event.resume, resumeOwner);
-        const resumeId = resumed && event.resume ? event.resume : resumeStore.create(resumeOwner);
+        const resumed = this.demoTraffic ? undefined : resumeStore.load(event.resume, resumeOwner);
+        const resumeId = this.demoTraffic
+          ? undefined
+          : resumed && event.resume
+            ? event.resume
+            : resumeStore.create(resumeOwner);
         this.resumeId = resumeId;
         if (resumed?.history.length)
           this.log?.info("session resumes a conversation", { turns: resumed.history.length });
@@ -1055,7 +1077,7 @@ export class AgentSessionController {
           ...(this.hooks?.channel ? { channel: this.hooks.channel } : {}),
           ...(this.hooks?.sessionTools ? { sessionTools: this.hooks.sessionTools } : {}),
           ...(resumed ? { resume: resumed } : {}),
-          saveResume: (state) => resumeStore.save(resumeId, state),
+          ...(resumeId ? { saveResume: (state) => resumeStore.save(resumeId, state) } : {}),
           // The provider has told the client why; the close is what frees the session.
           endSession: (reason) => {
             this.log?.info("session ended by the relay", { reason });
@@ -1229,7 +1251,25 @@ export class AgentSessionController {
       const message = error instanceof Error ? error.message : "Voice relay failed";
       this.log?.warn("client message failed", { message });
       this.send({ type: "error", message });
+      // Audio sent before there is a session to hear it: counted too, or each frame would be a line in the log.
+      if (isBinary && this.demoTraffic?.message() === false) this.terminate(1008, "too many messages");
     }
+  }
+
+  /**
+   * The public demo's page is no device, and its answers are not taken. A command the assistant gives one (a
+   * photo, a route) is answered here, so that it says it cannot do that instead of waiting for nobody.
+   */
+  private answerDeviceCommand(payload: unknown): void {
+    const command = payload as { type?: unknown; commandId?: unknown } | null;
+    if (command?.type !== "device.command" || typeof command.commandId !== "string") return;
+    const { commandId } = command;
+    setImmediate(() => {
+      if (!this.acceptingMessages) return;
+      void this.provider
+        .deviceResult?.({ type: "device.result", commandId, status: "unsupported" })
+        .catch(() => undefined);
+    });
   }
 
   close(): Promise<void> {

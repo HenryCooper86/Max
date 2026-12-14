@@ -218,7 +218,7 @@ class AgentSession(
     private var httpClient: OkHttpClient = buildHttpClient(allowSelfSigned = false)
 
     private var allowSelfSigned = false
-    /** Connect over WebRTC when the relay offers it (the WebRTC voice setting). */
+    /** Connect over WebRTC when the relay offers it (the voice connection setting). */
     @Volatile private var preferWebRtc = false
     /**
      * When WebRTC was last found unusable on this relay, on the elapsed-realtime clock, and whether the relay said it

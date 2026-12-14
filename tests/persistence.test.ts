@@ -31,6 +31,11 @@ describe("stored HUD settings", () => {
     );
   });
 
+  it("keeps WebRTC as the chosen connection, and takes anything else for the WebSocket", () => {
+    expect(normalizeStoredSettings({ transport: "webrtc" })).toEqual({ transport: "webrtc" });
+    expect(normalizeStoredSettings({ transport: "websocket" })).toEqual({});
+  });
+
   it("keeps a speaking style picked before styles moved to their own key, but not the old default", () => {
     // Older versions saved "concise" for everyone; only another style was the listener's choice.
     expect(normalizeStoredSettings({ voicePersonality: "rally" })).toEqual({ voiceStyle: "rally" });

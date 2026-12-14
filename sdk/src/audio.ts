@@ -193,8 +193,10 @@ const PLAYBACK_GAIN = 2;
 const STREAM_SPEECH_LEVEL = 0.004;
 const STREAM_QUIET_MS = 350;
 const STREAM_POLL_MS = 50;
-/** On barge-in the browser still holds a moment of speech; it is muted for this long. */
-const STREAM_MUTE_SECONDS = 0.15;
+/** A reply that was cut is still on its way for a moment. It stays muted until it has been quiet this long... */
+const STREAM_CUT_QUIET_MS = 100;
+/** ...or for this long: by then it is the next reply. */
+const STREAM_CUT_SECONDS = 0.5;
 const LOCALES: Record<string, string> = { zh: "zh-CN", en: "en-US" };
 
 type WorkletMessage = { type: "frame"; pcm: ArrayBuffer } | { type: "level"; value: number };
@@ -258,6 +260,9 @@ export function createBrowserAudio(options: BrowserAudioOptions): AudioIO {
         element: HTMLAudioElement | undefined;
         timer: ReturnType<typeof setInterval>;
         level: number;
+        lastLoudAt: number;
+        /** When a cut that still holds was made: in the context's time, which stands still if its sound does. */
+        cutAt: number | undefined;
       }
     | undefined;
   let streamSpeaking = false;
@@ -549,21 +554,38 @@ export function createBrowserAudio(options: BrowserAudioOptions): AudioIO {
         }, 1000);
       }
       const samples = new Float32Array(meter.fftSize);
-      let lastLoudAt = 0;
       const timer = setInterval(() => {
         if (!remote || remote.stream !== next) return;
         meter.getFloatTimeDomainData(samples);
         const loudness = rms(samples);
         remote.level = meterLevel(loudness);
         const now = Date.now();
-        if (loudness >= STREAM_SPEECH_LEVEL) lastLoudAt = now;
-        const active = now - lastLoudAt < STREAM_QUIET_MS;
+        if (loudness >= STREAM_SPEECH_LEVEL) remote.lastLoudAt = now;
+        if (remote.cutAt !== undefined) {
+          const drained = now - remote.lastLoudAt >= STREAM_CUT_QUIET_MS;
+          if (!drained && ctx.currentTime - remote.cutAt < STREAM_CUT_SECONDS) return;
+          remote.cutAt = undefined;
+          mute.gain.setValueAtTime(1, ctx.currentTime);
+          if (drained) remote.lastLoudAt = 0;
+        }
+        const active = now - remote.lastLoudAt < STREAM_QUIET_MS;
         if (active !== streamSpeaking) {
           streamSpeaking = active;
           setPlaying();
         }
       }, STREAM_POLL_MS);
-      remote = { stream: next, source, mute, meter, samples, element, timer, level: 0 };
+      remote = {
+        stream: next,
+        source,
+        mute,
+        meter,
+        samples,
+        element,
+        timer,
+        level: 0,
+        lastLoudAt: 0,
+        cutAt: undefined
+      };
     },
     stopStream(ended) {
       if (!remote || remote.stream !== ended) return;
@@ -587,11 +609,11 @@ export function createBrowserAudio(options: BrowserAudioOptions): AudioIO {
       if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
       speaking = false;
       if (remote && playContext) {
-        // The relay stops sending; this covers what the browser already holds.
-        const now = playContext.currentTime;
-        remote.mute.gain.cancelScheduledValues(now);
-        remote.mute.gain.setValueAtTime(0, now);
-        remote.mute.gain.setValueAtTime(1, now + STREAM_MUTE_SECONDS);
+        // The relay stops sending; this covers what is on its way and what the browser already holds.
+        remote.cutAt = playContext.currentTime;
+        remote.mute.gain.setValueAtTime(0, remote.cutAt);
+        remote.lastLoudAt = Date.now();
+        streamSpeaking = false;
       }
       for (const source of sources) {
         try {

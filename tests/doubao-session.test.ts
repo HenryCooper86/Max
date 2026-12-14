@@ -641,6 +641,20 @@ describe("createDoubaoProvider — carrying a conversation across a dropped conn
     }
   });
 
+  it("is told what the owner's backend or the relay says about the session", async () => {
+    for (const profile of [DEFAULT_ASSISTANT_PROFILE, APP]) {
+      setAssistantProfileForTests(profile);
+      const { provider, upstream } = await open(
+        { trustedContext: "The conversation ends after 60 seconds." },
+        {},
+        false
+      );
+      const role = metadataOf(upstream.sent.at(-1) as Buffer).dialog.system_role;
+      expect(role).toContain("\n\n[会话信息（来自应用后端）]\nThe conversation ends after 60 seconds.");
+      await provider.close();
+    }
+  });
+
   it("gives a software assistant none of what a wearable carries", async () => {
     const fetched = vi.fn(async () => ({ ok: false }) as Response);
     const sent: Record<string, unknown>[] = [];

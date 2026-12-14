@@ -57,17 +57,20 @@ import {
   saveStoredSettings,
   saveStoredTranscript
 } from "../lib/persistence";
+import {
+  createAgentSocket,
+  RtcFirstSocket,
+  socketTransport,
+  WEBRTC_CONNECT_MS,
+  type AgentSocket,
+  type VoiceTransport
+} from "../lib/agent-socket";
+import { WEBRTC_RETRY_AFTER_MS } from "../../sdk/src/webrtc";
 import type { TranslationKey } from "../lib/i18n";
 import { equalizerForSession, normalizeEqualizer, usableEqualizerOptions } from "../lib/equalizer";
 import { createNavigationController, MAX_FIX_ACCURACY_M, FIX_MAX_AGE_MS, type NavPhase } from "../lib/navigation";
 import { createRideSimulator } from "../lib/nav-simulator";
-import {
-  createAgentSocket,
-  deviceAudioDeclaration,
-  fetchAgentHealth,
-  getRiderLocation,
-  mapTurnState
-} from "../lib/utils";
+import { deviceAudioDeclaration, fetchAgentHealth, getRiderLocation, mapTurnState } from "../lib/utils";
 import type {
   HazardAlertState,
   PermissionStateLabel,
@@ -108,6 +111,9 @@ export type VoiceNotice = ({ kind: "error" | "info"; key: TranslationKey } | { k
 
 /** How long something the conversation carries on after stays on screen. */
 const PASSING_NOTICE_MS = 8_000;
+
+/** How long the connection of a start may take to open. */
+const OPEN_TIMEOUT_MS = 8_000;
 
 /** Why hands-free could not start, in words the rider can act on. */
 class StartFailure extends Error {
@@ -231,6 +237,8 @@ export function useHelmetAgent() {
   const [equalizerEnabled, setEqualizerEnabledState] = useState(storedSettings.equalizerOff !== true);
   // Backend the current relay session reported in session.started.
   const [sessionProvider, setSessionProvider] = useState<string | null>(null);
+  const [transport, setTransportState] = useState<VoiceTransport>(storedSettings.transport ?? "websocket");
+  const [sessionTransport, setSessionTransport] = useState<VoiceTransport | null>(null);
   const [testerId, setTesterIdState] = useState(initialTesterId);
   const [testingCampaignId, setTestingCampaignIdState] = useState(
     findTestingCampaign(storedSettings.testingCampaignId).id
@@ -258,7 +266,7 @@ export function useHelmetAgent() {
 
   const [starting, setStarting] = useState(false);
 
-  const socketRef = useRef<WebSocket | null>(null);
+  const socketRef = useRef<AgentSocket | null>(null);
   const transmittingRef = useRef(false);
   // Mic frames are accepted only after the relay confirms the upstream
   // provider session. The WebSocket opening alone is not provider readiness.
@@ -276,6 +284,11 @@ export function useHelmetAgent() {
   const voiceGenderRef = useRef<VoiceGender>(storedSettings.voiceGender ?? "female");
   const voicePersonalityRef = useRef<VoicePersonality | undefined>(storedSettings.voiceStyle);
   const voiceProviderRef = useRef(storedSettings.voiceProvider ?? "");
+  const transportRef = useRef<VoiceTransport>(storedSettings.transport ?? "websocket");
+  // Whether the relay takes WebRTC, from the latest /health; unknown until the first one, or from an older relay.
+  const webRtcOfferedRef = useRef<boolean | undefined>(undefined);
+  // When WebRTC last failed to connect here, so that reconnects do not wait for it again at once.
+  const webRtcFailedAtRef = useRef<number | null>(null);
   const equalizerRef = useRef<VoiceEqualizer | null>(storedSettings.equalizer ?? null);
   // The app's UI language ("zh" / "en"); the assistant answers in it when it
   // speaks it. Sent with every session.start.
@@ -331,6 +344,8 @@ export function useHelmetAgent() {
 
   const {
     playPcm16,
+    playStream,
+    stopStream,
     stopAgentSpeech,
     dropReplyAudio,
     speak,
@@ -392,6 +407,7 @@ export function useHelmetAgent() {
   const {
     voiceLevel,
     getMicAnalyser,
+    getMicTrack,
     packetStats,
     setPacketStats,
     audioProcessing,
@@ -405,10 +421,17 @@ export function useHelmetAgent() {
   // browser does to the audio. audio.start is sent with the track open: it carries the declaration, and
   // the relay then leaves audio the browser has already cleaned alone.
   const sendAudioStart = useCallback(
-    (socket: WebSocket) => {
+    (socket: AgentSocket) => {
       socket.send(JSON.stringify({ type: "audio.start", ...deviceAudioDeclaration(readAudioProcessing()) }));
     },
     [readAudioProcessing]
+  );
+  /** WebRTC sends the microphone as a track: the one that is open now, if any. */
+  const attachMicrophone = useCallback(
+    (socket: AgentSocket | null) => {
+      if (socket instanceof RtcFirstSocket) socket.setMicrophone(getMicTrack());
+    },
+    [getMicTrack]
   );
   const audioProcessingRef = useRef(audioProcessing);
   useEffect(() => {
@@ -519,6 +542,7 @@ export function useHelmetAgent() {
       voiceGender: voiceGenderRef.current,
       ...(voicePersonalityRef.current ? { voiceStyle: voicePersonalityRef.current } : {}),
       ...(voiceProviderRef.current ? { voiceProvider: voiceProviderRef.current } : {}),
+      ...(transportRef.current === "webrtc" ? { transport: "webrtc" } : {}),
       ...(equalizerRef.current ? { equalizer: equalizerRef.current } : {}),
       ...(equalizerEnabledRef.current ? {} : { equalizerOff: true }),
       testerId: lastNonEmptyTesterIdRef.current,
@@ -549,6 +573,7 @@ export function useHelmetAgent() {
       if (!nextHealth || seq !== healthRequestSeqRef.current) return;
       // Only the ten-band shape is usable; an older relay's offer is ignored.
       equalizerOptionsRef.current = usableEqualizerOptions(nextHealth.voice?.equalizer);
+      webRtcOfferedRef.current = nextHealth.webrtc;
       setHealth(nextHealth);
       setProvider(nextHealth.provider);
       setCapabilities(nextHealth.capabilities);
@@ -653,6 +678,7 @@ export function useHelmetAgent() {
   useEffect(() => {
     micReplacedRef.current = (replaced) => {
       const socket = socketRef.current;
+      attachMicrophone(socket);
       if (!replaced) {
         stopMic();
         setNotice({ kind: "error", key: "voice.notice.micUnavailable" });
@@ -661,7 +687,7 @@ export function useHelmetAgent() {
         sendAudioStart(socket);
       }
     };
-  }, [sendAudioStart, stopMic]);
+  }, [attachMicrophone, sendAudioStart, stopMic]);
 
   const connect = useCallback(
     (resume = false) => {
@@ -676,7 +702,22 @@ export function useHelmetAgent() {
       const resumeId = resume ? resumeIdRef.current : null;
       setConnectionState("connecting");
 
-      const socket = createAgentSocket();
+      const failedAt = webRtcFailedAtRef.current;
+      const webRtc =
+        transportRef.current === "webrtc" &&
+        webRtcOfferedRef.current !== false &&
+        (failedAt === null || Date.now() - failedAt >= WEBRTC_RETRY_AFTER_MS);
+      const socket = createAgentSocket(
+        webRtc
+          ? {
+              onStream: playStream,
+              onStreamEnd: stopStream,
+              onUnavailable: () => (webRtcFailedAtRef.current = Date.now())
+            }
+          : undefined
+      );
+      // Open already when a settings change or a reconnect replaces a live session.
+      attachMicrophone(socket);
       socket.binaryType = "arraybuffer";
       socketRef.current = socket;
       providerReadyRef.current = false;
@@ -707,6 +748,7 @@ export function useHelmetAgent() {
           reconnectTimerRef.current = null;
         }
         setConnected(true);
+        setSessionTransport(socketTransport(socket));
         setConnectionState("relay");
         // Only turns from THIS relay session are flaggable: the relay matches
         // turn.feedback against its current session transcript, so flagging a
@@ -791,7 +833,8 @@ export function useHelmetAgent() {
             setProvider(event.provider);
             setSessionProvider(event.provider);
             setCapabilities(event.capabilities);
-            bargeInModeRef.current = event.audio?.bargeIn ?? "relay";
+            // Over WebRTC the relay drops the rest of the reply as it says `hearing`: nothing is left to confirm.
+            bargeInModeRef.current = socketTransport(socket) === "webrtc" ? "relay" : (event.audio?.bargeIn ?? "relay");
             isLiveRef.current = event.mode !== "mock";
             setConnectionState("ready");
             endedReasonRef.current = null;
@@ -832,7 +875,11 @@ export function useHelmetAgent() {
           if (event.type === "hazard.alert") {
             // Proactive ADAS warning: cut any in-progress agent speech so the
             // alert is heard immediately, speak it, then surface it and auto-dismiss.
-            if (event.interrupt) stopAgentSpeech();
+            if (event.interrupt) {
+              stopAgentSpeech();
+              // After `hearing` the relay has dropped the reply itself; here it goes on sending it.
+              if (socket instanceof RtcFirstSocket) socket.clearSpeech();
+            }
             void speakWarning(`${event.message} ${event.advice}`, { language: sessionLanguageRef.current }).then(
               (result) => {
                 if (socketRef.current === socket && result === "unavailable") {
@@ -1028,10 +1075,13 @@ export function useHelmetAgent() {
     },
     [
       sendAudioStart,
+      attachMicrophone,
       bargeInGuard,
       navController,
       musicController,
       playPcm16,
+      playStream,
+      stopStream,
       pushTranscript,
       releaseMic,
       setPacketStats,
@@ -1110,6 +1160,19 @@ export function useHelmetAgent() {
     (providerId: string) => {
       voiceProviderRef.current = providerId;
       setVoiceProviderState(providerId);
+      persistSettings();
+      restartSession();
+    },
+    [persistSettings, restartSession]
+  );
+
+  // Choose how the voice travels. A live session moves over by restarting.
+  const setTransport = useCallback(
+    (next: VoiceTransport) => {
+      if (next === transportRef.current) return;
+      transportRef.current = next;
+      webRtcFailedAtRef.current = null;
+      setTransportState(next);
       persistSettings();
       restartSession();
     },
@@ -1320,42 +1383,56 @@ export function useHelmetAgent() {
   );
 
   const waitForSocket = useCallback(async () => {
+    const opened = async (socket: AgentSocket) => {
+      if (socket.readyState === WebSocket.OPEN) return socket;
+      if (socket.readyState === WebSocket.CLOSING || socket.readyState === WebSocket.CLOSED) {
+        throw new Error("语音连接已关闭，请重试");
+      }
+
+      return new Promise<AgentSocket>((resolve, reject) => {
+        const timeout = window.setTimeout(
+          () => {
+            cleanup();
+            reject(new Error("语音连接打开超时"));
+          },
+          OPEN_TIMEOUT_MS + (socket instanceof RtcFirstSocket ? WEBRTC_CONNECT_MS : 0)
+        );
+        const handleOpen = () => {
+          cleanup();
+          resolve(socket);
+        };
+        const handleError = () => {
+          cleanup();
+          reject(new Error("语音连接打开失败"));
+        };
+        const handleClose = () => {
+          cleanup();
+          reject(new Error("语音连接已关闭，请重试"));
+        };
+        const cleanup = () => {
+          window.clearTimeout(timeout);
+          socket.removeEventListener("open", handleOpen);
+          socket.removeEventListener("error", handleError);
+          socket.removeEventListener("close", handleClose);
+        };
+
+        socket.addEventListener("open", handleOpen);
+        socket.addEventListener("error", handleError);
+        socket.addEventListener("close", handleClose);
+      });
+    };
+
     connect();
-    const socket = socketRef.current;
-    if (!socket) throw new Error("语音连接未创建");
-    if (socket.readyState === WebSocket.OPEN) return socket;
-    if (socket.readyState === WebSocket.CLOSING || socket.readyState === WebSocket.CLOSED) {
-      throw new Error("语音连接已关闭，请重试");
+    for (;;) {
+      const socket = socketRef.current;
+      if (!socket) throw new Error("语音连接未创建");
+      try {
+        return await opened(socket);
+      } catch (error) {
+        // A setting changed meanwhile, such as the connection itself: wait for the socket that took this one's place.
+        if (!socketRef.current || socketRef.current === socket) throw error;
+      }
     }
-
-    return new Promise<WebSocket>((resolve, reject) => {
-      const timeout = window.setTimeout(() => {
-        cleanup();
-        reject(new Error("语音连接打开超时"));
-      }, 8000);
-      const handleOpen = () => {
-        cleanup();
-        resolve(socket);
-      };
-      const handleError = () => {
-        cleanup();
-        reject(new Error("语音连接打开失败"));
-      };
-      const handleClose = () => {
-        cleanup();
-        reject(new Error("语音连接已关闭，请重试"));
-      };
-      const cleanup = () => {
-        window.clearTimeout(timeout);
-        socket.removeEventListener("open", handleOpen);
-        socket.removeEventListener("error", handleError);
-        socket.removeEventListener("close", handleClose);
-      };
-
-      socket.addEventListener("open", handleOpen);
-      socket.addEventListener("error", handleError);
-      socket.addEventListener("close", handleClose);
-    });
   }, [connect]);
 
   // Start the hands-free session: grab geolocation (for live weather), open the
@@ -1390,12 +1467,21 @@ export function useHelmetAgent() {
         });
         await Promise.race([locationLookup, delay(LOCATION_START_GRACE_MS)]);
       }
+      const openMic = () =>
+        ensureMic().catch(() => {
+          throw new StartFailure("voice.notice.micUnavailable");
+        });
+      // First, for WebRTC: until a page may use the microphone, a browser connects it over the default route only,
+      // and a relay on the local network may not be reached that way.
+      if (transportRef.current === "webrtc") {
+        await openMic();
+        if (attempt !== startAttemptRef.current) return;
+      }
       const socket = await waitForSocket().catch(() => {
         throw new StartFailure("voice.notice.connectFailed");
       });
-      await ensureMic().catch(() => {
-        throw new StartFailure("voice.notice.micUnavailable");
-      });
+      await openMic();
+      attachMicrophone(socketRef.current);
       // stopMic ran while we were awaiting: honor the rider's stop.
       if (attempt !== startAttemptRef.current) return;
       // A settings-change restart or a backoff reconnect during the (multi-second)
@@ -1429,8 +1515,8 @@ export function useHelmetAgent() {
       socketRef.current = null;
       providerReadyRef.current = false;
       failedSocket?.close();
-      transmittingRef.current = false;
-      setTrackEnabled(false);
+      // Over WebRTC it was opened first. Nothing is listening, so the browser should not say that something is.
+      releaseMic();
       resetFrameWindow();
       setConnected(false);
       setConnectionState("offline");
@@ -1455,9 +1541,11 @@ export function useHelmetAgent() {
       }
     }
   }, [
+    attachMicrophone,
     sendAudioStart,
     ensureMic,
     ensurePlaybackContext,
+    releaseMic,
     resetFrameWindow,
     setPacketStats,
     setTrackEnabled,
@@ -1623,6 +1711,10 @@ export function useHelmetAgent() {
     equalizer,
     equalizerEnabled,
     sessionProvider: connectionState === "ready" ? sessionProvider : null,
+    transport,
+    setTransport,
+    /** The connection the running session is on, which is the WebSocket where WebRTC could not be used. */
+    sessionTransport: connected ? sessionTransport : null,
     testerId,
     testingCampaignId,
     testingTestCaseId,

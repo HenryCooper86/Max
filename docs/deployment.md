@@ -246,23 +246,24 @@ renews 30 days before expiry, at whatever time its timer runs.
 
 Before going live:
 
-| Check                      | Setting                                                                                                |
-| -------------------------- | ------------------------------------------------------------------------------------------------------ |
-| A real backend and its key | `VOICE_PROVIDER` and its API key (see [backends](backends.md)). `mock` is for development.             |
-| Access control             | `RELAY_AUTH_TOKEN` set to a long random value: `openssl rand -hex 32`.                                 |
-| Browser origins            | `RELAY_ALLOWED_ORIGINS` set to your site origins, if browsers connect.                                 |
-| Proxy awareness            | `RELAY_TRUST_PROXY=on` behind a proxy, with `RELAY_TRUSTED_PROXY_HOPS` set to the hop count. Required. |
-| Production mode            | `NODE_ENV=production`.                                                                                 |
-| Rate limits                | `RELAY_CONN_PER_MINUTE` suits your traffic (default 30 per IP per minute).                             |
-| Account sign-up            | `AUTH_REGISTRATION=off` if you use accounts and the team has registered.                               |
-| Contact address            | `CONTACT_EMAIL` set to where your users ask for an account or help, if they should see one.            |
-| Backend switching          | `VOICE_PROVIDER_SWITCHING=off` if clients must not choose a backend.                                   |
-| Webhook secrets            | `TOOL_WEBHOOK_SECRET` (or your name) set, and referenced as `${TOOL_WEBHOOK_SECRET}`.                  |
-| Assistant identity         | `ASSISTANT_CONFIG` points at your `assistant.config.json`, or run `npm run setup`.                     |
-| Data directory             | A persistent volume or disk for `STUDIO_DIR` / `HOME`. See below.                                      |
-| Spend limit                | A budget alert or hard limit with your model vendor.                                                   |
-| Monitoring                 | `METRICS_TOKEN` set if you scrape `/metrics`; `LOG_FORMAT=json` if a log collector parses the lines.   |
-| Direct SIP                 | `SIP_ALLOWED_SOURCES` or `SIP_TRUNK` set, and `tls:` with `SIP_SRTP=required` on a public address.     |
+| Check                      | Setting                                                                                                                                  |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| A real backend and its key | `VOICE_PROVIDER` and its API key (see [backends](backends.md)). `mock` is for development.                                               |
+| Access control             | `RELAY_AUTH_TOKEN` set to a long random value: `openssl rand -hex 32`.                                                                   |
+| Browser origins            | `RELAY_ALLOWED_ORIGINS` set to your site origins, if browsers connect.                                                                   |
+| Proxy awareness            | `RELAY_TRUST_PROXY=on` behind a proxy, with `RELAY_TRUSTED_PROXY_HOPS` set to the hop count. Required.                                   |
+| Production mode            | `NODE_ENV=production`.                                                                                                                   |
+| Rate limits                | `RELAY_CONN_PER_MINUTE` suits your traffic (default 30 per IP per minute).                                                               |
+| Account sign-up            | `AUTH_REGISTRATION=off` if you use accounts and the team has registered.                                                                 |
+| Contact address            | `CONTACT_EMAIL` set to where your users ask for an account or help, if they should see one.                                              |
+| Public demo                | `PUBLIC_DEMO` is off unless you want strangers to talk to the assistant at your cost, within [its limits](configuration.md#public-demo). |
+| Backend switching          | `VOICE_PROVIDER_SWITCHING=off` if clients must not choose a backend.                                                                     |
+| Webhook secrets            | `TOOL_WEBHOOK_SECRET` (or your name) set, and referenced as `${TOOL_WEBHOOK_SECRET}`.                                                    |
+| Assistant identity         | `ASSISTANT_CONFIG` points at your `assistant.config.json`, or run `npm run setup`.                                                       |
+| Data directory             | A persistent volume or disk for `STUDIO_DIR` / `HOME`. See below.                                                                        |
+| Spend limit                | A budget alert or hard limit with your model vendor.                                                                                     |
+| Monitoring                 | `METRICS_TOKEN` set if you scrape `/metrics`; `LOG_FORMAT=json` if a log collector parses the lines.                                     |
+| Direct SIP                 | `SIP_ALLOWED_SOURCES` or `SIP_TRUNK` set, and `tls:` with `SIP_SRTP=required` on a public address.                                       |
 
 All variables are described in `.env.example`. The values for sessions are in [security](security.md#rate-limits).
 Note that `RELAY_MAX_PAYLOAD_BYTES` is clamped to 320 KiB–1 MiB; the default is 384 KiB.
@@ -299,13 +300,14 @@ campaigns, [calling a list of numbers](telephony.md#calling-a-list-of-numbers). 
 `/ready` also returns `warnings`: problems an operator should fix that do not make the relay unready, so they never turn
 the answer into `503`.
 
-| Warning                      | Meaning                                                                                                                                                  |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `proxy-headers-untrusted`    | A request arrived through a proxy (`X-Forwarded-For` or `Forwarded`) while `RELAY_TRUST_PROXY` is off.                                                   |
-| `navigation-demo-routes`     | Production without `AMAP_API_KEY`: every route is the built-in demo route, wherever the rider asked to go. Set the Amap key.                             |
-| `navigation-key-rejected`    | Amap refuses `AMAP_API_KEY`, so every route fails. Most often the key has an IP allow-list (IP白名单) without this server's address. The log says which. |
-| `navigation-quota-exhausted` | The Amap key's daily quota is used up, so every route fails until it resets.                                                                             |
-| `cloud-secrets-unreadable`   | Max Cloud holds a stored model key or webhook secret that no configured `CLOUD_SECRET_KEY` can read. See [cloud.md](cloud.md).                           |
+| Warning                           | Meaning                                                                                                                                                  |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `proxy-headers-untrusted`         | A request arrived through a proxy (`X-Forwarded-For` or `Forwarded`) while `RELAY_TRUST_PROXY` is off.                                                   |
+| `navigation-demo-routes`          | Production without `AMAP_API_KEY`: every route is the built-in demo route, wherever the rider asked to go. Set the Amap key.                             |
+| `navigation-key-rejected`         | Amap refuses `AMAP_API_KEY`, so every route fails. Most often the key has an IP allow-list (IP白名单) without this server's address. The log says which. |
+| `navigation-quota-exhausted`      | The Amap key's daily quota is used up, so every route fails until it resets.                                                                             |
+| `public-demo-storage-unavailable` | The [public demo](configuration.md#public-demo) is on, but the day's total in `public-demo.json` cannot be read, so nobody is let in.                    |
+| `cloud-secrets-unreadable`        | Max Cloud holds a stored model key or webhook secret that no configured `CLOUD_SECRET_KEY` can read. See [cloud.md](cloud.md).                           |
 
 Both endpoints send `Cache-Control: no-store`. A relay with `VOICE_PROVIDER=mock` and `NODE_ENV=production` and no token
 reports `access-control-not-configured` and `503`: that is the check working.

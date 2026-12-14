@@ -760,9 +760,9 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
    */
   interrupt(): void {
     this.audio?.clearPlayback();
-    // Over WebRTC the relay holds the speech still to come: it drops it.
+    // Over WebRTC the relay holds the speech still to come: it drops it, and the rest of the reply as it is made.
     if (this.rtcSocket && this.rtcSocket === this.socket && this.socketReady) {
-      this.rtcSocket.send(JSON.stringify({ type: "transport.clear" }));
+      this.rtcSocket.send(JSON.stringify({ type: "transport.clear", rest: true }));
       return;
     }
     // Over a WebSocket the relay goes on sending the reply, so it is dropped here as it

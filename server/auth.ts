@@ -15,7 +15,13 @@ import { authActive, sessionUser, type PublicUser } from "./accounts";
 // for /ready, and importing it back would make the two modules a cycle.
 import { config } from "./runtime-config";
 import { createLogger } from "./logger";
-import { cloudSessionTokens, sessionTokens, STUDIO_TEST_TOKEN_PREFIX } from "./session-tokens";
+import {
+  cloudSessionTokens,
+  DEMO_TOKEN_PREFIX,
+  demoSessionTokens,
+  sessionTokens,
+  STUDIO_TEST_TOKEN_PREFIX
+} from "./session-tokens";
 
 export type UpgradeDecision = { ok: true } | { ok: false; code: number; reason: string };
 export type AccountUpgradeDecision =
@@ -191,6 +197,24 @@ export function presentedTokens(request: IncomingMessage): string[] {
   return [fromQuery, fromHeader].filter(Boolean);
 }
 
+/** The public demo token a request presented, live or not. */
+function demoToken(request: IncomingMessage): string | undefined {
+  return presentedTokens(request).find((token) => token.startsWith(DEMO_TOKEN_PREFIX));
+}
+
+/** Whether a request presented a public demo token, live or not: such a request is nothing else. */
+export function demoTokenPresented(request: IncomingMessage): boolean {
+  return demoToken(request) !== undefined;
+}
+
+/** Spends the public demo token a request presented. True once for each token: the first use has the session. */
+export function spendDemoToken(request: IncomingMessage): boolean {
+  const token = demoToken(request);
+  if (!token || !demoSessionTokens.grant(token)) return false;
+  demoSessionTokens.revoke(token);
+  return true;
+}
+
 function matchesRelayToken(tokens: string[]): boolean {
   if (!config.relayAuthToken) return false;
   return tokens.some((token) => tokenMatches(token, config.relayAuthToken));
@@ -271,7 +295,8 @@ export type AuthRateBucket =
   | "amap-proxy"
   | "cloud-pay-notify"
   | "cloud-topup"
-  | "crash";
+  | "crash"
+  | "demo";
 const authHits = new AttemptLimiter(RATE_LIMIT_MAX_ENTRIES);
 
 /**
@@ -633,6 +658,7 @@ const CRASH_POSTS_PER_MINUTE = 30;
  * Lets in a crash alert, or its cancel, sent over HTTP. It takes the credentials `/agent` takes, less a
  * Max Cloud project's tokens: the relay drops these events from a project's session on the socket too,
  * since a visitor of somebody's site has no business in the owner's audit log or with their notifier.
+ * A public demo token is refused for the same reason.
  * The attempts are counted apart from connection attempts, so a phone that has been reconnecting, or
  * shares its address with others that have, is not refused the alert for it.
  */
@@ -640,6 +666,7 @@ export function authorizeCrashPost(request: IncomingMessage, now = Date.now()): 
   if (!checkAuthRateLimit(clientAddress(request), now, "crash", CRASH_POSTS_PER_MINUTE)) {
     return { ok: false, code: 429, reason: "Too many crash reports" };
   }
+  if (demoTokenPresented(request)) return { ok: false, code: 403, reason: "This token cannot report a crash" };
   const decision = credentialDecision(request);
   if (!decision.ok) return decision;
   const project = presentedTokens(request).some(
@@ -680,6 +707,15 @@ export function reauthorizeUpgrade(request: IncomingMessage, before: UpgradeIden
 
 /** Origin and credentials: everything {@link authorizeUpgrade} checks but the rate limit. */
 function credentialDecision(request: IncomingMessage): UpgradeDecision {
+  // A public demo token decides alone: with whatever else it is presented, it opens a demo session or nothing.
+  const demo = demoToken(request);
+  if (demo) {
+    const grant = demoSessionTokens.grant(demo);
+    if (!grant?.demo) return { ok: false, code: 401, reason: "Demo token expired or already used" };
+    return request.headers.origin === grant.demo.origin
+      ? { ok: true }
+      : { ok: false, code: 403, reason: "Origin not allowed" };
+  }
   // The grant the session will run with: the same choice the connection handler makes.
   const tokens = presentedTokens(request);
   const cloudProject = tokens

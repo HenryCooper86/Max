@@ -32,11 +32,14 @@ import {
   checkAuthRateLimit,
   clientAddress,
   clientRegionHint,
+  demoTokenPresented,
+  loginAddressGroup,
   noteProxyHeaders,
   presentedTokens,
   relayTokenPresented,
   requestSession,
   requestUser,
+  spendDemoToken,
   testingAccess,
   testingClearAuthorized,
   withLoginBackoff
@@ -44,7 +47,9 @@ import {
 import { buildHealth, config, describeConfig, readinessIssues, readinessWarnings, validateConfig } from "./config";
 import { metricsResponse, registerMetricFamilies, registerMetricsSource } from "./prometheus";
 import { cloudCounters } from "./cloud/counters";
-import { cloudSessionTokens, sessionTokens, STUDIO_TEST_TOKEN_PREFIX } from "./session-tokens";
+import { cloudSessionTokens, demoSessionTokens, sessionTokens, STUDIO_TEST_TOKEN_PREFIX } from "./session-tokens";
+import { createPublicDemo, ownPageOrigin, publicDemoSettingsFromEnv } from "./public-demo";
+import { openDemoSession } from "./public-demo-session";
 import { closeServerTools, installServerTools, serverTools as installedServerTools } from "./tools/registry";
 import { connectionEndReason, createConversationLifecycle } from "./conversation-lifecycle";
 import { crashIncidents, selectCrashNotifier } from "./crash-escalation";
@@ -251,6 +256,11 @@ const webRtc: WebRtcGateway | undefined = webRtcConfig.settings
   ? createWebRtcGateway(webRtcConfig.settings, { log: createLogger("webrtc") })
   : undefined;
 const usageMeter = createUsageMeter(usageSettingsFromEnv());
+// Conversations without an account, from the homepage (server/public-demo.ts): off unless PUBLIC_DEMO=on.
+const publicDemoConfig = publicDemoSettingsFromEnv();
+const publicDemo = publicDemoConfig.settings ? createPublicDemo(publicDemoConfig.settings) : undefined;
+const DEMO_TOKEN_TTL_SECONDS = 60;
+const DEMO_MINTS_PER_MINUTE = 10;
 /** A public-embed session ends after this long, so nobody can hold one open for hours. */
 const CLOUD_EMBED_SESSION_MS = 15 * 60_000;
 const PROJECT_MINTS_PER_MINUTE = 120;
@@ -435,6 +445,44 @@ app.post("/v1/session-tokens", (req, res) => {
   res.status(201).json({ token: minted.token, expiresAt: minted.expiresAt });
 });
 
+// A token for one conversation of the public demo, for a visitor of the relay's own homepage. Nothing in the
+// body is read, and there is no CORS: another website can neither send this nor read the answer. `reason` is
+// what the page goes by; `error` is for whoever calls this by hand.
+const DEMO_REFUSALS = {
+  "visitor-used": [403, "You have used today's demo time."],
+  "day-used": [403, "Today's demo time is used up. Come back tomorrow."],
+  busy: [429, "Every demo line is in use. Try again in a minute."],
+  unavailable: [503, "The demo is not available right now."]
+} as const;
+app.post("/v1/demo-session", (req, res) => {
+  if (!publicDemo) {
+    res.status(404).json({ ok: false, reason: "off", error: "The public demo is not turned on for this relay." });
+    return;
+  }
+  const origin = ownPageOrigin(req, relayPublicUrl() ?? cloudPublicUrl());
+  if (!origin) {
+    res.status(403).json({ ok: false, reason: "origin", error: "The demo runs on the relay's own homepage only." });
+    return;
+  }
+  const address = clientAddress(req);
+  if (!checkAuthRateLimit(loginAddressGroup(address), Date.now(), "demo", DEMO_MINTS_PER_MINUTE)) {
+    res.status(429).json({ ok: false, reason: "too-many", error: "Too many tries. Wait a minute." });
+    return;
+  }
+  const admission = shuttingDown ? ({ ok: false, reason: "unavailable" } as const) : publicDemo.check(address);
+  if (!admission.ok) {
+    const [status, error] = DEMO_REFUSALS[admission.reason];
+    res.status(status).json({ ok: false, reason: admission.reason, error });
+    return;
+  }
+  const minted = demoSessionTokens.mint({ ttlSeconds: DEMO_TOKEN_TTL_SECONDS }, undefined, { origin });
+  if (!minted.ok) {
+    res.status(500).json({ ok: false, reason: "unavailable", error: minted.error });
+    return;
+  }
+  res.status(201).json({ token: minted.token, expiresAt: minted.expiresAt, seconds: admission.seconds });
+});
+
 // The browser SDK (built by vite.sdk.config.ts into dist/sdk). Loaded by other
 // sites with <script src>, so it must be readable cross-origin: the relay's
 // same-origin resource policy would otherwise block it.
@@ -486,6 +534,11 @@ app.get("/v1/usage", (req, res) => {
   const userId = typeof req.query.userId === "string" && req.query.userId ? req.query.userId : undefined;
   res.json(usageMeter.report(month, userId));
 });
+
+/** A client's address for a log line; not a demo visitor's, which is kept in memory only. */
+function addressForLog(request: IncomingMessage): string | undefined {
+  return demoTokenPresented(request) ? undefined : clientAddress(request);
+}
 
 /** The origin a request was made to, as the caller saw it. */
 function requestOrigin(req: express.Request): string {
@@ -632,11 +685,26 @@ app.post("/agent/webrtc", webRtcCors, express.json({ limit: "64kb" }), async (re
     res.status(503).json({ ok: false, error: "The relay is shutting down." });
     return;
   }
+  // As for the WebSocket, below.
+  if (usageMeter.refusesNewSessions()) {
+    log.warn("refused /agent/webrtc offer", {
+      address: addressForLog(req),
+      code: 503,
+      reason: "usage storage unavailable"
+    });
+    res.status(503).json({ ok: false, error: "Usage storage unavailable" });
+    return;
+  }
+  // The homepage talks over the WebSocket. Strangers' peers would only take the places of people with an account.
+  if (demoTokenPresented(req)) {
+    res.status(403).json({ ok: false, error: "A demo conversation runs over the WebSocket." });
+    return;
+  }
   const decision = authorizeUpgrade(req);
   if (!decision.ok) {
     metrics.rejectedUpgrade();
     log.warn("rejected /agent/webrtc offer", {
-      address: clientAddress(req),
+      address: addressForLog(req),
       code: decision.code,
       reason: decision.reason
     });
@@ -660,7 +728,7 @@ app.post("/agent/webrtc", webRtcCors, express.json({ limit: "64kb" }), async (re
         ? ({ ok: false, code: 1001, reason: "server shutdown" } as const)
         : reauthorizeUpgrade(asked, identity);
       if (!still.ok) {
-        log.warn("rejected a webrtc session at connect", { address: clientAddress(asked), reason: still.reason });
+        log.warn("rejected a webrtc session at connect", { address: addressForLog(asked), reason: still.reason });
         socket.send(JSON.stringify({ type: "error", message: still.reason }));
         socket.close(still.code === 1001 ? 1001 : 1008, still.reason);
         return;
@@ -686,7 +754,7 @@ for (const kind of ["alert", "cancel"] as const) {
       const decision = authorizeCrashPost(req);
       if (decision.ok) return next();
       log.warn(`rejected /crash/${kind}`, {
-        address: clientAddress(req),
+        address: addressForLog(req),
         code: decision.code,
         reason: decision.reason
       });
@@ -879,7 +947,14 @@ app.delete("/v1/recordings/:file", async (req, res) => {
 app.get("/health", (_req, res) => {
   // Liveness stays small and public. Evidence moved to scoped /testing APIs;
   // never resend every retained transcript on the five-second health poll.
-  res.json(buildHealth(Math.round(process.uptime()), false));
+  const health = buildHealth(Math.round(process.uptime()), false);
+  res.json({
+    ...health,
+    webrtc: Boolean(webRtc),
+    ...(publicDemo?.available() && health.credentials !== "missing"
+      ? { demo: { seconds: publicDemo.settings.seconds } }
+      : {})
+  });
 });
 
 app.get("/ready", (_req, res) => {
@@ -897,7 +972,11 @@ app.get("/ready", (_req, res) => {
   res.status(issues.length ? 503 : 200).json({
     ok: issues.length === 0,
     issues,
-    warnings: [...readinessWarnings(), ...cloudReadinessWarnings()],
+    warnings: [
+      ...readinessWarnings(),
+      ...cloudReadinessWarnings(),
+      ...(publicDemo && !publicDemo.available() ? ["public-demo-storage-unavailable"] : [])
+    ],
     build: { ...buildInfo }
   });
 });
@@ -1919,7 +1998,7 @@ server.on("upgrade", (request, socket, head) => {
   // taking sessions.
   if (usageMeter.refusesNewSessions()) {
     log.warn("refused /agent upgrade", {
-      address: clientAddress(request),
+      address: addressForLog(request),
       code: 503,
       reason: "usage storage unavailable"
     });
@@ -1932,7 +2011,7 @@ server.on("upgrade", (request, socket, head) => {
   if (!decision.ok) {
     metrics.rejectedUpgrade();
     log.warn("rejected /agent upgrade", {
-      address: clientAddress(request),
+      address: addressForLog(request),
       code: decision.code,
       reason: decision.reason
     });
@@ -2058,6 +2137,20 @@ if (recordingConfig.settings) {
     conversations: recordingConfig.settings.mode === "on" ? "all" : "phone calls",
     keepDays: recordingConfig.settings.keepDays ?? "for ever"
   });
+}
+for (const problem of publicDemoConfig.problems) log.warn(problem);
+if (publicDemo) {
+  const { seconds, dailySeconds, concurrent } = publicDemo.settings;
+  log.info("public demo on: anyone on the homepage can talk to the assistant", {
+    provider: config.voiceProvider,
+    secondsPerVisitorADay: seconds,
+    minutesADay: dailySeconds / 60,
+    concurrent
+  });
+  if (!config.trustProxy)
+    log.warn(
+      "public demo: visitors are told apart by their address. Behind a reverse proxy every visitor has the proxy's address, and together they get the time of one: set RELAY_TRUST_PROXY=on"
+    );
 }
 for (const problem of webRtcConfig.problems) log.warn(problem);
 if (webRtcConfig.settings) {
@@ -2218,6 +2311,23 @@ const campaigns = createCampaigns({
 });
 
 wss.on("connection", (client, request) => {
+  // A visitor of the homepage. Nothing below is for them: their session is built in server/public-demo-session.ts.
+  if (demoTokenPresented(request)) {
+    if (!publicDemo || !spendDemoToken(request)) {
+      client.close(1008, "demo-token-used");
+      return;
+    }
+    openDemoSession(client, clientAddress(request), {
+      demo: publicDemo,
+      usage: usageMeter,
+      // Never the backend the client asks for, and none of the owner's tools, MCP servers or knowledge base.
+      provider: (socket, sessionLog, telemetry) =>
+        createVoiceProvider(config.voiceProvider, socket, sessionLog, telemetry, { serverTools: () => [] }),
+      sessions: activeSessions,
+      noiseSuppression: noiseSuppression.mode === "on"
+    });
+    return;
+  }
   const sessionLog = createLogger(`sess:${shortSessionId(randomUUID())}`);
   const address = clientAddress(request);
   const region = clientRegionHint(request);

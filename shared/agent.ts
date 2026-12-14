@@ -888,6 +888,11 @@ export type AgentHealth = {
   auth?: { enabled: boolean; registrationOpen: boolean; inviteRequired?: boolean };
   /** The address users write to for an account or help (CONTACT_EMAIL); absent when the relay has none. */
   contact?: string;
+  /** Whether the relay takes sessions over WebRTC too (docs/webrtc.md); absent on old relays. */
+  webrtc?: boolean;
+  /** The homepage may offer a conversation without an account (PUBLIC_DEMO=on), this many seconds long; absent
+   *  when it may not. */
+  demo?: { seconds: number };
   /** Relay build identity (deploy stamps build-info.json); absent on old relays. */
   build?: { appVersion: string; gitCommit: string; deployedAt?: string };
   /** Per-tester QA statistics and recent bandwidth/latency graph data. */

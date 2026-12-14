@@ -112,6 +112,8 @@ it("an abandoned worklet failure cannot overwrite the newer microphone processin
     await first;
   });
 
+  // Nobody is listening yet, and over WebRTC the track would be heard as it is.
+  expect(track).toMatchObject({ enabled: false });
   expect(mic.audioProcessing).toEqual({
     echoCancellation: true,
     noiseSuppression: true,

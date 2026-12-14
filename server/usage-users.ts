@@ -9,6 +9,8 @@
 export const ANONYMOUS_USAGE_USER = "anonymous";
 /** Phone calls that named no user. */
 export const PHONE_USAGE_USER = "phone";
+/** The public demo's visitors, all together (server/public-demo.ts). */
+export const DEMO_USAGE_USER = "public-demo";
 /** The users past the most a month's totals list one by one. */
 export const OVERFLOW_USAGE_USER = "other";
 /** A Max Cloud project's minutes are kept under this and its id. */
@@ -18,7 +20,7 @@ export const PROJECT_USAGE_PREFIX = "project:";
 export function reservedUserIdProblem(userId: string, name = "userId"): string | undefined {
   const id = userId.trim();
   const reserved =
-    id === ANONYMOUS_USAGE_USER || id === PHONE_USAGE_USER || id === OVERFLOW_USAGE_USER
+    id === ANONYMOUS_USAGE_USER || id === PHONE_USAGE_USER || id === DEMO_USAGE_USER || id === OVERFLOW_USAGE_USER
       ? `"${id}"`
       : id.startsWith(PROJECT_USAGE_PREFIX)
         ? `a name that starts with "${PROJECT_USAGE_PREFIX}"`

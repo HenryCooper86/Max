@@ -105,7 +105,7 @@ export function createVoiceProvider(
       // A software assistant gets a demo of its own: the scripted ride makes
       // no sense on a website.
       return assistant().preset.general
-        ? createAppDemoProvider(client, log, telemetry)
+        ? createAppDemoProvider(client, log, telemetry, { serverTools: overrides.serverTools })
         : createMockProvider(client, telemetry);
   }
 }

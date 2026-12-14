@@ -20,13 +20,6 @@ export function credentialToken(): string {
   return authToken() || relayAuthToken();
 }
 
-export function createAgentSocket() {
-  const protocol = window.location.protocol === "https:" ? "wss" : "ws";
-  const token = credentialToken();
-  const query = token ? `?token=${encodeURIComponent(token)}` : "";
-  return new WebSocket(`${protocol}://${window.location.host}/agent${query}`);
-}
-
 export async function fetchAgentHealth(): Promise<AgentHealth | null> {
   try {
     // The token unlocks the per-tester QA block on protected relays; /health

@@ -11,7 +11,7 @@ import { VisorVisual } from "../VisorVisual";
 
 /** The template's tokens as inline custom properties, so a preview can wear
  *  a different look from the page around it. */
-function scopedTokens(appearance: Appearance): CSSProperties {
+export function scopedTokens(appearance: Appearance): CSSProperties {
   const style: Record<string, string> = { colorScheme: appearance.template.scheme };
   for (const [name, value] of Object.entries(appearance.tokens)) style[`--${name}`] = value;
   return style as CSSProperties;

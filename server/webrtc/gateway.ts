@@ -33,8 +33,9 @@ import { WebRtcQuality } from "./quality";
  * `{ "type": "transport.close", "code", "reason" }` just before it closes, and
  * a client that is leaving on purpose sends `{ "type": "transport.close" }`.
  * A client that silences the assistant sends `{ "type": "transport.clear" }`,
- * because the speech still to be played is held here, not in the page. And
- * every 10 seconds a client says how the assistant's voice reached it, in
+ * because the speech still to be played is held here, not in the page. With
+ * `"rest": true` it silences the whole reply, also what the model has yet to
+ * send of it. And every 10 seconds a client says how the assistant's voice reached it, in
  * `{ "type": "transport.quality", ... }`, which is only counted (./quality.ts).
  *
  * Signalling is one HTTP request (`POST /agent/webrtc`, see server/index.ts):
@@ -194,6 +195,9 @@ function shortMessageType(text: string): string | undefined {
   }
 }
 
+/** Whether a `transport.clear` silences the rest of the reply too. The text has been parsed once already. */
+const wantsNoMore = (clear: string): boolean => (JSON.parse(clear) as { rest?: unknown }).rest === true;
+
 /**
  * The part of a `ws` WebSocket that a session uses, over a peer connection.
  * Events: "message" (data, isBinary), "close" (code, reason), "error", "pong".
@@ -222,6 +226,9 @@ export class RtcSocket extends EventEmitter {
   private waitingForTail = false;
   /** Frames of silence still to send now that speech has stopped. */
   private endSilence = 0;
+  private replying = false;
+  /** The page silenced this reply: what is still to come of it is dropped. */
+  private silenced = false;
   /** What was next when a reply was cut, fading to nothing: sent before the silence. */
   private fadeOut: Buffer | undefined;
   private readonly inbound = new PacketOrder();
@@ -257,6 +264,7 @@ export class RtcSocket extends EventEmitter {
     }
     if (typeof data === "string") {
       if (interruptsPlayback(data)) this.cutSpeech();
+      this.followReply(data);
       try {
         this.channel.send(data);
       } catch (error) {
@@ -264,7 +272,7 @@ export class RtcSocket extends EventEmitter {
           message: error instanceof Error ? error.message : String(error)
         });
       }
-    } else {
+    } else if (!this.silenced) {
       this.enqueue(Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer));
     }
     done?.();
@@ -321,12 +329,19 @@ export class RtcSocket extends EventEmitter {
     if (type?.startsWith("transport.")) {
       // Messages for the transport itself: the session never sees them.
       if (type === "transport.close") this.finish(1000, "");
-      // The page silenced the assistant: nothing more of this reply is sent.
-      else if (type === "transport.clear") this.cutSpeech();
+      // The page silenced the assistant. A model often sends a reply faster than it is spoken, but seldom all at
+      // once: `rest` says that what is still to come of it is not wanted either. A client that only follows the
+      // relay's own cut does not say so, since the next reply may have begun by the time this arrives.
+      else if (type === "transport.clear") {
+        this.cutSpeech();
+        this.silenced = this.replying && wantsNoMore(text);
+      }
       // How the assistant's voice reached the client: for the gateway to count.
       else if (type === "transport.quality") this.emit("quality", text);
       return;
     }
+    // A new turn: its answer is to be heard, whatever was silenced before it.
+    if (type === "text.input") this.silenced = false;
     // The microphone track never stops flowing. Its audio counts only while
     // the client says the microphone is on, as over a WebSocket.
     if (type === "audio.start") {
@@ -403,6 +418,15 @@ export class RtcSocket extends EventEmitter {
       this.timer = undefined;
     }
     if (!this.timer) this.tick();
+  }
+
+  /** Whether a reply is being made, from the statuses the session sends; the end of one ends its silence. */
+  private followReply(event: string): void {
+    if (shortMessageType(event) !== "status") return;
+    const { state } = JSON.parse(event) as { state?: unknown };
+    // Both can come in the middle of one reply.
+    this.replying = state === "thinking" || state === "speaking";
+    if (!this.replying) this.silenced = false;
   }
 
   private clearQueue(): void {

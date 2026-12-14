@@ -6,6 +6,7 @@ import { useCallback, useRef, useState, type MutableRefObject } from "react";
 import { detectLanguage } from "../../shared/language";
 import { isHeldBack } from "../lib/audio-context";
 import { PLAYBACK_GAIN, PLAYBACK_SAMPLE_RATE } from "../lib/constants";
+import { playRemoteVoice, type RemoteVoice } from "../lib/remote-voice";
 import { selectVoice, VOICE_LOCALE } from "../lib/speech";
 import { createVoiceAnalyser } from "../lib/visualizer";
 import { createWarningAudioPlayer, getWarningClip } from "../lib/warning-audio";
@@ -30,6 +31,8 @@ export function useAudioPlayback({ voiceGenderRef, transmittingRef, onInterrupte
   // True while a safety warning is being spoken by browser TTS (English
   // sessions); ordinary replies wait for it, exactly as they wait for a clip.
   const spokenWarningRef = useRef(false);
+  // The assistant's voice on a WebRTC session, where it is a stream and not PCM.
+  const remoteVoiceRef = useRef<RemoteVoice | null>(null);
   const [warningPlayer] = useState(() =>
     createWarningAudioPlayer({
       onEnded: () => {
@@ -53,6 +56,7 @@ export function useAudioPlayback({ voiceGenderRef, transmittingRef, onInterrupte
         warningPlayer.isActive() ||
         spokenWarningRef.current ||
         playbackSourcesRef.current.length > 0 ||
+        Boolean(remoteVoiceRef.current?.isSpeaking()) ||
         ("speechSynthesis" in window && window.speechSynthesis.speaking);
       deferredSpeechRef.current = null;
       warningGenerationRef.current += 1;
@@ -68,6 +72,7 @@ export function useAudioPlayback({ voiceGenderRef, transmittingRef, onInterrupte
         }
       }
       playbackSourcesRef.current = [];
+      remoteVoiceRef.current?.cut();
       if (playbackContextRef.current) {
         playbackCursorRef.current = playbackContextRef.current.currentTime;
       }
@@ -87,6 +92,7 @@ export function useAudioPlayback({ voiceGenderRef, transmittingRef, onInterrupte
       }
     }
     playbackSourcesRef.current = [];
+    remoteVoiceRef.current?.cut();
     // A warning is scheduled from the same cursor, which then still marks its end.
     if (playbackContextRef.current && !warningPlayer.isActive()) {
       playbackCursorRef.current = playbackContextRef.current.currentTime;
@@ -256,6 +262,30 @@ export function useAudioPlayback({ voiceGenderRef, transmittingRef, onInterrupte
     [playbackOutput]
   );
 
+  const stopStream = useCallback((stream: MediaStream) => {
+    if (remoteVoiceRef.current?.stream !== stream) return;
+    remoteVoiceRef.current.stop();
+    remoteVoiceRef.current = null;
+  }, []);
+
+  /** Plays the assistant's voice from a WebRTC stream until `stopStream`, in place of any stream before it. */
+  const playStream = useCallback(
+    (stream: MediaStream) => {
+      remoteVoiceRef.current?.stop();
+      remoteVoiceRef.current = null;
+      const audioContext = playbackContextRef.current ?? new AudioContext({ sampleRate: PLAYBACK_SAMPLE_RATE });
+      playbackContextRef.current = audioContext;
+      if (isHeldBack(audioContext)) void audioContext.resume().catch(() => undefined);
+      remoteVoiceRef.current = playRemoteVoice(
+        audioContext,
+        playbackOutput(audioContext),
+        stream,
+        () => warningPlayer.isActive() || spokenWarningRef.current
+      );
+    },
+    [playbackOutput, warningPlayer]
+  );
+
   // Create/resume the playback context inside a user gesture so the first agent
   // reply is audible under browser autoplay policy (Safari is strict about
   // contexts first touched on a later network event).
@@ -272,6 +302,8 @@ export function useAudioPlayback({ voiceGenderRef, transmittingRef, onInterrupte
     deferredSpeechRef.current = null;
     warningGenerationRef.current += 1;
     warningPlayer.close();
+    remoteVoiceRef.current?.stop();
+    remoteVoiceRef.current = null;
     if (playbackContextRef.current) {
       void playbackContextRef.current.close();
       playbackContextRef.current = null;
@@ -288,6 +320,8 @@ export function useAudioPlayback({ voiceGenderRef, transmittingRef, onInterrupte
 
   return {
     playPcm16,
+    playStream,
+    stopStream,
     stopAgentSpeech,
     dropReplyAudio,
     speak,

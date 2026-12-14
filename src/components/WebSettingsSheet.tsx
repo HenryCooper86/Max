@@ -87,6 +87,16 @@ export function WebSettingsSheet({ agent, amapConsent, appearance, onClose }: Pr
   const connectionLabels = en ? CONNECTION_LABELS_EN : CONNECTION_LABELS;
   const permissionLabels = en ? PERMISSION_LABELS_EN : PERMISSION_LABELS;
 
+  const transportDetail = t(
+    agent.transport !== "webrtc"
+      ? "settings.transportHelp"
+      : agent.health?.webrtc === false
+        ? "settings.transportOff"
+        : agent.sessionTransport === "websocket"
+          ? "settings.transportFellBack"
+          : "settings.transportHelp"
+  );
+
   const backendOption = (provider: VoiceProviderSummary) => {
     const selected = provider.id === selectedBackend;
     const description = relayLine(language, provider.description, provider.descriptionZh);
@@ -313,6 +323,22 @@ export function WebSettingsSheet({ agent, amapConsent, appearance, onClose }: Pr
         </Section>
 
         <Section title={t("settings.connection")}>
+          <Row label={t("settings.transport")} detail={transportDetail} stack>
+            <Segmented
+              label={t("settings.transport")}
+              value={agent.transport}
+              onChange={agent.setTransport}
+              options={[
+                { value: "websocket", label: "WebSocket" },
+                { value: "webrtc", label: "WebRTC" }
+              ]}
+            />
+          </Row>
+          {agent.sessionTransport ? (
+            <Row label={t("settings.transportLive")}>
+              <span className="settingsValue">{agent.sessionTransport === "webrtc" ? "WebRTC" : "WebSocket"}</span>
+            </Row>
+          ) : null}
           <Row label={localized(language, "状态", "Status")}>
             <span className={`settingsPill${agent.connected ? " on" : ""}`}>
               {connectionLabels[agent.connectionState]}

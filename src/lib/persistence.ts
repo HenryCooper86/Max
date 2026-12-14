@@ -30,6 +30,8 @@ type StoredSettings = {
   voiceStyle?: VoicePersonality;
   /** Voice backend id from AgentHealth.voice.providers; absent = relay default. */
   voiceProvider?: string;
+  /** How the voice travels when the viewer chose it; absent = the WebSocket. */
+  transport?: "webrtc";
   testerId?: string;
   testingCampaignId?: string;
   testingTestCaseId?: string;
@@ -78,6 +80,7 @@ export function normalizeStoredSettings(value: unknown): StoredSettings {
     const voiceProvider = stripControlChars(value.voiceProvider.normalize("NFKC")).trim().slice(0, 64);
     if (voiceProvider) settings.voiceProvider = voiceProvider;
   }
+  if (value.transport === "webrtc") settings.transport = "webrtc";
   if (typeof value.testerId === "string") {
     const testerId = stripControlChars(value.testerId.normalize("NFKC")).replace(/\s+/g, " ").trim().slice(0, 80);
     if (testerId) settings.testerId = testerId;

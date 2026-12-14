@@ -386,8 +386,8 @@ struct SettingsPanel: View {
             if state.handsFree {
                 VisorRow(title: L("set.server.current"), subtitle: viewModel.relayURL)
                 VisorRow(
-                    title: L("set.webrtc"),
-                    subtitle: L(state.overWebRTC ? "set.webrtc.using" : "set.webrtc.notUsing")
+                    title: L("set.transport.live"),
+                    subtitle: state.overWebRTC ? "WebRTC" : "WebSocket"
                 )
                 VisorRow(subtitle: L("set.server.locked"), divider: false)
             } else {
@@ -396,7 +396,16 @@ struct SettingsPanel: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled(true)
                 }
-                VisorToggleRow(title: L("set.webrtc"), subtitle: L("set.webrtc.hint"), isOn: $viewModel.preferWebRTC)
+                VisorSegmentedRow(
+                    title: L("set.transport"),
+                    options: [
+                        VisorSegmentOption(value: false, label: "WebSocket"),
+                        VisorSegmentOption(value: true, label: "WebRTC")
+                    ],
+                    selection: viewModel.preferWebRTC,
+                    divider: false
+                ) { viewModel.preferWebRTC = $0 }
+                VisorRow(subtitle: L("set.transport.hint"))
                 #if DEBUG
                 VisorFieldRow(
                     title: L("set.token"),

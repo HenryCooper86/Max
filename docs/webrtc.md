@@ -1,6 +1,7 @@
 # WebRTC transport
 
-By default a client talks to the relay over a WebSocket. That works everywhere, and on a good network you will not
+Max has two connections for voice, and the user or the page chooses. By default a client talks to the relay over a
+WebSocket. That works everywhere, and on a good network you will not
 hear the difference. On a poor one you will: a WebSocket runs over TCP, so one lost packet holds back all the audio
 behind it until it is sent again, and the agent's voice stalls and then rushes.
 
@@ -18,7 +19,7 @@ usage limits, tools, handoff, resume and every voice backend work as before.
 | Audio on the wire     | PCM16: 384 kbit/s down, 256 up | Opus: about 24 kbit/s down, the browser's choice up        |
 | A lost packet         | Stalls the stream              | Agent's voice: concealed or repaired. Microphone: skipped. |
 | Relay CPU per session | Almost none                    | Opus encode and decode, in the relay process               |
-| Clients               | Web, iOS, Android, device      | Web SDK, and the iOS and Android apps (beta).              |
+| Clients               | Web, iOS, Android, device      | Web app, web SDK, iOS and Android apps                     |
 
 Use WebRTC when your users are on phones or other networks you do not control. Keep the WebSocket when the relay sits
 behind a proxy you cannot open UDP ports on. You do not have to choose once: a page that asks for WebRTC falls back to
@@ -34,7 +35,11 @@ WEBRTC_PUBLIC_IP=203.0.113.5      # the address clients reach this server at
 WEBRTC_UDP_PORTS=50000-50100      # open these in the firewall
 ```
 
-Then ask for it in the page:
+In Max's own clients the user chooses it under Settings → Connection → **Voice connection**: `WebSocket` (the default)
+or `WebRTC`. The choice is kept on the device, and the settings show which of the two the running session uses. See
+[the web app](#in-the-web-app) and [the phone apps](#in-the-ios-and-android-apps).
+
+In a page of your own, ask for it in the SDK:
 
 ```ts
 const agent = new VoiceAgent({ url: "https://relay.example.com", token, transport: "webrtc" });
@@ -201,20 +206,47 @@ relay under that load for hours, or on a small cloud server.
   a page on another origin, typed and spoken turns, the agent's voice played and metered, `interrupt()`, a relay token
   in the header, a refused token, an origin outside the allowlist, and fallback to a relay with WebRTC off. Chrome
   reported the negotiated codec as Opus with in-band error correction and a jitter buffer of about 35 ms.
-- Firefox and WebKit (Playwright's builds, headless, on the same machine as the relay) through the built SDK: a
-  session over WebRTC from a page on another origin with a typed turn answered, the agent's speech arriving, and
-  fallback to the WebSocket, with the `webrtc_unavailable` warning, when every UDP port of the relay's range is taken.
+- Chromium, Firefox and WebKit (Playwright's builds, headless, on the same machine as the relay), in CI on every change
+  (`browser-tests/webrtc.spec.ts`): spoken turns over WebRTC through the SDK, the agent's voice arriving, `interrupt()`,
+  and speaking over the agent; and in the web app, choosing WebRTC in the settings, a spoken turn, changing to the
+  WebSocket while the session runs, and going on over the WebSocket where WebRTC cannot be used.
+- A bad network, simulated: Chromium and the relay in one Linux container, with an 80 ms round trip and packets dropped
+  at random in both directions, three spoken turns for each row. The voice backend spoke in real time. Every turn was
+  heard on both connections. This is the silence that losses left in three replies, 14 seconds of speech together:
+
+  | Packets lost | WebSocket | WebRTC |
+  | ------------ | --------- | ------ |
+  | 0 %          | 0 ms      | 0 ms   |
+  | 2 %          | 150 ms    | 5 ms   |
+  | 5 %          | 175 ms    | 270 ms |
+  | 10 %         | 530 ms    | 145 ms |
+
+  It was one run, and the 270 ms at 5 % were a single gap. A real mobile network loses packets in bursts, which this
+  does not show.
+
+- A TURN server (coturn): the same conversation with the browser allowed to connect through it only.
 - The relay side in automated tests with real peer connections: pacing, barge-in, reordering of late packets, closing
   with a reason, limits, shutdown, offers that ask for more than one transport, a flood of microphone audio, and 300
   calls' worth of Opus codecs working at the same time.
 
-Not tested yet: Safari, spoken turns and `interrupt()` in Firefox and WebKit, a real lossy mobile network, and a TURN
-server. Tell us what you find.
+Not tested yet: Safari itself (WebKit is its engine, not the whole browser), and a real mobile network. Tell us what you
+find.
+
+## In the web app
+
+With WebRTC chosen, the app connects over it at every start, and goes on over the WebSocket where that does not work
+within 5 seconds. It then leaves WebRTC alone for a minute, so that a reconnect does not wait for it again. Where the
+relay has WebRTC off (`webrtc: false` in `GET /health`) it is not asked, and the settings say so. Changing the choice
+during a session starts a new one on the other connection.
+
+The app plays the voice through the same volume and limiter as over the WebSocket. A safety warning is spoken by the app
+itself, and the voice is turned down under it. To interrupt, the relay's word is final: it has dropped the rest of the
+reply by the time it says the user is speaking.
 
 ## In the iOS and Android apps
 
-In the app's connection settings, **WebRTC voice (beta)** (WebRTC 语音（测试版）) sends the session over WebRTC when the
-relay offers it. It is off by default. With it on, the app asks for WebRTC at every start, and wherever it cannot be
+In the app's connection settings, **Voice connection** (语音传输方式) chooses between `WebSocket`, the default, and
+`WebRTC`. With WebRTC, the app asks for it at every start, and wherever it cannot be
 used (the relay has it off or full, or no UDP gets through) the session goes on over the WebSocket at once. It tries
 WebRTC again as the web SDK does ([when it cannot be used](#when-it-cannot-be-used)). While hands-free runs, the
 settings show which of the two is in use.
@@ -264,11 +296,11 @@ are native examples.
    `audio.stop`, as over a WebSocket. The agent's voice arrives on the relay's track, already paced in real time.
 5. Four messages exist only on this transport:
 
-   | Message                                                                                      | From   | Meaning                                                                                                 |
-   | -------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------- |
-   | `{ "type": "transport.close", "code": 4001, "reason": "agent" }`                             | relay  | The close code and reason a WebSocket would have carried. The connection closes right after.            |
-   | `{ "type": "transport.close" }`                                                              | client | The client is leaving on purpose. Without it the relay sees a lost connection.                          |
-   | `{ "type": "transport.clear" }`                                                              | client | Drop the agent speech not yet sent (the user silenced it). The relay holds that speech, not the client. |
-   | `{ "type": "transport.quality", "platform", "lossPercent", "concealedPercent", "jitterMs" }` | client | How the agent's voice reached the client in the last 10 s ([how it sounds](#how-it-sounds)).            |
+   | Message                                                                                      | From   | Meaning                                                                                                                                                                |
+   | -------------------------------------------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | `{ "type": "transport.close", "code": 4001, "reason": "agent" }`                             | relay  | The close code and reason a WebSocket would have carried. The connection closes right after.                                                                           |
+   | `{ "type": "transport.close" }`                                                              | client | The client is leaving on purpose. Without it the relay sees a lost connection.                                                                                         |
+   | `{ "type": "transport.clear" }`                                                              | client | Drop the agent speech not yet sent (the user silenced it). The relay holds that speech, not the client. With `"rest": true`, also what is still to come of this reply. |
+   | `{ "type": "transport.quality", "platform", "lossPercent", "concealedPercent", "jitterMs" }` | client | How the agent's voice reached the client in the last 10 s ([how it sounds](#how-it-sounds)).                                                                           |
 
    The codes are the [close codes](protocol.md#close-codes) of the protocol.

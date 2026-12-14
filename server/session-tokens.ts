@@ -23,6 +23,9 @@ import { reservedUserIdProblem } from "./usage-users";
 export const SESSION_TOKEN_PREFIX = "vst_";
 // The longer prefix lets open relays recognize an expired test credential.
 export const STUDIO_TEST_TOKEN_PREFIX = `${SESSION_TOKEN_PREFIX}studio_rev_`;
+/** A public demo token (server/public-demo.ts). Spent or expired it stays recognizable, so that an open relay,
+ *  which lets in whoever brings no token, does not take its bearer for one of those. */
+export const DEMO_TOKEN_PREFIX = `${SESSION_TOKEN_PREFIX}demo_`;
 export const DEFAULT_TOKEN_TTL_SECONDS = 600;
 export const MIN_TOKEN_TTL_SECONDS = 30;
 export const MAX_TOKEN_TTL_SECONDS = 3600;
@@ -37,6 +40,8 @@ type SessionTokenGrant = {
   /** Set when a Max Cloud project's API key minted the token: the session
    *  runs as that project and is billed to its customer. */
   project?: CloudProjectGrant;
+  /** Set on a public demo token: the relay's own page that asked for it, the only Origin it opens a session from. */
+  demo?: { origin: string };
 };
 
 type MintRequest = { ttlSeconds?: unknown; userId?: unknown; context?: unknown };
@@ -61,7 +66,8 @@ export type SessionTokenStore = {
   /** Validates a request body and issues a token, or explains what is wrong. */
   mint(
     request: MintRequest,
-    project?: CloudProjectGrant
+    project?: CloudProjectGrant,
+    demo?: { origin: string }
   ): { ok: true; token: string; expiresAt: number } | { ok: false; error: string };
   /** The grant behind a live token, if any. */
   grant(token: string | null | undefined): SessionTokenGrant | undefined;
@@ -93,7 +99,7 @@ export function createSessionTokenStore(
   }
 
   return {
-    mint(request, project) {
+    mint(request, project, demo) {
       const ttl = request.ttlSeconds === undefined ? DEFAULT_TOKEN_TTL_SECONDS : Number(request.ttlSeconds);
       if (!Number.isInteger(ttl) || ttl < MIN_TOKEN_TTL_SECONDS || ttl > MAX_TOKEN_TTL_SECONDS) {
         return {
@@ -137,14 +143,15 @@ export function createSessionTokenStore(
         if (oldest === undefined) break;
         tokens.delete(oldest);
       }
-      const prefix = preview === undefined ? SESSION_TOKEN_PREFIX : STUDIO_TEST_TOKEN_PREFIX;
+      const prefix = demo ? DEMO_TOKEN_PREFIX : preview === undefined ? SESSION_TOKEN_PREFIX : STUDIO_TEST_TOKEN_PREFIX;
       const token = `${prefix}${randomBytes(32).toString("base64url")}`;
       const expiresAt = at + ttl * 1000;
       tokens.set(token, {
         expiresAt,
         ...(typeof request.userId === "string" ? { userId: request.userId.trim() } : {}),
         ...(typeof request.context === "string" && request.context.trim() ? { context: request.context.trim() } : {}),
-        ...(project ? { project: { ...project } } : {})
+        ...(project ? { project: { ...project } } : {}),
+        ...(demo ? { demo: { ...demo } } : {})
       });
       return { ok: true, token, expiresAt };
     },
@@ -183,3 +190,7 @@ export const cloudSessionTokens = createSessionTokenStore(Date.now, {
   perProject: 200,
   maxContextChars: 1_000
 });
+
+/** The public demo's tokens, kept apart: anyone can ask for one, and whatever looks for a token in the two
+ *  stores above (another route, a tool, a crash report) does not find these. */
+export const demoSessionTokens = createSessionTokenStore(Date.now, { maxLive: 1_000 });

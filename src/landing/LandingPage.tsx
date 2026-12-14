@@ -1,6 +1,6 @@
 import { Pause, Play } from "@phosphor-icons/react";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
-import type { VoiceVisualizer } from "../../shared/agent";
+import type { AgentHealth, VoiceVisualizer } from "../../shared/agent";
 import { ArchitectureDiagram } from "../architecture/Diagram";
 import { DIAGRAMS } from "../architecture/diagrams";
 import { useLanguage } from "../components/LanguageToggle";
@@ -15,6 +15,7 @@ import { localized } from "../lib/i18n";
 import { APP_PATH, ARCHITECTURE_PATH, BUILD_PATH, REPOSITORY_URL } from "../lib/routes";
 import { useOnScreen, useScrollReveal, useSectionMood, useTyped } from "./motion";
 import { CopyButton } from "./CopyButton";
+import { demoOffer, DemoStage, type DemoOffer } from "./DemoStage";
 import { PhoneAppsSection } from "./PhoneAppsSection";
 import { StudioSection } from "./StudioSection";
 import { VoiceStage } from "./VoiceStage";
@@ -92,7 +93,7 @@ function SectionHead({ id, title, lede }: { id: string; title: string; lede: str
   );
 }
 
-function Demo() {
+function Demo({ offer }: { offer?: DemoOffer }) {
   const { language } = useLanguage();
   const say = (zh: string, en: string) => localized(language, zh, en);
   const en = language === "en-US";
@@ -101,22 +102,34 @@ function Demo() {
   const [template, setTemplate] = useState<string | null>(null);
   const [visualizer, setVisualizer] = useState<VoiceVisualizer | null>(null);
   const [playing, setPlaying] = useState(true);
+  const [live, setLive] = useState(false);
   const preset = findDevice(device);
   const activeTemplate = template ?? preset.template;
   const activeVisualizer = visualizer ?? preset.visualizer;
+  const identity = { name: "Max", device, template: activeTemplate, visualizer: activeVisualizer };
+  const preview = <AssistantPreview identity={identity} playing={playing} label={say("脚本演示", "Scripted demo")} />;
   return (
     <section className="siteSection demoSection" aria-labelledby="demo">
       <SectionHead
         id="demo"
         title={say("试试演示", "Try the demo")}
-        lede={say("这是一段脚本预览，不用账号，也不用麦克风。", "A scripted preview. No account or microphone needed.")}
+        lede={
+          offer
+            ? say(
+                `直接和 Max 说话，最多 ${offer.seconds} 秒，不用账号。也可以先看脚本预览。`,
+                `Talk to Max for up to ${offer.seconds} seconds, without an account. Or watch the scripted preview first.`
+              )
+            : say("这是一段脚本预览，不用账号，也不用麦克风。", "A scripted preview. No account or microphone needed.")
+        }
       />
       <div className="demoLayout" data-reveal="">
-        <AssistantPreview
-          identity={{ name: "Max", device, template: activeTemplate, visualizer: activeVisualizer }}
-          playing={playing}
-          label={say("脚本演示", "Scripted demo")}
-        />
+        {offer ? (
+          <DemoStage offer={offer} template={activeTemplate} visualizer={activeVisualizer} onLive={setLive}>
+            {preview}
+          </DemoStage>
+        ) : (
+          preview
+        )}
         <div className="demoControls">
           <div className="demoControl">
             <label htmlFor={`${id}-device`}>{say("设备", "Device")}</label>
@@ -171,10 +184,12 @@ function Demo() {
               ))}
             </div>
           </fieldset>
-          <button type="button" className="siteButton quiet small" onClick={() => setPlaying((value) => !value)}>
-            {playing ? <Pause size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
-            {playing ? say("暂停演示", "Pause the demo") : say("继续演示", "Play the demo")}
-          </button>
+          {live ? null : (
+            <button type="button" className="siteButton quiet small" onClick={() => setPlaying((value) => !value)}>
+              {playing ? <Pause size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
+              {playing ? say("暂停演示", "Pause the demo") : say("继续演示", "Play the demo")}
+            </button>
+          )}
         </div>
       </div>
     </section>
@@ -438,7 +453,7 @@ function GetStarted() {
   );
 }
 
-export function LandingPage({ signedIn }: { signedIn: boolean }) {
+export function LandingPage({ signedIn, health = null }: { signedIn: boolean; health?: AgentHealth | null }) {
   useScrollReveal();
   const hero = useRef<HTMLElement | null>(null);
   const heroOnScreen = useOnScreen(hero);
@@ -451,7 +466,7 @@ export function LandingPage({ signedIn }: { signedIn: boolean }) {
       {heroOnScreen ? null : (
         <Mascot className="siteBird" mood={mood} followCursor restOver="a, button, input, select, .siteHeader" />
       )}
-      <Demo />
+      <Demo offer={demoOffer(health)} />
       <PhoneAppsSection />
       <StudioSection />
       <Devices />

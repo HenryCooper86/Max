@@ -43,7 +43,7 @@
     "check:scripts": "tsc -p scripts/tsconfig.json --noEmit && tsc -p scripts/synthetic-qa/browser/tsconfig.json --noEmit",
     "check:tests": "tsc -p tests/tsconfig.json --noEmit",
     "test": "vitest run",
-    "test:browser": "npm run build:sdk && playwright test",
+    "test:browser": "npm run build && playwright test",
     "test:rdk-vision": "python3 -m pytest -c rdk/vision/pytest.ini -m \"not hardware\" --strict-markers rdk/vision/tests",
     "test:speech": "cd speech-server && uv run --frozen pytest -q",
     "test:watch": "vitest",

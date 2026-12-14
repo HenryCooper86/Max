@@ -258,17 +258,40 @@ describe("agent voice as a media stream", () => {
     expect(sources[0]!.disconnect).toHaveBeenCalled();
   });
 
-  it("clearPlayback() mutes the playing stream now and unmutes it shortly after", () => {
-    const { audio, stream, gains } = setup();
+  it("clearPlayback() silences the stream at once, until the speech that was on its way is over", async () => {
+    const { audio, stream, gains, loud, changes, context } = setup();
+    const clock = context as unknown as { currentTime: number };
     audio.playStream!(stream);
     // gains[0] is the playback gain made with the context; gains[1] is the stream's mute gain.
     const mute = gains[1]!.gain;
+    loud.value = true;
+    await vi.advanceTimersByTimeAsync(50);
     audio.clearPlayback();
-    expect(mute.calls).toEqual([
-      ["cancel", 10],
-      ["set", 0, 10],
-      ["set", 1, 10.15]
-    ]);
+    expect(changes).toEqual([true, false]);
+    expect(mute.calls).toEqual([["set", 0, 10]]);
+    // A quarter of a second of it still arrives, as on a slow network.
+    clock.currentTime = 10.25;
+    await vi.advanceTimersByTimeAsync(250);
+    expect(mute.calls).toHaveLength(1);
+    loud.value = false;
+    await vi.advanceTimersByTimeAsync(150);
+    expect(mute.calls.slice(1)).toEqual([["set", 1, 10.25]]);
+    expect(changes).toEqual([true, false]);
+    loud.value = true;
+    await vi.advanceTimersByTimeAsync(50);
+    expect(changes).toEqual([true, false, true]);
+
+    // The next reply follows without a gap: it is heard after half a second.
+    audio.clearPlayback();
+    clock.currentTime = 10.8;
+    await vi.advanceTimersByTimeAsync(50);
+    expect(mute.calls.at(-1)).toEqual(["set", 1, 10.8]);
+    expect(changes).toEqual([true, false, true, false, true]);
+
+    // While the browser's sound stands still, its last moment does not count as speech.
+    audio.clearPlayback();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(changes.at(-1)).toBe(false);
   });
 
   it("clearPlayback() after the stream stopped leaves the gains alone", () => {

@@ -1,5 +1,6 @@
 import { List, X } from "@phosphor-icons/react";
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { AgentHealth } from "../../shared/agent";
 import { LanguageProvider, LanguageToggle, useLanguage } from "../components/LanguageToggle";
 import { fetchCurrentUser } from "../lib/auth";
 import { localized } from "../lib/i18n";
@@ -227,6 +228,7 @@ function Site({ view }: { view: PublicView }) {
   const [signedIn, setSignedIn] = useState(false);
   const [developer, setDeveloper] = useState<string | undefined>();
   const [logoUrl, setLogoUrl] = useState<string | undefined>();
+  const [health, setHealth] = useState<AgentHealth | null>(null);
 
   // The visitor's own template from the app's Settings, else the default.
   useLayoutEffect(() => {
@@ -254,6 +256,7 @@ function Site({ view }: { view: PublicView }) {
     void fetchAgentHealth().then((health) => {
       if (!active) return;
       setDeveloper(health?.assistant?.developer);
+      setHealth(health);
       // The owner's logo is the header mark and the favicon here too, as it
       // is in the app.
       const logo = resolveAssistant(health?.assistant ?? null).logoUrl;
@@ -283,7 +286,7 @@ function Site({ view }: { view: PublicView }) {
             ) : view === "architecture" ? (
               <ArchitecturePage />
             ) : (
-              <LandingPage signedIn={signedIn} />
+              <LandingPage signedIn={signedIn} health={health} />
             )}
             <ScrollToHash />
           </Suspense>

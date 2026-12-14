@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **WebRTC is a full second connection, and the web app has it.** Settings → Connection → Voice connection chooses
+  `WebSocket` (still the default) or `WebRTC` in the web, iOS and Android apps alike, and shows which one the session
+  uses. The web app had only the WebSocket; in the phone apps it was a switch marked beta. Where WebRTC cannot be used,
+  the session goes on over the WebSocket. `GET /health` says whether the relay offers it (`webrtc`).
+  - Spoken turns and interrupting over WebRTC are now tested in Chromium, Firefox and WebKit on every change. It was also
+    tried with up to 10 % of packets lost and through a TURN server; see [what was tested](docs/webrtc.md#what-was-tested).
+  - The SDK's `interrupt()` now silences the whole reply over WebRTC. Where the model was still sending it, the rest
+    was played.
+- **Talk to Max on the homepage.** With `PUBLIC_DEMO=on`, a visitor can have a real conversation without an account: 60
+  seconds each a day, within a daily limit for everyone (`PUBLIC_DEMO_SECONDS`, `PUBLIC_DEMO_DAILY_MINUTES`,
+  `PUBLIC_DEMO_CONCURRENT`). The relay enforces every limit and keeps no recording or transcript. Off by default. See
+  [the public demo](docs/configuration.md#public-demo).
 - **The assistant hears you in noise.** The `pipeline` and `local` backends and the app demo found speech by its
   loudness, and missed it once engine or street noise came within about 10 dB. They now use Silero VAD, a small neural
   network that runs inside the relay and needs nothing installed.
@@ -32,6 +44,8 @@
 - **Noise suppression: when not to use it.** RNNoise raised Whisper's word errors from 12% to 19% on 335
   recordings, clean and noisy. The docs say so, and the Studio's setup file no longer turns it on for the engines that use Whisper.
 
+- **Doubao is told what your backend says about a session.** The `context` stamped on a session token reached every other
+  live backend, but not Doubao.
 - **An expired turn instruction stays silent.** With Doubao, a prompt that went out of date while it was being made could
   still be shown, with a notice that the voice was unavailable, if its timer fired just before the clock.
 - **The phone apps show Max's hummingbird.** They cannot draw an SVG logo they are served, so stock Max showed a

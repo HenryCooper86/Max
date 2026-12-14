@@ -68,7 +68,8 @@ export function openDemoSession(client: WebSocket, address: string, deps: DemoSe
       trustedContext:
         `This is a public trial on the assistant's website. The conversation ends after ${line.seconds} seconds, ` +
         "so answer in one or two short sentences. There is no device, map, camera or other tool here: if asked to " +
-        "use one, say that it works in the app."
+        "use one, say that it works in the app. You do not know where the visitor is and have no weather report, for " +
+        "any place: if asked, say so, and never guess."
     }
   );
   deps.sessions.set(client, session);

@@ -6,7 +6,7 @@ import { createGeminiLiveEngine } from "../server/providers/live/gemini-live";
 import { createRealtimeEngine, grokDialect, openAiDialect } from "../server/providers/live/openai-realtime";
 import { buildLiveInstructions, createLiveProvider } from "../server/providers/live/session";
 import { assistantProfileFrom, setAssistantProfileForTests } from "../server/assistant";
-import type { SessionStartEvent } from "../server/providers/types";
+import type { ProviderSessionContext, SessionStartEvent } from "../server/providers/types";
 import { createSessionMemory } from "../shared/session";
 
 // Drives the vendor-neutral half of every live backend with a scripted engine:
@@ -92,6 +92,7 @@ async function open(
   overrides: {
     wakeWord?: boolean;
     start?: Partial<SessionStartEvent>;
+    context?: ProviderSessionContext;
     engine?: FakeEngine;
     outage?: { down: boolean };
   } = {}
@@ -128,7 +129,7 @@ async function open(
       })
     }
   );
-  await provider.start({ ...START, ...overrides.start });
+  await provider.start({ ...START, ...overrides.start }, overrides.context);
   await provider.startAudio();
   return { client, provider, engines, engine: () => engines[engines.length - 1]!, ttsFallback };
 }
@@ -584,6 +585,13 @@ describe("live voice session", () => {
     expect(provider.upstreamUsable!()).toBe(true);
     await provider.close();
     expect(provider.upstreamUsable!()).toBe(false);
+  });
+
+  it("has no weather for someone whose place nobody knows, now or at the next refresh", async () => {
+    const { client, engine } = await open("manual-capable", { context: { placeUnknown: true } });
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(client.of("weather")).toEqual([]);
+    expect(engine().config.instructions).not.toContain("20°C");
   });
 
   it("folds weather into the instructions once it arrives", async () => {

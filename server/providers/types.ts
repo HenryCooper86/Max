@@ -43,6 +43,9 @@ export type ProviderSessionContext = {
   /** Facts the owner's backend stamped on the session token. Unlike the
    *  client's own `context`, the client cannot change these. */
   trustedContext?: string;
+  /** Nobody will say where the user is (a visitor of the homepage demo). The weather of the relay's default place,
+   *  which other sessions start with, would be taken for the weather where they are: there is none. */
+  placeUnknown?: boolean;
   /** Bounded, server-owned history for the authenticated user. */
   previousConversation?: {
     updatedAt: number;

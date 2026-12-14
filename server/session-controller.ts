@@ -1074,6 +1074,7 @@ export class AgentSessionController {
           sessionId: this.relaySessionId,
           ...(userId ? { userId } : {}),
           ...(trusted ? { trustedContext: trusted } : {}),
+          ...(this.hooks?.publicDemo ? { placeUnknown: true } : {}),
           ...(this.hooks?.channel ? { channel: this.hooks.channel } : {}),
           ...(this.hooks?.sessionTools ? { sessionTools: this.hooks.sessionTools } : {}),
           ...(resumed ? { resume: resumed } : {}),

@@ -13,7 +13,8 @@
     was played.
 - **Talk to Max on the homepage.** With `PUBLIC_DEMO=on`, a visitor can have a real conversation without an account: 60
   seconds each a day, within a daily limit for everyone (`PUBLIC_DEMO_SECONDS`, `PUBLIC_DEMO_DAILY_MINUTES`,
-  `PUBLIC_DEMO_CONCURRENT`). The relay enforces every limit and keeps no recording or transcript. Off by default. See
+  `PUBLIC_DEMO_CONCURRENT`). The relay enforces every limit and keeps no recording or transcript. The assistant is told that
+  it does not know where the visitor is, and gives no weather. Off by default. See
   [the public demo](docs/configuration.md#public-demo).
 - **The assistant hears you in noise.** The `pipeline` and `local` backends and the app demo found speech by its
   loudness, and missed it once engine or street noise came within about 10 dB. They now use Silero VAD, a small neural

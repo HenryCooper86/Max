@@ -198,6 +198,8 @@ describe("what a demo session acts on", () => {
     expect(started?.context?.resume).toBeUndefined();
     expect(started?.context?.userId).toBeUndefined();
     expect(started?.context?.sessionTools).toBeUndefined();
+    // The weather of the relay's default place is not the visitor's.
+    expect(started?.context?.placeUnknown).toBe(true);
   });
 
   it("registers no device", async () => {

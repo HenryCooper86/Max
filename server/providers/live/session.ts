@@ -3449,7 +3449,7 @@ export function createLiveProvider(
         durationTimer.unref?.();
       }
 
-      if (general) return;
+      if (general || context?.placeUnknown) return;
       void refreshWeather(true);
       if (appConfig.weatherRefreshMs > 0) {
         weatherTimer = setInterval(() => void refreshWeather(false), appConfig.weatherRefreshMs);

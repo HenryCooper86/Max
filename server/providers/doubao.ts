@@ -2945,11 +2945,13 @@ export function createDoubaoProvider(
       // "no weather location" branch to handle here.
       // A software assistant gets neither: it has no use for the user's position, and looking
       // it up would spend the relay owner's quota.
-      const initialLocation = general
-        ? undefined
-        : typeof event.lat === "number" && typeof event.lon === "number"
-          ? { lat: event.lat, lon: event.lon, source: "rider" as const }
-          : appConfig.defaultWeatherLocation;
+      // Nor does anybody whose place will stay unknown.
+      const initialLocation =
+        general || context?.placeUnknown
+          ? undefined
+          : typeof event.lat === "number" && typeof event.lon === "number"
+            ? { lat: event.lat, lon: event.lon, source: "rider" as const }
+            : appConfig.defaultWeatherLocation;
       weatherLocation = initialLocation;
       if (initialLocation?.source === "rider") {
         void riderLocation.update(initialLocation.lat, initialLocation.lon).then(() => updateProviderConfig());

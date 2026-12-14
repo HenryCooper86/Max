@@ -641,6 +641,18 @@ describe("createDoubaoProvider — carrying a conversation across a dropped conn
     }
   });
 
+  it("looks up no weather for someone whose place nobody knows", async () => {
+    setAssistantProfileForTests(DEFAULT_ASSISTANT_PROFILE);
+    const lookups = async (context: ProviderSessionContext) => {
+      const { provider } = await open(context, { lat: undefined, lon: undefined }, false);
+      const asked = vi.mocked(fetch).mock.calls.length;
+      await provider.close();
+      return asked;
+    };
+    expect(await lookups({})).toBeGreaterThan(0);
+    expect(await lookups({ placeUnknown: true })).toBe(0);
+  });
+
   it("is told what the owner's backend or the relay says about the session", async () => {
     for (const profile of [DEFAULT_ASSISTANT_PROFILE, APP]) {
       setAssistantProfileForTests(profile);

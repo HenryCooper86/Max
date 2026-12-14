@@ -651,13 +651,44 @@ describe("createDoubaoProvider — carrying a conversation across a dropped conn
     const app = await open({}, nowhere, false);
     expect(fetch).not.toHaveBeenCalled();
     expect(roleOf(app.upstream)).toContain("没有任何天气数据");
+    expect(roleOf(app.upstream)).toContain("请允许 Max 使用定位");
     await app.provider.close();
 
     // The homepage demo has its own wording, and no location to allow.
     const demo = await open({ placeUnknown: true }, nowhere, false);
     expect(fetch).not.toHaveBeenCalled();
     expect(roleOf(demo.upstream)).not.toContain("没有任何天气数据");
+    expect(roleOf(demo.upstream)).not.toContain("请允许 Max 使用定位");
     await demo.provider.close();
+  });
+
+  it("leaves 'where am I?' to the model where no location can be shared", async () => {
+    setAssistantProfileForTests(DEFAULT_ASSISTANT_PROFILE);
+    const said = async (context: ProviderSessionContext) => {
+      const sent: Array<Record<string, unknown>> = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => ({ ok: false }) as Response)
+      );
+      const provider = createDoubaoProvider(
+        { readyState: 1, OPEN: 1, send: (data: string) => void sent.push(JSON.parse(data)), close: vi.fn() } as never,
+        silentLog
+      );
+      const start = { ...START_EVENT, lat: undefined, lon: undefined, platform: "web", audio: { wakeWord: true } };
+      await provider.start(start as SessionStartEvent, context);
+      const upstream = upstreamInstances[upstreamInstances.length - 1]!;
+      upstream.emit("open");
+      await upstream.emit("message", serverFrame(EVENT_CONNECTION_STARTED));
+      await upstream.emit("message", serverFrame(EVENT_SESSION_STARTED));
+      await provider.startAudio();
+      await exchange(upstream, "where am I?", "I do not know where you are.");
+      await provider.close();
+      return sent.filter((event) => event.speaker === "agent").map((event) => String(event.text));
+    };
+    expect((await said({})).join()).toContain("请允许 Max 使用定位");
+    const demo = (await said({ placeUnknown: true })).join();
+    expect(demo).toContain("I do not know where you are.");
+    expect(demo).not.toContain("请允许 Max 使用定位");
   });
 
   it("calls the weather of the owner's default place just that, also after a refresh", async () => {

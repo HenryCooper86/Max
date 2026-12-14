@@ -1282,9 +1282,10 @@ export function createDoubaoProvider(
     return buildNoWeatherPrompt(promptAudience(assistant()));
   }
 
-  /** What the model is told of where the wearer is: nothing, for a software assistant. */
+  /** What the model is told of where the wearer is: nothing, for a software assistant or where no location can
+   *  be shared (the role asks for the permission). */
   function locationRole(): string {
-    return general ? "" : riderLocation.role();
+    return general || placeUnknown ? "" : riderLocation.role();
   }
 
   /** UpdateConfig is a full overwrite for the supplied dialog/TTS sections. */
@@ -1453,7 +1454,8 @@ export function createDoubaoProvider(
     // A software assistant has no device to act on and no wearer whose position it reports:
     // what sounds like a command or a "where am I" is a question for the model, like any other.
     if (general) return;
-    if (asksCurrentLocation(text)) {
+    // Where no location can be shared, the model says that it does not know.
+    if (asksCurrentLocation(text) && !placeUnknown) {
       cutCurrentReply();
       fallbackSpoke = true;
       releaseOrdinarySpeechWaiters();

@@ -10,6 +10,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PublicSite } from "../src/landing/PublicSite";
 import { LANGUAGE_STORAGE_KEY } from "../src/lib/i18n";
 
+/** Holds the pricing page's chunk back until a test lets it arrive. */
+const chunk = vi.hoisted(() => Promise.withResolvers<void>());
+vi.mock("../src/landing/PricingPage", async (original) => {
+  await chunk.promise;
+  return original();
+});
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let host: HTMLDivElement;
@@ -128,15 +135,25 @@ describe("a link to a section", () => {
     // The fallback is up and the page is not: nothing to scroll to yet.
     expect(host.querySelector(".sitePageFallback")).not.toBeNull();
     expect(scrollTo).not.toHaveBeenCalled();
+    chunk.resolve();
     await settle(() => host.querySelector(".sitePageFallback") === null);
     expect(host.querySelector(".pricingPage")).not.toBeNull();
     expect(scrollTo).toHaveBeenCalled();
     expect(scrollTo.mock.calls[0]![0]).toMatchObject({ behavior: "auto" });
   });
 
+  it("shows the page for a link whose section is not valid", async () => {
+    window.location.hash = "#%";
+    chunk.resolve();
+    await render(<PublicSite view="pricing" />);
+    await settle(() => host.querySelector(".pricingPage") !== null);
+    expect(host.querySelector(".pricingPage")).not.toBeNull();
+  });
+
   it("does nothing without a hash", async () => {
     const scrollTo = vi.fn();
     vi.stubGlobal("scrollTo", scrollTo);
+    chunk.resolve();
     await render(<PublicSite view="pricing" />);
     await settle(() => host.querySelector(".sitePageFallback") === null);
     expect(scrollTo).not.toHaveBeenCalled();

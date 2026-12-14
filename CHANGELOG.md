@@ -32,6 +32,8 @@
 - **Noise suppression: when not to use it.** RNNoise raised Whisper's word errors from 12% to 19% on 335
   recordings, clean and noisy. The docs say so, and the Studio's setup file no longer turns it on for the engines that use Whisper.
 
+- **An expired turn instruction stays silent.** With Doubao, a prompt that went out of date while it was being made could
+  still be shown, with a notice that the voice was unavailable, if its timer fired just before the clock.
 - **The website works at every width and loads less.** Below 1180 px the header's links move into a menu; they used to run
   off the edge. Each public page is its own download: `/pricing` loads 312 KB of script instead of 556 KB. A link to a
   section of the homepage lands on it on a first visit too.

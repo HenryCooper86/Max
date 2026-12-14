@@ -376,11 +376,15 @@ describe("doubao provider speakNavPrompt", () => {
   it("does not hold a phone's prompts behind one that expires while Max Speech is making it", async () => {
     stubWeatherFetch();
     const { controller, send, provider } = await startSession("web");
-    provider.speakNavPrompt!({ text: "前方150米右转", interrupt: false, expiresAt: Date.now() + 50 });
+    // A timer may fire just before the clock reads the time it was set for: here the clock never gets there.
+    const start = Date.now();
+    const now = vi.spyOn(Date, "now").mockReturnValue(start);
+    provider.speakNavPrompt!({ text: "前方150米右转", interrupt: false, expiresAt: start + 50 });
     await openMaxSpeech();
     // Max Speech says nothing of the first; the second is made once the first has expired.
     provider.speakNavPrompt!({ text: "右转进入南京东路", interrupt: false });
     await vi.waitFor(() => expect(upstreamInstances).toHaveLength(3), { timeout: 1_000 });
+    now.mockRestore();
     const socket = upstreamInstances[2]!;
     socket.emit("open");
     await socket.emit("message", jsonFrame(CONNECTION_STARTED, {}));
@@ -389,6 +393,7 @@ describe("doubao provider speakNavPrompt", () => {
     socket.emit("message", jsonFrame(TTS_ENDED, {}));
     await vi.waitFor(() => expect(clientEvents(send).some((event) => event.text === "右转进入南京东路")).toBe(true));
     expect(clientEvents(send).some((event) => event.text === "前方150米右转")).toBe(false);
+    expect(clientEvents(send).some((event) => event.state === "degraded")).toBe(false);
     await controller.close();
   });
 

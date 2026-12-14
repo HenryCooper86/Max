@@ -1055,7 +1055,13 @@ export function createDoubaoProvider(
         const making = new AbortController();
         const giveUp = () => making.abort();
         signal.addEventListener("abort", giveUp, { once: true });
-        const expiry = expiresAt === undefined ? undefined : setTimeout(giveUp, Math.max(0, expiresAt - Date.now()));
+        // Remembered, not read off the clock again: a timer may fire just before the time it was set for.
+        let expired = false;
+        const expire = () => {
+          expired = true;
+          giveUp();
+        };
+        const expiry = expiresAt === undefined ? undefined : setTimeout(expire, Math.max(0, expiresAt - Date.now()));
         const pcm = await synthesizeMaxSpeech({
           text,
           url: process.env.DOUBAO_AGENT_WS_URL ?? "wss://openspeech.bytedance.com/api/v3/realtime/dialogue",
@@ -1075,7 +1081,7 @@ export function createDoubaoProvider(
         if (signal.aborted || closedByProvider) return;
         if (!pcm) {
           // Shown in place of the line, unless it is out of date by now.
-          if (expiresAt !== undefined && Date.now() >= expiresAt) {
+          if (expired || (expiresAt !== undefined && Date.now() >= expiresAt)) {
             outcome = "Expired";
             return;
           }

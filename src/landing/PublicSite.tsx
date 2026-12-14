@@ -172,11 +172,20 @@ function NotFound() {
   );
 }
 
+/** The section the address names; none when it is not valid ("/#%"). */
+function hashId(): string {
+  try {
+    return decodeURIComponent(window.location.hash.slice(1));
+  } catch {
+    return "";
+  }
+}
+
 /** A link like /#studio cannot scroll until the page's chunk has rendered, so this
  *  sits beside the page inside its Suspense boundary and runs when both are in. */
 function ScrollToHash() {
   useEffect(() => {
-    const id = decodeURIComponent(window.location.hash.slice(1));
+    const id = hashId();
     if (!id) return;
     let following = true;
     const align = () => {

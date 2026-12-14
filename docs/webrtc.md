@@ -206,10 +206,12 @@ relay under that load for hours, or on a small cloud server.
   a page on another origin, typed and spoken turns, the agent's voice played and metered, `interrupt()`, a relay token
   in the header, a refused token, an origin outside the allowlist, and fallback to a relay with WebRTC off. Chrome
   reported the negotiated codec as Opus with in-band error correction and a jitter buffer of about 35 ms.
-- Chromium, Firefox and WebKit (Playwright's builds, headless, on the same machine as the relay), in CI on every change
-  (`browser-tests/webrtc.spec.ts`): spoken turns over WebRTC through the SDK, the agent's voice arriving, `interrupt()`,
+- Chromium, Firefox and WebKit (Playwright's builds, headless, on the same machine as the relay,
+  `browser-tests/webrtc.spec.ts`): spoken turns over WebRTC through the SDK, the agent's voice arriving, `interrupt()`,
   and speaking over the agent; and in the web app, choosing WebRTC in the settings, a spoken turn, changing to the
-  WebSocket while the session runs, and going on over the WebSocket where WebRTC cannot be used.
+  WebSocket while the session runs, and going on over the WebSocket where WebRTC cannot be used. All of it on a Mac. CI
+  runs it on Linux on every change, but there in WebKit only the last of these: WebKit's Linux build adds a constant
+  noise to the sound the test makes.
 - A bad network, simulated: Chromium and the relay in one Linux container, with an 80 ms round trip and packets dropped
   at random in both directions, three spoken turns for each row. The voice backend spoke in real time. Every turn was
   heard on both connections. This is the silence that losses left in three replies, 14 seconds of speech together:

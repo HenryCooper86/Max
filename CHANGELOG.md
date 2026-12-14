@@ -6,7 +6,8 @@
   `WebSocket` (still the default) or `WebRTC` in the web, iOS and Android apps alike, and shows which one the session
   uses. The web app had only the WebSocket; in the phone apps it was a switch marked beta. Where WebRTC cannot be used,
   the session goes on over the WebSocket. `GET /health` says whether the relay offers it (`webrtc`).
-  - Spoken turns and interrupting over WebRTC are now tested in Chromium, Firefox and WebKit on every change. It was also
+  - Spoken turns and interrupting over WebRTC are now tested in Chromium and Firefox on every change, and were in WebKit
+    on a Mac. It was also
     tried with up to 10 % of packets lost and through a TURN server; see [what was tested](docs/webrtc.md#what-was-tested).
   - The SDK's `interrupt()` now silences the whole reply over WebRTC. Where the model was still sending it, the rest
     was played.

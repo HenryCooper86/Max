@@ -329,12 +329,20 @@ export function useHelmetAgent() {
     setTurnState("listening");
   }, []);
 
-  const { playPcm16, stopAgentSpeech, speak, speakWarning, ensurePlaybackContext, closePlayback, getPlaybackAnalyser } =
-    useAudioPlayback({
-      voiceGenderRef,
-      transmittingRef,
-      onInterrupted
-    });
+  const {
+    playPcm16,
+    stopAgentSpeech,
+    dropReplyAudio,
+    speak,
+    speakWarning,
+    ensurePlaybackContext,
+    closePlayback,
+    getPlaybackAnalyser
+  } = useAudioPlayback({
+    voiceGenderRef,
+    transmittingRef,
+    onInterrupted
+  });
 
   // Keep a stable controller for event handlers; its commands and route ids
   // belong to one relay session. Both socket close and settings replacement
@@ -379,6 +387,8 @@ export function useHelmetAgent() {
   );
   // Stable, so the capture graph's message handler is built once.
   const observeMicFrame = useCallback((rms: number) => bargeInGuard.observe(rms), [bargeInGuard]);
+  const micReplacedRef = useRef<(replaced: boolean) => void>(() => undefined);
+  const onMicReplaced = useCallback((replaced: boolean) => micReplacedRef.current(replaced), []);
   const {
     voiceLevel,
     getMicAnalyser,
@@ -390,7 +400,7 @@ export function useHelmetAgent() {
     releaseMic,
     setTrackEnabled,
     resetFrameWindow
-  } = useMicCapture({ socketRef, transmittingRef, providerReadyRef, onFrameRms: observeMicFrame });
+  } = useMicCapture({ socketRef, transmittingRef, providerReadyRef, onFrameRms: observeMicFrame, onMicReplaced });
   // The first session.start of a page goes out before the microphone is open, so it cannot say what the
   // browser does to the audio. audio.start is sent with the track open: it carries the declaration, and
   // the relay then leaves audio the browser has already cleaned alone.
@@ -639,6 +649,20 @@ export function useHelmetAgent() {
     }
   }, [resetFrameWindow, setTrackEnabled]);
 
+  // The headset was disconnected, or the microphone unplugged, in the middle of a session.
+  useEffect(() => {
+    micReplacedRef.current = (replaced) => {
+      const socket = socketRef.current;
+      if (!replaced) {
+        stopMic();
+        setNotice({ kind: "error", key: "voice.notice.micUnavailable" });
+      } else if (providerReadyRef.current && socket?.readyState === WebSocket.OPEN) {
+        // Another device may treat its signal differently.
+        sendAudioStart(socket);
+      }
+    };
+  }, [sendAudioStart, stopMic]);
+
   const connect = useCallback(
     (resume = false) => {
       const existing = socketRef.current;
@@ -790,9 +814,8 @@ export function useHelmetAgent() {
             if (transmittingRef.current) setTurnState((prev) => mapTurnState(event.state, prev));
           }
           if (event.type === "transcript") {
-            if (event.speaker === "rider") {
-              requestBargeIn();
-            }
+            // The user's words cut nothing: `hearing` did when the speech began, and by now what plays may be the
+            // answer to them.
             pushTranscript(event.speaker, event.text, event.final !== false, event.turnId, event.deliveryId);
             if (event.speaker === "agent" && (event.useBrowserSpeech ?? event.final !== false)) {
               const spoken = spokenDeliveryIdsRef.current;
@@ -941,6 +964,9 @@ export function useHelmetAgent() {
       socket.addEventListener("close", (event) => {
         // Ignore a socket already superseded by a newer one (e.g. a restart).
         if (socketRef.current !== socket) return;
+        // Speech still buffered would play on with nobody able to interrupt it: no `hearing` can come any more.
+        // After a goodbye, and the close the relay follows it with, it is heard out.
+        if (!intentionalCloseRef.current && event.code !== IDLE_CLOSE_CODE) dropReplyAudio();
         setConnected(false);
         setConnectionState("offline");
         setFeedbackFloorId(Number.MAX_SAFE_INTEGER);
@@ -1012,6 +1038,7 @@ export function useHelmetAgent() {
       speak,
       speakWarning,
       stopAgentSpeech,
+      dropReplyAudio,
       stopMic
     ]
   );

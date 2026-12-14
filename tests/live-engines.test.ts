@@ -12,12 +12,12 @@ import { createGeminiLiveEngine } from "../server/providers/live/gemini-live";
 import { createRealtimeEngine, grokDialect, openAiDialect } from "../server/providers/live/openai-realtime";
 import {
   createPipelineEngine,
-  createVad,
   localPipelineSettings,
   pipelineConfigured,
   pipelineSettings,
   type PipelineSettings
 } from "../server/providers/live/pipeline";
+import type { VadOptions } from "../server/providers/live/vad";
 
 // Each engine is exercised against a scripted upstream: what it sends must
 // match the vendor's wire format, and what it reports must be the same
@@ -699,122 +699,14 @@ function tone(frames: number, amplitude: number): Buffer {
   return pcm;
 }
 
-/** A moment of quiet room. The detector listens for 300 ms at the start of a
- *  stream before it will open a turn, as a microphone always gives it. */
+/** A moment of quiet room. */
 const ROOM = tone(20, 0);
 
-/** A steady hiss: every sample random, at about the given loudness. */
-function hiss(frames: number, rms: number, seed = 7): Buffer {
-  const pcm = Buffer.alloc(frames * 640);
-  let state = seed;
-  for (let index = 0; index < pcm.length / 2; index += 1) {
-    state = (state * 1103515245 + 12345) & 0x7fffffff;
-    const value = (state / 0x7fffffff) * 2 - 1;
-    pcm.writeInt16LE(Math.round(value * rms * Math.sqrt(3)), index * 2);
-  }
-  return pcm;
-}
-
-/** A low rumble: a 60 Hz tone, where wind and engines are loudest. */
-function rumble(frames: number, amplitude: number): Buffer {
-  const pcm = Buffer.alloc(frames * 640);
-  for (let index = 0; index < pcm.length / 2; index += 1) {
-    pcm.writeInt16LE(Math.round(amplitude * Math.sin((2 * Math.PI * 60 * index) / 16000)), index * 2);
-  }
-  return pcm;
-}
-
-function mixed(a: Buffer, b: Buffer): Buffer {
-  const out = Buffer.alloc(Math.min(a.length, b.length));
-  for (let index = 0; index < out.length; index += 2) {
-    out.writeInt16LE(Math.max(-32768, Math.min(32767, a.readInt16LE(index) + b.readInt16LE(index))), index);
-  }
-  return out;
-}
-
-describe("voice activity detection", () => {
-  it("opens on sustained speech and closes after trailing silence", () => {
-    const starts: number[] = [];
-    const ends: number[] = [];
-    const vad = createVad(
-      { onStart: () => starts.push(1), onEnd: (audio) => ends.push(audio.length) },
-      { endSilenceMs: 200 }
-    );
-    vad.push(tone(10, 0));
-    // A click shorter than the start threshold is not speech.
-    vad.push(tone(2, 9000));
-    vad.push(tone(5, 0));
-    expect(starts).toHaveLength(0);
-
-    vad.push(tone(30, 9000));
-    expect(starts).toHaveLength(1);
-    expect(ends).toHaveLength(0);
-    vad.push(tone(10, 0));
-    expect(ends).toHaveLength(1);
-    // Speech plus pre-roll and the closing silence, in whole 20 ms frames.
-    expect(ends[0]! % 640).toBe(0);
-    expect(ends[0]!).toBeGreaterThanOrEqual(30 * 640);
-  });
-
-  it("handles audio that arrives in ragged pieces", () => {
-    const starts: number[] = [];
-    const vad = createVad({ onStart: () => starts.push(1), onEnd: () => undefined });
-    const speech = Buffer.concat([ROOM, tone(20, 9000)]);
-    for (let offset = 0; offset < speech.length; offset += 333) vad.push(speech.subarray(offset, offset + 333));
-    expect(starts).toHaveLength(1);
-  });
-
-  it("does not take steady noise for speech, from the first frame or for minutes after", () => {
-    const starts: number[] = [];
-    const vad = createVad({ onStart: () => starts.push(1), onEnd: () => undefined });
-    // Two minutes of loud hiss, starting with the stream: no quiet to learn from.
-    for (let block = 0; block < 60; block += 1) vad.push(hiss(100, 3000, block + 1));
-    expect(starts).toHaveLength(0);
-  });
-
-  it("still hears speech over that noise", () => {
-    const starts: number[] = [];
-    const ends: number[] = [];
-    const vad = createVad({ onStart: () => starts.push(1), onEnd: (audio) => ends.push(audio.length) });
-    vad.push(hiss(150, 1000));
-    expect(starts).toHaveLength(0);
-    vad.push(mixed(hiss(30, 1000, 3), tone(30, 6000)));
-    expect(starts).toHaveLength(1);
-    vad.push(hiss(60, 1000, 5));
-    expect(ends).toHaveLength(1);
-  });
-
-  it("is far less sensitive to rumble below the speech band", () => {
-    const starts: number[] = [];
-    const vad = createVad({ onStart: () => starts.push(1), onEnd: () => undefined });
-    vad.push(ROOM);
-    // Wind and engine rumble arriving in a quiet room, six times the level
-    // at which speech would open a turn.
-    vad.push(rumble(150, 4000));
-    expect(starts).toHaveLength(0);
-  });
-
-  it("lets go of a noise that starts mid-stream instead of staying open on it", () => {
-    const starts: number[] = [];
-    const ends: number[] = [];
-    const vad = createVad({ onStart: () => starts.push(1), onEnd: () => ends.push(1) });
-    vad.push(ROOM);
-    vad.push(tone(40, 0));
-    // A fan switches on. It is taken for a turn once, then learned.
-    vad.push(hiss(100 * 60, 3000));
-    expect(starts).toHaveLength(1);
-    expect(ends).toHaveLength(1);
-  });
-
-  it("keeps what it learned about the room when a turn is cut short", () => {
-    const starts: number[] = [];
-    const vad = createVad({ onStart: () => starts.push(1), onEnd: () => undefined });
-    vad.push(hiss(150, 3000));
-    vad.reset();
-    vad.push(hiss(300, 3000, 9));
-    expect(starts).toHaveLength(0);
-  });
-});
+/** The tones stand in for speech here, so loudness tells them apart; tests/vad.test.ts has the real detector. */
+const TONES_ARE_SPEECH: VadOptions = {
+  endSilenceMs: 160,
+  speech: { next: (pcm) => (pcm16Rms(pcm) > 1000 ? 1 : 0) }
+};
 
 describe("Whisper pipeline engine", () => {
   const settings: PipelineSettings = {
@@ -868,13 +760,50 @@ describe("Whisper pipeline engine", () => {
     expect(rejections).toEqual([]);
   }
 
+  it("ends the turn a short noise opened, after it stopped the reply", async () => {
+    const request = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/chat/completions")) return slowSse("One. ", "Two.");
+      return new Promise<Response>(() => undefined);
+    });
+    const { log: seen, events } = recorder();
+    const engine = createPipelineEngine(log, settings, request as never, TONES_ARE_SPEECH);
+    await engine.connect(CONFIG, events);
+    engine.sendText!("hello");
+    await vi.waitFor(() => expect(seen.some(([kind]) => kind === "text")).toBe(true));
+    // A door slams: long enough to open a turn, too short to be speech.
+    engine.sendAudio(Buffer.concat([ROOM, tone(7, 9000), tone(20, 0)]));
+    expect(seen.slice(-3)).toEqual([["speech"], ["done", true], ["rider", "", true, true]]);
+    expect(request.mock.calls.some(([input]) => String(input).endsWith("/audio/transcriptions"))).toBe(false);
+  });
+
+  it("says when the wearer stopped speaking, before the words are written down", async () => {
+    const request = vi.fn(async () => new Response(JSON.stringify({ text: "hello" })));
+    const { log: seen, events } = recorder();
+    const engine = createPipelineEngine(log, settings, request as never, TONES_ARE_SPEECH);
+    await engine.connect(CONFIG, { ...events, onSpeechEnded: () => seen.push(["ended"]) });
+    engine.sendAudio(Buffer.concat([ROOM, tone(30, 9000), tone(20, 0)]));
+    expect(seen).toEqual([["speech"], ["ended"]]);
+    await vi.waitFor(() => expect(seen.at(-1)).toEqual(["rider", "hello", true]));
+  });
+
+  it("answers a question asked just before the microphone is muted", async () => {
+    const request = vi.fn(async () => new Response(JSON.stringify({ text: "hello" })));
+    const { log: seen, events } = recorder();
+    const engine = createPipelineEngine(log, settings, request as never, TONES_ARE_SPEECH);
+    await engine.connect(CONFIG, events);
+    engine.sendAudio(Buffer.concat([ROOM, tone(30, 9000)]));
+    expect(seen).toEqual([["speech"]]);
+    engine.endInput!();
+    await vi.waitFor(() => expect(seen.at(-1)).toEqual(["rider", "hello", true]));
+  });
+
   it("survives an unreachable speech server and reports the failed reply", async () => {
     const request = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).endsWith("/chat/completions")) return slowSse("One. ", "Two.");
       throw new TypeError("fetch failed");
     });
     const { log: seen, events } = recorder();
-    const engine = createPipelineEngine(log, settings, request as never, { endSilenceMs: 200 });
+    const engine = createPipelineEngine(log, settings, request as never, TONES_ARE_SPEECH);
     await engine.connect(CONFIG, events);
     await expectNoUnhandledRejection(async () => {
       engine.sendText!("hello");
@@ -896,7 +825,7 @@ describe("Whisper pipeline engine", () => {
       });
     });
     const { log: seen, events } = recorder();
-    const engine = createPipelineEngine(log, settings, request as never, { endSilenceMs: 200 });
+    const engine = createPipelineEngine(log, settings, request as never, TONES_ARE_SPEECH);
     await engine.connect(CONFIG, events);
     await expectNoUnhandledRejection(async () => {
       engine.sendText!("hello");
@@ -929,7 +858,7 @@ describe("Whisper pipeline engine", () => {
       return new Response(Buffer.alloc(text.startsWith("现在") ? 480 : 240), { status: 200 });
     });
     const { log: seen, events } = recorder();
-    const engine = createPipelineEngine(log, settings, request as never, { endSilenceMs: 200 });
+    const engine = createPipelineEngine(log, settings, request as never, TONES_ARE_SPEECH);
     await engine.connect({ ...CONFIG, languages: ["zh"] }, events);
     expect(engine.responseMode).toBe("manual-only");
 
@@ -991,7 +920,7 @@ describe("Whisper pipeline engine", () => {
       return new Response(Buffer.alloc(240), { status: 200 });
     });
     const { log: seen, events } = recorder();
-    const engine = createPipelineEngine(log, settings, request as never, { endSilenceMs: 200 });
+    const engine = createPipelineEngine(log, settings, request as never, TONES_ARE_SPEECH);
     await engine.connect(CONFIG, events);
     engine.sendAudio(ROOM);
     engine.sendAudio(tone(30, 9000));
@@ -1023,7 +952,7 @@ describe("Whisper pipeline engine", () => {
       return new Response(Buffer.alloc(240), { status: 200 });
     });
     const { log: seen, events } = recorder();
-    const engine = createPipelineEngine(log, settings, request as never, { endSilenceMs: 200 });
+    const engine = createPipelineEngine(log, settings, request as never, TONES_ARE_SPEECH);
     await engine.connect(CONFIG, events);
     engine.sendAudio(ROOM);
     engine.sendAudio(tone(30, 9000));
@@ -1061,7 +990,7 @@ describe("Whisper pipeline engine", () => {
       return new Response(Buffer.alloc(240), { status: 200 });
     });
     const { log: seen, events } = recorder();
-    const engine = createPipelineEngine(log, settings, request as never, { endSilenceMs: 200 });
+    const engine = createPipelineEngine(log, settings, request as never, TONES_ARE_SPEECH);
     await engine.connect(CONFIG, events);
     engine.sendAudio(ROOM);
     engine.sendAudio(tone(30, 9000));
@@ -1090,7 +1019,7 @@ describe("Whisper pipeline engine", () => {
       return new Response(Buffer.alloc(480), { status: 200 });
     });
     const { log: seen, events } = recorder();
-    const engine = createPipelineEngine(log, settings, request as never, { endSilenceMs: 200 });
+    const engine = createPipelineEngine(log, settings, request as never, TONES_ARE_SPEECH);
     await engine.connect(CONFIG, events);
     engine.sendAudio(ROOM);
     engine.sendAudio(tone(30, 9000));
@@ -1109,7 +1038,7 @@ describe("Whisper pipeline engine", () => {
   it("reports a failing stage and still ends the turn", async () => {
     const request = vi.fn(async () => new Response("bad key", { status: 401 }));
     const { log: seen, events } = recorder();
-    const engine = createPipelineEngine(log, settings, request as never, { endSilenceMs: 200 });
+    const engine = createPipelineEngine(log, settings, request as never, TONES_ARE_SPEECH);
     await engine.connect(CONFIG, events);
     engine.sendAudio(ROOM);
     engine.sendAudio(tone(30, 9000));
@@ -1156,7 +1085,7 @@ describe("Whisper pipeline engine", () => {
         log,
         { ...settings, tts: { ...settings.tts, deadlines: { firstChunkMs: 2_000, stallMs: 1_000 } } },
         request as never,
-        { endSilenceMs: 200 }
+        TONES_ARE_SPEECH
       );
       await engine.connect(CONFIG, events);
       engine.sendText!("hello");
@@ -1196,7 +1125,7 @@ describe("Whisper pipeline engine", () => {
         log,
         { ...settings, tts: { ...settings.tts, deadlines: { firstChunkMs: 2_000, stallMs: 1_000 } } },
         request as never,
-        { endSilenceMs: 200 }
+        TONES_ARE_SPEECH
       );
       await engine.connect(CONFIG, events);
       engine.sendText!("hello");

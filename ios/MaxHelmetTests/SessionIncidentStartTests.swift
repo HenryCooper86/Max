@@ -133,10 +133,11 @@ final class SessionIncidentStartTests: XCTestCase {
         session.debugSpeechLog = []
         let cutsBefore = session.debugReplyAudioCuts
 
+        relay.current?.send(text: #"{"type":"status","state":"hearing","detail":""}"#)
         try await riderSays("我没事", final: false, turn: 1)
         try await riderSays("检测到疑似摔车。你还好吗", final: true, turn: 1)
         XCTAssertFalse(session.debugSpeechLog.contains("stop"), "\(session.debugSpeechLog)")
-        XCTAssertEqual(session.debugReplyAudioCuts, cutsBefore + 2, "the agent's reply audio is still cut")
+        XCTAssertEqual(session.debugReplyAudioCuts, cutsBefore + 1, "the agent's reply audio is still cut")
         guard case .checkIn = session.state.crashPhase else { return XCTFail("still asking") }
 
         try await riderSays("我没事", final: true, turn: 2)
@@ -148,6 +149,7 @@ final class SessionIncidentStartTests: XCTestCase {
         try await startedSession()
         session.debugSynthesizerSpeaking = true
         session.debugSpeechLog = []
+        relay.current?.send(text: #"{"type":"status","state":"hearing","detail":""}"#)
         try await riderSays("你好", final: false, turn: 1)
         XCTAssertEqual(session.debugSpeechLog, ["stop"])
     }

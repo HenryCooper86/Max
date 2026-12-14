@@ -28,16 +28,17 @@ export function transcriptEvent(
 
 /**
  * True for the events on which a client drops the speech it has buffered and
- * not yet played: the user started to speak, or said or typed something. A
- * phone call drops it only when the caller starts to speak.
+ * not yet played: the user started to speak or typed something, or the relay cut
+ * the speech itself. Words are not among them. Those of a spoken turn can come
+ * after its answer has begun, and must not stop it.
  * Takes the event as it is sent, and never throws.
  */
 export function interruptsPlayback(event: string, client: "app" | "phone" = "app"): boolean {
-  if (!event.includes('"status"') && !event.includes('"transcript"')) return false;
+  if (!event.includes('"status"')) return false;
   try {
-    const parsed = JSON.parse(event) as { type?: unknown; state?: unknown; speaker?: unknown };
-    if (parsed.type === "status") return parsed.state === "hearing" || (client === "app" && parsed.state === "asr");
-    return client === "app" && parsed.type === "transcript" && parsed.speaker === "rider";
+    const parsed = JSON.parse(event) as { type?: unknown; state?: unknown };
+    if (parsed.type !== "status") return false;
+    return parsed.state === "hearing" || (client === "app" && parsed.state === "asr");
   } catch {
     return false;
   }

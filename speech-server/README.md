@@ -424,7 +424,8 @@ reply whose `audio.start` came last. Audio sent before `ready` is kept and proce
 
 The server cuts the microphone into 512-sample frames (32 ms) and asks the VAD for a speech probability per frame.
 
-- Speech starts when the probability is at least 0.5 for 2 frames in a row. The recognizer is given 300 ms of audio
+- Speech starts when the probability is at least 0.5 for 2 frames in a row whose level, without low rumble, is above
+  -37 dBFS. The VAD alone hears a whisper's worth of the assistant's own voice coming back from the speaker. The recognizer is given 300 ms of audio
   from before that point, and the server sends `speech.started`.
 - A frame is quiet when the probability is below 0.35.
 - Once quiet time reaches the pause length, Smart Turn judges the last 8 s of the utterance. If it says the turn is

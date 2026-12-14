@@ -211,6 +211,13 @@ final class LoopbackRelay {
         }
     }
 
+    /// The type of every event the client has sent, oldest first across connections.
+    func eventTypes() -> [String] {
+        queue.sync { sent }.compactMap { text in
+            ((try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any])?["type"] as? String
+        }
+    }
+
     func sessionStarts() -> [[String: Any]] { events(ofType: "session.start") }
     func deviceResults() -> [[String: Any]] { events(ofType: "device.result") }
 

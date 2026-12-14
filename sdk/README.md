@@ -87,21 +87,21 @@ stopButton.onclick = () => agent.stop();
 
 ### Options
 
-| Option          | Type                              | Notes                                                                                     |
-| --------------- | --------------------------------- | ----------------------------------------------------------------------------------------- |
-| `url`           | `string`                          | Relay base or full `/agent` URL. Required.                                                |
-| `token`         | `string \| () => Promise<string>` | Function form is called before every (re)connect.                                         |
-| `language`      | `string`                          | For example `"en"`, `"zh"`.                                                               |
-| `voice`         | `"female" \| "male"`              |                                                                                           |
-| `backend`       | `string`                          | Voice backend id; honoured only if the relay allows switching.                            |
-| `context`       | `string`                          | Facts about your app. Max 2000 characters. Untrusted by the relay.                        |
-| `tools`         | `ClientTool[]`                    | Up to 32. See below.                                                                      |
-| `transport`     | `"websocket" \| "webrtc"`         | `"webrtc"` sends audio over UDP where the relay offers it. See [WebRTC](#webrtc).         |
-| `iceServers`    | `RTCIceServer[]`                  | STUN and TURN servers for `transport: "webrtc"`. Rarely needed.                           |
-| `autoReconnect` | `boolean` (true)                  | Exponential backoff, 6 attempts. See [Errors and reconnecting](#errors-and-reconnecting). |
-| `speakFallback` | `boolean` (true)                  | Speak with `speechSynthesis` when the relay sends text for that.                          |
-| `audioContext`  | `AudioContext`                    | Reuse your own context for capture and playback.                                          |
-| `workletUrl`    | `string`                          | Same-origin `pcm-worklet.js` for a strict CSP. See [Browser support](#browser-support).   |
+| Option          | Type                              | Notes                                                                                                                                                               |
+| --------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `url`           | `string`                          | Relay base or full `/agent` URL. Required.                                                                                                                          |
+| `token`         | `string \| () => Promise<string>` | Function form is called before every (re)connect.                                                                                                                   |
+| `language`      | `string`                          | For example `"en"`, `"zh"`.                                                                                                                                         |
+| `voice`         | `"female" \| "male"`              |                                                                                                                                                                     |
+| `backend`       | `string`                          | Voice backend id; honoured only if the relay allows switching.                                                                                                      |
+| `context`       | `string`                          | Facts about your app. Max 2000 characters. Untrusted by the relay.                                                                                                  |
+| `tools`         | `ClientTool[]`                    | Up to 32. See below.                                                                                                                                                |
+| `transport`     | `"websocket" \| "webrtc"`         | `"webrtc"` sends audio over UDP where the relay offers it. See [WebRTC](#webrtc).                                                                                   |
+| `iceServers`    | `RTCIceServer[]`                  | STUN and TURN servers for `transport: "webrtc"`. Rarely needed.                                                                                                     |
+| `autoReconnect` | `boolean` (true)                  | Exponential backoff, 6 attempts. See [Errors and reconnecting](#errors-and-reconnecting).                                                                           |
+| `speakFallback` | `boolean` (true)                  | Speak with `speechSynthesis` when the relay sends text for that.                                                                                                    |
+| `audioContext`  | `AudioContext`                    | Reuse your own context for capture and playback. Best at 24 or 48 kHz: at 44.1 kHz the agent's voice can click, because the browser resamples each piece by itself. |
+| `workletUrl`    | `string`                          | Same-origin `pcm-worklet.js` for a strict CSP. See [Browser support](#browser-support).                                                                             |
 
 ### Methods and state
 
@@ -244,17 +244,17 @@ see [`video-input`](#script-tag).
 
 `start()` rejects with, and the `error` event delivers, a `VoiceAgentError`. Branch on `error.code`:
 
-| `code`         | When                                                                                                  | `closeCode` |
-| -------------- | ----------------------------------------------------------------------------------------------------- | ----------- |
-| `microphone`   | The browser refused the microphone or there is none. The original error is `error.cause`.             |             |
-| `token`        | Your token function (or the public-agent request) failed.                                             |             |
-| `connection`   | The relay could not be reached, timed out, or closed the connection for any other reason.             | when closed |
-| `unauthorized` | The relay closed with 1008: it does not accept the credentials.                                       | `1008`      |
-| `usage_limit`  | The relay closed with 4003: this account's voice minutes are used up.                                 | `4003`      |
-| `relay`        | The relay sent an `error` event. The session may continue.                                            |             |
-| `audio`        | Decoding or playing the agent's audio failed.                                                         |             |
-| `image`        | `sendImage` could not read the picture or make it small enough. Rejects that call only.               |             |
-| `video`        | `startVideo` could not open the camera or the screen (often the user's "no"). Rejects that call only. |             |
+| `code`         | When                                                                                                                                                                                                                                             | `closeCode` |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------- |
+| `microphone`   | The browser refused the microphone, there is none, or the one in use was disconnected and no other could be opened (the session goes on without it; `stop()` then `start()` asks for the microphone again). The original error is `error.cause`. |             |
+| `token`        | Your token function (or the public-agent request) failed.                                                                                                                                                                                        |             |
+| `connection`   | The relay could not be reached, timed out, or closed the connection for any other reason.                                                                                                                                                        | when closed |
+| `unauthorized` | The relay closed with 1008: it does not accept the credentials.                                                                                                                                                                                  | `1008`      |
+| `usage_limit`  | The relay closed with 4003: this account's voice minutes are used up.                                                                                                                                                                            | `4003`      |
+| `relay`        | The relay sent an `error` event. The session may continue.                                                                                                                                                                                       |             |
+| `audio`        | Decoding or playing the agent's audio failed.                                                                                                                                                                                                    |             |
+| `image`        | `sendImage` could not read the picture or make it small enough. Rejects that call only.                                                                                                                                                          |             |
+| `video`        | `startVideo` could not open the camera or the screen (often the user's "no"). Rejects that call only.                                                                                                                                            |             |
 
 `unauthorized` and `usage_limit` are new in 0.2.0. Before, both surfaced as `connection`, and a microphone refusal also
 surfaced as `connection`. The old codes keep their meaning for everything else. If your code treats `connection` as "the

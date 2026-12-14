@@ -127,9 +127,13 @@ describe("mixing", () => {
   });
 });
 
+/** A real voice: the detector tells speech from sounds that are only as loud and as wobbly. */
+const SPOKEN = readBenchWav(path.join(import.meta.dirname, "fixtures", "speech-16k.wav"));
+const at = (samples: Float32Array, gain: number) => samples.map((value) => value * gain);
+
 describe("speech detection score", () => {
   it("detects clear speech quickly and without false starts", () => {
-    const mixed = mixAtSnr(padded(syllables(2), 0.2, 0.2), new Float32Array(0), null);
+    const mixed = mixAtSnr(SPOKEN, new Float32Array(0), null);
     const score = scoreDetection(mixed.samples, mixed.onset, mixed.offset);
     expect(score.detected).toBe(true);
     expect(score.onsetDelayMs).toBeLessThanOrEqual(LIMITS.onsetDelayMs.good);
@@ -137,24 +141,24 @@ describe("speech detection score", () => {
     expect(score.releaseDelayMs).toBeGreaterThan(0);
   });
 
-  it("reports a miss when the speech is too quiet to detect", () => {
-    const mixed = mixAtSnr(padded(syllables(2, 0.004), 0.2, 0.2), new Float32Array(0), null);
+  it("reports a miss when the speech is too quiet to be the wearer's", () => {
+    const mixed = mixAtSnr(at(SPOKEN, 0.01), new Float32Array(0), null);
     const score = scoreDetection(mixed.samples, mixed.onset, mixed.offset);
     expect(score).toMatchObject({ detected: false, onsetDelayMs: null, falseStarts: 0 });
   });
 
-  it("counts the detector firing on a sudden sound before anyone speaks", () => {
-    const mixed = mixAtSnr(padded(syllables(2), 0.2, 0.2), new Float32Array(0), null);
-    // A door slams half a second in, well before the speech at two seconds.
-    const slam = syllables(0.3, 0.5);
-    mixed.samples.set(slam, Math.round(0.5 * BENCH_RATE));
+  it("counts the detector firing before the wearer speaks", () => {
+    const mixed = mixAtSnr(SPOKEN, new Float32Array(0), null);
+    // Somebody else says a word half a second in, well before the speech at two seconds.
+    mixed.samples.set(SPOKEN.subarray(0, Math.round(0.6 * BENCH_RATE)), Math.round(0.2 * BENCH_RATE));
     const score = scoreDetection(mixed.samples, mixed.onset, mixed.offset);
     expect(score.falseStarts).toBe(1);
     expect(score.detected).toBe(true);
   });
 
-  it("does not fire on steady noise, and still finds speech well above it", () => {
-    const mixed = mixAtSnr(padded(syllables(2), 0.2, 0.2), synthesizeNoise("engine", 10), 15);
+  it("does not fire on steady noise or a wobbling tone, and still finds speech among them", () => {
+    const mixed = mixAtSnr(SPOKEN, synthesizeNoise("engine", 10), 5);
+    mixed.samples.set(syllables(0.3, 0.5), Math.round(0.5 * BENCH_RATE));
     const score = scoreDetection(mixed.samples, mixed.onset, mixed.offset);
     expect(score).toMatchObject({ detected: true, falseStarts: 0 });
   });
@@ -162,10 +166,9 @@ describe("speech detection score", () => {
 
 describe("echo score", () => {
   it("measures what the canceller removed and how far the voice stands above the echo", () => {
-    const assistant = syllables(3, 0.3);
-    const raw = assistant.map((value) => value * 0.3);
-    const cancelled = assistant.map((value) => value * 0.003);
-    const score = scoreEcho(cancelled, raw, syllables(3, 0.09));
+    const raw = at(SPOKEN, 0.3);
+    const cancelled = at(SPOKEN, 0.003);
+    const score = scoreEcho(cancelled, raw, raw);
     expect(score.erleDb).toBeCloseTo(40, 0);
     expect(score.speechOverEchoDb).toBeCloseTo(40, 0);
     expect(score.falseInterruptions).toBe(0);
@@ -173,8 +176,7 @@ describe("echo score", () => {
   });
 
   it("counts the echo being mistaken for the wearer", () => {
-    const loudEcho = padded(syllables(3, 0.3), 0.5, 0.5);
-    const score = scoreEcho(loudEcho);
+    const score = scoreEcho(padded(SPOKEN, 0.5, 0.5));
     expect(score.falseInterruptions).toBeGreaterThan(0);
     expect(score.erleDb).toBeUndefined();
   });

@@ -139,6 +139,8 @@ describe("the served capture worklet", () => {
     vm.runInNewContext(readFileSync(new URL("../public/pcm-worklet.js", import.meta.url), "utf8"), {
       AudioWorkletProcessor,
       Int16Array,
+      Float32Array,
+      Float64Array,
       Math,
       sampleRate: 48_000,
       registerProcessor: (name: string, processor: new () => { process(inputs: Float32Array[][]): boolean }) =>

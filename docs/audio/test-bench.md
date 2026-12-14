@@ -60,27 +60,27 @@ noise. `manifest.json` records what was said and exactly when.
 Scoring the generated files tells you what the software does with a perfect
 microphone. On the baseline we measured:
 
-| Condition            | Detected              | Onset delay  | False starts |
-| -------------------- | --------------------- | ------------ | ------------ |
-| Clean                | 5 of 5                | 80 ms        | 0            |
-| Wind, 20 to 0 dB     | 5 of 5 at every level | 80 to 130 ms | 0            |
-| Engine, 20 and 10 dB | 5 of 5                | 80 to 100 ms | 0            |
-| Engine, 5 dB         | 1 of 5                | 920 ms       | 0            |
-| Engine, 0 dB         | 0 of 5                | —            | 0            |
-| Street, 20 and 10 dB | 5 of 5                | 80 to 100 ms | 0            |
-| Street, 5 and 0 dB   | 0 of 5                | —            | 0            |
+| Condition          | Detected              | Onset delay   | False starts |
+| ------------------ | --------------------- | ------------- | ------------ |
+| Clean              | 5 of 5                | 120 ms        | 0            |
+| Wind, 20 to 0 dB   | 5 of 5 at every level | 120 to 136 ms | 0            |
+| Engine, 20 to 5 dB | 5 of 5 at every level | 80 to 120 ms  | 0            |
+| Engine, 0 dB       | 5 of 5                | 644 ms        | 0            |
+| Street, 20 to 0 dB | 5 of 5 at every level | 120 ms        | 0            |
 
-Read it as the detector's limits. It is a loudness detector that filters out
-low rumble and tracks the background, so it holds up well in wind, whose
-energy is nearly all rumble. Engine and street noise share the frequencies of
-speech, and once the voice is less than about 10 dB above them it is not
-found. It did not fire on noise alone in any recording, nor in an hour of
-each noise by itself. On a device meant for traffic or a loud engine, clean
-the signal on the device before it is sent, or use a realtime backend with
-its own detector.
+The detector is [Silero VAD](https://github.com/snakers4/silero-vad), a small
+neural network that knows speech by its sound rather than its loudness. At
+0 dB the voice is no louder than the noise; with the engine it is then found
+late, so the first word may be lost.
 
-These figures are for synthetic noise. Real noise is rougher, and a sudden
-sound such as a horn or a slammed door will open a turn.
+These figures are for synthetic noise. We also ran it on 200 five-second
+recordings of real sounds, from rain to dogs and car horns (not included
+here). Noise alone opened 17 turns, most of them on sounds a person or an
+animal makes. A voice 5 dB above a vacuum cleaner, rain or wind was found
+every time.
+
+Finding the voice does not mean the words are understood. Step 3 measures
+that.
 
 ## Step 2: your hardware
 

@@ -4,6 +4,7 @@
 
 import { useCallback, useRef, useState, type MutableRefObject } from "react";
 import { detectLanguage } from "../../shared/language";
+import { isHeldBack } from "../lib/audio-context";
 import { PLAYBACK_GAIN, PLAYBACK_SAMPLE_RATE } from "../lib/constants";
 import { selectVoice, VOICE_LOCALE } from "../lib/speech";
 import { createVoiceAnalyser } from "../lib/visualizer";
@@ -74,6 +75,23 @@ export function useAudioPlayback({ voiceGenderRef, transmittingRef, onInterrupte
     },
     [onInterrupted, transmittingRef, warningPlayer]
   );
+
+  /** Drops the reply audio not played yet, and nothing else: a safety warning being said is heard out. */
+  const dropReplyAudio = useCallback(() => {
+    for (const source of playbackSourcesRef.current) {
+      try {
+        source.onended = null;
+        source.stop();
+      } catch {
+        /* source already finished */
+      }
+    }
+    playbackSourcesRef.current = [];
+    // A warning is scheduled from the same cursor, which then still marks its end.
+    if (playbackContextRef.current && !warningPlayer.isActive()) {
+      playbackCursorRef.current = playbackContextRef.current.currentTime;
+    }
+  }, [warningPlayer]);
 
   // Browser-TTS fallback, used when Doubao returns reply text but no audio.
   const speakNow = useCallback(
@@ -224,7 +242,7 @@ export function useAudioPlayback({ voiceGenderRef, transmittingRef, onInterrupte
       const source = audioContext.createBufferSource();
       source.buffer = buffer;
       source.connect(gain);
-      if (audioContext.state === "suspended") void audioContext.resume();
+      if (isHeldBack(audioContext)) void audioContext.resume().catch(() => undefined);
 
       source.onended = () => {
         playbackSourcesRef.current = playbackSourcesRef.current.filter((item) => item !== source);
@@ -244,7 +262,7 @@ export function useAudioPlayback({ voiceGenderRef, transmittingRef, onInterrupte
   const ensurePlaybackContext = useCallback(async () => {
     const playback = playbackContextRef.current ?? new AudioContext({ sampleRate: PLAYBACK_SAMPLE_RATE });
     playbackContextRef.current = playback;
-    if (playback.state === "suspended") await playback.resume();
+    if (isHeldBack(playback)) await playback.resume();
     // Decode the finite safety vocabulary before the relay/mic can deliver a
     // hazard, rather than paying network/decoder latency inside its TTC window.
     return warningPlayer.preload(playback);
@@ -271,6 +289,7 @@ export function useAudioPlayback({ voiceGenderRef, transmittingRef, onInterrupte
   return {
     playPcm16,
     stopAgentSpeech,
+    dropReplyAudio,
     speak,
     speakWarning,
     ensurePlaybackContext,

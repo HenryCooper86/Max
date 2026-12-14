@@ -29,12 +29,72 @@ const TOOL_CALL_FIRST_RULE = {
 /** The instructions for a local model replying without a thinking step. Apart from the tool rule, a
  *  customised assistant, whose persona has no scripted refusal, is left exactly as written. */
 export function forFastLocalModel(instructions: string): string {
-  const direct = instructions
+  const held = heldLanguage(instructions);
+  const direct = (
+    held ? instructions.replace(buildSessionLanguagePrompt(held, [held]), () => plainLanguageRule(held)) : instructions
+  )
     .replace(TOOL_ANNOUNCE_RULE.zh, TOOL_CALL_FIRST_RULE.zh)
     .replace(TOOL_ANNOUNCE_RULE.en, TOOL_CALL_FIRST_RULE.en);
   if (!direct.includes("我只支持中文和 English")) return direct;
   const rewritten = SCRIPTED_REFUSALS.reduce((text, [line, next]) => text.replaceAll(line, next), direct);
   return rewritten + ANSWER_LANGUAGE_RULE;
+}
+
+/** The language the session's rule in these instructions holds it to (see buildSessionLanguagePrompt). */
+function heldLanguage(instructions: string): string | undefined {
+  return Object.keys(SESSION_LANGUAGE_NAMES).find((language) =>
+    instructions.includes(buildSessionLanguagePrompt(language, [language]))
+  );
+}
+
+/**
+ * The session's language rule for a small model, which cannot be trusted with the whole of it: given the line to
+ * say to another language, qwen3:8b also said it to half of the plain English questions of an English session.
+ * The relay reads the user's words before such a model does, so it judges the language (see otherLanguageNote).
+ */
+function plainLanguageRule(language: string): string {
+  const name = SESSION_LANGUAGE_NAMES[language]!;
+  return (
+    `[本次会话语言] 对方在应用里选择了${name.zh}。本次会话只用${name.zh}回答。` +
+    ` [Session language] The wearer chose ${name.en} in the app. Answer only in ${name.en} for this whole session. ` +
+    `This overrides every other language rule in these instructions.`
+  );
+}
+
+/** The letters of the languages that are not written in Latin ones. */
+const SCRIPTS: Record<string, RegExp> = {
+  zh: /\p{Script=Han}/gu,
+  ja: /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu,
+  ko: /\p{Script=Hangul}/gu,
+  ru: /\p{Script=Cyrillic}/gu,
+  ar: /\p{Script=Arabic}/gu,
+  hi: /\p{Script=Devanagari}/gu
+};
+const LATIN = /\p{Script=Latin}/gu;
+
+/**
+ * What a small model is told with words that are not in the language chosen in the app; undefined when they are, or
+ * when that cannot be told. Judged by the script, so French in an English session is not noticed: it is answered, in
+ * English. A name or a song in another script does not make a sentence another language's.
+ */
+export function otherLanguageNote(instructions: string, said: string): string | undefined {
+  const language = heldLanguage(instructions);
+  if (!language) return undefined;
+  const count = (script: RegExp) => said.match(script)?.length ?? 0;
+  const own = count(SCRIPTS[language] ?? LATIN);
+  const other = count(/\p{L}/gu) - own;
+  // Latin letters in a session of another script: "OK" or a name alone is no change of language, a sentence is.
+  const isOther = SCRIPTS[language] ? own === 0 && said.trim().split(/\s+/).length >= 3 : other > own;
+  if (!isOther || other === 0) return undefined;
+  const name = SESSION_LANGUAGE_NAMES[language]!;
+  const line = CHANGE_LANGUAGE_LINE[language];
+  return (
+    `The words below are not in ${name.en}, the language chosen in the app. Do not answer them. ` +
+    (line
+      ? `Say only: "${line}"`
+      : `Say only, in ${name.en}, that they can change the language in the app's Settings.`) +
+    ` In an emergency, help them first.`
+  );
 }
 
 export function buildLanguageInteractionPrompt(): string {

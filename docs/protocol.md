@@ -128,7 +128,8 @@ Audio travels as binary WebSocket messages, with no header.
 | Client to relay | PCM16 little-endian, 16 kHz, mono | 20 ms frames (640 bytes). A frame may be at most 32 KiB. |
 | Relay to client | PCM16 little-endian, 24 kHz, mono | Play in order, back to back. Chunk sizes vary.           |
 
-Send audio only between `audio.start` and `audio.stop`. A binary frame outside that window is an error.
+Send audio only between `audio.start` and `audio.stop`. A binary frame before `audio.start` is an error; one that arrives after
+`audio.stop` was on its way and is ignored.
 
 `session.start` must say `"sampleRate": 16000` and `"channels": 1`. Any other value is rejected. If your hardware
 captures at another rate, resample before sending.

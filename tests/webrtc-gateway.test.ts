@@ -606,8 +606,8 @@ describe("a connected peer as a session's socket", () => {
   it("drops queued speech when the user says or types something", async () => {
     const client = await connect(gatewayFor());
     for (const event of [
-      { type: "status", state: "asr", detail: "" },
-      { type: "transcript", turnId: "1", deliveryId: "1", speaker: "rider", text: "wait" }
+      { type: "status", state: "hearing", detail: "", cause: "relay" },
+      { type: "status", state: "asr", detail: "" }
     ]) {
       const before = client.audio.length;
       client.socket.send(Buffer.alloc(24_000 * 2 * 2, 1));
@@ -616,9 +616,12 @@ describe("a connected peer as a session's socket", () => {
       // Two seconds (100 packets) were queued each time.
       expect((await settled(client.audio)) - before).toBeLessThan(50);
     }
-    // The assistant's own captions and other statuses interrupt nothing.
+    // The assistant's own captions and other statuses interrupt nothing, nor do the user's words.
     const before = client.audio.length;
     client.socket.send(Buffer.alloc(960 * 25, 1));
+    client.socket.send(
+      JSON.stringify({ type: "transcript", turnId: "3", deliveryId: "3", speaker: "rider", text: "why" })
+    );
     client.socket.send(
       JSON.stringify({ type: "transcript", turnId: "2", deliveryId: "2", speaker: "agent", text: "hi" })
     );

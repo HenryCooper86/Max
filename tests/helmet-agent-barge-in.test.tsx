@@ -14,13 +14,14 @@ import { NAV_FABRICATION_CLEAR_DETAIL } from "../shared/nav-fabrication";
 const audio = vi.hoisted(() => ({
   playPcm16: vi.fn(),
   stopAgentSpeech: vi.fn(),
+  dropReplyAudio: vi.fn(),
   speak: vi.fn(),
   speakWarning: vi.fn(async () => "unused" as const),
   ensurePlaybackContext: vi.fn(async () => true),
   closePlayback: vi.fn()
 }));
 const mic = vi.hoisted(() => ({
-  params: undefined as { onFrameRms: (rms: number) => void } | undefined,
+  params: undefined as { onFrameRms: (rms: number) => void; onMicReplaced: (replaced: boolean) => void } | undefined,
   value: {
     voiceLevel: 0,
     packetStats: {},
@@ -35,7 +36,7 @@ const mic = vi.hoisted(() => ({
 }));
 vi.mock("../src/hooks/useAudioPlayback", () => ({ useAudioPlayback: () => audio }));
 vi.mock("../src/hooks/useMicCapture", () => ({
-  useMicCapture: (params: { onFrameRms: (rms: number) => void }) => {
+  useMicCapture: (params: NonNullable<typeof mic.params>) => {
     mic.params = params;
     return mic.value;
   }
@@ -170,14 +171,15 @@ afterEach(() => {
 });
 
 describe("a session whose plan leaves the barge-in to the relay", () => {
-  it("cuts the agent on every hearing status and rider transcript, microphone or not", async () => {
+  it("cuts the agent on every hearing status, microphone or not, and not again for the words that follow", async () => {
     plan = RELAY_PLAN;
     await startHandsFree();
     quiet();
     relay(HEARING);
     expect(cuts()).toBe(1);
+    // By the time the words come, what is playing may be the answer to them.
     relay(riderSays("前面的路口怎么走"));
-    expect(cuts()).toBe(2);
+    expect(cuts()).toBe(1);
   });
 
   it("does the same when the relay sends no plan at all", async () => {
@@ -185,7 +187,7 @@ describe("a session whose plan leaves the barge-in to the relay", () => {
     relay(HEARING);
     expect(cuts()).toBe(1);
     relay(riderSays("导航去公司"));
-    expect(cuts()).toBe(2);
+    expect(cuts()).toBe(1);
   });
 });
 
@@ -232,19 +234,12 @@ describe("a session whose plan says bargeIn: confirm", () => {
     expect(cuts()).toBe(0);
   });
 
-  it("confirms a rider transcript the same way", async () => {
+  it("never cuts on the wearer's words: what the microphone hears by then may be the answer to them", async () => {
     await startHandsFree();
+    loud();
     relay(riderSays("导航去公司"));
+    loud();
     expect(cuts()).toBe(0);
-    loud();
-    expect(audio.stopAgentSpeech.mock.calls).toEqual([[false]]);
-  });
-
-  it("confirms a rider transcript at once when the microphone already heard the wearer", async () => {
-    await startHandsFree();
-    loud();
-    relay(riderSays("导航去公司"));
-    expect(audio.stopAgentSpeech.mock.calls).toEqual([[true]]);
   });
 
   it("still cuts at once when the relay cut the reply itself", async () => {
@@ -286,5 +281,35 @@ describe("a session whose plan says bargeIn: confirm", () => {
     });
     relay(HEARING);
     expect(cuts()).toBe(1);
+  });
+});
+
+describe("what happens to a session in the middle", () => {
+  const close = (code: number) =>
+    act(() => {
+      const socket = Socket.instances.at(-1)!;
+      socket.readyState = Socket.CLOSED;
+      socket.dispatchEvent(Object.assign(new Event("close"), { code }));
+    });
+
+  it("drops the speech not yet played when the link drops, but not after a goodbye", async () => {
+    await startHandsFree();
+    audio.dropReplyAudio.mockClear();
+    close(1006);
+    expect(audio.dropReplyAudio).toHaveBeenCalledOnce();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1_500)));
+    expect(Socket.instances).toHaveLength(2);
+    audio.dropReplyAudio.mockClear();
+    close(4001);
+    expect(audio.dropReplyAudio).not.toHaveBeenCalled();
+  });
+
+  it("stops hands-free when the microphone is gone and there is no other", async () => {
+    await startHandsFree();
+    expect(agent.listening).toBe(true);
+    act(() => mic.params!.onMicReplaced(true));
+    expect(agent.listening).toBe(true);
+    act(() => mic.params!.onMicReplaced(false));
+    expect(agent.listening).toBe(false);
   });
 });

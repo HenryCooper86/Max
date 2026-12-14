@@ -852,6 +852,8 @@ export class AgentSessionController {
   private videoRefused = false;
   private providerStarted = false;
   private audioActive = false;
+  /** The client has sent audio.stop, and no audio.start since. */
+  private audioStopped = false;
   private acceptingMessages = true;
   private detachHelmet?: () => void;
   private registeredDeviceId?: string;
@@ -947,7 +949,11 @@ export class AgentSessionController {
     try {
       if (isBinary) {
         if (!this.providerStarted) throw new Error("session.start must complete before audio");
-        if (!this.audioActive) throw new Error("audio.start is required before audio frames");
+        if (!this.audioActive) {
+          // A frame that was on its way when the microphone was muted.
+          if (this.audioStopped) return;
+          throw new Error("audio.start is required before audio frames");
+        }
         const chunk = normalizeRawData(data);
         if (chunk.byteLength > MAX_CLIENT_AUDIO_BYTES) throw new Error("Audio frame is too large");
         metrics.clientAudio(chunk.byteLength);
@@ -1144,6 +1150,7 @@ export class AgentSessionController {
           }
         }
       }
+      if (event.type === "audio.start" || event.type === "audio.stop") this.audioStopped = event.type === "audio.stop";
       if (event.type === "audio.start" && event.audio) this.declareMicrophone(event.audio);
       if (event.type === "audio.start" && !this.audioActive) {
         await this.provider.startAudio();

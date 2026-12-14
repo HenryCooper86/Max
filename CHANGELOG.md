@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+- **The assistant hears you in noise.** The `pipeline` and `local` backends and the app demo found speech by its
+  loudness, and missed it once engine or street noise came within about 10 dB. They now use Silero VAD, a small neural
+  network that runs inside the relay and needs nothing installed.
+  - On the [audio test bench](docs/audio/test-bench.md) it finds 65 of 65 commands, where the old detector found 46. It
+    finds one-word answers such as "Yes" and 对, which the old one dropped in noise.
+  - On 200 recordings of real sounds, noise alone opened 17 turns instead of 207.
+  - A cough or a click that opens a turn no longer leaves it open, and the live backends report when the user stopped
+    speaking before the words arrive.
+  - Max Speech no longer takes the assistant's own faint echo for the user.
+- **The answer is no longer cut off by the question.** A backend may start answering before it has written the question
+  down. The web app, the SDK, both phone apps and the relay's WebRTC transport stopped the answer when those words came.
+  Only the start of speech, or a typed message, interrupts now, and the relay announces both.
+- **English sessions on a small local model get answers.** Told what to say to another language, `qwen3:8b` said it to
+  half of the plain English questions too ("I'm set to English. To talk in another language…"). For a local model that
+  replies without a thinking step, the relay now judges the language itself: none of 40 English questions were refused
+  in the same test. It goes by the script, so French in an English session is answered, in English.
+- **The iOS app sends all of the microphone.** The phone hands over five 20 ms frames at a time, and the app had room for
+  four, so it could lose one in five even on a good connection.
+- **A lost microphone no longer leaves a silent session.** When a headset disconnects, the web app and the SDK carry on
+  with the next microphone, or say that there is none. Safari's audio comes back after a phone call or Siri.
+- **Clearer microphone audio in the browser.** Sound above 8 kHz is now filtered out before the audio is brought down to
+  16 kHz. Much of it used to fold back onto the speech.
+- **The phone apps keep to the audio contract.** The relay is told when the microphone is muted and what the phone
+  already cleans, and buffered speech stops when the connection drops.
+- **Muting no longer loses the question.** With the `pipeline` and `local` backends, muting right after a question left
+  it unanswered, and the assistant could not be interrupted after unmuting. The question is now answered. OpenAI, Gemini
+  and Grok with their own turn detection still wait for silence that a muted microphone does not send.
+- **Noise suppression: when not to use it.** RNNoise raised Whisper's word errors from 12% to 19% on 335
+  recordings, clean and noisy. The docs say so, and the Studio's setup file no longer turns it on for the engines that use Whisper.
+
+- **The website works at every width and loads less.** Below 1180 px the header's links move into a menu; they used to run
+  off the edge. Each public page is its own download: `/pricing` loads 312 KB of script instead of 556 KB. A link to a
+  section of the homepage lands on it on a first visit too.
+  - Each public page has its own title, description and link preview, and there are `robots.txt`, `sitemap.xml` and a
+    page for addresses that do not exist (status 404; they used to show the homepage). **Set `TELEPHONY_PUBLIC_URL` or
+    `CLOUD_PUBLIC_URL`** to the site's public address: without one, link previews have no image and there is no sitemap.
+  - Faint text in five design templates is now readable (contrast of at least 4.5 to 1), icon buttons have names for
+    screen readers, and the equaliser presets on the public pages are in Chinese as well.
+
 - **Ten voice displays.** Five styles join `wave`, `bars`, `mirror`, `dots` and `ring` in the web, iOS and Android apps:
   `curve` (a smooth line over the spectrum, filled beneath), `ribbon` (a soft band about the centre line), `pulse`
   (rounded capsules that grow from the middle outward), `beads` (a bead on a stem for every band) and `halo` (a closed

@@ -18,7 +18,7 @@ from max_speech.settings import Settings
 from max_speech.voices.store import VoiceStore
 
 FRAME = 512
-LOUD = (np.full(FRAME, 8000, dtype="<i2")).tobytes()
+LOUD = np.where(np.arange(FRAME) % 2, 8000, -8000).astype("<i2").tobytes()
 QUIET = np.zeros(FRAME, dtype="<i2").tobytes()
 
 

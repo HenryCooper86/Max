@@ -5,6 +5,7 @@ import pytest
 
 from max_speech.session.turns import (
     EAGERNESS,
+    MIN_LEVEL,
     FeedStt,
     FinishTurn,
     Partial,
@@ -12,6 +13,7 @@ from max_speech.session.turns import (
     SpeechStarted,
     TurnTaker,
     finalize_turn,
+    level_above_rumble,
 )
 
 FRAME = 512
@@ -63,6 +65,32 @@ def test_a_single_voiced_frame_is_not_speech():
     d.push(0.1)
     assert d.push(0.9) == []
     assert not d.of(SpeechStarted)
+
+
+def hum(hz, rms):
+    return (rms * np.sqrt(2) * np.sin(2 * np.pi * hz * np.arange(FRAME) / 16000)).astype(np.float32)
+
+
+def test_level_counts_the_speech_band_and_not_rumble():
+    assert level_above_rumble(hum(500, 0.1)) == pytest.approx(0.1, rel=0.02)
+    assert level_above_rumble(hum(60, 0.1)) < 0.001
+    assert level_above_rumble(frame()) == 0
+
+
+def test_a_faint_voice_does_not_open_a_turn_but_may_finish_one():
+    # What is left of the assistant after echo cancellation: the VAD is sure of it, and it is not the user.
+    taker = TurnTaker(min_level=MIN_LEVEL)
+    faint, near = hum(500, 0.002), hum(500, 0.05)
+    for _ in range(20):
+        assert taker.push(0.99, faint, 0) == []
+    # Wind under the faint voice makes it louder, not nearer.
+    for _ in range(20):
+        assert taker.push(0.99, faint + hum(60, 0.2), 0) == []
+    taker.push(0.99, near, 0)
+    assert isinstance(taker.push(0.99, near, 0)[0], SpeechStarted)
+    # The soft end of a sentence holds the turn open.
+    for _ in range(30):
+        assert [type(c) for c in taker.push(0.99, faint, 0)] == [FeedStt]
 
 
 def test_in_between_probability_is_not_voiced_for_the_start():

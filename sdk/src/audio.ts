@@ -20,7 +20,16 @@ async function resumeWithin(context: AudioContext, onBlocked: () => void, ms = 1
     context.resume().catch(() => undefined),
     new Promise<void>((resolve) => setTimeout(resolve, ms))
   ]);
-  if (context.state === "suspended") onBlocked();
+  if (isHeldBack(context)) onBlocked();
+}
+
+/**
+ * The browser is not running this context and may be asked to. Besides
+ * `suspended`, Safari has `interrupted`, which a phone call or Siri leaves
+ * behind and which older type definitions do not list.
+ */
+function isHeldBack(context: AudioContext): boolean {
+  return context.state !== "running" && context.state !== "closed";
 }
 
 /** Everything the client needs from audio hardware; fakeable in tests. */
@@ -64,11 +73,17 @@ export type BrowserAudioOptions = {
   onPlayingChange(playing: boolean): void;
   /** Called when the browser keeps audio suspended (`true`) and when it runs again (`false`). */
   onBlockedChange?(blocked: boolean): void;
+  /** The microphone in use went away (unplugged, or its headset disconnected) and another was opened in its
+   *  place; with `error`, none could be. */
+  onMicReplaced?(error?: unknown): void;
 };
 
+/** Exported for the tests, which run it. */
+export const CAPTURE_WORKLET = () => WORKLET_SOURCE;
+
 /**
- * AudioWorklet processor source. Downsamples to 16 kHz with a streaming
- * box-average, emits 320-sample PCM16 frames, and reports a smoothed RMS level.
+ * AudioWorklet processor source. Downsamples to 16 kHz behind a low-pass
+ * (the same algorithm as public/pcm-worklet.js and {@link PcmFramer}), emits 320-sample PCM16 frames, and reports a smoothed RMS level.
  * Inlined and loaded through a Blob URL so the SDK needs no extra file, unless
  * the page names its own copy with `workletUrl`.
  */
@@ -76,13 +91,59 @@ const WORKLET_SOURCE = `
 const TARGET_RATE = 16000;
 const FRAME_SAMPLES = ${FRAME_SAMPLES};
 const LEVEL_EVERY = 8;
+const HALF_WIDTH = 8;
+const CUTOFF = 0.45;
+const PHASES = 64;
+class Downsampler {
+  constructor(ratio) {
+    this.ratio = ratio;
+    this.until = ratio;
+    this.half = Math.ceil(HALF_WIDTH * ratio);
+    this.taps = 2 * this.half + 1;
+    this.history = new Float32Array(2 * this.taps);
+    this.at = 0;
+    this.started = false;
+    this.kernels = [];
+    for (let phase = 0; phase <= PHASES; phase += 1) this.kernels.push(this.design(phase / PHASES));
+  }
+
+  design(late) {
+    const kernel = new Float64Array(this.taps);
+    const cutoff = CUTOFF / this.ratio;
+    let sum = 0;
+    for (let i = 0; i < this.taps; i += 1) {
+      const x = this.taps - 1 - i - late - this.half;
+      if (Math.abs(x) > this.half) continue;
+      const sinc = Math.abs(x) < 1e-9 ? 2 * cutoff : Math.sin(2 * Math.PI * cutoff * x) / (Math.PI * x);
+      kernel[i] = sinc * (0.54 + 0.46 * Math.cos((Math.PI * x) / this.half));
+      sum += kernel[i];
+    }
+    for (let i = 0; i < this.taps; i += 1) kernel[i] /= sum;
+    return kernel;
+  }
+  push(sample) {
+    if (!this.started) {
+      this.started = true;
+      this.history.fill(sample);
+    }
+    this.history[this.at] = sample;
+    this.history[this.at + this.taps] = sample;
+    this.at = (this.at + 1) % this.taps;
+    this.until -= 1;
+    if (this.until > 1e-9) return undefined;
+    const kernel = this.kernels[Math.round(Math.max(0, -this.until) * PHASES)];
+    this.until += this.ratio;
+    let out = 0;
+    for (let i = 0; i < this.taps; i += 1) out += kernel[i] * this.history[this.at + i];
+    return out;
+  }
+}
 class PcmCaptureProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.ratio = sampleRate / TARGET_RATE;
-    this.windowRemaining = this.ratio;
-    this.sum = 0;
-    this.weight = 0;
+    this.downsampler = this.ratio > 1 ? new Downsampler(this.ratio) : null;
+    this.held = 0;
     this.frame = new Int16Array(FRAME_SAMPLES);
     this.fill = 0;
     this.level = 0;
@@ -100,30 +161,28 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
       this.port.postMessage({ type: "level", value: this.level });
     }
     for (let index = 0; index < channel.length; index += 1) {
-      let inputRemaining = 1;
-      while (inputRemaining > 0) {
-        const w = Math.min(inputRemaining, this.windowRemaining);
-        this.sum += channel[index] * w;
-        this.weight += w;
-        inputRemaining -= w;
-        this.windowRemaining -= w;
-        if (this.windowRemaining <= 1e-9) {
-          const avg = this.weight > 0 ? this.sum / this.weight : 0;
-          const s = Math.max(-1, Math.min(1, avg));
-          this.frame[this.fill++] = s < 0 ? s * 0x8000 : s * 0x7fff;
-          this.windowRemaining = this.ratio;
-          this.sum = 0;
-          this.weight = 0;
-          if (this.fill === FRAME_SAMPLES) {
-            const out = this.frame;
-            this.port.postMessage({ type: "frame", pcm: out.buffer }, [out.buffer]);
-            this.frame = new Int16Array(FRAME_SAMPLES);
-            this.fill = 0;
-          }
-        }
+      if (this.downsampler) {
+        const sample = this.downsampler.push(channel[index]);
+        if (sample !== undefined) this.emit(sample);
+        continue;
+      }
+      this.held += 1;
+      while (this.held >= this.ratio - 1e-9) {
+        this.held -= this.ratio;
+        this.emit(channel[index]);
       }
     }
     return true;
+  }
+  emit(value) {
+    const s = Math.max(-1, Math.min(1, value));
+    this.frame[this.fill++] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    if (this.fill === FRAME_SAMPLES) {
+      const out = this.frame;
+      this.port.postMessage({ type: "frame", pcm: out.buffer }, [out.buffer]);
+      this.frame = new Int16Array(FRAME_SAMPLES);
+      this.fill = 0;
+    }
   }
 }
 registerProcessor("pcm-capture", PcmCaptureProcessor);
@@ -229,10 +288,13 @@ export function createBrowserAudio(options: BrowserAudioOptions): AudioIO {
       watching.delete(context);
     }
   };
-  const watch = (context: AudioContext) => {
+  const watch = (context: AudioContext, owned: boolean) => {
     if (closed || !context.addEventListener || watching.has(context)) return;
     const onStateChange = () => {
       if (context.state === "running") setBlocked(false);
+      // Stopped by the browser in the middle of a conversation (a phone call, Siri). The page's own
+      // context is left as it is: the page may have suspended it.
+      else if (owned && stream && isHeldBack(context)) void resumeWithin(context, () => setBlocked(true));
     };
     context.addEventListener("statechange", onStateChange);
     watching.set(context, onStateChange);
@@ -248,7 +310,7 @@ export function createBrowserAudio(options: BrowserAudioOptions): AudioIO {
       ownsPlayContext = true;
     }
     const ctx = playContext;
-    watch(ctx);
+    watch(ctx, ownsPlayContext);
     gain = ctx.createGain();
     gain.gain.value = PLAYBACK_GAIN;
     const limiter = ctx.createDynamicsCompressor();
@@ -288,8 +350,8 @@ export function createBrowserAudio(options: BrowserAudioOptions): AudioIO {
       }
       // The microphone's context can be a different one from playback's, and
       // can be the one the browser keeps suspended.
-      watch(context);
-      if (context.state === "suspended") await resumeWithin(context, () => setBlocked(true));
+      watch(context, owns);
+      if (isHeldBack(context)) await resumeWithin(context, () => setBlocked(true));
       const source = context.createMediaStreamSource(media);
       nodes.push(source);
       const worklet = await createCaptureWorklet(context, options.workletUrl);
@@ -318,6 +380,10 @@ export function createBrowserAudio(options: BrowserAudioOptions): AudioIO {
       micContext = context;
       ownsMicContext = owns;
       micNodes = nodes;
+      // Fires when the device goes away, not when the track is stopped here.
+      media.getAudioTracks()[0]?.addEventListener?.("ended", () => {
+        if (stream === media) void replaceMic(onFrame);
+      });
     } catch (error) {
       media.getTracks().forEach((track) => track.stop());
       for (const node of nodes) {
@@ -333,6 +399,48 @@ export function createBrowserAudio(options: BrowserAudioOptions): AudioIO {
       }
       throw error;
     }
+  };
+
+  /** Takes the microphone's graph down. Whether it is muted is kept. */
+  const dropMic = () => {
+    micGeneration += 1;
+    micSetup = undefined;
+    for (const node of micNodes) {
+      if (typeof AudioWorkletNode !== "undefined" && node instanceof AudioWorkletNode) node.port.onmessage = null;
+      if ("onaudioprocess" in node) (node as ScriptProcessorNode).onaudioprocess = null;
+      try {
+        node.disconnect();
+      } catch {
+        /* already detached */
+      }
+    }
+    micNodes = [];
+    stream?.getTracks().forEach((track) => track.stop());
+    stream = undefined;
+    if (micContext && ownsMicContext) {
+      unwatch(micContext);
+      if (micContext.state !== "closed") void micContext.close();
+    }
+    micContext = undefined;
+    micLevel = 0;
+  };
+
+  /** Goes on with the microphone the system offers now, in place of one that went away. */
+  const replaceMic = async (onFrame: (pcm: ArrayBuffer) => void): Promise<void> => {
+    dropMic();
+    const generation = micGeneration;
+    const setup = buildMic(onFrame);
+    micSetup = setup;
+    let failure: unknown;
+    try {
+      await setup;
+    } catch (error) {
+      failure = error ?? new Error("No microphone");
+    }
+    // Released, or replaced again, while the new one was opening: nobody is waiting for this one.
+    if (generation !== micGeneration || closed) return;
+    if (failure !== undefined) micSetup = undefined;
+    options.onMicReplaced?.(failure);
   };
 
   const speak = (text: string) => {
@@ -356,11 +464,11 @@ export function createBrowserAudio(options: BrowserAudioOptions): AudioIO {
   return {
     async prepare() {
       const ctx = ensurePlayContext();
-      if (ctx.state === "suspended") await resumeWithin(ctx, () => setBlocked(true));
+      if (isHeldBack(ctx)) await resumeWithin(ctx, () => setBlocked(true));
     },
     async resume() {
       const contexts = [playContext, micContext].filter((c): c is AudioContext => c !== undefined);
-      await Promise.all(contexts.map((c) => (c.state === "suspended" ? c.resume().catch(() => undefined) : undefined)));
+      await Promise.all(contexts.map((c) => (isHeldBack(c) ? c.resume().catch(() => undefined) : undefined)));
       const running = contexts.every((c) => c.state === "running");
       if (running) setBlocked(false);
       return running;
@@ -380,27 +488,8 @@ export function createBrowserAudio(options: BrowserAudioOptions): AudioIO {
       if (!enabled) micLevel = 0;
     },
     releaseMic() {
-      micGeneration += 1;
+      dropMic();
       micEnabled = true;
-      micSetup = undefined;
-      for (const node of micNodes) {
-        if (typeof AudioWorkletNode !== "undefined" && node instanceof AudioWorkletNode) node.port.onmessage = null;
-        if ("onaudioprocess" in node) (node as ScriptProcessorNode).onaudioprocess = null;
-        try {
-          node.disconnect();
-        } catch {
-          /* already detached */
-        }
-      }
-      micNodes = [];
-      stream?.getTracks().forEach((track) => track.stop());
-      stream = undefined;
-      if (micContext && ownsMicContext) {
-        unwatch(micContext);
-        if (micContext.state !== "closed") void micContext.close();
-      }
-      micContext = undefined;
-      micLevel = 0;
     },
     playPcm16(data) {
       if (!data.byteLength || data.byteLength % 2 !== 0) return;
@@ -411,11 +500,11 @@ export function createBrowserAudio(options: BrowserAudioOptions): AudioIO {
       const source = ctx.createBufferSource();
       source.buffer = buffer;
       source.connect(gain!);
-      if (ctx.state === "suspended") {
+      if (isHeldBack(ctx)) {
         void ctx.resume().catch(() => undefined);
         // Audio queued while suspended is silent; surface it if the page never gets the gesture.
         setTimeout(() => {
-          if (ctx.state === "suspended") setBlocked(true);
+          if (isHeldBack(ctx)) setBlocked(true);
         }, 1000);
       }
       source.onended = () => {
@@ -453,10 +542,10 @@ export function createBrowserAudio(options: BrowserAudioOptions): AudioIO {
         element.srcObject = next;
         void element.play().catch(() => undefined);
       }
-      if (ctx.state === "suspended") {
+      if (isHeldBack(ctx)) {
         void ctx.resume().catch(() => undefined);
         setTimeout(() => {
-          if (ctx.state === "suspended") setBlocked(true);
+          if (isHeldBack(ctx)) setBlocked(true);
         }, 1000);
       }
       const samples = new Float32Array(meter.fftSize);

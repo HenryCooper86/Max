@@ -1,5 +1,5 @@
 // AudioWorklet processor for recording voice-cloning references. Unlike
-// pcm-worklet.js (which box-averages the live mic down to 16 kHz), this passes
+// pcm-worklet.js (which brings the live mic down to 16 kHz), this passes
 // the first channel through at the AudioContext's own rate and leaves any
 // resampling to the speech server. Samples go to the main thread in blocks.
 

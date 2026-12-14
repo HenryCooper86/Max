@@ -88,6 +88,9 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"
           elif [ "$HAS_KEY" != "true" ]; then
             echo "::notice title=${{ matrix.backend }} skipped::Add the ${{ matrix.key }} repository secret to check this backend."
+            # A skipped backend leaves a green job: the summary says that nothing was checked.
+            printf '### %s\n\nNot checked: the `%s` repository secret is not set.\n' \
+              "${{ matrix.backend }}" "${{ matrix.key }}" >> "$GITHUB_STEP_SUMMARY"
             echo "run=false" >> "$GITHUB_OUTPUT"
           else
             echo "run=true" >> "$GITHUB_OUTPUT"

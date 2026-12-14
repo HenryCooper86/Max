@@ -196,6 +196,9 @@ internal class LoopbackRelay : AutoCloseable {
         runCatching { JSONObject(text) }.getOrNull()?.takeIf { it.optString("type") == type }
     }
 
+    /** The type of every event the client has sent, oldest first. */
+    fun eventTypes(): List<String> = received.mapNotNull { runCatching { JSONObject(it).optString("type") }.getOrNull() }
+
     fun sessionStarts(): List<JSONObject> = events("session.start")
     fun deviceResults(): List<JSONObject> = events("device.result")
 

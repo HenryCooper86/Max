@@ -8,7 +8,14 @@ import {
   REROUTE_OK_SPEECH
 } from "../server/device-actions";
 import { createLogger } from "../server/logger";
-import { baseLanguage, buildSessionLanguagePrompt, chosenLanguage, sessionLanguage } from "../server/prompts";
+import {
+  baseLanguage,
+  buildSessionLanguagePrompt,
+  chosenLanguage,
+  forFastLocalModel,
+  otherLanguageNote,
+  sessionLanguage
+} from "../server/prompts";
 import type { EngineConfig, EngineEvents, VoiceEngine } from "../server/providers/live/engine";
 import { buildLiveInstructions, createLiveProvider } from "../server/providers/live/session";
 import { localizeOutgoing, relaySpeech, translateInstruction } from "../server/relay-speech";
@@ -85,6 +92,25 @@ describe("session language", () => {
       event: { type: "session.start", sampleRate: 16000, channels: 1, language: "en" }
     });
     expect(held).not.toContain("语言偏好：");
+  });
+
+  it("keeps the line about the settings from a small local model until the user changes language", () => {
+    const english = `You are Ava.\n${buildSessionLanguagePrompt("en", ["zh", "en"])}\nBe brief.`;
+    const fast = forFastLocalModel(english);
+    expect(fast).toContain("Answer only in English for this whole session");
+    expect(fast).not.toContain("change the language");
+    expect(fast).toMatch(/^You are Ava\.[\s\S]*Be brief\.$/);
+
+    for (const said of ["How far is the next fuel stop?", "OK", "Is 李伟 at Café Zürich?", "42"])
+      expect(otherLanguageNote(english, said), said).toBeUndefined();
+    expect(otherLanguageNote(english, "下一个加油站还有多远？")).toContain("I'm set to English.");
+
+    const chinese = buildSessionLanguagePrompt("zh", ["zh", "en"]);
+    for (const said of ["播放 Taylor Swift 的歌", "OK", "Taylor Swift", "1 2 3"])
+      expect(otherLanguageNote(chinese, said), said).toBeUndefined();
+    expect(otherLanguageNote(chinese, "How far is the next fuel stop?")).toContain("现在设置的语言是中文");
+    // No language was chosen: there is nothing to hold the user to.
+    expect(otherLanguageNote("You are Ava.", "下一个加油站还有多远？")).toBeUndefined();
   });
 
   it("does not switch an assistant that does not speak the app's language", () => {

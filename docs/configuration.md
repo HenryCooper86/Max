@@ -332,7 +332,11 @@ from what the browser reports about its microphone) is left alone: cleaning audi
 
 - It costs about 0.2 ms of CPU for each 10 ms of audio, and adds 20 ms of delay.
 - Steady noise (fans, hum, hiss, road noise) is removed almost entirely. A second person talking is not noise to it.
-- Web clients already have the browser's own suppression, so `phone` is the usual choice. Use `on` for devices.
+- Web clients already have the browser's own suppression, so `phone` is the usual choice.
+- It can make speech harder to recognise. On 335 recordings, clean and in noise, transcribed by Whisper large-v3-turbo, 12% of the
+  words were wrong without it and 19% with it. Leave `on` off with the `pipeline`, `local` and `max-speech` backends:
+  their speech detector does not need it. With a realtime backend, try both on your device. Phone audio was not
+  measured.
 - OpenAI Realtime has its own setting as well, `OPENAI_NOISE_REDUCTION`: see [voice backends](backends.md#openai).
 
 In the relay's tests it is run on a recorded voice in fan noise: the voice comes through within 3 dB of its level and

@@ -49,6 +49,10 @@ final class MicStreamer {
         )!
     }
 
+    /// The system's voice processing is on: it takes the app's own sound and the
+    /// background noise out of what the microphone hears.
+    var cleansItsAudio: Bool { running && engine.inputNode.isVoiceProcessingEnabled }
+
     /// Starts capture. The caller must already hold microphone permission and have
     /// configured the shared AVAudioSession (see AudioRouter).
     func start() throws {

@@ -8,7 +8,7 @@ import { createToolBroker, type ToolBroker } from "../tools/broker";
 import type { ToolDefinition, ToolSpec } from "../tools";
 import { serverTools as installedServerTools } from "../tools/registry";
 import { createTranscriptDelivery, transcriptEvent } from "../transcript-events";
-import { createVad } from "./live/pipeline";
+import { createVad } from "./live/vad";
 import { createTurnHistory } from "./live/session";
 import type { AgentProvider, ProviderSessionContext, ProviderTelemetry, SessionStartEvent } from "./types";
 
@@ -89,8 +89,8 @@ export function createAppDemoProvider(
     return promptsInChinese() ? zh : en;
   }
 
-  function status(state: string, detail: string): void {
-    send({ type: "status", state, detail });
+  function status(state: string, detail: string, cause?: "relay"): void {
+    send({ type: "status", state, detail, ...(cause ? { cause } : {}) });
   }
 
   function listening(): void {
@@ -112,6 +112,9 @@ export function createAppDemoProvider(
       if (closed) return;
       status("hearing", t("检测到语音", "Hearing you"));
     },
+    onBlip() {
+      if (!closed) listening();
+    },
     onEnd() {
       if (closed) return;
       send(
@@ -131,6 +134,7 @@ export function createAppDemoProvider(
 
   async function answer(text: string): Promise<void> {
     turns.remember("user", text);
+    status("hearing", t("收到文字消息", "Got your message"), "relay");
     send(transcriptEvent(createTranscriptDelivery(), "rider", text, { final: true }));
     status("thinking", t(`${assistant().name} 正在思考`, `${assistant().name} is thinking`));
     const request = tools ? toolRequestFrom(text, tools.specs()) : undefined;
@@ -220,7 +224,7 @@ export function createAppDemoProvider(
     },
     async stopAudio() {
       audioActive = false;
-      vad.reset();
+      vad.end();
       status("ready", t("麦克风已静音", "Microphone muted"));
     },
     async textInput(text: string) {

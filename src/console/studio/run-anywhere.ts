@@ -454,7 +454,9 @@ export function envFile(choice: RunChoice): string {
       "RELAY_AUTH_TOKEN=<RELAY_AUTH_TOKEN>"
     ].join("\n")
   ];
-  if (WEARABLE.has(choice.scenario) && !choice.hardware.noiseSuppression) {
+  // Not in front of a Whisper-type recogniser, which makes more mistakes on what is left of the voice than in the noise.
+  const transcribes = choice.engine === "pipeline" || choice.engine === "offline";
+  if (WEARABLE.has(choice.scenario) && !choice.hardware.noiseSuppression && !transcribes) {
     parts.push(
       [
         commentLines("Your device does not clean up its microphone, so the relay does it (RNNoise)."),

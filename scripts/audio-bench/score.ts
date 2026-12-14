@@ -1,4 +1,4 @@
-import { createVad } from "../../server/providers/live/pipeline";
+import { createVad } from "../../server/providers/live/vad";
 import { BENCH_RATE, decibels, power, toPcm16 } from "./wav";
 
 const FRAME = BENCH_RATE / 50; // 20 ms

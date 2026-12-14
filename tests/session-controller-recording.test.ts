@@ -72,7 +72,7 @@ describe("recording in a session", () => {
     backend.send(JSON.stringify({ type: "transcript", speaker: "agent", text: "Hello", final: true }));
     backend.send(JSON.stringify({ type: "status", state: "hearing" }));
     backend.send(JSON.stringify({ type: "transcript", speaker: "rider", text: "Wait", final: false }));
-    expect(log).toEqual([["user", 640], ["agent", 960], ["agent", 480], ["cleared"], ["cleared"]]);
+    expect(log).toEqual([["user", 640], ["agent", 960], ["agent", 480], ["cleared"]]);
     // Nothing is held back or changed on the way: the backend and the client get what they would without it.
     expect(heard).toHaveLength(1);
     expect(heard[0]!.equals(Buffer.alloc(640, 1))).toBe(true);

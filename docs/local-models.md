@@ -31,7 +31,7 @@ LOCAL_TTS_BASE_URL=http://localhost:8790/v1
 LOCAL_TTS_FORMAT=pcm
 ```
 
-The relay detects the end of the wearer's turn itself, with its energy-based detector and a fixed 700 ms wait, then
+The relay detects the end of the wearer's turn itself, with its own speech detector and a fixed 700 ms wait, then
 sends the utterance to `/v1/audio/transcriptions`. It asks for one sentence of speech per request, so each sentence is
 synthesised and returned whole; it does not use `stream_format`.
 
@@ -50,7 +50,7 @@ MAX_SPEECH_API_KEY=            # the server's SPEECH_API_KEY, if it has one
 MAX_SPEECH_VOICE=af_heart      # a Kokoro preset or a custom voice id
 ```
 
-The server decides when the wearer has finished, so replies start sooner than with the energy-based detector, and
+The server decides when the wearer has finished, so replies start sooner than with that fixed wait, and
 talking over the assistant stops it at once. If the server is down or still loading its models, the session says so
 when it starts. The protocol, turn-taking rules and the session benchmark are in the
 [Max Speech README](../speech-server/README.md#live-session-v1speechsession).
@@ -240,7 +240,7 @@ repository. Either can become a backend once it has a documented streaming inter
 
 The `local` pipeline transcribes the wearer's whole sentence before the model starts, so replies begin later than with a
 live speech-to-speech backend. Speech is synthesised sentence by sentence as the model writes, and barge-in stops
-generation and playback at once. Turn-taking is done in the relay by an energy-based voice detector.
+generation and playback at once. Turn-taking is done in the relay by its own speech detector.
 
 ## The `local-realtime` backend
 

@@ -1,5 +1,5 @@
 import type { Logger } from "../../logger";
-import { forFastLocalModel } from "../../prompts";
+import { forFastLocalModel, otherLanguageNote } from "../../prompts";
 import type { ToolSpec } from "../../tools";
 import type { EngineEvents, EngineImage } from "./engine";
 
@@ -549,7 +549,12 @@ export function createChatLoop(options: ChatLoopOptions): ChatLoop {
         // user's. It is not a system message: several local chat templates refuse one anywhere but first.
         noted = pendingNotes;
         pendingNotes = [];
-        const said = [...noted.map((note) => `${RELAY_NOTE} ${note}`), ...(userText ? [userText] : [])].join("\n\n");
+        const language =
+          userText && options.stage().reasoningEffort === "none"
+            ? otherLanguageNote(options.instructions(), userText)
+            : undefined;
+        const notes = language ? [...noted, language] : noted;
+        const said = [...notes.map((note) => `${RELAY_NOTE} ${note}`), ...(userText ? [userText] : [])].join("\n\n");
         const userMessage: ChatMessage | undefined = said
           ? {
               role: "user",

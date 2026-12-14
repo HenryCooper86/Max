@@ -20,6 +20,7 @@ import {
   type EngineImage,
   type VoiceEngine
 } from "./engine";
+import { createVad, type VadOptions } from "./vad";
 
 /**
  * The cascaded "Whisper pipeline": speech-to-text → chat model → text-to-speech,
@@ -28,8 +29,8 @@ import {
  *
  * Slower than a live speech-to-speech socket — the wearer's whole sentence is
  * transcribed before the model starts — but it runs with nearly any model,
- * including fully offline ones. Turn-taking is done here with an energy-based
- * voice activity detector, since no upstream is listening to the stream.
+ * including fully offline ones. Turn-taking is done here (vad.ts), since no
+ * upstream is listening to the stream.
  */
 
 type PipelineStage = ChatStage;
@@ -237,183 +238,6 @@ function monoPcm16(data: Buffer, channels: number, bits: number, format: number)
   return output;
 }
 
-// ---- Voice activity detection ----------------------------------------------
-
-const FRAME_MS = 20;
-const FRAME_BYTES = (CLIENT_INPUT_RATE / 1000) * FRAME_MS * 2;
-
-export type VadOptions = {
-  /** Consecutive loud frames that open a turn. */
-  startFrames?: number;
-  /** Trailing quiet that closes a turn. */
-  endSilenceMs?: number;
-  minSpeechMs?: number;
-  maxSpeechMs?: number;
-  /** Absolute floor for "loud", PCM16 RMS (measured after the rumble filter). */
-  minLevel?: number;
-  /** How far above the background a frame must be to count as speech. */
-  noiseRatio?: number;
-};
-
-/** Wind and engine rumble carry most of their energy below this, and speech
- *  very little that a listener needs. Filtered twice over, so 60 Hz is cut by
- *  about 20 dB while 300 Hz loses about 3. */
-const RUMBLE_CUTOFF_HZ = 200;
-/** Listening only, at the start of a stream, to learn the background. */
-const WARM_UP_FRAMES = 15;
-/** How far back the quietest moment is looked for: long enough to span the
- *  gaps between words, short enough to follow a change in the background. */
-const FLOOR_WINDOW_FRAMES = 100;
-
-/**
- * Finds the wearer's turns in a stream of 20 ms frames, by loudness.
- *
- * A frame counts as speech when it stands well above the background. Three
- * things keep steady noise from passing for speech:
- *
- * - Loudness is measured with low rumble filtered down, where wind and
- *   engines are loudest and speech carries little.
- * - The background is the larger of two estimates. One follows the level
- *   while nobody is talking. The other is the quietest moment of the last two
- *   seconds, which speech keeps low (it has gaps between words) and a steady
- *   noise does not. So noise that starts and stays is recognised as the new
- *   background within two seconds, where the first estimate alone would never
- *   move again once it had mistaken the noise for a turn.
- * - The first 300 ms of a stream only listen, so a session that begins in
- *   noise learns it before it can open a turn.
- *
- * It is still a loudness detector. Speech no louder than the noise is not
- * found, and a sudden sound such as a horn opens a turn.
- */
-export function createVad(
-  handlers: { onStart(): void; onEnd(audio: Buffer): void },
-  options: VadOptions = {}
-): { push(pcm: Buffer): void; reset(): void } {
-  const startFrames = options.startFrames ?? 4;
-  const endFrames = Math.round((options.endSilenceMs ?? 700) / FRAME_MS);
-  const minFrames = Math.round((options.minSpeechMs ?? 240) / FRAME_MS);
-  const maxFrames = Math.round((options.maxSpeechMs ?? 30_000) / FRAME_MS);
-  const minLevel = options.minLevel ?? 450;
-  const noiseRatio = options.noiseRatio ?? 2.5;
-  const PRE_ROLL_FRAMES = 15;
-  // One-pole high-pass, y[n] = k · (y[n-1] + x[n] - x[n-1]), applied twice.
-  const highPass = 1 / (1 + (2 * Math.PI * RUMBLE_CUTOFF_HZ) / CLIENT_INPUT_RATE);
-
-  let pending: Buffer = Buffer.alloc(0);
-  let noiseFloor = 120;
-  let loudRun = 0;
-  let quietRun = 0;
-  let speaking = false;
-  let speechFrames = 0;
-  let voicedFrames = 0;
-  let preRoll: Buffer[] = [];
-  let captured: Buffer[] = [];
-  let firstIn = 0;
-  let firstOut = 0;
-  let secondOut = 0;
-  let seen = 0;
-  const recent = new Float32Array(FLOOR_WINDOW_FRAMES);
-
-  /** Loudness of a frame with the rumble taken out. */
-  function levelOf(data: Buffer): number {
-    let sum = 0;
-    const samples = data.length / 2;
-    for (let index = 0; index < samples; index += 1) {
-      const sample = data.readInt16LE(index * 2);
-      const first = highPass * (firstOut + sample - firstIn);
-      secondOut = highPass * (secondOut + first - firstOut);
-      firstIn = sample;
-      firstOut = first;
-      sum += secondOut * secondOut;
-    }
-    return Math.sqrt(sum / samples);
-  }
-
-  /** The quietest of the recent frames. */
-  function quietest(): number {
-    const count = Math.min(seen, FLOOR_WINDOW_FRAMES);
-    let lowest = Infinity;
-    for (let index = 0; index < count; index += 1) if (recent[index]! < lowest) lowest = recent[index]!;
-    return count ? lowest : 0;
-  }
-
-  function finish(): void {
-    const audio = Buffer.concat(captured);
-    const enoughSpeech = voicedFrames >= minFrames;
-    speaking = false;
-    captured = [];
-    loudRun = 0;
-    quietRun = 0;
-    speechFrames = 0;
-    voicedFrames = 0;
-    if (enoughSpeech) handlers.onEnd(audio);
-  }
-
-  function frame(data: Buffer): void {
-    const level = levelOf(data);
-    recent[seen % FLOOR_WINDOW_FRAMES] = level;
-    seen += 1;
-    if (seen <= WARM_UP_FRAMES) {
-      // Learning the background: follow it quickly, open nothing.
-      noiseFloor = seen === 1 ? level : noiseFloor * 0.7 + level * 0.3;
-      preRoll.push(data);
-      if (preRoll.length > PRE_ROLL_FRAMES) preRoll.shift();
-      return;
-    }
-    const loud = level > Math.max(minLevel, Math.max(noiseFloor, quietest()) * noiseRatio);
-    if (!speaking) {
-      // Track the room only while nobody is talking.
-      if (!loud) noiseFloor = noiseFloor * 0.95 + level * 0.05;
-      preRoll.push(data);
-      if (preRoll.length > PRE_ROLL_FRAMES) preRoll.shift();
-      loudRun = loud ? loudRun + 1 : 0;
-      if (loudRun >= startFrames) {
-        speaking = true;
-        captured = preRoll;
-        preRoll = [];
-        speechFrames = captured.length;
-        voicedFrames = loudRun;
-        quietRun = 0;
-        handlers.onStart();
-      }
-      return;
-    }
-    captured.push(data);
-    speechFrames += 1;
-    if (loud) {
-      voicedFrames += 1;
-      quietRun = 0;
-    } else {
-      quietRun += 1;
-    }
-    if (quietRun >= endFrames || speechFrames >= maxFrames) finish();
-  }
-
-  return {
-    push(pcm) {
-      pending = pending.length ? Buffer.concat([pending, pcm]) : pcm;
-      let offset = 0;
-      while (pending.length - offset >= FRAME_BYTES) {
-        frame(pending.subarray(offset, offset + FRAME_BYTES));
-        offset += FRAME_BYTES;
-      }
-      pending = pending.subarray(offset);
-    },
-    reset() {
-      // Ends the turn in hand. What was learned about the background is kept:
-      // the room has not changed because the assistant started talking.
-      pending = Buffer.alloc(0);
-      speaking = false;
-      captured = [];
-      preRoll = [];
-      loudRun = 0;
-      quietRun = 0;
-      speechFrames = 0;
-      voicedFrames = 0;
-    }
-  };
-}
-
 // ---- Engine -----------------------------------------------------------------
 
 export function createPipelineEngine(
@@ -532,8 +356,13 @@ export function createPipelineEngine(
         events?.onSpeechStarted();
         if (wasReplying) chat.endReply(true);
       },
+      onBlip() {
+        // The turn that was opened has to end, or the session waits for its words for good.
+        if (!closed) events?.onRiderTranscript("", true, true);
+      },
       onEnd(audio) {
         if (closed) return;
+        events?.onSpeechEnded?.();
         const mine = spokenTurn;
         transcribe(audio, mine).catch((error: unknown) => {
           if (closed || mine !== spokenTurn) return;
@@ -562,6 +391,9 @@ export function createPipelineEngine(
     },
     sendAudio(pcm) {
       if (!closed) vad.push(pcm);
+    },
+    endInput() {
+      if (!closed) vad.end();
     },
     respond() {
       if (closed) return;

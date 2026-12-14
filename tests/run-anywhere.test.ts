@@ -202,6 +202,9 @@ describe("envFile", () => {
     expect(envFile(choice({ scenario: "board", hardware: bare }))).toContain("NOISE_SUPPRESSION=on");
     expect(envFile(choice({ scenario: "mcu", hardware: bare }))).toContain("NOISE_SUPPRESSION=on");
     expect(envFile(choice({ scenario: "board", hardware: clean }))).not.toContain("NOISE_SUPPRESSION");
+    // A Whisper-type recogniser does worse behind it.
+    for (const engine of ["pipeline", "offline"] as const)
+      expect(envFile(choice({ engine, scenario: "board", hardware: bare }))).not.toContain("NOISE_SUPPRESSION");
     expect(envFile(choice({ scenario: "server", hardware: bare }))).not.toContain("NOISE_SUPPRESSION");
     expect(envFile(choice({ scenario: "app", hardware: bare }))).not.toContain("NOISE_SUPPRESSION");
     const phone = envFile(choice({ scenario: "phone" }));

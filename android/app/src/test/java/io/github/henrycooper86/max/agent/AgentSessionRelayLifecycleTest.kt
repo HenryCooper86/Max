@@ -159,6 +159,24 @@ class AgentSessionRelayLifecycleTest {
         assertEquals(LoopbackRelay.Upgrade("/agent", "Bearer pasted"), relay.upgrades.last())
     }
 
+    private fun microphoneEvents(): List<String> =
+        relay.eventTypes().filter { it.startsWith("audio.") }
+
+    @Test
+    fun `muting tells the relay, and a reconnect while muted starts no audio`() {
+        answerSessionStart(1, LoopbackRelay.sessionStarted())
+        await("audio.start") { microphoneEvents() == listOf("audio.start") }
+        // A question asked just before the mute is answered only if the relay knows no more sound is coming.
+        session.toggleMute()
+        await("audio.stop") { microphoneEvents() == listOf("audio.start", "audio.stop") }
+
+        relay.current!!.drop()
+        answerSessionStart(2, LoopbackRelay.sessionStarted())
+        assertEquals(listOf("audio.start", "audio.stop"), microphoneEvents())
+        session.toggleMute()
+        await("audio.start again") { microphoneEvents() == listOf("audio.start", "audio.stop", "audio.start") }
+    }
+
     @Test
     fun `final closes end the conversation for good`() {
         // 4001 idle, 4003 voice minutes used up, 1008 credentials refused (docs/protocol.md, Close codes).

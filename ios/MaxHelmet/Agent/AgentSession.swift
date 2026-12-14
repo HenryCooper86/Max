@@ -291,7 +291,9 @@ final class AgentSession: NSObject, ObservableObject {
     fileprivate var videoEncoding = false
     private let micSendLock = NSLock()
     private var micSendsInFlight = 0
-    private static let maxMicSendsInFlight = 4
+    /// One second of audio. The tap hands over about 100 ms at once, five frames,
+    /// so a limit near that drops speech on a link that has nothing wrong with it.
+    static let maxMicSendsInFlight = 50
     /// Plain mirror of `state.micMuted`, read off the audio thread alongside
     /// `transmitting` so the mic callback never touches `@Published` state.
     private var micMuted = false
@@ -1136,7 +1138,15 @@ final class AgentSession: NSObject, ObservableObject {
     func toggleMute() {
         guard state.value.handsFree else { return }
         let muted = !micMuted
+        // The relay is told, so that it can end a question asked just before the
+        // mute: no silence will come to do it. Frames go out only between
+        // audio.start and audio.stop.
+        let tellsRelay = transmitting && relayHandshakeSent
+        if !muted && tellsRelay {
+            webSocket?.send(.string(audioStartEvent(cleaned: mic.cleansItsAudio))) { _ in }
+        }
         withTransportLock { micMuted = muted }
+        if muted && tellsRelay { webSocket?.send(.string(audioStopEvent)) { _ in } }
         update {
             $0.micMuted = muted
             if muted { $0.voiceLevel = 0 }
@@ -1424,7 +1434,10 @@ final class AgentSession: NSObject, ObservableObject {
         // The guided tour lives in the provider instance, so a fresh session
         // must be told about it again (mirrors the web client's open handler).
         if current.guidedDemo { task.send(.string(buildGuidedDemo(enabled: true))) { _ in } }
-        if transmitting { task.send(.string(audioStartEvent)) { _ in } }
+        // Muted, it is sent when the rider unmutes.
+        if transmitting && !micMuted {
+            task.send(.string(audioStartEvent(cleaned: mic.cleansItsAudio))) { _ in }
+        }
         handshakeSocket = task
         toolActivity.reset()
         update { $0.toolActivityBusy = false }
@@ -1587,6 +1600,10 @@ final class AgentSession: NSObject, ObservableObject {
             if status == 401 { requestSignIn(for: refused, restartsHandsFree: true) }
             return
         }
+
+        // What is left of the reply would play on with nobody able to interrupt
+        // it. The synthesizer is left alone: it may be saying a crash line.
+        player.stopPlayback()
 
         // Unexpected drop: reconnect with exponential backoff (mirrors src/main.tsx).
         switch reconnectPolicy.socketDropped(hasActiveIncident: onCrash({ $0.hasActiveIncident })) {
@@ -1784,7 +1801,10 @@ final class AgentSession: NSObject, ObservableObject {
 
         case let .status(connState, detail):
             // The relay's detector heard speech: the agent's reply stops, but a
-            // crash line (whose own echo it may be hearing) goes on.
+            // crash line goes on. Its own echo may be what was heard (the
+            // synthesizer is outside echo cancellation), and the rider must hear
+            // how to answer. Only a cancel cuts it (through the controller's
+            // onRiderCancelling, before the cancel speaks).
             if connState == "hearing" { cutAgentSpeech() }
             update {
                 let connection: ConnectionState
@@ -1803,12 +1823,8 @@ final class AgentSession: NSObject, ObservableObject {
 
         case let .transcript(turnId, deliveryId, speaker, text, final, useBrowserSpeech):
             if speaker == .rider {
-                // Barge-in: the rider talking silences the agent's reply. A
-                // crash line being spoken is not cut: the recogniser hears it
-                // back (the synthesizer is outside echo cancellation), and the
-                // rider must hear how to answer. Only a cancel cuts it (through
-                // the controller's onRiderCancelling, before the cancel speaks).
-                cutAgentSpeech()
+                // The rider's words cut nothing: `hearing` did when the speech
+                // began, and by now what plays may be the answer to them.
                 let duringIncident = incidentShowing.value
                 // Only a final transcript can answer the check-in. The
                 // recogniser's partials grow word by word, so the check-in
@@ -1998,7 +2014,7 @@ final class AgentSession: NSObject, ObservableObject {
     }
 
     /// URLSession has no public buffered-byte counter. Bound concurrent sends
-    /// so slow links shed stale 20 ms frames instead of growing without limit.
+    /// so slow links shed 20 ms frames instead of growing without limit.
     /// The target socket is captured on the audio thread via `micSendTarget()`.
     private func sendMicFrame(_ frame: Data, on task: any RelaySocket) {
         micSendLock.lock()
@@ -2856,7 +2872,7 @@ extension AgentSession: VoiceResilienceActions {
         let wasTransmitting = transmitting
         // audio.start goes out before frames can: the mic callback only sends
         // once `transmitting` is set below.
-        if !wasTransmitting && relayHandshakeSent { webSocket?.send(.string(audioStartEvent)) { _ in } }
+        if !wasTransmitting && !micMuted && relayHandshakeSent { webSocket?.send(.string(audioStartEvent(cleaned: mic.cleansItsAudio))) { _ in } }
         withTransportLock { transmitting = true }
         update {
             $0.audioInterrupted = false

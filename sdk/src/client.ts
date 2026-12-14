@@ -278,7 +278,11 @@ interface VoiceAgentInternals {
   /** Where relays without WebRTC are remembered, instead of the page's `localStorage`; `null` for nowhere. */
   storage?: WebRtcMemory | null;
   /** Builds the audio layer; receives the callback to report playback start/stop. */
-  audio?: (onPlayingChange: (playing: boolean) => void, onBlockedChange: (blocked: boolean) => void) => AudioIO;
+  audio?: (
+    onPlayingChange: (playing: boolean) => void,
+    onBlockedChange: (blocked: boolean) => void,
+    onMicReplaced: (error?: unknown) => void
+  ) => AudioIO;
   toolTimeoutMs?: number;
   connectTimeoutMs?: number;
   /** Reads and encodes a picture, instead of the browser's canvas. */
@@ -610,7 +614,10 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
     if (!clean) return false;
     // A new turn: its answer is to be heard, whatever was silenced before it.
     this.silenced = false;
-    return this.sendIfReady({ type: "text.input", text: clean });
+    const sent = this.sendIfReady({ type: "text.input", text: clean });
+    // Typing interrupts like speaking does. The relay says so too, but an older one only while it is replying.
+    if (sent) this.audio?.clearPlayback();
+    return sent;
   }
 
   /**
@@ -654,6 +661,7 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
       ...(text ? { text } : {})
     });
     if (sent) this.lastImage = { socket, at: Date.now() };
+    if (sent && text) this.audio?.clearPlayback();
     return sent;
   }
 
@@ -779,8 +787,9 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
       this.refreshStatus();
     };
     const onBlockedChange = (blocked: boolean) => this.setBlocked(blocked);
+    const onMicReplaced = (error?: unknown) => this.microphoneReplaced(error);
     if (this.options.internals?.audio) {
-      return (this.audio ??= this.options.internals.audio(onPlayingChange, onBlockedChange));
+      return (this.audio ??= this.options.internals.audio(onPlayingChange, onBlockedChange, onMicReplaced));
     }
     this.audio ??= createBrowserAudio({
       ...(this.options.audioContext ? { audioContext: this.options.audioContext } : {}),
@@ -788,9 +797,31 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
       ...(this.options.language ? { language: this.options.language } : {}),
       ...(this.options.voice ? { voice: this.options.voice } : {}),
       onPlayingChange,
-      onBlockedChange
+      onBlockedChange,
+      onMicReplaced
     });
     return this.audio;
+  }
+
+  /** The microphone in use went away in the middle of the session. Typing and listening go on either way. */
+  private microphoneReplaced(error?: unknown): void {
+    this.rtcSocket?.setMicrophone(this.audio?.micTrack?.());
+    if (error === undefined) {
+      // Another device may treat its signal differently.
+      if (this.streaming) this.sendAudioStart(true);
+      return;
+    }
+    // Ends a turn that was being spoken: no silence will come to end it.
+    if (this.streaming) this.sendIfReady({ type: "audio.stop" });
+    this.wantMic = false;
+    this.refreshStatus();
+    this.reportError(
+      new VoiceAgentError(
+        "microphone",
+        `The microphone was disconnected and no other could be opened: ${errorMessage(error)}`,
+        { cause: error }
+      )
+    );
   }
 
   /** Warns, once per client, when the relay is ahead of this SDK. A relay
@@ -1255,10 +1286,8 @@ export class VoiceAgent extends Emitter<VoiceAgentEvents> {
         break;
       }
       case "transcript": {
-        if (event.speaker === "rider") {
-          this.audio?.clearPlayback();
-          this.silenced = false;
-        }
+        // The user's words cut nothing: `hearing` did when the speech began, and by now what plays may be the
+        // answer to them.
         const merged = mergeTranscript(this.items, { ...event, turnId: `${session}:${event.turnId}` });
         if (merged.item) {
           this.items = merged.list;

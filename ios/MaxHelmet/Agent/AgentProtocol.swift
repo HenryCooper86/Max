@@ -1016,7 +1016,14 @@ func unexpectedToolCallReply(callId: String, name: String) -> String? {
     return String(data: data, encoding: .utf8)
 }
 
-let audioStartEvent = #"{"type":"audio.start"}"#
+/// Starts the microphone audio. `cleaned`: the microphone in use already takes
+/// out the app's own sound and background noise, so the relay need not clean it
+/// again (docs/audio/contract.md). Nothing is said when that is not known.
+func audioStartEvent(cleaned: Bool) -> String {
+    cleaned
+        ? #"{"type":"audio.start","audio":{"echoCancellation":true,"noiseSuppression":true}}"#
+        : #"{"type":"audio.start"}"#
+}
 let audioStopEvent = #"{"type":"audio.stop"}"#
 
 /// Port of mapTurnState in src/main.tsx — unknown states keep the previous one.

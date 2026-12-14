@@ -37,6 +37,7 @@ from max_speech.session.serial import run_serialized
 from max_speech.session.speaking import ReplySpeaker
 from max_speech.session.turns import (
     EAGERNESS,
+    MIN_LEVEL,
     FeedStt,
     FinishTurn,
     RunTurnCheck,
@@ -280,7 +281,10 @@ class _Session:
                 slots.stt_stream_lock, lambda: stt.new_stream(language=self.language, keyterms=self.keyterms)
             )
             self.taker = TurnTaker(
-                self.eagerness, frame_samples=self._vad_stream.frame_samples, rate=INPUT_RATE
+                self.eagerness,
+                frame_samples=self._vad_stream.frame_samples,
+                rate=INPUT_RATE,
+                min_level=MIN_LEVEL,
             )
             self.speaker = ReplySpeaker(
                 slots.tts, slots.speech_lock, self.emit, voice=self._effective_voice(), language=self.language

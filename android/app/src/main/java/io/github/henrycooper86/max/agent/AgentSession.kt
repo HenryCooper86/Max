@@ -488,7 +488,10 @@ class AgentSession(
     /** Mirror of state.audioPaused for the socket reader threads. */
     @Volatile private var audioPaused = false
 
-    /** A call ended before session.started: audio.start is owed once the provider is ready. */
+    /** audio.start for the microphone in use. */
+    private fun audioStart(): String = buildAudioStart(mic.cancelsEcho, mic.suppressesNoise)
+
+    /** A call ended, or the rider unmuted, before session.started: audio.start is owed once the provider is ready. */
     @Volatile private var audioStartPending = false
 
     private val environmentControls = EnvironmentControls()
@@ -917,8 +920,13 @@ class AgentSession(
      */
     fun toggleMute() {
         if (!_state.value.handsFree) return
-        micMuted = !micMuted
-        val muted = micMuted
+        val muted = !micMuted
+        // The relay is told, so that it can end a question asked just before the mute: no silence will come to do
+        // it. Frames go out only between audio.start and audio.stop.
+        val sending = transmitting && !audioPaused
+        if (!muted && sending) { if (socketOpen) webSocket?.send(audioStart()) else audioStartPending = true }
+        micMuted = muted
+        if (muted && sending && socketOpen) webSocket?.send(AUDIO_STOP_EVENT)
         _state.update { it.copy(micMuted = muted, voiceLevel = if (muted) 0f else it.voiceLevel) }
     }
 
@@ -1164,7 +1172,7 @@ class AgentSession(
                 if (current.guidedDemo) webSocket.send(buildGuidedDemo(enabled = true))
                 // Resume the audio stream if the rider was transmitting before a drop
                 // (not while a phone call holds the audio: resumeAudio() sends it).
-                if (transmitting && !audioPaused) { audioStartPending = false; webSocket.send(AUDIO_START_EVENT) }
+                if (transmitting && !audioPaused && !micMuted) { audioStartPending = false; webSocket.send(audioStart()) }
                 // Mic frames wait for session.started, not merely the relay handshake.
                 socketOpen = false
             }
@@ -1339,6 +1347,9 @@ class AgentSession(
             return
         }
 
+        // What is left of the reply would play on with nobody able to interrupt it. The phone's voice is left alone:
+        // it may be saying a crash line.
+        player.stopPlayback()
         deviceScope.launch { clearToolStatus() }
         // Unexpected drop: reconnect with exponential backoff (mirrors src/main.tsx),
         // except while the phone has no network: the network callback reconnects
@@ -1421,7 +1432,7 @@ class AgentSession(
                 if (video.sessionStarted(event.capabilities.videoInput)) videoEnded()
                 // A live relay's ride.context speed is the phone's own echo: only a mock relay's counts.
                 rideSpeed.onSessionMode(event.mode)
-                if (audioStartPending && transmitting && !audioPaused) { audioStartPending = false; sourceSocket.send(AUDIO_START_EVENT) }
+                if (audioStartPending && transmitting && !audioPaused && !micMuted) { audioStartPending = false; sourceSocket.send(audioStart()) }
                 val accepted = relay.crashRoute
                 deviceScope.launch { if (sourceSocket === webSocket && crashHearsSession) crash.controller.ready(accepted) }
                 // A reconnect sends this back, so the conversation carries on (docs/protocol.md, Resuming).
@@ -1446,6 +1457,8 @@ class AgentSession(
             }
 
             is AgentEvent.Status -> {
+                // Barge-in: the rider talking silences the agent, but not a crash line (only a reply that calls the
+                // incident off stops that, through the controller).
                 if (event.state == "hearing") stopAgentSpeech(sparingCrashLines = true)
                 _state.update {
                     val connection = when (event.state) {
@@ -1477,11 +1490,8 @@ class AgentSession(
                 // A check-in declines a destination awaiting confirmation and refuses new starts, so
                 // during an incident there is no route for a reply to confirm.
                 crashReplyText(event)?.let { reply -> deviceScope.launch { if (sourceSocket === webSocket && crashHearsSession) { crash.controller.transcript(reply); navController.handleConfirmationReply(reply) } } }
-                // Barge-in: the rider talking silences the agent, but not a crash line (only a
-                // reply that calls the incident off stops that, through the controller).
-                if (event.speaker == Speaker.RIDER) {
-                    stopAgentSpeech(sparingCrashLines = true)
-                }
+                // The rider's words cut nothing: `hearing` did when the speech began, and by now what plays may be the
+                // answer to them.
                 pushTranscript(event.speaker, event.text, event.final, event.turnId, event.deliveryId)
                 val shouldSpeak = event.useBrowserSpeech ?: event.final
                 if (!crash.controller.active && !crashLineSpeaking() && !audioPaused && event.speaker == Speaker.AGENT && shouldSpeak && spokenDeliveryIds.add(event.deliveryId)) {
@@ -1763,7 +1773,10 @@ class AgentSession(
     fun sendTextInput(text: String): Boolean {
         if (!socketOpen || typedInputMode(_state.value) != TypedInputMode.READY) return false
         val payload = buildTextInput(text) ?: return false
-        return webSocket?.send(payload) == true
+        if (webSocket?.send(payload) != true) return false
+        // Typing interrupts like speaking does. The relay says so too, but an older one only while it is replying.
+        stopAgentSpeech(sparingCrashLines = true)
+        return true
     }
 
     private val imageLimiter = ImageInputLimiter()
@@ -1905,8 +1918,8 @@ class AgentSession(
                 else it.copy(audioPaused = false, statusText = tr(Str.STATUS_AUDIO_RESUMED, "name" to AssistantBranding.name))
             }
             return try {
-                if (startCapture(generation) && transmitting) {
-                    if (socketOpen) webSocket?.send(AUDIO_START_EVENT) else audioStartPending = true
+                if (startCapture(generation) && transmitting && !micMuted) {
+                    if (socketOpen) webSocket?.send(audioStart()) else audioStartPending = true
                 }
                 true
             } catch (error: Exception) {

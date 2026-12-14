@@ -173,14 +173,6 @@ describe("PCM helpers", () => {
     expect(() => downsample(input, 8000, 16000)).toThrow(RangeError);
   });
 
-  it("quantizes a resampled frame at the same precision as the AudioWorklet", () => {
-    const input = new Float32Array(960).fill(1);
-    input[0] = 1 - 2 ** -24;
-    const [frame] = new PcmFramer(48000).push(input);
-    expect(frame![0]).toBe(32766);
-    expect(frame![1]).toBe(32767);
-  });
-
   it("frames a stream into 320-sample chunks regardless of block size", () => {
     const framer = new PcmFramer(48000);
     const frames: Int16Array[] = [];

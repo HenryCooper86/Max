@@ -194,6 +194,7 @@ describe("equalizer panel", () => {
 const audio = vi.hoisted(() => ({
   playPcm16: vi.fn(),
   stopAgentSpeech: vi.fn(),
+  dropReplyAudio: vi.fn(),
   speak: vi.fn(),
   speakWarning: vi.fn(),
   ensurePlaybackContext: vi.fn(async () => true),

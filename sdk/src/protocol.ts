@@ -437,6 +437,69 @@ export function downsample(input: Float32Array, inRate: number, outRate: number)
   return out;
 }
 
+/** The low-pass: its half width in output samples, its cutoff as a share of the output rate (7.2 kHz), and how
+ *  finely a place between two samples is told apart. */
+const HALF_WIDTH = 8;
+const CUTOFF = 0.45;
+const PHASES = 64;
+
+/**
+ * Brings the microphone down to 16 kHz behind a low-pass. Without one, what lies above 8 kHz (hiss, wind, the edge
+ * of an "s") folds back onto the speech. Streaming: the kernel is laid over the last samples at the exact place each
+ * output falls, so 44.1 kHz comes out as clean as 48 kHz.
+ */
+class Downsampler {
+  private readonly half: number;
+  private readonly taps: number;
+  private readonly history: Float32Array;
+  private readonly kernels: Float64Array[] = [];
+  private until: number;
+  private at = 0;
+  private started = false;
+
+  constructor(private readonly ratio: number) {
+    this.until = ratio;
+    this.half = Math.ceil(HALF_WIDTH * ratio);
+    this.taps = 2 * this.half + 1;
+    // Written twice, so that the last samples always lie in one piece.
+    this.history = new Float32Array(2 * this.taps);
+    for (let phase = 0; phase <= PHASES; phase += 1) this.kernels.push(this.design(phase / PHASES));
+  }
+
+  private design(late: number): Float64Array {
+    const kernel = new Float64Array(this.taps);
+    const cutoff = CUTOFF / this.ratio;
+    let sum = 0;
+    for (let i = 0; i < this.taps; i += 1) {
+      const x = this.taps - 1 - i - late - this.half;
+      if (Math.abs(x) > this.half) continue;
+      const sinc = Math.abs(x) < 1e-9 ? 2 * cutoff : Math.sin(2 * Math.PI * cutoff * x) / (Math.PI * x);
+      const value = sinc * (0.54 + 0.46 * Math.cos((Math.PI * x) / this.half));
+      kernel[i] = value;
+      sum += value;
+    }
+    return kernel.map((value) => value / sum);
+  }
+
+  /** Takes one sample; returns the next one at 16 kHz when it is due. */
+  push(sample: number): number | undefined {
+    if (!this.started) {
+      this.started = true;
+      this.history.fill(sample);
+    }
+    this.history[this.at] = sample;
+    this.history[this.at + this.taps] = sample;
+    this.at = (this.at + 1) % this.taps;
+    this.until -= 1;
+    if (this.until > 1e-9) return undefined;
+    const kernel = this.kernels[Math.round(Math.max(0, -this.until) * PHASES)]!;
+    this.until += this.ratio;
+    let out = 0;
+    for (let i = 0; i < this.taps; i += 1) out += kernel[i]! * this.history[this.at + i]!;
+    return out;
+  }
+}
+
 /**
  * Streaming resampler and framer: feed it mic blocks at any rate, get back
  * 20 ms PCM16 frames at 16 kHz. Used by the ScriptProcessor fallback; the
@@ -444,42 +507,40 @@ export function downsample(input: Float32Array, inRate: number, outRate: number)
  */
 export class PcmFramer {
   private readonly ratio: number;
-  private windowRemaining: number;
-  private sum = 0;
-  private weight = 0;
+  private readonly downsampler: Downsampler | undefined;
+  private held = 0;
   private frame = new Int16Array(FRAME_SAMPLES);
   private fill = 0;
 
   constructor(inputRate: number) {
     this.ratio = inputRate / UPLINK_SAMPLE_RATE;
-    this.windowRemaining = this.ratio;
+    // A headset's microphone can run below 16 kHz: there is nothing to fold then, and each sample is held for as
+    // long as it lasts.
+    if (this.ratio > 1) this.downsampler = new Downsampler(this.ratio);
   }
 
   /** Consumes a block and returns any completed frames. */
   push(block: Float32Array): Int16Array[] {
     const frames: Int16Array[] = [];
-    for (let index = 0; index < block.length; index += 1) {
-      let inputRemaining = 1;
-      while (inputRemaining > 0) {
-        const w = Math.min(inputRemaining, this.windowRemaining);
-        this.sum += (block[index] ?? 0) * w;
-        this.weight += w;
-        inputRemaining -= w;
-        this.windowRemaining -= w;
-        if (this.windowRemaining <= 1e-9) {
-          const averaged = this.weight > 0 ? this.sum / this.weight : 0;
-          const sample = Math.max(-1, Math.min(1, averaged));
-          this.frame[this.fill] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
-          this.fill += 1;
-          this.windowRemaining = this.ratio;
-          this.sum = 0;
-          this.weight = 0;
-          if (this.fill === FRAME_SAMPLES) {
-            frames.push(this.frame);
-            this.frame = new Int16Array(FRAME_SAMPLES);
-            this.fill = 0;
-          }
-        }
+    const emit = (value: number) => {
+      const sample = Math.max(-1, Math.min(1, value));
+      this.frame[this.fill] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+      this.fill += 1;
+      if (this.fill < FRAME_SAMPLES) return;
+      frames.push(this.frame);
+      this.frame = new Int16Array(FRAME_SAMPLES);
+      this.fill = 0;
+    };
+    for (const value of block) {
+      if (this.downsampler) {
+        const sample = this.downsampler.push(value);
+        if (sample !== undefined) emit(sample);
+        continue;
+      }
+      this.held += 1;
+      while (this.held >= this.ratio - 1e-9) {
+        this.held -= this.ratio;
+        emit(value);
       }
     }
     return frames;

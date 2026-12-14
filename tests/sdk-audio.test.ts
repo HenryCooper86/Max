@@ -355,4 +355,73 @@ describe("agent voice as a media stream", () => {
     expect(track.stop).toHaveBeenCalledOnce();
     expect(audio.micTrack!()).toBeUndefined();
   });
+
+  describe("a microphone that goes away", () => {
+    function microphone() {
+      const track = Object.assign(new EventTarget(), { stop: vi.fn(), enabled: true });
+      return { track, media: { getAudioTracks: () => [track], getTracks: () => [track] } as unknown as MediaStream };
+    }
+
+    it("is replaced by the one the system offers next, still muted if it was", async () => {
+      const { context } = setup();
+      const first = microphone();
+      const second = microphone();
+      const getUserMedia = vi.fn().mockResolvedValueOnce(first.media).mockResolvedValueOnce(second.media);
+      vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+      const replaced = vi.fn();
+      const audio = createBrowserAudio({
+        audioContext: context,
+        onPlayingChange: () => undefined,
+        onMicReplaced: replaced
+      });
+      await audio.startMic(() => undefined);
+      audio.setMicEnabled(false);
+      first.track.dispatchEvent(new Event("ended"));
+      await vi.waitFor(() => expect(replaced).toHaveBeenCalledWith(undefined));
+      expect(audio.micTrack!()).toBe(second.track);
+      expect(second.track.enabled).toBe(false);
+      audio.close();
+    });
+
+    it("is reported when there is no other", async () => {
+      const { context } = setup();
+      const only = microphone();
+      const gone = new Error("Requested device not found");
+      const getUserMedia = vi.fn().mockResolvedValueOnce(only.media).mockRejectedValueOnce(gone);
+      vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+      const replaced = vi.fn();
+      const audio = createBrowserAudio({
+        audioContext: context,
+        onPlayingChange: () => undefined,
+        onMicReplaced: replaced
+      });
+      await audio.startMic(() => undefined);
+      only.track.dispatchEvent(new Event("ended"));
+      await vi.waitFor(() => expect(replaced).toHaveBeenCalledWith(gone));
+      expect(audio.micTrack!()).toBeUndefined();
+      audio.close();
+    });
+
+    it("is let go when the session has ended meanwhile", async () => {
+      const { context } = setup();
+      const first = microphone();
+      const late = microphone();
+      const opening = Promise.withResolvers<MediaStream>();
+      const getUserMedia = vi.fn().mockResolvedValueOnce(first.media).mockReturnValueOnce(opening.promise);
+      vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+      const replaced = vi.fn();
+      const audio = createBrowserAudio({
+        audioContext: context,
+        onPlayingChange: () => undefined,
+        onMicReplaced: replaced
+      });
+      await audio.startMic(() => undefined);
+      first.track.dispatchEvent(new Event("ended"));
+      audio.releaseMic();
+      opening.resolve(late.media);
+      await vi.waitFor(() => expect(late.track.stop).toHaveBeenCalled());
+      expect(replaced).not.toHaveBeenCalled();
+      audio.close();
+    });
+  });
 });

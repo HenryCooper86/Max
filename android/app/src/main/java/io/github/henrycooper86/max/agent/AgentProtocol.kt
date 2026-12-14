@@ -738,7 +738,20 @@ fun buildTextInput(text: String): String? {
     return JSONObject().put("type", ClientEventTypes.TEXT_INPUT).put("text", clean).toString()
 }
 
-const val AUDIO_START_EVENT = """{"type":"audio.start"}"""
+/**
+ * Starts the microphone audio, with what the phone already does to it, so that the relay need not clean it again
+ * (docs/audio/contract.md). Only what is known to be on is said.
+ */
+fun buildAudioStart(echoCancellation: Boolean, noiseSuppression: Boolean): String = JSONObject().apply {
+    put("type", "audio.start")
+    if (echoCancellation || noiseSuppression) {
+        put("audio", JSONObject().apply {
+            if (echoCancellation) put("echoCancellation", true)
+            if (noiseSuppression) put("noiseSuppression", true)
+        })
+    }
+}.toString()
+
 const val AUDIO_STOP_EVENT = """{"type":"audio.stop"}"""
 
 /** A relay address with no credential in it, and the credential that goes with it ("" for none). */

@@ -11,6 +11,7 @@ import type { Language } from "../src/lib/i18n";
 const audio = vi.hoisted(() => ({
   playPcm16: vi.fn(),
   stopAgentSpeech: vi.fn(),
+  dropReplyAudio: vi.fn(),
   speak: vi.fn(),
   speakWarning: vi.fn(),
   ensurePlaybackContext: vi.fn(async () => true),

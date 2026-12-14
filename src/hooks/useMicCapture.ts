@@ -2,8 +2,9 @@
 // framing) → WebSocket. Owns the visor voice level, packet stats, and the
 // audio-processing readout. Acquired once and reused across sessions.
 
-import { useCallback, useRef, useState, type MutableRefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import { createPacketWindow, recordDroppedFrame, recordSentFrame, type PacketWindow } from "../../shared/audio";
+import { isHeldBack, keepRunning } from "../lib/audio-context";
 import { createVoiceAnalyser } from "../lib/visualizer";
 import { DEFAULT_AUDIO_PROCESSING, DEFAULT_PACKET_STATS, SAMPLE_RATE } from "../lib/constants";
 import { readAudioProcessingSettings } from "../lib/utils";
@@ -15,6 +16,9 @@ type Params = {
   providerReadyRef: MutableRefObject<boolean>;
   /** Loudness of every captured 20 ms frame, as the relay receives it. */
   onFrameRms: (rms: number) => void;
+  /** The microphone in use went away while it was being sent (unplugged, or its headset disconnected).
+   *  `true`: another was opened in its place. `false`: none could be. */
+  onMicReplaced?: (replaced: boolean) => void;
 };
 
 const MAX_SOCKET_BUFFERED_BYTES = 256 * 1024;
@@ -28,7 +32,7 @@ function frameRms(pcm: ArrayBuffer): number {
   return Math.sqrt(sum / samples.length);
 }
 
-export function useMicCapture({ socketRef, transmittingRef, providerReadyRef, onFrameRms }: Params) {
+export function useMicCapture({ socketRef, transmittingRef, providerReadyRef, onFrameRms, onMicReplaced }: Params) {
   const [voiceLevel, setVoiceLevel] = useState(0);
   const [packetStats, setPacketStats] = useState<PacketStats>(DEFAULT_PACKET_STATS);
   const [audioProcessing, setAudioProcessing] = useState<AudioProcessingState>(DEFAULT_AUDIO_PROCESSING);
@@ -36,6 +40,11 @@ export function useMicCapture({ socketRef, transmittingRef, providerReadyRef, on
   const streamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const workletNodeRef = useRef<AudioWorkletNode | null>(null);
+  const stopKeepingRef = useRef<(() => void) | null>(null);
+  const onMicReplacedRef = useRef(onMicReplaced);
+  useEffect(() => {
+    onMicReplacedRef.current = onMicReplaced;
+  }, [onMicReplaced]);
   // A read-only tap for the voice display: a side branch off the mic source,
   // never in the capture path, so it cannot change what is sent.
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -68,6 +77,8 @@ export function useMicCapture({ socketRef, transmittingRef, providerReadyRef, on
       workletNodeRef.current.disconnect();
       workletNodeRef.current = null;
     }
+    stopKeepingRef.current?.();
+    stopKeepingRef.current = null;
     if (audioContextRef.current) {
       // Closing a context the browser already closed rejects.
       if (audioContextRef.current.state !== "closed") void audioContextRef.current.close();
@@ -80,15 +91,20 @@ export function useMicCapture({ socketRef, transmittingRef, providerReadyRef, on
     setAudioProcessing(DEFAULT_AUDIO_PROCESSING);
   }, [transmittingRef]);
 
+  /** (Un)mutes capture without tearing down the graph, for instant restarts. */
+  const setTrackEnabled = useCallback((enabled: boolean) => {
+    streamRef.current?.getAudioTracks().forEach((track) => (track.enabled = enabled));
+  }, []);
+
   // Acquire the mic + AudioWorklet graph once and reuse it across sessions.
-  const ensureMic = useCallback(async () => {
+  const ensureMic = useCallback(async (): Promise<void> => {
     if (streamRef.current && audioContextRef.current && workletNodeRef.current) {
       // The browser can end the graph under us: Safari closes the context after
       // an interruption, and unplugging a USB microphone ends its track. Reusing
       // either would report a live microphone that never delivers a frame.
       const [track] = streamRef.current.getAudioTracks();
       if (audioContextRef.current.state !== "closed" && track?.readyState !== "ended") {
-        if (audioContextRef.current.state === "suspended") await audioContextRef.current.resume();
+        if (isHeldBack(audioContextRef.current)) await audioContextRef.current.resume();
         return;
       }
       releaseMic();
@@ -102,6 +118,25 @@ export function useMicCapture({ socketRef, transmittingRef, providerReadyRef, on
       micSetupRef.current = setup;
     }
     return micSetupRef.current;
+
+    function replaceMic() {
+      const transmitting = transmittingRef.current;
+      releaseMic();
+      // Not being listened to: the next start opens one.
+      if (!transmitting) return;
+      const generation = micGenerationRef.current;
+      transmittingRef.current = true;
+      const settled = (replaced: boolean) => {
+        if (generation !== micGenerationRef.current) return;
+        // Stopped while the new microphone was opening: it stays ready, and unheard.
+        if (!transmittingRef.current) setTrackEnabled(false);
+        else onMicReplacedRef.current?.(replaced);
+      };
+      ensureMic().then(
+        () => settled(true),
+        () => settled(false)
+      );
+    }
 
     async function buildMicGraph() {
       const generation = micGenerationRef.current;
@@ -209,6 +244,11 @@ export function useMicCapture({ socketRef, transmittingRef, providerReadyRef, on
         streamRef.current = stream;
         audioContextRef.current = audioContext;
         workletNodeRef.current = workletNode;
+        stopKeepingRef.current = keepRunning(audioContext, () => transmittingRef.current);
+        // Fires when the device goes away, not when the track is stopped here.
+        track?.addEventListener?.("ended", () => {
+          if (streamRef.current === stream) replaceMic();
+        });
       } catch (error) {
         if (workletNode) {
           workletNode.port.onmessage = null;
@@ -230,12 +270,7 @@ export function useMicCapture({ socketRef, transmittingRef, providerReadyRef, on
         throw error;
       }
     }
-  }, [onFrameRms, providerReadyRef, releaseMic, socketRef, transmittingRef]);
-
-  /** (Un)mutes capture without tearing down the graph, for instant restarts. */
-  const setTrackEnabled = useCallback((enabled: boolean) => {
-    streamRef.current?.getAudioTracks().forEach((track) => (track.enabled = enabled));
-  }, []);
+  }, [onFrameRms, providerReadyRef, releaseMic, setTrackEnabled, socketRef, transmittingRef]);
 
   const resetFrameWindow = useCallback(() => {
     frameWindowRef.current = createPacketWindow();

@@ -25,10 +25,11 @@ The relay does not adjust the microphone level, and it has no automatic gain.
 - Aim for speech peaking between about -12 and -6 dBFS, and never clipping.
   This is a working target, not a measured limit.
 - The relay's own speech detector (used with the Whisper pipeline and local
-  model backends) filters out low rumble, then treats a frame as speech when
-  its RMS is above 450 (about -37 dBFS) **and** above two and a half times
-  the background level. Speech quieter than that is not heard at all. It
-  listens for the first 300 ms of a stream before it will open a turn.
+  model backends) is a small neural network that tells speech from other
+  sound. It opens a turn after about 100 ms of speech whose RMS, without low
+  rumble, is above 450 (about -37 dBFS). Speech quieter than that is not
+  heard at all: at that level it is more likely the assistant's own voice
+  coming back, or someone across the room.
 - The realtime backends (Doubao, OpenAI Realtime, Grok, Gemini Live) use their
   vendor's detector instead. Its thresholds are not ours to state.
 
@@ -137,6 +138,9 @@ assistant cut itself off, and can loop.
   device's own microphone was loud at about the same moment. The reference
   client uses three consecutive 20 ms frames above its speech threshold,
   within 0.6 s, and waits up to 0.3 s for them.
+- A `transcript` of the wearer is never a reason to stop. The words of a
+  spoken turn can arrive after its answer has begun to play, and stopping then
+  would cut the answer off. A typed turn is announced with `hearing` too.
 - `cause: "relay"` on the `hearing` status: the relay cut the reply itself (it is about to announce something, a
   guardrail stopped the answer, or the wearer typed). No wearer's voice is behind it, so stop playback at once,
   whatever `bargeIn` says.
@@ -168,14 +172,14 @@ clients should send `Authorization: Bearer …` instead.
 So you can compare your device with ones that work. "Platform" means the
 operating system's voice processing, not ours.
 
-|                          | Web                                                                                      | iOS                                | Android                                                   | RDK X5 board                                                |
-| ------------------------ | ---------------------------------------------------------------------------------------- | ---------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------- |
-| Capture                  | Browser, resampled to 16 kHz in a worklet                                                | AVAudioEngine, converted to 16 kHz | AudioRecord at 16 kHz, voice-communication source         | ALSA at 48 kHz, decimated to 16 kHz                         |
-| Frames                   | 20 ms                                                                                    | 20 ms                              | 20 ms                                                     | 20 ms                                                       |
-| Echo cancellation        | Platform (`echoCancellation`)                                                            | Platform (voice-processing I/O)    | Platform (`AcousticEchoCanceler`, when the phone has one) | WebRTC audio processing, fed the played signal as reference |
-| Noise suppression        | Platform                                                                                 | Platform (implied by voice mode)   | Platform (`NoiseSuppressor`)                              | WebRTC, high                                                |
-| Gain control             | Platform                                                                                 | Platform (implied)                 | Not enabled                                               | WebRTC, adaptive digital                                    |
-| Stops sending in silence | No                                                                                       | No                                 | No                                                        | No                                                          |
-| Wake word on the device  | No                                                                                       | No                                 | No                                                        | No                                                          |
-| Cuts the reply on        | `hearing` or a transcript of the wearer, confirmed by its own microphone under `confirm` | same                               | same                                                      | `hearing`, confirmed by its own microphone                  |
-| Declares `audio`         | Yes: what the browser reports                                                            | Not yet                            | Not yet                                                   | Not yet                                                     |
+|                          | Web                                                        | iOS                                | Android                                                   | RDK X5 board                                                |
+| ------------------------ | ---------------------------------------------------------- | ---------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------- |
+| Capture                  | Browser, resampled to 16 kHz in a worklet                  | AVAudioEngine, converted to 16 kHz | AudioRecord at 16 kHz, voice-communication source         | ALSA at 48 kHz, decimated to 16 kHz                         |
+| Frames                   | 20 ms                                                      | 20 ms                              | 20 ms                                                     | 20 ms                                                       |
+| Echo cancellation        | Platform (`echoCancellation`)                              | Platform (voice-processing I/O)    | Platform (`AcousticEchoCanceler`, when the phone has one) | WebRTC audio processing, fed the played signal as reference |
+| Noise suppression        | Platform                                                   | Platform (implied by voice mode)   | Platform (`NoiseSuppressor`)                              | WebRTC, high                                                |
+| Gain control             | Platform                                                   | Platform (implied)                 | Not enabled                                               | WebRTC, adaptive digital                                    |
+| Stops sending in silence | No                                                         | No                                 | No                                                        | No                                                          |
+| Wake word on the device  | No                                                         | No                                 | No                                                        | No                                                          |
+| Cuts the reply on        | `hearing`, confirmed by its own microphone under `confirm` | `hearing`                          | `hearing`                                                 | `hearing`, confirmed by its own microphone                  |
+| Declares `audio`         | Yes: what the browser reports                              | Yes, with `audio.start`            | Yes, with `audio.start`                                   | Not yet                                                     |

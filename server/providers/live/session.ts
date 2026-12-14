@@ -2583,8 +2583,9 @@ export function createLiveProvider(
       clearGateTimer();
       engine?.cancel();
       dropHeld();
-      status("hearing", t("收到文字消息", "Got your message"), "relay");
     }
+    // Also when no reply is being made: one that is complete may still be playing at the client.
+    status("hearing", t("收到文字消息", "Got your message"), "relay");
     const at = now();
     riderText = text;
     riderFinal = true;

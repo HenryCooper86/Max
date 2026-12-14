@@ -11,6 +11,12 @@ import kotlin.math.sqrt
 
 /** Capture lifecycle shared by AudioRecord and debug-only synthetic inputs. */
 interface PcmCapture {
+    /** The phone takes its own sound out of what this capture hears. False when it does not, or that is not known. */
+    val cancelsEcho: Boolean get() = false
+
+    /** The phone takes background noise out of what this capture hears. False when it does not, or that is not known. */
+    val suppressesNoise: Boolean get() = false
+
     fun start()
     fun stop()
 }
@@ -46,6 +52,15 @@ class MicStreamer(
     private var record: AudioRecord? = null
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
+
+    // Kept apart from the effects, which another thread may be releasing.
+    @Volatile
+    override var cancelsEcho = false
+        private set
+
+    @Volatile
+    override var suppressesNoise = false
+        private set
     private var captureThread: Thread? = null
 
     @Volatile
@@ -80,6 +95,9 @@ class MicStreamer(
         if (NoiseSuppressor.isAvailable()) {
             noiseSuppressor = NoiseSuppressor.create(audioRecord.audioSessionId)?.apply { enabled = true }
         }
+
+        cancelsEcho = runCatching { echoCanceler?.enabled }.getOrNull() == true
+        suppressesNoise = runCatching { noiseSuppressor?.enabled }.getOrNull() == true
 
         record = audioRecord
         running = true
@@ -155,6 +173,8 @@ class MicStreamer(
         record?.let { runCatching { it.stop() } }
         captureThread?.join(500)
         captureThread = null
+        cancelsEcho = false
+        suppressesNoise = false
         echoCanceler?.release()
         echoCanceler = null
         noiseSuppressor?.release()

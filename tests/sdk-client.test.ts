@@ -65,6 +65,7 @@ function fakeAudio() {
   let onFrame: ((pcm: ArrayBuffer) => void) | undefined;
   let setPlaying: (playing: boolean) => void = () => undefined;
   let setBlocked: (blocked: boolean) => void = () => undefined;
+  let micReplaced: (error?: unknown) => void = () => undefined;
   let canResume = true;
   let micError: Error | undefined;
   const calls: string[] = [];
@@ -87,7 +88,12 @@ function fakeAudio() {
     },
     close: () => void calls.push("close")
   };
-  const factory = (onPlayingChange: (playing: boolean) => void, onBlockedChange: (blocked: boolean) => void) => {
+  const factory = (
+    onPlayingChange: (playing: boolean) => void,
+    onBlockedChange: (blocked: boolean) => void,
+    onMicReplaced: (error?: unknown) => void = () => undefined
+  ) => {
+    micReplaced = onMicReplaced;
     setPlaying = onPlayingChange;
     setBlocked = onBlockedChange;
     return audio;
@@ -98,6 +104,7 @@ function fakeAudio() {
     frame: (pcm: ArrayBuffer) => onFrame?.(pcm),
     setPlaying: (p: boolean) => setPlaying(p),
     setBlocked: (b: boolean) => setBlocked(b),
+    replaceMic: (error?: unknown) => micReplaced(error),
     allowResume: (allowed: boolean) => (canResume = allowed),
     failMic: (error: Error) => (micError = error)
   };
@@ -317,6 +324,41 @@ describe("status and barge-in", () => {
     socket.serverSends({ type: "status", state: "thinking", detail: "" });
     socket.serverSends({ type: "status", state: "listening", detail: "" });
     expect(seen).toEqual(["hearing", "thinking", "listening"]);
+  });
+
+  it("lets the answer play on when the words it answers come late", async () => {
+    const { agent, socket, calls } = await started();
+    const heard = (turnId: string, final: boolean) =>
+      socket.serverSends({ type: "transcript", turnId, deliveryId: turnId, speaker: "rider", text: "why", final });
+    const cuts = () => calls.filter((call) => call === "clear").length;
+    const before = cuts();
+    socket.serverSends({ type: "status", state: "hearing", detail: "" });
+    expect(cuts()).toBe(before + 1);
+    // Some backends answer before they have written the question down.
+    socket.serverSends(new Uint8Array(480).buffer);
+    heard("t1", false);
+    heard("t1", true);
+    expect(cuts()).toBe(before + 1);
+    // Typing is an interruption of its own, whether the relay says so or not.
+    agent.sendText("stop");
+    expect(cuts()).toBe(before + 2);
+  });
+
+  it("goes on when the microphone is replaced, and says so when none is left", async () => {
+    const { agent, socket, replaceMic } = await started();
+    const errors: VoiceAgentError[] = [];
+    agent.on("error", (error) => errors.push(error));
+    replaceMic();
+    expect(errors).toEqual([]);
+    expect(socket.ofType("audio.stop")).toHaveLength(0);
+    replaceMic(new Error("Requested device not found"));
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ code: "microphone" });
+    expect(errors[0]!.message).toContain("Requested device not found");
+    // The turn being spoken ends, and the session does not.
+    expect(socket.ofType("audio.stop")).toHaveLength(1);
+    expect(agent.sendText("still here")).toBe(true);
+    expect(agent.status).not.toBe("listening");
   });
 
   it("derives speaking from playback, not the server", async () => {

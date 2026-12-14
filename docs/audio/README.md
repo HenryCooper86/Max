@@ -70,18 +70,21 @@ of those jobs the device does, and whether it does them well enough.
 | `wakeWord: true`                                                  | Skips its own check for the assistant's name.                              |
 | `voiceGate: true`                                                 | Adds the silence the device leaves out, so turns still end.                |
 | `echoCancellation: false`, with a speaker the microphone can hear | Asks the device to confirm an interruption with its own microphone.        |
-| `noiseSuppression`, `autoGainControl`, `microphones`              | Recorded in the log. Nothing changes: the relay has no such stage to skip. |
+| `noiseSuppression: true`                                          | Leaves its own noise suppression off for the device, when that is on.      |
+| `autoGainControl`, `microphones`                                  | Recorded in the log. Nothing changes: the relay has no such stage to skip. |
 | Nothing                                                           | Behaves exactly as before the contract existed.                            |
 
 ## Known limits
 
-- The relay's built-in speech detector is a loudness detector. It ignores
-  steady noise and holds up in wind, but it does not find a voice that is
-  less than about 10 dB above engine or street noise. The
-  [test bench](test-bench.md) shows where it stops. A device for loud places
-  should clean its signal first or use a realtime backend.
-- The iOS, Android and RDK clients do not send a declaration yet. The web
-  client sends what the browser reports.
+- The relay's built-in speech detector tells a voice from noise by its
+  sound, and finds one as loud as the engine or street noise around it. It
+  does not tell voices apart: a passenger or a radio opens a turn too. The
+  [test bench](test-bench.md) has the numbers.
+- Being heard is not being understood: recognition gets worse in noise well
+  before detection does.
+- The RDK client does not send a declaration yet. The web client sends what
+  the browser reports, and the iOS and Android apps what the phone has
+  switched on.
 - The microcontroller reference, [`examples/esp32-client`](../../examples/esp32-client/) (ESP32-S3, Arduino), has
   not yet been compiled or run on hardware, and it has no echo cancellation: it mutes its microphone while it speaks.
 - The bench's speech and noise are synthesised unless you supply recordings.

@@ -35,9 +35,14 @@ import numpy as np
 
 log = logging.getLogger(__name__)
 
-START_PROB = 0.5  # a frame at or above this is voiced
+START_PROB = 0.5  # a frame at or above this is voiced (and, to open a turn, at least MIN_LEVEL loud)
 QUIET_PROB = 0.35  # a frame below this is quiet; in between neither starts nor ends anything
 START_FRAMES = 2
+# How loud a voice must be to open a turn: RMS of -1..1 audio above RUMBLE_HZ (450 of 32768, as in the relay's own
+# detector). The VAD hears a voice at almost any level, and what an echo canceller leaves of the assistant is one:
+# without a floor a reply on an open speaker interrupts itself. Once a turn is open only the VAD counts.
+MIN_LEVEL = 450 / 32768
+RUMBLE_HZ = 200  # wind and engines are loudest below this, and must not lend a faint voice their loudness
 PREROLL_MS = 300
 TURN_PROB = 0.5
 SECOND_CHECK_MS = 400  # a second smart-turn check this long after the first, if the speaker stayed quiet
@@ -94,10 +99,26 @@ class TurnEnded:
     ms: dict[str, int]  # {"turn": N, "stt": N}
 
 
+def level_above_rumble(frame: np.ndarray, rate: int = 16_000) -> float:
+    """RMS of one frame of -1..1 audio, counting only what lies above `RUMBLE_HZ`."""
+    window = np.hanning(len(frame) + 1)[:-1]  # without it, strong rumble leaks into every higher frequency
+    power = np.abs(np.fft.rfft(frame * window)) ** 2
+    above = power[math.ceil(RUMBLE_HZ * len(frame) / rate) :].sum() * 2
+    return math.sqrt(above / (len(frame) * float(np.sum(window**2))))
+
+
 class TurnTaker:
-    def __init__(self, eagerness: str = "normal", *, frame_samples: int = 512, rate: int = 16_000) -> None:
+    def __init__(
+        self,
+        eagerness: str = "normal",
+        *,
+        frame_samples: int = 512,
+        rate: int = 16_000,
+        min_level: float = 0.0,
+    ) -> None:
         self._frame_samples = frame_samples
         self._rate = rate
+        self._min_level = min_level
         self.frame_ms = frame_samples * 1000 / rate
         self._ring: deque[np.ndarray] = deque(maxlen=math.ceil(PREROLL_MS / self.frame_ms) + START_FRAMES)
         self.set_eagerness(eagerness)
@@ -183,7 +204,10 @@ class TurnTaker:
     # ---- internals ---------------------------------------------------------------------------------------
     def _idle(self, prob: float, frame: np.ndarray, now_ms: float) -> list[Command]:
         self._ring.append(frame)
-        self._run = self._run + 1 if prob >= START_PROB else 0
+        voiced = prob >= START_PROB and (
+            self._min_level <= 0 or level_above_rumble(frame, self._rate) >= self._min_level
+        )
+        self._run = self._run + 1 if voiced else 0
         if self._run < START_FRAMES:
             return []
         self.active = True

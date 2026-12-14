@@ -12,7 +12,13 @@ async function session(
   audioStart: Record<string, unknown> = {}
 ) {
   const heard: Buffer[] = [];
-  const client = { readyState: 1, OPEN: 1, send: vi.fn(), close: vi.fn() } as never;
+  const sent: string[] = [];
+  const client = {
+    readyState: 1,
+    OPEN: 1,
+    send: (data: string) => void sent.push(data),
+    close: vi.fn()
+  } as never;
   const controller = new AgentSessionController(
     client,
     (socket) => {
@@ -38,7 +44,7 @@ async function session(
   const send = (event: unknown) => controller.handleMessage(Buffer.from(JSON.stringify(event)), false);
   await send({ type: "session.start", sampleRate: 16000, channels: 1, ...start });
   await send({ type: "audio.start", ...audioStart });
-  return { controller, heard, send };
+  return { controller, heard, send, sent };
 }
 
 /** 20 ms of loud, steady noise at 16 kHz. */
@@ -175,6 +181,20 @@ describe("noise suppression in a session", () => {
     expect(heard).toHaveLength(0);
     await controller.handleMessage(Buffer.alloc(540), true);
     expect(heard.map((frame) => frame.length)).toEqual([640]);
+    await controller.close();
+  });
+
+  it("drops a frame that was on its way when the microphone was muted", async () => {
+    const { controller, heard, send, sent } = await session({ deviceRegistrationAuthorized: false });
+    const errors = () => sent.filter((message) => message.includes('"type":"error"'));
+    await controller.handleMessage(noiseFrame(1), true);
+    await send({ type: "audio.stop" });
+    await controller.handleMessage(noiseFrame(2), true);
+    expect(heard).toHaveLength(1);
+    expect(errors()).toEqual([]);
+    await send({ type: "audio.start" });
+    await controller.handleMessage(noiseFrame(3), true);
+    expect(heard).toHaveLength(2);
     await controller.close();
   });
 });

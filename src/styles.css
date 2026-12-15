@@ -8240,6 +8240,68 @@ button.opsCard:disabled {
   border-top: var(--line-w) solid var(--line);
 }
 
+.accountProfile {
+  display: grid;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: var(--line-w) solid var(--line);
+}
+
+.accountProfile h3 {
+  margin: 0;
+  font: 600 var(--fs-15) / 1.3 var(--font-display);
+}
+
+.accountProfile h4 {
+  margin: 0 0 4px;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+
+.accountProfile ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.accountProfile li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.accountProfileItem {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.accountProfileItem small,
+.accountProfileLabel {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.accountProfileBadge {
+  justify-self: start;
+  padding: 0 6px;
+  border: var(--line-w) solid var(--line);
+  border-radius: 999px;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.accountProfileEmpty {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+
 .accountMemoryNotice {
   margin: 0;
   color: var(--text-2);

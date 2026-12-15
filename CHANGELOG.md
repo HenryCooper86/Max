@@ -11,6 +11,9 @@
   - `GET /auth/memory` lists what Max knows, with the user's own words, and `DELETE /auth/memory/items/:id` forgets one
     item. The same for your users under `/v1/users/:userId/memory`. What an earlier version kept as "remember …"
     facts is now part of the profile.
+  - The web app's profile menu has "What Max knows about you": name, places, people, preferences and other things you
+    told Max, each with your own words, a "learned" mark for what Max picked up from a conversation, and a button to
+    forget that one item.
   - `conversation.learnAboutUsers` (on by default) is for the model step that picks out more after a conversation.
     Clear statements work without it.
 - **WebRTC is a full second connection, and the web app has it.** Settings → Connection → Voice connection chooses

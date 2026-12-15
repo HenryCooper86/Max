@@ -7,6 +7,7 @@ import {
   authToken,
   changePasswordAccount,
   fetchUserMemorySummary,
+  forgetProfileItem,
   forgetUserMemory,
   loginAccount,
   logoutAccount,
@@ -18,6 +19,7 @@ import {
 import { useAssistant } from "./AssistantContext";
 import { useLanguage } from "./LanguageToggle";
 import { localized } from "../lib/i18n";
+import type { ProfileItem, ProfileKind } from "../../shared/profile";
 
 type FormProps = {
   authEnabled: boolean;
@@ -398,6 +400,102 @@ async function copyToClipboard(value: string): Promise<boolean> {
   }
 }
 
+const PROFILE_GROUPS: ProfileKind[] = ["name", "place", "person", "preference", "fact"];
+
+/** Home and work first, then the places the user named, newest first as the relay sent them. */
+function orderedGroup(items: ProfileItem[], kind: ProfileKind): ProfileItem[] {
+  const group = items.filter((item) => item.kind === kind);
+  if (kind !== "place") return group;
+  const rank = (item: ProfileItem) => (item.label === "home" ? 0 : item.label === "work" ? 1 : 2);
+  return [...group].sort((a, b) => rank(a) - rank(b));
+}
+
+/** What Max knows about the user, grouped, each item with a forget button that arms before it deletes. */
+function ProfileList({
+  items,
+  busy,
+  onForget
+}: {
+  items: ProfileItem[];
+  busy: boolean;
+  onForget: (id: string) => Promise<boolean>;
+}) {
+  const { t } = useLanguage();
+  const assistant = useAssistant();
+  const [armedId, setArmedId] = useState<string | null>(null);
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+
+  useEffect(() => {
+    if (!armedId) return;
+    const timer = window.setTimeout(() => setArmedId(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [armedId]);
+
+  const name = { name: assistant.name };
+  return (
+    <section className="accountProfile" aria-labelledby="accountProfileTitle">
+      <h3 id="accountProfileTitle" ref={headingRef} tabIndex={-1}>
+        {t("profile.title", name)}
+      </h3>
+      {items.length === 0 ? <p className="accountProfileEmpty">{t("profile.empty", name)}</p> : null}
+      {PROFILE_GROUPS.map((kind) => {
+        const group = orderedGroup(items, kind);
+        if (!group.length) return null;
+        return (
+          <div className="accountProfileGroup" key={kind}>
+            <h4>{t(`profile.group.${kind}`, name)}</h4>
+            <ul>
+              {group.map((item) => {
+                const label =
+                  item.label === "home" || item.label === "work" ? t(`profile.label.${item.label}`) : item.label;
+                const armed = armedId === item.id;
+                return (
+                  <li key={item.id}>
+                    <div className="accountProfileItem">
+                      <strong>{item.value}</strong>
+                      {label && kind !== "name" ? <span className="accountProfileLabel">{label}</span> : null}
+                      {item.source === "learned" ? (
+                        <span className="accountProfileBadge" title={t("profile.learnedHelp")}>
+                          {t("profile.learned")}
+                        </span>
+                      ) : null}
+                      {item.said ? <small>{t("profile.said", { said: item.said })}</small> : null}
+                    </div>
+                    <button
+                      type="button"
+                      className={`danger ${armed ? "armed" : ""}`}
+                      disabled={busy || pendingId !== null}
+                      aria-label={t(armed ? "profile.confirmForgetNamed" : "profile.forgetNamed", {
+                        value: item.value
+                      })}
+                      onClick={() => {
+                        if (!armed) {
+                          setArmedId(item.id);
+                          return;
+                        }
+                        setArmedId(null);
+                        setPendingId(item.id);
+                        void onForget(item.id).then((ok) => {
+                          setPendingId(null);
+                          // The row is gone, so its button cannot keep focus; the heading is the nearest stable place.
+                          if (ok) headingRef.current?.focus();
+                        });
+                      }}
+                    >
+                      {armed ? t("profile.confirmForget") : t("profile.forget")}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
 type SessionControlsProps = { user: AuthUser; onSignedOut: () => void; showConnectionToken?: boolean };
 
 export function AccountSessionControls(props: SessionControlsProps) {
@@ -533,7 +631,7 @@ function AccountSessionControlsForUser({ user, onSignedOut, showConnectionToken 
         <button
           type="button"
           className={`danger ${memoryClearArmed ? "armed" : ""}`}
-          disabled={memoryBusy || !memorySummary?.turnCount}
+          disabled={memoryBusy || !(memorySummary?.turnCount || memorySummary?.items?.length)}
           title={t("account.memoryHelp", { name: assistant.name })}
           onClick={() => {
             if (!memoryClearArmed) {
@@ -560,7 +658,11 @@ function AccountSessionControlsForUser({ user, onSignedOut, showConnectionToken 
                     : { text: t("account.memoryClearFailed"), failed: true }
                 );
                 if (ok) {
-                  setMemorySummary((summary) => (summary ? { ...summary, turnCount: 0, factCount: 0 } : summary));
+                  setMemorySummary((summary) =>
+                    summary
+                      ? { ...summary, turnCount: 0, factCount: 0, items: summary.items ? [] : undefined }
+                      : summary
+                  );
                 }
               })
               .finally(() => {
@@ -614,6 +716,36 @@ function AccountSessionControlsForUser({ user, onSignedOut, showConnectionToken 
         <p className="accountMemoryNotice" role="alert">
           {clipboardNotice}
         </p>
+      ) : null}
+      {memorySummary?.enabled !== false && memorySummary?.items ? (
+        <ProfileList
+          items={memorySummary.items}
+          busy={memoryBusy}
+          onForget={async (id) => {
+            const ownerId = user.id;
+            const ok = await forgetProfileItem(id);
+            if (!mountedRef.current || currentUserRef.current !== ownerId) return false;
+            setMemoryNotice(
+              ok ? { text: t("profile.forgotten"), failed: false } : { text: t("profile.forgetFailed"), failed: true }
+            );
+            if (ok) {
+              setMemorySummary((summary) =>
+                summary?.items
+                  ? {
+                      ...summary,
+                      items: summary.items.filter((item) => item.id !== id),
+                      factCount: Math.max(
+                        0,
+                        summary.factCount -
+                          (summary.items.some((item) => item.id === id && item.kind === "fact") ? 1 : 0)
+                      )
+                    }
+                  : summary
+              );
+            }
+            return ok;
+          }}
+        />
       ) : null}
       {memoryNotice ? (
         <p className="accountMemoryNotice" role={memoryNotice.failed ? "alert" : "status"}>

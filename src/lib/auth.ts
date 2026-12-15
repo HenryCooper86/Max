@@ -368,6 +368,22 @@ export async function fetchUserMemorySummary(): Promise<UserMemorySummary | null
   }
 }
 
+/** Forgets one thing Max knows about the user. False when the relay refuses or cannot be reached. */
+export async function forgetProfileItem(id: string): Promise<boolean> {
+  const token = authToken();
+  if (!token) return false;
+  try {
+    const response = await requestJson<{ ok?: boolean }>(`/auth/memory/items/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!response.ok) return false;
+    return response.data.ok === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function forgetUserMemory(): Promise<boolean> {
   const token = authToken();
   if (!token) return false;

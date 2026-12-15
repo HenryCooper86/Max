@@ -222,7 +222,7 @@ const CJK_NAME = /^[一-鿿]{2,6}$/u;
 const NOT_IN_CJK_NAME =
   /[你我他她它们您咱吗吧呢啊嘛么什谁哪不没别要想会能可是在有去走回到给帮让把被看说听等拿买打带送接找写读做当算吃喝睡玩起醒关了的和与跟及或但而就也都还又再很太最真好行个]/u;
 const NOT_A_NAME_CJK =
-  /爸爸|妈妈|爷爷|奶奶|外公|外婆|姥姥|姥爷|哥哥|姐姐|弟弟|妹妹|老公|老婆|宝宝|宝贝|起来|出来|过来|回来|下来|上来|进来|开会|开门|开灯|开车|关灯|关门|上班|下班|上学|放学|出发|出门|回家|回去|一声|一下|一遍|一会|一起|一次|明天|今天|待会|等会|马上|现在|早点|晚点|外卖|出租|滴滴|专车|快车|代驾|救护|救援|拖车|警察|客服|师傅|司机|医生|大夫|服务|帮手|朋友|孩子|大家|别人|人家|自己|本人/u;
+  /下车|上车|到站|到了|睡觉|吃饭|起床|下去|爸爸|妈妈|爷爷|奶奶|外公|外婆|姥姥|姥爷|哥哥|姐姐|弟弟|妹妹|老公|老婆|宝宝|宝贝|起来|出来|过来|回来|下来|上来|进来|开会|开门|开灯|开车|关灯|关门|上班|下班|上学|放学|出发|出门|回家|回去|一声|一下|一遍|一会|一起|一次|明天|今天|待会|等会|马上|现在|早点|晚点|外卖|出租|滴滴|专车|快车|代驾|救护|救援|拖车|警察|客服|师傅|司机|医生|大夫|服务|帮手|朋友|孩子|大家|别人|人家|自己|本人/u;
 const NOT_A_NAME_WORDS = new Set(
   (
     "a an the you your yours me my mine him his her hers it its us we our them they their this that these those here there " +
@@ -250,6 +250,8 @@ function nameOf(raw: string, options: { needsCapital: boolean }): string | undef
   if (comma >= 0 && CORRECTION.test(raw.slice(comma))) return undefined;
   const name = trimNameTail(comma >= 0 ? raw.slice(0, comma) : raw);
   if (!name || length(name) > MAX_NAME_CHARS || CORRECTION.test(name)) return undefined;
+  // "我叫张三来" is an order to someone; no name ends that way.
+  if (/[来去]$|一下$/u.test(name)) return undefined;
   if (CJK_NAME.test(name)) return NOT_IN_CJK_NAME.test(name) || NOT_A_NAME_CJK.test(name) ? undefined : name;
   if (!LATIN_NAME.test(name) || length(name) < 2) return undefined;
   const words = name.split(" ");
@@ -305,6 +307,14 @@ const NOT_A_PLACE_START =
   /^(?:这|那|哪|一家|一个|一间|一所|做|搞|招|裁|干|办|推|卖|生产|研发|进行|准备|筹|搬|装修|拆|整顿|发展|倒闭|破产|开(?!发区)|开着|骑着|开车|骑车|骑行|坐车|走路|赶|去|回|正在|靠|离|挨|紧挨|临近|邻近|漏|停电|停水|着火|失火|施工|被|很|太|特别|非常|挺|比较|真)/u;
 const NOT_A_PLACE_END =
   /(?:的地方|的位置|的某个|附近|旁边|对面|隔壁|周边|一带|里面|里边|外面|楼上|楼下|里头|车上|车里|路上|船上|飞机上|火车上|高铁上|地铁上)$/u;
+/** Something happening at the place, or at the user: "我家在吃饭", "我公司在放假". */
+const VERB_INITIAL =
+  /^(?:吃|睡|看|断|打|吵|加班|放假|下雨|下雪|休息|聊|玩|喝|学习|开会|生病|发烧|干活|修|洗|煮|烧|唱|跳|跑|哭|笑)/u;
+const PLACE_SHAPE = /[路街区市省县镇村厦场园号楼心苑城湾道巷弄里站港桥院山河湖岛岸]|小区|大厦|广场|中心/u;
+/** The user is saying how they live or work, not where. */
+const NOT_A_CONFIDENCE = /保密|秘密|不告诉|不方便|不说|隐私|机密/u;
+const A_TIME =
+  /\b\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)|o['’]clock|\b(?:noon|midnight)\b|[0-9一二三四五六七八九十两]点|早上|晚上|中午|下午|上午|凌晨/iu;
 const FLOOR = /^[0-9一二三四五六七八九十]+(?:楼|层)$/u;
 const TEMPORARY = /酒店|宾馆|旅馆|民宿|旅店|医院|\b(?:hotel|hostel|motel|airbnb|inn|hospital)\b/iu;
 const NOT_A_PLACE_ZH =
@@ -341,6 +351,9 @@ function placeOf(raw: string): string | undefined {
   if (!value) return undefined;
   if (length(value) < 2 || length(value) > MAX_PROFILE_VALUE_CHARS) return undefined;
   if (CORRECTION.test(value) || QUESTION.test(value) || QUOTED.test(value)) return undefined;
+  // "我住在北京的话", "我家地址是保密的": a condition or a secret, not an address.
+  if (/(?:的话|的)$/u.test(value) || NOT_A_CONFIDENCE.test(value) || A_TIME.test(value)) return undefined;
+  if (VERB_INITIAL.test(value) && !PLACE_SHAPE.test(value)) return undefined;
   if (GENERIC_PLACE.has(value) || FLOOR.test(value) || NOT_A_PLACE_START.test(value) || NOT_A_PLACE_END.test(value)) {
     return undefined;
   }
@@ -365,6 +378,14 @@ const GENERIC_MUSIC = new Set([
   "广播",
   "收音机",
   "东西",
+  "whatever",
+  "anything",
+  "everything",
+  "nothing",
+  "something",
+  "idk",
+  "dunno",
+  "stuff",
   "music",
   "songs",
   "radio",
@@ -464,6 +485,9 @@ const NAMED_PLACE_ZH = [
 ].join("|");
 const NAMED_PLACE_EN = String.raw`gym|school|(?:mom|mum|mother|dad|father|grandma|grandpa|grandmother|grandfather|brother|sister|girlfriend|boyfriend|wife|husband)['’]s (?:place|house|home|apartment|flat)|(?:parents|grandparents)['’] (?:place|house|home|apartment|flat)`;
 
+/** Ways of working, which are not places. */
+const WAY_OF_WORKING = /^(?:地铁|远程|家里?|线上|网上|在线|居家|手机|电脑|摸鱼|公交|开车|骑车)|上$/u;
+
 const SAY = (text: string) => cleanText(text, MAX_PROFILE_SAID_CHARS);
 
 type Match = ProfileChange[] | undefined;
@@ -473,7 +497,7 @@ function upsert(said: string, kind: ProfileKind, value: string, label?: string):
 }
 
 function place(said: string, label: string, raw: string): Match {
-  const value = placeOf(raw);
+  const value = label === WORK && WAY_OF_WORKING.test(raw.trim()) ? undefined : placeOf(raw);
   return value ? upsert(said, "place", value, label) : undefined;
 }
 

@@ -290,6 +290,12 @@ const THIRD_PARTY_PLAYERS: Array<[RegExp, string]> = [
   [/spotify/i, "Spotify"]
 ];
 
+/** "没有关手电筒", "不是让你关灯", "I didn't turn on the flashlight": an action said not to have happened, or
+ *  not to be wanted, which a request after it still asks for ("手电筒没有关，帮我关一下"). */
+const NEGATED_ACT =
+  /(?:没有?|不是让你|不是叫你|不是要|不是)(?:把[^，,。]{0,6})?(?:打开|关闭|关掉|关|开|拍|录|放|播|停|暂停)|\b(?:didn'?t|did not|never|not)\s+(?:\w+\s+)?(?:turn|switch|shut|start|stop|take|play|pause|record|call)\b/i;
+const STILL_ASKS = /(帮我|给我|请|麻烦|再|\b(?:please|can you|could you)\b)/i;
+
 /** Rider said "don't" / "别" / "不用". Any command match is discarded. */
 const NEGATION = /(别|不要|不用|不想|没必要|don'?t|do not|no need)/i;
 
@@ -339,6 +345,7 @@ const commandIn = (raw: string): DeviceCommand | null => {
   }
 
   if (NEGATION.test(raw)) return null;
+  if (NEGATED_ACT.test(raw) && !STILL_ASKS.test(raw)) return null;
 
   // Emergency first: "报警" must never be read as a contact named 警.
   for (const [pattern, number] of EMERGENCY_NUMBERS) {
@@ -450,6 +457,10 @@ const torchPatterns = (on: boolean): RegExp[] => {
     // a description ("灯开着呢", "这个灯开得好亮") or words passed on ("…说把灯关了").
     new RegExp(
       `(?:^|(?<![他她说讲]|(?<![帮给])我)(?:把|将)|帮我|请)(?:那个|这个|我的)?${LIGHT_ZH}(?:给)?${verbZh}(?![着得])`
+    ),
+    // 手电筒没有关，帮我关一下: the light named, then asked for in the clause after it.
+    new RegExp(
+      `${LIGHT_ZH}[^，,。]{0,8}[，,]\\s*(?:帮我|请|麻烦你?|你)?(?:再)?(?:把它)?${verbZh}(?:一下|下|掉|了|吧)*[。.!！]?$`
     ),
     // turn on the flashlight, turn the flashlight on, switch my torch on
     new RegExp(`\\b${verbEn}\\s+${particle}\\s+(?:${OWNER_EN})?${LIGHT_EN}\\b`, "i"),

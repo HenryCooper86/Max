@@ -81,7 +81,7 @@ function claimIn(sentence: string): Claim | null {
 }
 
 /** "手电筒开着吗", "is it on?": the user asked how things are, which the reply may answer. */
-const ASKS_STATE = /(吗|么|是不是|有没有|开着|关着|[?？]|^(?:is|are|was|did|does)\b)/i;
+const ASKS_STATE = /(吗|么|是不是|有没有|开着|关着|怎么样|状态|[?？]|^(?:is|are|was|did|does|what)\b|\bstatus\b)/i;
 
 /** The finished sentences of a reply so far: up to the last mark that ends one. */
 export function finishedSentences(reply: string): string {

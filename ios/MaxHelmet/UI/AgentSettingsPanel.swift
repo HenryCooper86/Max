@@ -204,6 +204,7 @@ struct SettingsPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Visor.Space.s6) {
             accountGroup
+            if viewModel.isLoggedIn { UserMemorySection(viewModel: viewModel) }
             assistantGroup
             appearanceGroup
             voiceGroup

@@ -130,6 +130,38 @@ final class AuthClient: NSObject {
         }.resume()
     }
 
+    /// One signed-in request to the relay's /auth routes (the memory screen).
+    /// `completion` (main thread) gets the HTTP status (nil when the relay was
+    /// not reached) and the body.
+    func authorized(
+        method: String,
+        path: String,
+        relayURL: String,
+        token: String,
+        allowSelfSignedTls: Bool,
+        completion: @escaping (Int?, Data?) -> Void
+    ) {
+        guard !token.isEmpty, let base = Self.authBaseURL(fromRelay: relayURL) else {
+            DispatchQueue.main.async { completion(nil, nil) }
+            return
+        }
+        allowSelfSigned = allowSelfSignedTls
+        var url = base
+        for part in path.split(separator: "/") { url.appendPathComponent(String(part)) }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = 12
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue(
+            VisorTheme.shared.language == .en ? "en-US" : "zh-CN",
+            forHTTPHeaderField: "Accept-Language"
+        )
+        session.dataTask(with: request) { data, response, _ in
+            let status = (response as? HTTPURLResponse)?.statusCode
+            DispatchQueue.main.async { completion(status, data) }
+        }.resume()
+    }
+
     /// Whether a logout reached its relay: any answer but a server error.
     static func logoutReached(status: Int?) -> Bool {
         guard let status else { return false }

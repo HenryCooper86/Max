@@ -678,8 +678,10 @@ Testing, administrators in Administration) and paste it into the iOS/Android
 
 Authenticated conversation memory is stored separately in
 `~/.max-relay/user-memory.json`. `GET /auth/memory` returns only
-metadata (saved-turn/fact counts, update time, and the small preference snapshot),
-never raw history; `DELETE /auth/memory` forgets it. The account bar exposes
+metadata (saved-turn/fact counts, update time, the small preference snapshot, and
+`items`: what the user said about themselves, with their own words), never raw
+history; `DELETE /auth/memory/items/:id` forgets one item and `DELETE /auth/memory`
+forgets everything. The account bar exposes
 the same operation with a two-step confirmation. Set `USER_MEMORY_FILE` to
 relocate the private file or to `off` to disable server-owned cross-conversation
 memory while retaining the clients' existing current-session restart snapshot.

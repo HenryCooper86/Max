@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Max remembers what you tell it about yourself.** Say "我叫小明", "my name is Bob", "我家在浦东" or "I work at 5 Oak
+  Ave", and Max keeps it in a profile for your next conversation, and calls you by your name now and then. It
+  also answers "what do you know about me" from the profile. "忘掉我的名字", "forget my home address", "forget what I
+  just said" and "forget everything about me" remove it. The relay reads clear statements in Chinese and English at
+  once, and saves nothing it is not sure of: not a question, a negation, the past, a guess, or anything about someone
+  else.
+  - `GET /auth/memory` lists what Max knows, with the user's own words, and `DELETE /auth/memory/items/:id` forgets one
+    item. The same for your users under `/v1/users/:userId/memory`. What an earlier version kept as "remember …"
+    facts is now part of the profile.
+  - `conversation.learnAboutUsers` (on by default) is for the model step that picks out more after a conversation.
+    Clear statements work without it.
 - **WebRTC is a full second connection, and the web app has it.** Settings → Connection → Voice connection chooses
   `WebSocket` (still the default) or `WebRTC` in the web, iOS and Android apps alike, and shows which one the session
   uses. The web app had only the WebSocket; in the phone apps it was a switch marked beta. Where WebRTC cannot be used,

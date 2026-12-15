@@ -46,6 +46,8 @@ export type ConversationSettings = {
   rememberUsers: boolean;
   /** Fold what leaves a user's window of remembered turns into a summary a chat model writes. */
   memorySummary: boolean;
+  /** After a conversation, have a model pick out what the user said about themselves (their name, places, people). */
+  learnAboutUsers: boolean;
 };
 
 export const DEFAULT_CONVERSATION_SETTINGS: ConversationSettings = {
@@ -53,7 +55,8 @@ export const DEFAULT_CONVERSATION_SETTINGS: ConversationSettings = {
   maxIdleReminders: 2,
   endSession: false,
   rememberUsers: false,
-  memorySummary: false
+  memorySummary: false,
+  learnAboutUsers: true
 };
 
 /** One specialist the conversation can be handed to. */
@@ -149,7 +152,9 @@ export function conversationSettingsFrom(raw: unknown): { settings: Conversation
       ...(farewell ? { farewell } : {}),
       endSession: raw.endSession === true,
       rememberUsers: raw.rememberUsers === true,
-      memorySummary: raw.memorySummary === true
+      memorySummary: raw.memorySummary === true,
+      // On unless it is turned off: only a boolean `false` does that.
+      learnAboutUsers: raw.learnAboutUsers !== false
     },
     problems
   };

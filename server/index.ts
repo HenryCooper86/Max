@@ -187,6 +187,7 @@ import {
   clearUserConversationMemory,
   externalUserMemoryKey,
   flushUserMemory,
+  removeProfileItem,
   setUserMemorySummarizer,
   userMemorySummary
 } from "./user-memory";
@@ -866,14 +867,24 @@ function ownerRequest(req: express.Request, res: express.Response): boolean {
 
 app.get("/v1/users/:userId/memory", (req, res) => {
   if (!ownerRequest(req, res)) return;
-  const { enabled, updatedAt, turnCount, factCount } = userMemorySummary(externalUserMemoryKey(req.params.userId));
-  res.json({ ok: true, memory: { enabled, ...(updatedAt ? { updatedAt } : {}), turnCount, factCount } });
+  const { enabled, updatedAt, turnCount, factCount, items } = userMemorySummary(
+    externalUserMemoryKey(req.params.userId)
+  );
+  res.json({ ok: true, memory: { enabled, ...(updatedAt ? { updatedAt } : {}), turnCount, factCount, items } });
 });
 
 app.delete("/v1/users/:userId/memory", (req, res) => {
   if (!ownerRequest(req, res)) return;
   const removed = clearUserConversationMemory(externalUserMemoryKey(req.params.userId));
   log.info("a token user's conversation memory was cleared", { removed });
+  res.json({ ok: true, removed });
+});
+
+// One thing the user said about themselves, forgotten on its own. Owner-only, like the route above.
+app.delete("/v1/users/:userId/memory/items/:id", (req, res) => {
+  if (!ownerRequest(req, res)) return;
+  const removed = removeProfileItem(externalUserMemoryKey(req.params.userId), req.params.id);
+  log.info("an item of a token user's profile was removed", { removed });
   res.json({ ok: true, removed });
 });
 
@@ -1198,6 +1209,8 @@ app.get("/auth/me", (req, res) => {
 // Self-service visibility/control for durable cross-conversation memory.
 // Raw history is intentionally not returned here; the summary is enough for
 // the UI to show whether memory exists without exposing transcripts again.
+// What the user said about themselves is returned item by item, with their own
+// words, so they can see what Max knows and where it came from.
 app.get("/auth/memory", (req, res) => {
   const user = requestUser(req);
   if (!user) {
@@ -1205,6 +1218,17 @@ app.get("/auth/memory", (req, res) => {
     return;
   }
   res.json({ ok: true, memory: userMemorySummary(user.id) });
+});
+
+app.delete("/auth/memory/items/:id", (req, res) => {
+  const user = requestUser(req);
+  if (!user) {
+    res.status(401).json({ ok: false, error: "未登录或会话已过期。" });
+    return;
+  }
+  const removed = removeProfileItem(user.id, req.params.id);
+  log.info("an item of a user's profile was removed", { username: user.username, removed });
+  res.json({ ok: true, removed });
 });
 
 app.delete("/auth/memory", (req, res) => {

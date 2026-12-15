@@ -22,6 +22,8 @@ export type UserMemorySummary = {
   updatedAt?: number;
   turnCount: number;
   factCount: number;
+  /** What the user said about themselves, newest first. Absent from a relay older than the profile. */
+  items?: ProfileItem[];
   session?: {
     language?: "zh" | "en";
     destination?: string;
@@ -31,6 +33,7 @@ export type UserMemorySummary = {
 };
 
 import type { StudioActivation } from "../../shared/cloud-studio";
+import type { ProfileItem } from "../../shared/profile";
 import { relayAuthToken } from "./persistence";
 import { requestJson, type ApiResult } from "./api-client";
 import { readStoredLanguage } from "./i18n";

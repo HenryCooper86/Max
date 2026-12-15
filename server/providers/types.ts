@@ -5,7 +5,8 @@ import type {
   ToolResultEvent,
   VisionFramesEvent
 } from "../../shared/agent";
-import type { UserMemoryFact, UserMemoryTurn } from "../user-memory";
+import type { ProfileItem } from "../../shared/profile";
+import type { UserMemoryTurn } from "../user-memory";
 import type { NavPromptSpeech } from "../routing";
 import type { ResumeState } from "../session-resume";
 import type { ToolDefinition } from "../tools";
@@ -50,7 +51,8 @@ export type ProviderSessionContext = {
   previousConversation?: {
     updatedAt: number;
     turns: UserMemoryTurn[];
-    facts: UserMemoryFact[];
+    /** What the user said about themselves. Reaches the prompt even when there are no turns. */
+    profile: ProfileItem[];
     /** What was said before `turns`, in a few sentences a model wrote. */
     summary?: string;
   };

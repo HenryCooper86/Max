@@ -38,16 +38,17 @@ a conversation may last, and whether the assistant can end it.
 }
 ```
 
-| Key                   | Type                | Default                  | What it does                                                                                                                                  |
-| --------------------- | ------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `idleReminderSeconds` | number, 5 to 300    | off                      | Seconds of silence, after the assistant has finished speaking, before it checks in.                                                           |
-| `idleReminders`       | string or array     | a short default question | What the check-in says, in order; the last one repeats. Up to 5 lines of at most 200 characters.                                              |
-| `maxIdleReminders`    | integer, 0 to 10    | `2`                      | Check-ins that may go unanswered. After the last one, the next silence ends the conversation.                                                 |
-| `maxDurationSeconds`  | number, 30 to 14400 | off                      | The longest a conversation may run, counted from when the voice backend is connected.                                                         |
-| `farewell`            | string (≤ 300)      | a short default line     | Spoken when the relay ends the conversation itself, for silence or the time limit.                                                            |
-| `endSession`          | boolean             | `false`                  | Gives the assistant an `end_session` tool, so it can end a conversation that is finished.                                                     |
-| `memorySummary`       | boolean             | `false`                  | Folds what leaves a user's 24 remembered turns into a summary a chat model writes. See [a summary of older turns](#a-summary-of-older-turns). |
-| `rememberUsers`       | boolean             | `false`                  | Keeps what a user said for their next conversation. See [remembering a user](#remembering-a-user-between-conversations).                      |
+| Key                   | Type                | Default                  | What it does                                                                                                                                            |
+| --------------------- | ------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `idleReminderSeconds` | number, 5 to 300    | off                      | Seconds of silence, after the assistant has finished speaking, before it checks in.                                                                     |
+| `idleReminders`       | string or array     | a short default question | What the check-in says, in order; the last one repeats. Up to 5 lines of at most 200 characters.                                                        |
+| `maxIdleReminders`    | integer, 0 to 10    | `2`                      | Check-ins that may go unanswered. After the last one, the next silence ends the conversation.                                                           |
+| `maxDurationSeconds`  | number, 30 to 14400 | off                      | The longest a conversation may run, counted from when the voice backend is connected.                                                                   |
+| `farewell`            | string (≤ 300)      | a short default line     | Spoken when the relay ends the conversation itself, for silence or the time limit.                                                                      |
+| `endSession`          | boolean             | `false`                  | Gives the assistant an `end_session` tool, so it can end a conversation that is finished.                                                               |
+| `memorySummary`       | boolean             | `false`                  | Folds what leaves a user's 24 remembered turns into a summary a chat model writes. See [a summary of older turns](#a-summary-of-older-turns).           |
+| `rememberUsers`       | boolean             | `false`                  | Keeps what a user said for their next conversation. See [remembering a user](#remembering-a-user-between-conversations).                                |
+| `learnAboutUsers`     | boolean             | `true`                   | After a conversation, a model picks out what the user said about themselves. See [what Max knows about a user](#what-the-assistant-knows-about-a-user). |
 
 Numbers outside a range are clamped to it. A value of the wrong type is ignored and logged as a problem at startup.
 The default check-in is "Are you still there?" and the default farewell says the relay is ending the conversation and
@@ -520,12 +521,13 @@ The relay has to know who the user is, so this applies to sessions opened with a
 [session token](security.md) that your backend minted with a `userId`. A session without a `userId` is remembered by
 nobody. An outbound [phone call](telephony.md#outbound-calls) placed with a `userId` counts too.
 
-- **What is kept.** The last 24 things said, by the user and the assistant, each cut to 500 characters, and up to 12
-  facts the user asked to be remembered ("remember that my dog is called Biscuit"). Older turns fall off the end,
-  unless you turn on the [summary of older turns](#a-summary-of-older-turns).
-- **What the assistant sees.** At the start of the next conversation those turns and facts are added to its
+- **What is kept.** The last 24 things said, by the user and the assistant, each cut to 500 characters, and a
+  [profile](#what-the-assistant-knows-about-a-user): up to 40 things the user said about themselves, or asked to be
+  remembered ("remember that my bike is called Nova"). Older turns fall off the end, unless you turn on the
+  [summary of older turns](#a-summary-of-older-turns).
+- **What the assistant sees.** At the start of the next conversation those turns and the profile are added to its
   instructions, marked as an earlier conversation and not as instructions. A conversation that is
-  [resumed](#carrying-a-conversation-across-a-dropped-connection) already has its own turns, so it gets the facts
+  [resumed](#carrying-a-conversation-across-a-dropped-connection) already has its own turns, so it gets the profile
   (and the [summary](#a-summary-of-older-turns), if there is one) only.
 - **Where it is kept.** In the file named by `USER_MEMORY_FILE` (default `~/.max-relay/user-memory.json`), readable by
   the relay's user only. `USER_MEMORY_FILE=off` turns all memory off. The file is keyed by a digest of the `userId`, so
@@ -537,11 +539,17 @@ nobody. An outbound [phone call](telephony.md#outbound-calls) placed with a `use
 
   ```bash
   curl -H "Authorization: Bearer $RELAY_AUTH_TOKEN" https://voice.example.com/v1/users/user-42/memory
-  # {"ok":true,"memory":{"enabled":true,"updatedAt":1795348800000,"turnCount":6,"factCount":1,"summarized":false}}
+  # {"ok":true,"memory":{"enabled":true,"updatedAt":1795348800000,"turnCount":6,"factCount":1,"summarized":false,"items":[...]}}
 
   curl -X DELETE -H "Authorization: Bearer $RELAY_AUTH_TOKEN" https://voice.example.com/v1/users/user-42/memory
   # {"ok":true,"removed":true}
+
+  curl -X DELETE -H "Authorization: Bearer $RELAY_AUTH_TOKEN" https://voice.example.com/v1/users/user-42/memory/items/<id>
+  # {"ok":true,"removed":true}
   ```
+
+  `items` is the user's [profile](#what-the-assistant-knows-about-a-user), newest first. The last route forgets one
+  item by its `id`.
 
 Forgetting a user deletes what is stored. A conversation that user still has open goes on being remembered from its
 next turn, so end their sessions first if they must be forgotten at once.
@@ -549,6 +557,57 @@ next turn, so end their sessions first if they must be forgotten at once.
 It is off by default because it stores what your users said. Tell them, and give them a way to be forgotten. It does
 not apply to Max Cloud projects. People signed in to the relay's own accounts (the helmet app) are remembered whatever
 this setting says, as before.
+
+### What the assistant knows about a user
+
+Besides the turns, the relay keeps a short profile of each remembered user: what they said about themselves. It has
+the same users as `rememberUsers`, and people signed in to the relay's own accounts. Nothing is kept for an anonymous
+session or the public demo.
+
+Each item has a `kind`, an optional `label`, a `value`, `said` (the user's own words it came from), `at` (when) and
+`source`:
+
+| Kind         | `label`                                                   | `value`                         |
+| ------------ | --------------------------------------------------------- | ------------------------------- |
+| `name`       |                                                           | what to call the user           |
+| `place`      | `home`, `work`, or a name the user gave ("妈妈家", "gym") | the address or area as said     |
+| `person`     | the relation ("wife", "老婆") or a name                   | their name                      |
+| `preference` | the topic ("music")                                       | what the user likes             |
+| `fact`       |                                                           | what the user asked to remember |
+
+There is one item for a name, for each place label, for each person and for each topic: what the user says next
+replaces what they said before. A thing to remember is kept once however it is spelled. At 40 items the oldest things
+to remember go first, then tastes, people and other places; never the name, the home or the work. A value is at most
+120 characters (a thing to remember, 240); a longer one is not saved, because half an address is worse than none.
+
+- **Clear statements, at once.** The relay reads what the user finished saying, in Chinese and English, without a
+  model: "我叫小明", "my name is Bob", "call me Mike", "我家在浦东", "I live at 12 Main Street", "我在腾讯上班",
+  "my office is at 5 Oak Ave", "我老婆叫小红", "my dog is called Rex", "我喜欢听周杰伦", and "remember …" or "记住…"
+  in front of any of these. These have `source: "said"`. It saves only what is clearly a statement of the user's own
+  and returns nothing for anything doubtful: a question ("我叫什么"), a negation ("我不住在上海"), the past or the
+  future ("我以前住在北京", "I'm going to live in Paris"), a guess, something about somebody else ("他家在上海"), an
+  order ("call me back", "叫我起床"), "I'm Bob" (too ambiguous), or an address that is not one ("我住在这里", "I live
+  in a hotel"). An English place or name has to be capitalised, or have a number, to be told from a word. Anything
+  else after "remember" is kept as a `fact`, as it was said.
+- **Forgetting, at once.** "忘掉我的名字", "forget my home address", "forget where I work" remove that item;
+  "忘掉我刚才说的" / "forget what I just said" removes the latest item saved in this conversation (the relay
+  remembers that only while it runs); "忘掉所有" / "forget everything about me" clears the profile and leaves the
+  conversation turns.
+- **After the conversation.** With `learnAboutUsers` on (the default) and a chat model for the
+  [analysis](#analysis) (`ANALYSIS_LLM_*`), a model reads the conversation and picks out more of what the user said
+  about themselves. These have `source: "learned"`, and never replace something the user said more recently. The text
+  of the conversation goes to that model's endpoint, as with the [summary](#a-summary-of-older-turns). Turn it off
+  with `{ "conversation": { "learnAboutUsers": false } }`: the clear statements above go on working.
+- **What the assistant sees.** A block of data lines `{"kind","label","value"}` before the turns, marked as untrusted.
+  The assistant is told to call the user by their name now and then (not in every sentence), to answer "what do you
+  know about me" from this block only, completely and accurately, not to read an address aloud unless asked or
+  needed, and never to invent an item. It reaches the assistant even when there are no turns, as in a
+  resumed conversation.
+- **What the user sees and can forget.** Signed-in users: `GET /auth/memory` returns the usual counts and `items`
+  (with `said`); `DELETE /auth/memory/items/:id` forgets one; `DELETE /auth/memory` forgets everything. Both need the
+  user's session token. Your backend has the same for its users, with the relay token, under `/v1/users/:userId/memory`.
+- **Older files.** What an earlier version kept as `facts` is read as `fact` items, and the file is written back
+  without `facts` the next time it changes.
 
 ### A summary of older turns
 

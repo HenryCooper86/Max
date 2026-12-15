@@ -2925,7 +2925,7 @@ export function createDoubaoProvider(
       const sessionLanguageRule = chosenRule ? `\n${chosenRule}` : "";
       const previousConversationPrompt = buildPreviousConversationPrompt(
         [],
-        context?.previousConversation?.facts ?? [],
+        context?.previousConversation?.profile ?? [],
         context?.previousConversation?.summary
       );
       // A conversation that is carried on brings its own turns, which Doubao takes as its dialog context.

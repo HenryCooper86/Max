@@ -1093,13 +1093,13 @@ export class AgentSessionController {
           // relative construction order above.
           routeActive: () => this.navHandler.activeRoute() !== undefined,
           captureNavigationStop: () => this.navHandler.captureStop(),
-          ...(durableMemory && (durableMemory.turns.length || durableMemory.facts.length || earlier)
+          ...(durableMemory && (durableMemory.turns.length || durableMemory.profile?.length || earlier)
             ? {
                 previousConversation: {
                   updatedAt: durableMemory.updatedAt,
                   // A resumed conversation already carries its own turns.
                   turns: resumed ? [] : durableMemory.turns,
-                  facts: durableMemory.facts,
+                  profile: durableMemory.profile ?? [],
                   ...(earlier ? { summary: earlier } : {})
                 }
               }

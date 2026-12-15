@@ -18,6 +18,16 @@ describe("conversationSettingsFrom", () => {
     expect(DEFAULT_CONVERSATION_SETTINGS).toMatchObject({ maxIdleReminders: 2, endSession: false });
   });
 
+  it("learns about users unless the owner turns it off", () => {
+    expect(DEFAULT_CONVERSATION_SETTINGS.learnAboutUsers).toBe(true);
+    expect(conversationSettingsFrom({}).settings.learnAboutUsers).toBe(true);
+    expect(conversationSettingsFrom({ learnAboutUsers: true }).settings.learnAboutUsers).toBe(true);
+    expect(conversationSettingsFrom({ learnAboutUsers: false }).settings.learnAboutUsers).toBe(false);
+    // Only a boolean false turns it off: a mistyped value does not take the feature away.
+    expect(conversationSettingsFrom({ learnAboutUsers: "no" }).settings.learnAboutUsers).toBe(true);
+    expect(conversationSettingsFrom({ learnAboutUsers: 0 }).settings.learnAboutUsers).toBe(true);
+  });
+
   it("gives a problem for a non-object", () => {
     for (const raw of ["x", 5, true, ["a"]]) {
       const result = conversationSettingsFrom(raw);

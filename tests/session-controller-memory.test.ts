@@ -102,6 +102,39 @@ describe("remembering a token-identified user between conversations", () => {
     await second.controller.close();
   });
 
+  it("gives the next conversation what the user said about themselves, to the same user only", async () => {
+    remember();
+    const first = await session(asUser("u-1"));
+    first.say("rider", "我叫小明，我家在浦东。");
+    first.say("agent", "你好小明。");
+    await first.controller.close();
+
+    const second = await session(asUser("u-1"));
+    const previous = second.context().previousConversation!;
+    expect(previous.profile.map((item) => `${item.kind}/${item.label ?? ""}=${item.value}`)).toEqual([
+      "name/=小明",
+      "place/home=浦东"
+    ]);
+    await second.controller.close();
+
+    const other = await session(asUser("u-2"));
+    expect(other.context().previousConversation).toBeUndefined();
+    await other.controller.close();
+  });
+
+  it("gives a resumed conversation the profile, with no turns", async () => {
+    remember();
+    const first = await session(asUser("u-1"));
+    first.say("rider", "我叫小明");
+    await first.controller.close();
+    // A resumed conversation brings its own turns, so none are given again; what they said about themselves is.
+    first.context().saveResume!({ history: [{ speaker: "user", text: "我叫小明" }] });
+    const second = await session(asUser("u-1"), { resume: first.resumeId() });
+    expect(second.context().previousConversation!.turns).toEqual([]);
+    expect(second.context().previousConversation!.profile.map((item) => item.value)).toEqual(["小明"]);
+    await second.controller.close();
+  });
+
   it("summarises what has left the window when a conversation ends, and gives the next one the summary", async () => {
     remember();
     let on = true;
@@ -210,12 +243,12 @@ describe("remembering a token-identified user between conversations", () => {
 
     const resumed = await session(asUser("u-1"), { resume: id });
     expect(resumed.context().resume!.history).toHaveLength(1);
-    // The turns are not given twice; what the user asked to be remembered still is.
+    // The turns are not given twice; what the user said about themselves still is.
     expect(resumed.context().previousConversation!.turns).toEqual([]);
     expect(
       resumed
         .context()
-        .previousConversation!.facts.map((fact) => fact.text)
+        .previousConversation!.profile.map((item) => item.value)
         .join(" ")
     ).toContain("Biscuit");
     await resumed.controller.close();

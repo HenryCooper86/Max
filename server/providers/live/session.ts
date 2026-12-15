@@ -63,7 +63,8 @@ import {
   deviceSuccessSpeech,
   reconcileDeviceResult,
   type DeviceActionName,
-  type DeviceActionStatus
+  type DeviceActionStatus,
+  type DeviceCommand
 } from "../../device-actions";
 import { createHazardInjector } from "../../hazard-injector";
 import { createLogger, type Logger } from "../../logger";
@@ -78,6 +79,7 @@ import {
   promptAudience,
   sessionLanguage
 } from "../../prompts";
+import { finishedSentences, judgeDeviceClaim, UNDONE_LINE } from "../../device-claims";
 import { asksCurrentLocation, RiderLocationContext } from "../../rider-location";
 import { createTranscriptDelivery, transcriptEvent, type TranscriptDelivery } from "../../transcript-events";
 import type { AnalysisModel } from "../../conversation-analysis";
@@ -617,6 +619,26 @@ export function createLiveProvider(
   /** A reply the relay asked for with `say()`: always audible, never captioned
    *  twice (the line was already sent as its own transcript). */
   let replyForced = false;
+  /** The current turn's words (server/device-claims.ts): acted on yet (a reply's claim waits for them),
+   *  what they were, whether they sent a device command or ran a tool (whose result a reply may truthfully
+   *  report), the last reply that answers them, and the reply a claim was last dealt with in. */
+  type ClaimTurn = {
+    actedOn: boolean;
+    words: string;
+    commanded: boolean;
+    toolRan: boolean;
+    lastReply: number;
+    dealtWith: number;
+  };
+  const freshClaimTurn = (): ClaimTurn => ({
+    actedOn: false,
+    words: "",
+    commanded: false,
+    toolRan: false,
+    lastReply: Infinity,
+    dealtWith: -1
+  });
+  let claimTurn = freshClaimTurn();
   let forcedReplies = 0;
   let replyText = "";
   let replyAudioBytes = 0;
@@ -2161,7 +2183,11 @@ export function createLiveProvider(
 
   function dispatchDeviceCommand(text: string): void {
     const command = deviceActivity.commandFor(text, sessionPlatform);
-    if (!command) return;
+    if (command) issueDeviceCommand(command);
+  }
+
+  function issueDeviceCommand(command: DeviceCommand): void {
+    claimTurn.commanded = true;
     const activity = deviceActivity.track(command);
     const issued = pendingDeviceCommands.issue(
       command.action,
@@ -2478,6 +2504,55 @@ export function createLiveProvider(
     guardSilenceUntil = 0;
     judgeUser(text);
     if (!general) dispatchDeviceCommand(text);
+    actedOnWords(text);
+    checkDeviceClaim();
+  }
+
+  /** The turn's words are acted on: a claim in its reply (the one under way, or the next) is judged now. */
+  function actedOnWords(text: string): void {
+    claimTurn = { ...claimTurn, actedOn: true, words: text, lastReply: replyCount + (responseActive ? 0 : 1) };
+  }
+
+  /**
+   * Whether the reply so far says it did something on the device that this turn's words did not send
+   * (server/device-claims.ts): what the user asked for and is harmless is sent now, and its result is
+   * heard in place of the reply; anything else is cut off, and the user told it was not done.
+   */
+  function checkDeviceClaim(whole = false): void {
+    if (general || !claimTurn.actedOn || claimTurn.commanded || claimTurn.dealtWith === replyCount) return;
+    // Only the reply that answers the words: not one a tool's result, a background report or a later
+    // turn set off.
+    if (replyCount > claimTurn.lastReply || claimTurn.toolRan || toolsRunning > 0 || toolFollowUp) return;
+    if (!responseActive || replyForced || replyInterrupted) return;
+    // Finished sentences only: "Sure, I can turn on the flashlight" is an offer by its end.
+    const said = whole ? replyText + heldText : finishedSentences(replyText + heldText);
+    if (!said) return;
+    const judgement = judgeDeviceClaim({
+      reply: said,
+      userText: claimTurn.words,
+      commanded: claimTurn.commanded,
+      platform: sessionPlatform,
+      alreadyAs: (command) => deviceActivity.alreadyAs(command),
+      lastSwitched: deviceActivity.lastSwitched()
+    });
+    if (judgement.kind === "none") return;
+    claimTurn.dealtWith = replyCount;
+    log.info("reply claimed a device action the user's words did not send", {
+      action: judgement.command.action,
+      done: judgement.kind === "act"
+    });
+    if (judgement.kind === "act") {
+      issueDeviceCommand(judgement.command);
+      return;
+    }
+    truncateReply();
+    // The model's own picture stays honest: a later "did that work?" is answered from this.
+    if (engineReady) {
+      engine?.addContext?.(
+        `[设备结果] ${judgement.command.action}: 没有执行。你刚才说已执行是错的；只能据此描述该操作的结果。`
+      );
+    }
+    speakLine(UNDONE_LINE);
   }
 
   /** Settles the wearer's turn. `noWords`: the engine knows the turn held no words (see
@@ -2610,7 +2685,10 @@ export function createLiveProvider(
     userEngaged(image ? `${pictureNote()} ${text}` : text);
     guardSilenceUntil = 0;
     judgeUser(text);
+    // A typed turn is a turn of its own.
+    claimTurn = freshClaimTurn();
     if (!general) dispatchDeviceCommand(text);
+    actedOnWords(text);
     status("thinking", t(`${me().name} 正在思考`, `${me().name} is thinking`));
     if (image) engine?.sendImage?.(image, text);
     else engine?.sendText?.(text);
@@ -2817,6 +2895,7 @@ export function createLiveProvider(
       riderAfterAnswer = false;
       riderDelivery = createTranscriptDelivery();
       turnRepliesFrom = replyCount;
+      claimTurn = freshClaimTurn();
       speechStartedAt = now();
       riderFinalAt = 0;
       speechEndedAt = 0;
@@ -2883,6 +2962,7 @@ export function createLiveProvider(
         riderAfterAnswer = false;
         riderDelivery = createTranscriptDelivery();
         turnRepliesFrom = replyCount;
+        claimTurn = freshClaimTurn();
         speechStartedAt = speechStartedAt || now();
         riderFinalAt = 0;
         speechEndedAt = 0;
@@ -2956,6 +3036,7 @@ export function createLiveProvider(
         else emitAgentText(words);
       }
       judgeReply();
+      checkDeviceClaim();
     },
     onAgentAudio(pcm) {
       if (closed || pcm.length === 0) return;
@@ -2980,6 +3061,8 @@ export function createLiveProvider(
     },
     onResponseDone() {
       if (closed || !responseActive) return;
+      // Its last sentence may have had no mark to end it.
+      checkDeviceClaim(true);
       // A reply a guardrail stopped while it was held waits for the turn's own words (or the gate's timer):
       // decided now, on what has been heard so far, a turn meant for the assistant would be taken for one
       // that was not, and the line that stands in for the reply never said.
@@ -3129,6 +3212,7 @@ export function createLiveProvider(
       }
       const epoch = toolEpoch;
       toolsRunning += 1;
+      claimTurn.toolRan = true;
       clearIdle();
       status("thinking", t(`${me().name} 正在使用工具：${call.name}`, `${me().name} is using ${call.name}`));
       const current = engine;

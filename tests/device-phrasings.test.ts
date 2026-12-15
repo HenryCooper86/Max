@@ -1,0 +1,195 @@
+// The ways people really ask for each device action, in both languages the assistant speaks. Every
+// phrase here was said, or is a plain variant of one that was: a miss leaves the model to answer, and
+// it says "done" with nothing done (the flashlight that would not go off, 2026-12-14).
+import { describe, expect, it } from "vitest";
+import { DeviceActivityContext, extractDeviceCommand } from "../server/device-actions";
+
+type Expected = { action: string; args?: Record<string, unknown> } | null;
+
+const TORCH_ON = { action: "torch.set", args: { on: true } };
+const TORCH_OFF = { action: "torch.set", args: { on: false } };
+const RECORD_START = { action: "camera.record", args: { start: true } };
+const RECORD_STOP = { action: "camera.record", args: { start: false } };
+const PHOTO = { action: "camera.photo", args: {} };
+const VOLUME_UP = { action: "volume.set", args: { direction: "up" } };
+const VOLUME_DOWN = { action: "volume.set", args: { direction: "down" } };
+const PLAY = { action: "music.control", args: { control: "play" } };
+const PAUSE = { action: "music.control", args: { control: "pause" } };
+const NEXT = { action: "music.control", args: { control: "next" } };
+const PREVIOUS = { action: "music.control", args: { control: "previous" } };
+const NAV_STOP = { action: "navigation.stop", args: {} };
+const GALLERY = { action: "gallery.open", args: {} };
+
+/** Asked on their own: the words alone say what to do. */
+const DIRECT: Array<[string, Expected]> = [
+  // Torch on
+  ["打开手电筒", TORCH_ON],
+  ["能帮我打开灯吗?", TORCH_ON],
+  ["开灯", TORCH_ON],
+  ["把手电筒打开", TORCH_ON],
+  ["帮我把灯打开一下", TORCH_ON],
+  ["手电筒打开", TORCH_ON],
+  ["开一下手电筒", TORCH_ON],
+  ["把手电筒开开", TORCH_ON],
+  ["Turn on the flashlight", TORCH_ON],
+  ["Hey, Max. Help me to turn on the torch.", TORCH_ON],
+  ["turn the flashlight on", TORCH_ON],
+  ["Can you switch my torch on please", TORCH_ON],
+  ["turn on the light", TORCH_ON],
+  ["Turn on the lights", TORCH_ON],
+  ["flashlight on", TORCH_ON],
+  ["Max, torch on please", TORCH_ON],
+  ["put the flashlight on", TORCH_ON],
+  ["light it up", null],
+  // Torch off
+  ["关闭手电筒", TORCH_OFF],
+  ["关灯", TORCH_OFF],
+  ["能帮我把手电筒关吗?", TORCH_OFF],
+  ["把手电筒关掉", TORCH_OFF],
+  ["把灯关了", TORCH_OFF],
+  ["手电筒关掉", TORCH_OFF],
+  ["手电筒关一下", TORCH_OFF],
+  ["灯关了吧", TORCH_OFF],
+  ["帮我把手电筒给关了", TORCH_OFF],
+  ["熄灯", TORCH_OFF],
+  ["Turn off the flashlight", TORCH_OFF],
+  ["turn the flashlight off", TORCH_OFF],
+  ["Turn the torch off please", TORCH_OFF],
+  ["switch off the light", TORCH_OFF],
+  ["turn off the lights", TORCH_OFF],
+  ["flashlight off", TORCH_OFF],
+  ["Torch off.", TORCH_OFF],
+  ["kill the flashlight", TORCH_OFF],
+  ["can you shut off the flashlight", TORCH_OFF],
+  // Not a torch command
+  ["开车的时候灯光暗", null],
+  ["前面的灯好亮", null],
+  ["the traffic light is red", null],
+  ["别开灯", null],
+  ["don't turn on the flashlight", null],
+  ["is the flashlight on?", null],
+  ["my flashlight on the phone is dead", null],
+  ["我把灯关了", null],
+  ["这个灯开得好亮", null],
+  ["灯开着呢", null],
+  ["发短信给老王说把灯关了", null],
+  ["打电话给妈妈说把灯关了", { action: "call.dial", args: { name: "妈妈" } }],
+  ["text mom turn off the lights", null],
+  ["能帮我把灯关了吗", TORCH_OFF],
+  ["手电筒开着吗", null],
+  // Recording
+  ["开始录像", RECORD_START],
+  ["帮我录个视频", RECORD_START],
+  ["帮我开始录音吧", RECORD_START],
+  ["start recording", RECORD_START],
+  ["record a video", RECORD_START],
+  ["Max 帮我停一下录像", RECORD_STOP],
+  ["停止录像", RECORD_STOP],
+  ["把录像停了", RECORD_STOP],
+  ["录像停一下", RECORD_STOP],
+  ["stop recording", RECORD_STOP],
+  ["stop the video", RECORD_STOP],
+  ["开始录像了吗", null],
+  ["可以开始录像了吗", RECORD_START],
+  ["能帮我停止录像了吗", RECORD_STOP],
+  ["可以停止导航了吗", NAV_STOP],
+  ["现在可以拍照了吗", PHOTO],
+  ["is it recording?", null],
+  // Photo
+  ["拍照", PHOTO],
+  ["帮我拍张照片", PHOTO],
+  ["take a photo", PHOTO],
+  ["take a picture", PHOTO],
+  ["snap a photo", PHOTO],
+  // Volume
+  ["大声点", VOLUME_UP],
+  ["声音大一点", VOLUME_UP],
+  ["louder", VOLUME_UP],
+  ["turn the volume up", VOLUME_UP],
+  ["turn it up", null],
+  ["小声点", VOLUME_DOWN],
+  ["turn the volume down", VOLUME_DOWN],
+  ["quieter please", VOLUME_DOWN],
+  // Music
+  ["放歌", PLAY],
+  ["播放音乐", PLAY],
+  ["play some music", PLAY],
+  ["play music", PLAY],
+  ["暂停音乐", PAUSE],
+  ["把音乐关了", PAUSE],
+  ["音乐停一下", PAUSE],
+  ["pause the music", PAUSE],
+  ["stop the music", PAUSE],
+  ["下一首", NEXT],
+  ["next song", NEXT],
+  ["skip this song", NEXT],
+  ["上一首", PREVIOUS],
+  ["previous song", PREVIOUS],
+  // Navigation
+  ["停止导航", NAV_STOP],
+  ["把导航关了", NAV_STOP],
+  ["stop navigation", NAV_STOP],
+  ["end the navigation", NAV_STOP],
+  // Gallery
+  ["打开相册", GALLERY],
+  ["open the gallery", GALLERY]
+];
+
+describe("device phrasings", () => {
+  it.each(DIRECT)("%s", (text, expected) => {
+    const command = extractDeviceCommand(text);
+    if (expected === null) expect(command).toBeNull();
+    else expect(command).toMatchObject(expected);
+  });
+});
+
+/** Said right after something was switched on: "it" is the thing that is on. */
+const AFTER: Array<[string, string, Expected]> = [
+  ["打开手电筒", "Turn it off.", TORCH_OFF],
+  ["打开手电筒", "turn it off please", TORCH_OFF],
+  ["打开手电筒", "switch it off", TORCH_OFF],
+  ["能帮我打开灯吗?", "好嘞,那你现在帮我把它关。", TORCH_OFF],
+  ["打开手电筒", "关掉它", TORCH_OFF],
+  ["打开手电筒", "关了吧", TORCH_OFF],
+  ["打开手电筒", "把它关掉", TORCH_OFF],
+  ["打开手电筒", "关掉", TORCH_OFF],
+  ["打开手电筒", "可以关了", TORCH_OFF],
+  ["打开手电筒", "ok, off", TORCH_OFF],
+  ["开始录像", "Turn it off", RECORD_STOP],
+  ["开始录像", "停一下", RECORD_STOP],
+  ["开始录像", "stop it", RECORD_STOP],
+  // "Stop" is also how one cuts the assistant short: it does not stop the music.
+  ["播放音乐", "stop it", null],
+  ["播放音乐", "停一下", null],
+  ["打开手电筒", "stop", null],
+  ["播放音乐", "关掉", PAUSE],
+  ["播放音乐", "turn it off", PAUSE]
+];
+
+describe("device phrasings that refer back", () => {
+  it.each(AFTER)("after %s: %s", (first, then, expected) => {
+    const context = new DeviceActivityContext();
+    const command = context.commandFor(first, "ios")!;
+    context.reconcile(context.track(command), { status: "ok" });
+    const next = context.commandFor(then, "ios");
+    if (expected === null) expect(next).toBeNull();
+    else expect(next).toMatchObject(expected);
+  });
+
+  it("turns back on what was just turned off", () => {
+    const context = new DeviceActivityContext();
+    for (const text of ["打开手电筒", "关闭手电筒"]) {
+      const command = context.commandFor(text, "ios")!;
+      context.reconcile(context.track(command), { status: "ok" });
+    }
+    expect(context.commandFor("turn it back on", "ios")).toMatchObject(TORCH_ON);
+    expect(context.commandFor("再打开", "ios")).toMatchObject(TORCH_ON);
+    expect(context.commandFor("把它打开", "ios")).toMatchObject(TORCH_ON);
+  });
+
+  it("acts on nothing when nothing was switched on", () => {
+    const context = new DeviceActivityContext();
+    expect(context.commandFor("Turn it off.", "ios")).toBeNull();
+    expect(context.commandFor("关掉它", "ios")).toBeNull();
+  });
+});

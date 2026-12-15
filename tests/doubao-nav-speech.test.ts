@@ -1648,3 +1648,67 @@ describe.each(["ios", "android", "web"])("%s in English", (platform) => {
     await controller.close();
   });
 });
+
+describe("what the wearer asks of the device, as they say it (the torch that would not go off)", () => {
+  const commands = (send: ReturnType<typeof vi.fn>) =>
+    clientEvents(send).filter((event) => event.type === "device.command");
+  const agentLines = (send: ReturnType<typeof vi.fn>) =>
+    clientEvents(send)
+      .filter((event) => event.type === "transcript" && event.speaker === "agent" && event.final)
+      .map((event) => event.text);
+  async function torchOn(
+    controller: AgentSessionController,
+    upstream: InstanceType<typeof MockWebSocket>,
+    send: ReturnType<typeof vi.fn>
+  ) {
+    await riderTurn(upstream, "Max 能帮我打开灯吗?");
+    const commandId = captureDeviceCommandId(send, "torch.set");
+    await controller.handleMessage(
+      Buffer.from(JSON.stringify({ type: "device.result", commandId, status: "ok" })),
+      false
+    );
+  }
+
+  it.each(["Max 能帮我把手电筒关吗?", "Max turn it off.", "Max 好嘞,那你现在帮我把它关。"])(
+    "turns the torch off for %s",
+    async (words) => {
+      stubWeatherFetch();
+      const { controller, send, upstream } = await startSession("android");
+      await torchOn(controller, upstream, send);
+      await riderTurn(upstream, words);
+      expect(commands(send).map((event) => event.args)).toEqual([{ on: true }, { on: false }]);
+      await controller.close();
+    }
+  );
+
+  it("sends what the user asked for when only the reply put it in words the relay knows", async () => {
+    stubWeatherFetch();
+    const { controller, send, upstream } = await startSession("android");
+    await riderTurn(upstream, "Max 帮我把灯弄灭");
+    expect(commands(send)).toEqual([]);
+    await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { text: "好的,正在关闭手电筒,马上就好。" }));
+    expect(commands(send)).toMatchObject([{ action: "torch.set", args: { on: false } }]);
+    await controller.close();
+  });
+
+  it("says a claimed action was not done when nobody asked for one", async () => {
+    stubWeatherFetch();
+    const { controller, send, upstream } = await startSession("android");
+    await riderTurn(upstream, "Max 今天风好大");
+    await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { text: "好的,正在帮你拨打电话给妈妈。" }));
+    expect(commands(send)).toEqual([]);
+    expect(agentLines(send)).toContain("我刚才没有真的执行这个操作，请再说一遍。");
+    expect(agentLines(send)).not.toContain("好的,正在帮你拨打电话给妈妈。");
+    await controller.close();
+  });
+
+  it("leaves the reply alone when the words sent the command", async () => {
+    stubWeatherFetch();
+    const { controller, send, upstream } = await startSession("android");
+    await riderTurn(upstream, "Max 关闭手电筒");
+    await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { text: "好的,正在关闭手电筒。" }));
+    expect(commands(send)).toHaveLength(1);
+    expect(agentLines(send)).not.toContain("我刚才没有真的执行这个操作，请再说一遍。");
+    await controller.close();
+  });
+});

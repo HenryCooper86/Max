@@ -32,9 +32,8 @@ export type DeviceActionTier = "low" | "high";
 
 export type DeviceActionStatus = "ok" | "failed" | "denied" | "unsupported";
 
-/** Not exported: no consumer names this type today — they go through
- *  `IntentExtractor`. Export it when a second extractor needs it. */
-type DeviceCommand =
+/** One device action with its arguments: what the relay sends as `device.command`. */
+export type DeviceCommand =
   | { action: "torch.set"; args: { on: boolean } }
   | { action: "volume.set"; args: { direction: "up" | "down" } }
   | { action: "music.control"; args: { control: "play" | "pause" | "next" | "previous"; app?: string } }
@@ -124,95 +123,174 @@ const PLATFORM_RESTRICTED_ACTIONS: Partial<Record<DeviceActionName, readonly str
  */
 export function extractDeviceCommandForPlatform(text: string, platform: string | undefined): DeviceCommand | null {
   const command = extractDeviceCommand(text);
-  if (!command) return null;
-  const allowedPlatforms = PLATFORM_RESTRICTED_ACTIONS[command.action];
-  if (allowedPlatforms && !allowedPlatforms.includes(platform ?? "")) return null;
-  return command;
+  return command && actionAllowedOn(command.action, platform) ? command : null;
+}
+
+/** Whether a client on `platform` acts on `action` (see PLATFORM_RESTRICTED_ACTIONS). */
+export function actionAllowedOn(action: DeviceActionName, platform: string | undefined): boolean {
+  const allowedPlatforms = PLATFORM_RESTRICTED_ACTIONS[action];
+  return !allowedPlatforms || allowedPlatforms.includes(platform ?? "");
 }
 
 export type DeviceActivityIntent = {
-  target: "recording" | "navigation";
+  target: "torch" | "recording" | "navigation" | "music";
   active: boolean;
 };
 
-const CONTEXTUAL_CANCEL_ZH =
-  /^(?:(?:max|马克斯|麦克斯)[\s,，]*)?(?:(?:那?好(?:的)?|嗯|行|可以)[\s,，]*)*(?:请|麻烦)?(?:帮我)?(?:取消|停(?:止|一下)?|关掉|关闭)(?:它|这个|一下)?$/i;
-const CONTEXTUAL_CANCEL_EN =
-  /^(?:max[\s,]*)?(?:(?:okay|ok|sure)[\s,]*)?(?:please\s+)?(?:cancel(?:\s+(?:it|that))?|stop(?:\s+(?:it|that))?|turn\s+(?:it|that)\s+off)(?:\s+please)?$/i;
+/** Words around a short follow-up that change nothing about what it asks: a name, a yes, a please, a now. */
+const FOLLOW_UP_FILLER =
+  /^(?:max|马克斯|麦克斯|好嘞|好吧|好的?|嗯+|行|那|那你|你|现在|可以|请|麻烦你?|帮我|给我|ok(?:ay)?|sure|yes|yeah|please|now|then|and|alright|right)(?:[\s,，。.!！]+|(?=[\u4e00-\u9fff]))/i;
+
+/** "关掉它", "把它关了", "turn it off": end whatever was started last. */
+const FOLLOW_UP_OFF_ZH =
+  /^(?:把|将)?(?:它|这个|那个)?(?:给)?(?:关掉|关闭|关上|关了|关一下|关下|关|熄灭|灭掉|灭了)(?:它|这个|那个|掉)?(?:吧|了|啦|呀|啊)?$/;
+const FOLLOW_UP_OFF_EN =
+  /^(?:(?:turn|switch|shut|put|flip)\s+(?:it|that|this)\s+off|(?:turn|switch|shut)\s+off(?:\s+(?:it|that|this))?|off)(?:\s+(?:please|now|again))*$/i;
+/** "停一下", "取消", "stop it": said to end a recording or a route, but also to cut the assistant short, so
+ *  it never reaches the music or the light. */
+const FOLLOW_UP_STOP_ZH =
+  /^(?:把|将)?(?:它|这个|那个)?(?:给)?(?:停掉|停止|停一下|停下|停了|停|取消)(?:它|这个|那个|掉)?(?:吧|了|啦|呀|啊)?$/;
+const FOLLOW_UP_STOP_EN = /^(?:stop|cancel|end)(?:\s+(?:it|that|this))?(?:\s+(?:please|now))*$/i;
+/** "再打开", "把它打开", "turn it back on": start again what was ended last. */
+const FOLLOW_UP_ON_ZH =
+  /^(?:再|重新)?(?:把|将)?(?:它|这个|那个)?(?:给)?(?:再|重新)?(?:打开|开开|开启|开一下|开)(?:它|这个|那个)?(?:吧|了|啦|呀|啊)?$/;
+const FOLLOW_UP_ON_EN =
+  /^(?:(?:turn|switch|put|flip)\s+(?:it|that|this)\s+(?:back\s+)?on|(?:turn|switch)\s+(?:it\s+)?back\s+on|on\s+again)(?:\s+(?:please|now|again))*$/i;
+
+/** The words of a follow-up once its fillers are gone, or "" when nothing is left. */
+function followUpCore(text: string): string {
+  let rest = text
+    .trim()
+    .replace(/[。！!？?.]+$/g, "")
+    .trim();
+  for (let previous = ""; previous !== rest;) {
+    previous = rest;
+    rest = rest.replace(FOLLOW_UP_FILLER, "").trim();
+  }
+  return rest.replace(/[\s,，]+$/g, "");
+}
 
 /**
- * Resolves short follow-ups such as “帮我取消” against device state that the
- * relay learned from real device results. A bare cancel with no active target
- * remains ordinary conversation; guessing a start/stop target would be worse
- * than asking the rider to name it.
+ * Resolves short follow-ups such as "帮我取消", "把它关了" or "turn it back on" against device state the
+ * relay learned from real device results. A follow-up with nothing to refer to remains ordinary
+ * conversation; guessing a target would be worse than asking the user to name it.
  *
- * A start is considered a candidate as soon as it is dispatched so an
- * immediate cancel can still stop hardware whose success response is delayed
- * or lost. Failure reconciliation removes that candidate, except for the
- * honest “already recording” result, which proves the target is active.
+ * A start is considered a candidate as soon as it is dispatched, so an immediate "turn it off" can still
+ * reach hardware whose success response is delayed or lost. Failure reconciliation removes that candidate,
+ * except for the honest "already recording" result, which proves the target is active.
  */
 export class DeviceActivityContext {
   private readonly active: Record<DeviceActivityIntent["target"], boolean> = {
+    torch: false,
     recording: false,
-    navigation: false
+    navigation: false,
+    music: false
   };
+  /** Targets in the order last acted on, latest last, whether now on or off. */
   private recent: DeviceActivityIntent["target"][] = [];
+  /** What each target was last asked to be, until its result says what it is. */
+  private readonly asked: Partial<Record<DeviceActivityIntent["target"], boolean>> = {};
 
   commandFor(text: string, platform: string | undefined): DeviceCommand | null {
     const direct = extractDeviceCommandForPlatform(text, platform);
     if (direct) return direct;
 
-    const normalized = text.trim().replace(/[。！!？?]+$/g, "");
-    if (!CONTEXTUAL_CANCEL_ZH.test(normalized) && !CONTEXTUAL_CANCEL_EN.test(normalized)) return null;
-
-    const target = [...this.recent].reverse().find((candidate) => this.active[candidate]);
-    if (target === "recording") return { action: "camera.record", args: { start: false } };
-    if (target === "navigation") return { action: "navigation.stop", args: {} };
+    const core = followUpCore(text);
+    if (!core) return null;
+    const off = FOLLOW_UP_OFF_ZH.test(core) || FOLLOW_UP_OFF_EN.test(core);
+    const stop = !off && (FOLLOW_UP_STOP_ZH.test(core) || FOLLOW_UP_STOP_EN.test(core));
+    if (off || stop) {
+      const target = [...this.recent]
+        .reverse()
+        .find(
+          (candidate) => this.active[candidate] && (off || candidate === "recording" || candidate === "navigation")
+        );
+      if (target === "torch") return { action: "torch.set", args: { on: false } };
+      if (target === "recording") return { action: "camera.record", args: { start: false } };
+      if (target === "navigation") return { action: "navigation.stop", args: {} };
+      if (target === "music") return { action: "music.control", args: { control: "pause" } };
+      return null;
+    }
+    if (FOLLOW_UP_ON_ZH.test(core) || FOLLOW_UP_ON_EN.test(core)) {
+      // Only what starts again without being told more: a recording or a route needs words of its own.
+      const target = this.recent.at(-1);
+      if (!target || this.active[target]) return null;
+      if (target === "torch") return { action: "torch.set", args: { on: true } };
+      if (target === "music") return { action: "music.control", args: { control: "play" } };
+    }
     return null;
   }
 
+  /** Whether the device is already as `command` would leave it, as far as its results have said. */
+  alreadyAs(command: DeviceCommand): boolean {
+    const intent = activityOf(command);
+    if (!intent || !this.recent.includes(intent.target)) return false;
+    return (this.asked[intent.target] ?? this.active[intent.target]) === intent.active;
+  }
+
+  /** The action of the thing last switched on or off, for a user who says "it". */
+  lastSwitched(): DeviceActionName | undefined {
+    const target = this.recent.at(-1);
+    return target === undefined ? undefined : TARGET_ACTIONS[target];
+  }
+
   track(command: DeviceCommand): DeviceActivityIntent | undefined {
-    const intent: DeviceActivityIntent | undefined =
-      command.action === "camera.record"
-        ? { target: "recording", active: command.args.start }
-        : command.action === "navigation.start"
-          ? { target: "navigation", active: true }
-          : command.action === "navigation.stop"
-            ? { target: "navigation", active: false }
-            : undefined;
+    const intent = activityOf(command);
     if (!intent) return undefined;
 
     this.touch(intent.target);
+    this.asked[intent.target] = intent.active;
     if (intent.active) this.active[intent.target] = true;
     return intent;
   }
 
   reconcile(intent: DeviceActivityIntent | undefined, result: { status: DeviceActionStatus; reason?: string }): void {
     if (!intent) return;
+    delete this.asked[intent.target];
     if (result.status === "ok") {
-      this.setActive(intent.target, intent.active);
+      this.active[intent.target] = intent.active;
+      this.touch(intent.target);
       return;
     }
 
     if (intent.active) {
       const provenActive = intent.target === "recording" && result.reason === "camera.recording";
-      this.setActive(intent.target, provenActive);
+      this.active[intent.target] = provenActive;
       return;
     }
 
     if (result.reason === "camera.notRecording" || result.reason === "navigation.notActive") {
-      this.setActive(intent.target, false);
+      this.active[intent.target] = false;
     }
   }
 
   private touch(target: DeviceActivityIntent["target"]): void {
     this.recent = [...this.recent.filter((candidate) => candidate !== target), target];
   }
+}
 
-  private setActive(target: DeviceActivityIntent["target"], active: boolean): void {
-    this.active[target] = active;
-    if (active) this.touch(target);
-    else this.recent = this.recent.filter((candidate) => candidate !== target);
+const TARGET_ACTIONS: Record<DeviceActivityIntent["target"], DeviceActionName> = {
+  torch: "torch.set",
+  recording: "camera.record",
+  navigation: "navigation.stop",
+  music: "music.control"
+};
+
+function activityOf(command: DeviceCommand): DeviceActivityIntent | undefined {
+  switch (command.action) {
+    case "torch.set":
+      return { target: "torch", active: command.args.on };
+    case "camera.record":
+      return { target: "recording", active: command.args.start };
+    case "navigation.start":
+      return { target: "navigation", active: true };
+    case "navigation.stop":
+      return { target: "navigation", active: false };
+    case "music.control":
+      // Skipping a track keeps the music playing.
+      return { target: "music", active: command.args.control !== "pause" };
+    default:
+      return undefined;
   }
 }
 
@@ -280,21 +358,12 @@ const commandIn = (raw: string): DeviceCommand | null => {
     if (pattern.test(raw)) return { action: "call.dial", args: { number } };
   }
 
-  // Chinese and English are kept as separate patterns: a single combined one
-  // would need a gap wide enough for "turn on *the* flashlight", and that same
-  // gap makes the Chinese side over-match ("开车的时候灯光暗").
-  if (
-    /(打开|开启|开|亮起).{0,4}(手电筒|手电|照明|灯光|灯)/.test(raw) ||
-    /(turn|switch|put)\s+on\s+(the\s+)?(flash\s?light|torch)/i.test(raw)
-  ) {
-    return { action: "torch.set", args: { on: true } };
-  }
-  if (
-    /(关闭|关掉|关|熄灭).{0,4}(手电筒|手电|照明|灯光|灯)/.test(raw) ||
-    /(turn|switch|put|power)\s+off\s+(the\s+)?(flash\s?light|torch)/i.test(raw)
-  ) {
-    return { action: "torch.set", args: { on: false } };
-  }
+  // "开始录像了吗", "灯关了没有": a question about how things are, which the model answers from the
+  // device results it was told. Acting on it would start what was only asked about.
+  if (STATE_QUESTION.test(raw) && !POLITE_REQUEST.test(raw)) return null;
+
+  const torch = matchTorch(raw);
+  if (torch) return torch;
 
   if (/(大声|响一点|声音.{0,2}大|调大|louder|speak up|volume up)/i.test(raw)) {
     return { action: "volume.set", args: { direction: "up" } };
@@ -371,6 +440,58 @@ export const extractDeviceCommand: IntentExtractor = (text) => {
   return first ?? { action: "sms.compose", args: { name: sms.name, body: sms.body } };
 };
 
+const STATE_QUESTION = /(?:了|着)(?:吗|么|没有?)[?？。.!！\s]*$/;
+/** "可以开始录像了吗", "能帮我把灯关了吗": asked for, politely. */
+const POLITE_REQUEST = /(能|可以|帮我|请|麻烦)/;
+
+/** What lights the way: the phone's flashlight, which a helmet's wearer calls the light. */
+const LIGHT_ZH = "(?:手电筒|手电|闪光灯|照明灯|照明|灯光|灯)";
+const LIGHT_EN = "(?:flash\\s?light|torch|lights?)";
+const OWNER_EN = "(?:the|my|your|that|this)\\s+";
+const LIGHT_ON_ZH = "(?:打开|开开|开启|点亮|开一下|开下|开了|开)";
+const LIGHT_OFF_ZH = "(?:关掉|关闭|关上|关了|关一下|关下|关|熄灭|熄掉|灭掉|灭了)";
+const torchPatterns = (on: boolean): RegExp[] => {
+  const verbZh = on ? LIGHT_ON_ZH : LIGHT_OFF_ZH;
+  const particle = on ? "on" : "off";
+  const verbEn = on ? "(?:turn|switch|put|flip)" : "(?:turn|switch|shut|put|flip)";
+  return [
+    // 打开手电筒, 开一下灯, 关灯: the verb straight before the light (a gap would read "开车的时候灯光暗").
+    new RegExp(
+      `(?:${on ? "打开|开启|点亮|亮起|开" : "关闭|关掉|关上|关|熄灭|熄"})(?:一下|下)?(?:我的|那个|这个)?${LIGHT_ZH}`
+    ),
+    // 把手电筒关掉, 帮我把灯打开一下, 手电筒关一下, 灯关了吧. Not a report ("我把灯关了", "他把灯打开了"),
+    // a description ("灯开着呢", "这个灯开得好亮") or words passed on ("…说把灯关了").
+    new RegExp(
+      `(?:^|(?<![他她说讲]|(?<![帮给])我)(?:把|将)|帮我|请)(?:那个|这个|我的)?${LIGHT_ZH}(?:给)?${verbZh}(?![着得])`
+    ),
+    // turn on the flashlight, turn the flashlight on, switch my torch on
+    new RegExp(`\\b${verbEn}\\s+${particle}\\s+(?:${OWNER_EN})?${LIGHT_EN}\\b`, "i"),
+    new RegExp(`\\b${verbEn}\\s+(?:${OWNER_EN})?${LIGHT_EN}\\s+${particle}\\b`, "i"),
+    // flashlight off, torch on please
+    new RegExp(
+      `^(?:(?:max|hey|ok(?:ay)?|please)[\\s,]+)*(?:${OWNER_EN})?${LIGHT_EN}\\s+${particle}(?:[\\s,]+(?:please|now|max))*[\\s.!。！]*$`,
+      "i"
+    ),
+    ...(on ? [] : [/\b(?:kill|cut|power\s+off|shut\s+down)\s+(?:the\s+|my\s+)?(?:flash\s?light|torch|lights?)\b/i])
+  ];
+};
+const TORCH_ON = torchPatterns(true);
+const TORCH_OFF = torchPatterns(false);
+/** "手电筒开着吗", "灯关了没", "is the flashlight on?": asking how it is, not asking for it. */
+const TORCH_STATE_QUESTION =
+  /(?:开|关|亮|灭)(?:着|了)(?:吗|么|没|没有)|^(?:is|are|was|were|did|does|has)\b[^?]*(?:flash\s?light|torch|lights?)/i;
+
+/** Words for someone else: a message dictated, or something to tell a person ("…说把灯关了"). */
+const PASSED_ON = /(短信|消息|信息|打电话|告诉|跟[^，,。]{1,8}说|给[^，,。]{1,8}说|\b(?:text|message|tell|call)\b)/i;
+
+function matchTorch(raw: string): DeviceCommand | null {
+  if ((TORCH_STATE_QUESTION.test(raw) && !POLITE_REQUEST.test(raw)) || PASSED_ON.test(raw)) return null;
+  // Off first: "把灯关了" holds 灯 and 了, and nothing in an off request reads as on.
+  if (TORCH_OFF.some((pattern) => pattern.test(raw))) return { action: "torch.set", args: { on: false } };
+  if (TORCH_ON.some((pattern) => pattern.test(raw))) return { action: "torch.set", args: { on: true } };
+  return null;
+}
+
 const GALLERY_REF = /(我|刚|刚才).{0,4}(拍|录)的/;
 const GALLERY_ACTION = /(看看|描述|讲讲)|\b(describe|show( me)?|look at|check)\b/i;
 const GALLERY_QUESTION = /(是什么|什么样|写的什么|写着什么|有什么|有没有)/;
@@ -417,7 +538,9 @@ function matchCamera(raw: string): DeviceCommand | null {
   // audio-only recorder, while Doubao ASR commonly substitutes it for 录像.
   if (
     /(停止|结束|暂停|关闭|关掉|停一下|停下|停)(?!车).{0,3}(录像|录制|录影|录音|摄像|拍视频|视频|拍摄)/.test(raw) ||
-    /(stop|end|finish|pause)\s+(the\s+|this\s+)?(video|recording|filming|record)/i.test(raw)
+    /(stop|end|finish|pause)\s+(the\s+|this\s+)?(video|recording|filming|record)/i.test(raw) ||
+    // 把录像停了, 录像停一下
+    /(?:^|把|将|帮我)(?:录像|录制|录影|视频)(?:给)?(?:停了|停掉|停一下|停下|停止|关了|关掉|结束)/.test(raw)
   ) {
     return { action: "camera.record", args: { start: false } };
   }
@@ -428,6 +551,8 @@ function matchCamera(raw: string): DeviceCommand | null {
   if (
     /(开始)?(录像|录制|录影|录个?视频|录一段|拍摄?一?(个|段|条)?视频)/.test(raw) ||
     /开始.{0,2}拍摄/.test(raw) ||
+    // No audio-only recorder: ASR hears 录音 for 录像 (the stop grammar accepts it too).
+    /开始.{0,2}录音/.test(raw) ||
     /(start\s+recording|(record|shoot|film|take)\s+(a\s+)?video)/i.test(raw)
   ) {
     return { action: "camera.record", args: { start: true } };
@@ -452,7 +577,7 @@ function matchCamera(raw: string): DeviceCommand | null {
   ) {
     return { action: "camera.look", args: {} };
   }
-  if (/(拍照|拍个?照|拍张?照片?|照相)/.test(raw) || /take\s+a\s+(photo|picture|pic)/i.test(raw)) {
+  if (/(拍照|拍个?照|拍张?照片?|照相)/.test(raw) || /(take|snap|shoot)\s+a\s+(photo|picture|pic)/i.test(raw)) {
     return { action: "camera.photo", args: {} };
   }
   if (/(打开|查看|看看).{0,3}(相册|图库|照片墙)/.test(raw) || /(open|show)\s+(the\s+)?(gallery|album)/i.test(raw)) {
@@ -477,7 +602,7 @@ function matchMusic(raw: string): DeviceCommand | null {
   else if (/(上一首|上一曲|previous (track|song)|\bprevious\s+(?:on\s+|in\s+)?qq\s*(音乐|music))/i.test(raw))
     control = "previous";
   else if (
-    /(暂停|停一下|停止|取消|关闭|\b(?:pause|stop|cancel|close)\b)/i.test(raw) &&
+    /(暂停|停一下|停止|取消|关闭|关掉|关了|关上|\b(?:pause|stop|cancel|close|turn\s+off|switch\s+off)\b)/i.test(raw) &&
     /(音乐|歌|music|song|playback)/i.test(raw)
   )
     control = "pause";
@@ -912,7 +1037,8 @@ export class PendingDeviceCommands {
 }
 
 function matchCall(raw: string): DeviceCommand | null {
-  const zh = /(?:打电话给|打给|呼叫|拨给)\s*(?<name>[^\s，,。]{1,12})/.exec(raw);
+  // The name ends where what to say begins: "打电话给妈妈说…".
+  const zh = /(?:打电话给|打给|呼叫|拨给)\s*(?<name>[^\s，,。说]{1,12})/.exec(raw);
   if (zh?.groups?.name) {
     const name = clean(zh.groups.name);
     if (name) return { action: "call.dial", args: { name } };

@@ -404,6 +404,50 @@ describe("live voice session", () => {
     expect(ttsFallback).toHaveBeenCalledOnce();
   });
 
+  it("turns off the torch it turned on, however the wearer says so", async () => {
+    for (const words of ["Max，能帮我把手电筒关吗?", "Max, turn it off.", "Max 好嘞,那你现在帮我把它关。"]) {
+      const { client, provider, engine } = await open("manual-capable");
+      engine().events.onSpeechStarted();
+      engine().events.onRiderTranscript("Max，打开手电筒", true);
+      const on = client.of("device.command")[0]!;
+      await provider.deviceResult?.({ type: "device.result", commandId: on.commandId as string, status: "ok" });
+      engine().events.onSpeechStarted();
+      engine().events.onRiderTranscript(words, true);
+      expect(
+        client.of("device.command").map((command) => command.args),
+        words
+      ).toEqual([{ on: true }, { on: false }]);
+      await provider.close();
+    }
+  });
+
+  it("does what the reply says it does when the wearer asked for it in other words", async () => {
+    const { client, provider, engine } = await open("manual-capable");
+    engine().events.onSpeechStarted();
+    engine().events.onRiderTranscript("Max，帮我把灯弄灭", true);
+    expect(client.of("device.command")).toEqual([]);
+    engine().events.onResponseStarted();
+    engine().events.onAgentText("好的，正在关闭手电筒。");
+    expect(client.of("device.command")).toMatchObject([{ action: "torch.set", args: { on: false } }]);
+    await provider.close();
+  });
+
+  it("says a claimed action was not done, and never dials on the model's word", async () => {
+    const { client, provider, engine } = await open("manual-capable");
+    engine().events.onSpeechStarted();
+    engine().events.onRiderTranscript("Max，今天风好大", true);
+    engine().events.onResponseStarted();
+    engine().events.onAgentText("好的，正在帮你拨打电话给妈妈。");
+    expect(client.of("device.command")).toEqual([]);
+    expect(engine().cancelled).toBe(1);
+    expect(client.of("transcript").at(-1)).toMatchObject({
+      speaker: "agent",
+      text: "我刚才没有真的执行这个操作，请再说一遍。",
+      final: true
+    });
+    await provider.close();
+  });
+
   it("dispatches device actions and corrects the reply when one fails", async () => {
     const { client, provider, engine } = await open("manual-capable");
     engine().events.onSpeechStarted();

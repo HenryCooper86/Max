@@ -16,6 +16,15 @@
   `PUBLIC_DEMO_CONCURRENT`). The relay enforces every limit and keeps no recording or transcript. The assistant is told that
   it does not know where the visitor is, and gives no weather. Off by default. See
   [the public demo](docs/configuration.md#public-demo).
+- **Phone actions do what was asked, and Max no longer says it did what it did not.** Asked to switch the torch off
+  as people do ("能帮我把手电筒关吗", "把它关了", "turn it off", "turn the flashlight off"), the relay sent
+  nothing, and the model said it was done. The relay now understands these, and many more ways of asking for every
+  action, in English and Chinese; "it" also means the torch or the music; and "turn it back on" turns on again what
+  was just turned off.
+  - A reply that says it did something on the device that was not sent is caught. Where the user asked for it and the
+    action is harmless (the torch, music, volume, a photo, a recording), the relay does it, and the device's result is
+    heard instead. Anything else, such as a call, is cut off, and the user is told it was not done.
+  - "开车的时候灯光暗" no longer turns the torch on, and "开始录像了吗" no longer starts a recording.
 - **No made-up weather.** A user who shared no location got the weather of a place built into the relay (Seoul), and the
   assistant could call it the weather where they are. There is now no weather until the app sends a location, and the
   assistant says so. `DEFAULT_RIDER_LAT` and `DEFAULT_RIDER_LON` still set a place for such users; its weather is

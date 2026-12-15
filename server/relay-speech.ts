@@ -79,6 +79,8 @@ const LINES: Record<string, string> = {
   "已取消关机。": "Shutdown cancelled.",
   "好的，10秒后关机；说取消关机可以撤销。": "OK, shutting down in 10 seconds. Say cancel shutdown to stop it.",
   "我看看…": "Let me look…",
+  // server/device-claims.ts: the model claimed an action that was not done.
+  "我刚才没有真的执行这个操作，请再说一遍。": "I didn't actually do that. Please ask me again.",
   "手电筒开了。": "Torch on.",
   "手电筒关了。": "Torch off.",
   "音量调大了。": "Volume up.",

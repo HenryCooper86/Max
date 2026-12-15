@@ -43,7 +43,8 @@ import {
   deviceSuccessSpeech,
   reconcileDeviceResult,
   type DeviceActionName,
-  type DeviceActionStatus
+  type DeviceActionStatus,
+  type DeviceCommand
 } from "../device-actions";
 import { createHazardInjector } from "../hazard-injector";
 import { createLogger, type Logger } from "../logger";
@@ -77,6 +78,7 @@ import {
   type SessionMemory
 } from "../../shared/session";
 import { buildPreviousConversationPrompt } from "../user-memory";
+import { judgeDeviceClaim, UNDONE_LINE } from "../device-claims";
 import { navFabricationGuard } from "../nav-fabrication-guard";
 import { NAV_FABRICATION_CLEAR_DETAIL } from "../../shared/nav-fabrication";
 
@@ -705,6 +707,20 @@ export function createDoubaoProvider(
     },
     suppressItem: (itemId) => suppressedItemIds.add(itemId)
   });
+  // The same handling for a reply that says it did something on the device the relay never sent
+  // (server/device-claims.ts). What the user asked for and is harmless is sent instead (judgeClaim).
+  const deviceClaimGuard = navFabricationGuard({
+    routeActive: () => false,
+    truncateReply: () => truncateInterruptedReply(),
+    clearPendingAudio: () => clearUndecidedTtsAudio(),
+    clearClientPlayback: () => clearClientPlaybackForFabrication(),
+    speakHonestLine: (text) => speakFabricationGuardLine(text),
+    suppressItem: (itemId) => suppressedItemIds.add(itemId),
+    detect: (text) => judgeClaim(text),
+    line: () => UNDONE_LINE
+  });
+  /** This turn's words: acted on yet (a claim before that waits for them), and whether they sent a command. */
+  let claimTurn = { actedOn: false, commanded: false };
   let deviceExpiryTimer: NodeJS.Timeout | undefined;
   const ordinarySpeechWaiters = new Set<() => void>();
   let rideContext: RideContext = { mode: "ride", scenario: "commute" };
@@ -1456,6 +1472,7 @@ export function createDoubaoProvider(
     if (general) return;
     // Where no location can be shared, the model says that it does not know.
     if (asksCurrentLocation(text) && !placeUnknown) {
+      claimTurn.commanded = true;
       cutCurrentReply();
       fallbackSpoke = true;
       releaseOrdinarySpeechWaiters();
@@ -1472,7 +1489,11 @@ export function createDoubaoProvider(
       return;
     }
     const command = deviceActivity.commandFor(text, sessionPlatform);
-    if (!command) return;
+    if (command) issueDeviceCommand(command);
+  }
+
+  function issueDeviceCommand(command: DeviceCommand): void {
+    claimTurn.commanded = true;
     const activity = deviceActivity.track(command);
     const issued = pendingDeviceCommands.issue(
       command.action,
@@ -1888,11 +1909,47 @@ export function createDoubaoProvider(
    *  flushUndecidedTtsAudio's call sites), since a reply can have no further
    *  TtsSentence/ChatResponse delta after that point for this function to
    *  catch it on. */
-  function inspectForFabrication(text: string): boolean {
-    if (!fabricationGuard.inspectSentence(text, currentReplyId)) return false;
+  /** `sentence`: whole sentences (TtsSentence), the only text a device claim is judged on: a part of
+   *  one ("好的，我帮你打开手电…") can turn out to be an offer by its end. */
+  function inspectForFabrication(text: string, sentence = true): boolean {
+    // Already suppressed: the rest of the reply is too, and its one honest line is said or due.
+    if (fabricationSuppressed) return true;
+    const guard =
+      sentence && deviceClaimGuard.inspectSentence(text, currentReplyId)
+        ? deviceClaimGuard
+        : fabricationGuard.inspectSentence(text, currentReplyId)
+          ? fabricationGuard
+          : undefined;
+    if (!guard) return false;
     fabricationSuppressed = true;
     deleteSuppressedTurns();
-    if (replyIsAddressed()) fabricationGuard.announceIfDetected();
+    if (replyIsAddressed()) guard.announceIfDetected();
+    return true;
+  }
+
+  /** Whether the reply so far claims a device action nobody did: one the user asked for is done now.
+   *  Before the turn's words were acted on there is nothing to judge it against: it is judged then. */
+  function judgeClaim(text: string): boolean {
+    // One honest line a reply: navigation's guard has spoken for this one.
+    if (general || !claimTurn.actedOn || claimTurn.commanded || fabricationSuppressed) return false;
+    const judgement = judgeDeviceClaim({
+      reply: text,
+      userText: riderTurnText,
+      commanded: claimTurn.commanded,
+      platform: sessionPlatform,
+      alreadyAs: (command) => deviceActivity.alreadyAs(command),
+      lastSwitched: deviceActivity.lastSwitched()
+    });
+    if (judgement.kind === "none") return false;
+    log.info("reply claimed a device action the user's words did not send", {
+      action: judgement.command.action,
+      done: judgement.kind === "act"
+    });
+    if (judgement.kind === "act") {
+      // Its result replaces the reply, as for a command the words sent themselves.
+      issueDeviceCommand(judgement.command);
+      return false;
+    }
     return true;
   }
 
@@ -2250,6 +2307,8 @@ export function createDoubaoProvider(
           ttsEndedBeforeWakeDecision = false;
           fabricationSuppressed = false;
           fabricationGuard.beginReply();
+          deviceClaimGuard.beginReply();
+          claimTurn = { actedOn: false, commanded: false };
           fallbackSpoke = false;
           riderTurnText = "";
           // riderTurnFinalized stays as it is: no turn of the rider's is in flight (isSpeechOpen).
@@ -2304,6 +2363,7 @@ export function createDoubaoProvider(
           // not have been announced yet. See inspectForFabrication's doc
           // comment; announceIfDetected() is a no-op otherwise.
           fabricationGuard.announceIfDetected();
+          deviceClaimGuard.announceIfDetected();
           forwardTtsAudio(frame.payload);
           return;
         }
@@ -2407,6 +2467,8 @@ export function createDoubaoProvider(
           sentThinkingStatus = false;
           fabricationSuppressed = false;
           fabricationGuard.beginReply();
+          deviceClaimGuard.beginReply();
+          claimTurn = { actedOn: false, commanded: false };
           fallbackSpoke = false;
           replyCut = false;
           riderTurnText = "";
@@ -2476,6 +2538,7 @@ export function createDoubaoProvider(
               // since no further TtsSentence/ChatResponse delta is guaranteed
               // to arrive after this to trigger it otherwise.
               fabricationGuard.announceIfDetected();
+              deviceClaimGuard.announceIfDetected();
               sendClient({ type: "status", state: "asr", detail: `豆包听到：${text}` });
               sendClient(transcriptEvent(riderDelivery, "rider", text, { final: false }));
               riderCaptionShown = text;
@@ -2508,7 +2571,7 @@ export function createDoubaoProvider(
             // inspectForFabrication's doc comment for why suppression must
             // not wait on the wake decision, only the honest line's own
             // audibility (handled inside inspectForFabrication) does.
-            if (inspectForFabrication(chatText)) return;
+            if (inspectForFabrication(chatText, false)) return;
             if (!sentThinkingStatus && replyIsAddressed()) {
               sentThinkingStatus = true;
               sendClient({ type: "status", state: "thinking", detail: "豆包已生成回复文本" });
@@ -2648,6 +2711,9 @@ export function createDoubaoProvider(
               dispatchDeviceCommand(text);
               emitMemory();
             }
+            claimTurn.actedOn = true;
+            // What the reply already said, now that there is something to judge it against.
+            if (ttsText) inspectForFabrication(ttsText);
             flushUndecidedTtsAudio();
             // Defensive, same reasoning as the AsrResponse call site above.
             // `addressed` here is only ever true when riderTurnAddressed was
@@ -2658,6 +2724,7 @@ export function createDoubaoProvider(
             // resolution point rather than relying on exactly one being
             // reachable.
             if (!asksCurrentLocation(riderTurnText)) fabricationGuard.announceIfDetected();
+            deviceClaimGuard.announceIfDetected();
             sendClient({ type: "status", state: "ready", detail: "豆包语音识别完成" });
             if (ttsEndedBeforeWakeDecision) {
               if (pendingReplyText()) flushPendingAgentText(!receivedTtsAudio);

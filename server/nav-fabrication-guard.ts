@@ -25,6 +25,10 @@ export type NavFabricationGuardDeps = {
   /** Mark the upstream conversation item for deletion so the model does not
    *  build on its own fabrication. */
   suppressItem: (itemId: string) => void;
+  /** What a sentence is checked for, and the line said in its place. Navigation by default: the same
+   *  two-phase handling serves any claim the model has no authority to make (server/device-claims.ts). */
+  detect?: (text: string) => boolean;
+  line?: () => string;
 };
 
 /**
@@ -60,7 +64,7 @@ export function navFabricationGuard(deps: NavFabricationGuardDeps) {
      *  the half of the guard that must never wait on the wake decision.
      *  Returns true when this sentence was suppressed. */
     inspectSentence(text: string, itemId: string | undefined): boolean {
-      if (!assertsNavigation(text)) return false;
+      if (!(deps.detect ?? assertsNavigation)(text)) return false;
       // Every sentence of a fabricated reply is suppressed, but the rider
       // hears the correction once — not once per sentence, and not until
       // announceIfDetected() below confirms the reply is addressed.
@@ -88,7 +92,7 @@ export function navFabricationGuard(deps: NavFabricationGuardDeps) {
       announcedThisReply = true;
       // Ordering is load-bearing here — see clearClientPlayback's doc comment.
       deps.clearClientPlayback();
-      deps.speakHonestLine(deps.routeActive() ? ROUTE_ACTIVE_LINE : NO_ROUTE_LINE);
+      deps.speakHonestLine(deps.line ? deps.line() : deps.routeActive() ? ROUTE_ACTIVE_LINE : NO_ROUTE_LINE);
     }
   };
 }

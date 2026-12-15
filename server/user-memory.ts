@@ -97,6 +97,8 @@ const memories = new Map<string, UserConversationMemory>();
 const openTurns = new Map<string, { turnId: string }>();
 /** The profile item each user last said, while the relay runs: what "forget what I just said" forgets. Not persisted. */
 const lastSaid = new Map<string, string>();
+/** Counts the times a user's profile was cleared or an item forgotten while the relay runs: what a model read before that is not saved after. */
+const clearGenerations = new Map<string, number>();
 const REVISION_PERSIST_MS = 1_500;
 let revisionTimer: NodeJS.Timeout | undefined;
 let summarizer: UserMemorySummarizer | undefined;
@@ -449,6 +451,15 @@ function sortedNewestFirst(items: readonly ProfileItem[]): ProfileItem[] {
   return items.map((item) => ({ ...item })).sort((first, second) => second.at - first.at);
 }
 
+/** Changes whenever the user's memory is cleared, or an item or the whole profile is forgotten. */
+export function profileGeneration(userIdInput: unknown): number {
+  return clearGenerations.get(normalizeUserId(userIdInput)) ?? 0;
+}
+
+function bumpGeneration(userId: string): void {
+  clearGenerations.set(userId, (clearGenerations.get(userId) ?? 0) + 1);
+}
+
 /** What the user said about themselves, newest first. Empty for a user with no memory. */
 export function userProfile(userIdInput: unknown): ProfileItem[] {
   return sortedNewestFirst(userConversationMemory(userIdInput)?.profile ?? []);
@@ -560,6 +571,7 @@ export function removeProfileItem(userIdInput: unknown, itemId: string): boolean
   const userId = normalizeUserId(userIdInput);
   const memory = userId ? memories.get(userId) : undefined;
   if (!memory || dropProfileItems(memory, (item) => item.id === itemId) === 0) return false;
+  bumpGeneration(userId);
   memory.updatedAt = Date.now();
   persistMemories();
   return true;
@@ -593,6 +605,7 @@ function applyProfileChanges(memory: UserConversationMemory, changes: readonly P
     } else {
       changed = dropProfileItems(memory, () => true) > 0 || changed;
       lastSaid.delete(memory.userId);
+      bumpGeneration(memory.userId);
     }
   }
   return changed;
@@ -753,6 +766,7 @@ export function clearUserConversationMemory(userIdInput: unknown): boolean {
   const removed = Boolean(userId) && memories.delete(userId);
   openTurns.delete(userId);
   lastSaid.delete(userId);
+  if (userId) bumpGeneration(userId);
   // A summary under way is for the memory that is gone, and is dropped when it arrives: it does not hold up a new one.
   summarizing.delete(userId);
   retryAt.delete(userId);
@@ -842,6 +856,7 @@ export function resetUserMemoryForTests(): void {
   memories.clear();
   openTurns.clear();
   lastSaid.clear();
+  clearGenerations.clear();
   summarizing.clear();
   summaries.clear();
   retryAt.clear();

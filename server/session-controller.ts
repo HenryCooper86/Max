@@ -37,6 +37,7 @@ import {
 import { learnAboutUserAfterConversation, type LearningTurn } from "./profile-learning";
 import {
   externalUserMemoryKey,
+  profileGeneration,
   recordUserMemoryEvent,
   summarizeUserMemory,
   savedPlace,
@@ -897,8 +898,9 @@ export class AgentSessionController {
           const memoryKey = this.authenticatedUser?.id ?? this.tokenUserMemoryKey;
           if (memoryKey) {
             const safe = withoutPersonalData(payload);
+            // Before it is recorded: a "forget everything" is not itself something to learn from.
+            this.rememberTurn(safe, profileGeneration(memoryKey));
             recordUserMemoryEvent(memoryKey, safe);
-            this.rememberTurn(safe);
           }
           if (this.registeredDeviceId && isFinalRiderTranscript(payload)) {
             this.hooks?.onRiderUtterance?.(this.registeredDeviceId, payload.text);
@@ -1283,7 +1285,7 @@ export class AgentSessionController {
   }
 
   /** Keeps a finished turn of this conversation. A reply sent in pieces is one turn, as in the user's memory. */
-  private rememberTurn(payload: unknown): void {
+  private rememberTurn(payload: unknown, generation: number): void {
     const event = payload as { type?: unknown; speaker?: unknown; final?: unknown; text?: unknown; turnId?: unknown };
     if (event?.type !== "transcript" || event.final === false || typeof event.text !== "string") return;
     if (event.speaker !== "rider" && event.speaker !== "agent") return;
@@ -1294,9 +1296,10 @@ export class AgentSessionController {
     if (previous && turnId && previous.turnId === turnId && previous.speaker === event.speaker) {
       previous.text = text;
       previous.at = Date.now();
+      previous.generation = generation;
       return;
     }
-    this.memoryTurns.push({ at: Date.now(), speaker: event.speaker, text, ...(turnId ? { turnId } : {}) });
+    this.memoryTurns.push({ at: Date.now(), speaker: event.speaker, text, generation, ...(turnId ? { turnId } : {}) });
     if (this.memoryTurns.length > 120) this.memoryTurns.shift();
   }
 

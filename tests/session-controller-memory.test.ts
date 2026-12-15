@@ -204,7 +204,7 @@ describe("remembering a token-identified user between conversations", () => {
     vi.stubGlobal("fetch", fetched);
     try {
       const first = await session(asUser("u-1"));
-      first.say("rider", "I like jazz, and my dog is not here.");
+      first.say("rider", "I like jazz.");
       first.say("agent", "Rex lives in Pudong.");
       await first.controller.close();
       await vi.waitFor(() =>

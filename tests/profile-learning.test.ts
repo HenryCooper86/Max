@@ -3,7 +3,14 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { learnAboutUser, type LearningTurn } from "../server/profile-learning";
-import { flushUserMemory, resetUserMemoryForTests, upsertProfileItem, userProfile } from "../server/user-memory";
+import {
+  clearUserConversationMemory,
+  flushUserMemory,
+  profileGeneration,
+  resetUserMemoryForTests,
+  upsertProfileItem,
+  userProfile
+} from "../server/user-memory";
 
 const user = "11111111-1111-4111-8111-111111111111";
 const model = { baseUrl: "http://llm.local/v1/", apiKey: "k", model: "small" };
@@ -144,5 +151,76 @@ describe("learning about a user from a conversation", () => {
     const request = vi.fn();
     expect(await learnAboutUser(user, turns, model, { request: request as never })).toBe(0);
     expect(request).not.toHaveBeenCalled();
+  });
+
+  // Found in review: each quote is in the user's words, and none of them is about the user's own name or home.
+  it.each([
+    [
+      "My friend lives in Pudong",
+      { kind: "person", label: "friend", value: "Pudong", quote: "My friend lives in Pudong" }
+    ],
+    ["My wife lives in Pudong", { kind: "place", label: "home", value: "Pudong", quote: "My wife lives in Pudong" }],
+    ["My wife's name is Anna", { kind: "name", value: "Anna", quote: "My wife's name is Anna" }],
+    [
+      "If I lived in Paris I would be happy",
+      { kind: "place", label: "home", value: "Paris", quote: "If I lived in Paris" }
+    ],
+    [
+      "Do you know where I live in Shanghai?",
+      { kind: "place", label: "home", value: "Shanghai", quote: "where I live in Shanghai" }
+    ],
+    ["如果我住在上海就好了", { kind: "place", label: "home", value: "上海", quote: "如果我住在上海" }],
+    ["I don't live in Pudong", { kind: "place", label: "home", value: "Pudong", quote: "live in Pudong" }]
+  ])("saves nothing from %s", async (text, item) => {
+    const { done } = learn({ items: [item], forget: [] }, [{ at: 1, speaker: "rider", text }]);
+    expect(await done).toBe(0);
+    expect(userProfile(user)).toEqual([]);
+  });
+
+  it("keeps plain statements about the user", async () => {
+    const { done } = learn(
+      {
+        items: [
+          { kind: "name", value: "Sam", quote: "my name is Sam" },
+          { kind: "place", label: "home", value: "Pudong", quote: "I live in Pudong" }
+        ]
+      },
+      [{ at: 1, speaker: "rider", text: "Hi, my name is Sam. I live in Pudong." }]
+    );
+    expect(await done).toBe(2);
+    expect(userProfile(user).map((item) => [item.kind, item.value])).toEqual(
+      expect.arrayContaining([
+        ["name", "Sam"],
+        ["place", "Pudong"]
+      ])
+    );
+  });
+
+  it("saves nothing when the user cleared their memory while the model was asked", async () => {
+    upsertProfileItem(user, { kind: "fact", value: "likes rain", source: "said" }, 1);
+    const request = vi.fn(async () => {
+      clearUserConversationMemory(user);
+      return answer({
+        items: [{ kind: "place", label: "home", value: "Nanjing Road", quote: "I live on Nanjing Road" }]
+      });
+    });
+    const saved = await learnAboutUser(user, [{ at: 2, speaker: "rider", text: "I live on Nanjing Road." }], model, {
+      request: request as never
+    });
+    expect(saved).toBe(0);
+    expect(userProfile(user)).toEqual([]);
+  });
+
+  it("does not learn from what was said before the user cleared their memory", async () => {
+    upsertProfileItem(user, { kind: "fact", value: "likes rain", source: "said" }, 1);
+    const before = profileGeneration(user);
+    clearUserConversationMemory(user);
+    const { request, done } = learn(
+      { items: [{ kind: "place", label: "home", value: "Nanjing Road", quote: "I live on Nanjing Road" }] },
+      [{ at: 2, speaker: "rider", text: "I live on Nanjing Road.", generation: before }]
+    );
+    expect(await done).toBe(0);
+    expect(request).not.toHaveBeenCalled();
+    expect(userProfile(user)).toEqual([]);
   });
 });

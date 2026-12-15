@@ -291,10 +291,16 @@ const THIRD_PARTY_PLAYERS: Array<[RegExp, string]> = [
 ];
 
 /** "没有关手电筒", "不是让你关灯", "I didn't turn on the flashlight": an action said not to have happened, or
- *  not to be wanted, which a request after it still asks for ("手电筒没有关，帮我关一下"). */
+ *  not to be wanted, A request after it still asks ("手电筒没有关，帮我关一下"). */
 const NEGATED_ACT =
-  /(?:没有?|不是让你|不是叫你|不是要|不是)(?:把[^，,。]{0,6})?(?:打开|关闭|关掉|关|开|拍|录|放|播|停|暂停)|\b(?:didn'?t|did not|never|not)\s+(?:\w+\s+)?(?:turn|switch|shut|start|stop|take|play|pause|record|call)\b/i;
-const STILL_ASKS = /(帮我|给我|请|麻烦|再|\b(?:please|can you|could you)\b)/i;
+  /(?:没有?|不是让你|不是叫你|不是要|不是)(?:说要?|让你|叫你|要)?(?:把[^，,。]{0,6})?(?:打开|关闭|关掉|关|开|拍|录|放|播|停|暂停)|\b(?:didn'?t|did not|never|not)\s+(?:\w+\s+)?(?:turn|switch|shut|start|stop|take|play|pause|record|call)\b/i;
+
+/** What a complaint names, as a request after it would name it. */
+const REQUEST_TOPICS: [RegExp, string][] = [
+  [/(手电|闪光灯|灯)/, "把手电筒"],
+  [/(音乐|歌)/, "把音乐"],
+  [/(录像|录制|录影|视频)/, "把录像"]
+];
 
 /** Rider said "don't" / "别" / "不用". Any command match is discarded. */
 const NEGATION = /(别|不要|不用|不想|没必要|don'?t|do not|no need)/i;
@@ -345,7 +351,21 @@ const commandIn = (raw: string): DeviceCommand | null => {
   }
 
   if (NEGATION.test(raw)) return null;
-  if (NEGATED_ACT.test(raw) && !STILL_ASKS.test(raw)) return null;
+  // "录像没有关，停止录像": what was said not to have happened, then the request. Only what comes after the
+  // last clause that says so is a request; with nothing after it, there is none.
+  // Inside a message or call ("发短信给妈妈说我没有关灯"), the words are passed on, and the grammar reads them so.
+  if (NEGATED_ACT.test(raw) && !PASSED_ON.test(raw)) {
+    const clauses = raw.split(/[，,；;。.!！?？]+/).filter((clause) => clause.trim());
+    let last = -1;
+    clauses.forEach((clause, index) => {
+      if (NEGATED_ACT.test(clause)) last = index;
+    });
+    const rest = clauses.slice(last + 1).join("，");
+    if (!rest || rest === raw) return null;
+    // "音乐没有停，停一下": the request says what to do, the complaint before it to what.
+    const topic = REQUEST_TOPICS.find(([named]) => named.test(clauses.slice(0, last + 1).join("")))?.[1];
+    return commandIn(rest) ?? (topic ? commandIn(topic + rest.replace(/^\s*(?:帮我|请|麻烦你?|你)/, "")) : null);
+  }
 
   // Emergency first: "报警" must never be read as a contact named 警.
   for (const [pattern, number] of EMERGENCY_NUMBERS) {
@@ -458,10 +478,6 @@ const torchPatterns = (on: boolean): RegExp[] => {
     new RegExp(
       `(?:^|(?<![他她说讲]|(?<![帮给])我)(?:把|将)|帮我|请)(?:那个|这个|我的)?${LIGHT_ZH}(?:给)?${verbZh}(?![着得])`
     ),
-    // 手电筒没有关，帮我关一下: the light named, then asked for in the clause after it.
-    new RegExp(
-      `${LIGHT_ZH}[^，,。]{0,8}[，,]\\s*(?:帮我|请|麻烦你?|你)?(?:再)?(?:把它)?${verbZh}(?:一下|下|掉|了|吧)*[。.!！]?$`
-    ),
     // turn on the flashlight, turn the flashlight on, switch my torch on
     new RegExp(`\\b${verbEn}\\s+${particle}\\s+(?:${OWNER_EN})?${LIGHT_EN}\\b`, "i"),
     new RegExp(`\\b${verbEn}\\s+(?:${OWNER_EN})?${LIGHT_EN}\\s+${particle}\\b`, "i"),
@@ -475,6 +491,14 @@ const torchPatterns = (on: boolean): RegExp[] => {
 };
 const TORCH_ON = torchPatterns(true);
 const TORCH_OFF = torchPatterns(false);
+/** "灯太亮了，关一下", "灯关了，帮我开": the light named, then asked for in the last clause, which is what is
+ *  wanted whatever the first one said. Read before the rest. */
+const laterClause = (verb: string) =>
+  new RegExp(
+    `${LIGHT_ZH}[^，,。]{0,8}[，,]\\s*(?:帮我|请|麻烦你?|你)?(?:再)?(?:把它)?${verb}(?:一下|下|掉|了|吧)*[。.!！]?$`
+  );
+const TORCH_OFF_LATER = laterClause(LIGHT_OFF_ZH);
+const TORCH_ON_LATER = laterClause(LIGHT_ON_ZH);
 /** "手电筒开着吗", "灯关了没", "is the flashlight on?": asking how it is, not asking for it. */
 const TORCH_STATE_QUESTION =
   /(?:开|关|亮|灭)(?:着|了)(?:吗|么|没|没有)|^(?:is|are|was|were|did|does|has)\b[^?]*(?:flash\s?light|torch|lights?)/i;
@@ -489,6 +513,8 @@ function matchTorch(raw: string): DeviceCommand | null {
   if ((TORCH_STATE_QUESTION.test(raw) && !POLITE_REQUEST.test(raw)) || PASSED_ON.test(raw) || HOW_TO.test(raw)) {
     return null;
   }
+  if (TORCH_OFF_LATER.test(raw)) return { action: "torch.set", args: { on: false } };
+  if (TORCH_ON_LATER.test(raw)) return { action: "torch.set", args: { on: true } };
   // Off first: "把灯关了" holds 灯 and 了, and nothing in an off request reads as on.
   if (TORCH_OFF.some((pattern) => pattern.test(raw))) return { action: "torch.set", args: { on: false } };
   if (TORCH_ON.some((pattern) => pattern.test(raw))) return { action: "torch.set", args: { on: true } };

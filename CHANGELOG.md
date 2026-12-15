@@ -15,6 +15,8 @@
     told Max, each with your own words, a "learned" mark for what Max picked up from a conversation, and a button to
     forget that one item.
   - `conversation.learnAboutUsers` (on by default) is for the model step that picks out more after a conversation.
+    Where memory is on and a chat model is set (`ANALYSIS_LLM_*`, or a chat model for the conversation), each
+    conversation of a remembered user is now sent to that model when it ends. Set it to `false` to keep them from it.
     Clear statements work without it.
 - **WebRTC is a full second connection, and the web app has it.** Settings → Connection → Voice connection chooses
   `WebSocket` (still the default) or `WebRTC` in the web, iOS and Android apps alike, and shows which one the session

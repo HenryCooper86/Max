@@ -425,6 +425,15 @@ describe("what the user said about themselves", () => {
       expect(brief()).toEqual(["person/老婆=小红"]);
     });
 
+    it("forgets the words that said it too, so the model cannot read them again", () => {
+      seed();
+      say("我家在浦东，离地铁很近", 5);
+      say("forget my home address", 6);
+      const texts = (userConversationMemory(aliceId)?.turns ?? []).map((turn) => turn.text);
+      expect(texts.some((text) => text.includes("浦东"))).toBe(false);
+      expect(texts).toContain("我公司在张江");
+    });
+
     it("forgets the latest thing said in this conversation", () => {
       seed();
       say("忘掉我刚才说的", 5);
@@ -440,13 +449,16 @@ describe("what the user said about themselves", () => {
       expect(brief()).toEqual(["name=小明"]);
     });
 
-    it("forgets the whole profile and keeps the conversation", () => {
+    it("forgets the whole profile, and the turns that said it", () => {
       seed();
-      say("remember that my bike is named Nova", 5);
-      say("forget everything about me", 6);
+      say("今天天气不错", 5);
+      say("remember that my bike is named Nova", 6);
+      say("forget everything about me", 7);
       const memory = userConversationMemory(aliceId);
       expect(memory?.profile).toBeUndefined();
-      expect(memory?.turns.length).toBeGreaterThan(5);
+      const texts = (memory?.turns ?? []).map((turn) => turn.text);
+      expect(texts).toContain("今天天气不错");
+      expect(texts.join(" ")).not.toMatch(/小明|浦东|张江|小红|Nova/);
       expect(userMemorySummary(aliceId).items).toEqual([]);
       say("忘掉所有", 7);
       expect(userConversationMemory(aliceId)?.profile).toBeUndefined();
@@ -645,7 +657,8 @@ describe("what the user said about themselves", () => {
       expect(brief(bobId)).toEqual(["name=小红"]);
       expect(removeProfileItem(aliceId, home!.id)).toBe(true);
       expect(userConversationMemory(aliceId)?.profile).toBeUndefined();
-      expect(userConversationMemory(aliceId)?.turns).toHaveLength(2);
+      // The turns that said them go with them.
+      expect(userConversationMemory(aliceId)?.turns).toEqual([]);
       await flushUserMemory();
     });
 

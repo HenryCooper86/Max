@@ -607,7 +607,10 @@ to remember go first, then tastes, people and other places; never the name, the 
   (with `said`); `DELETE /auth/memory/items/:id` forgets one; `DELETE /auth/memory` forgets everything. Both need the
   user's session token. Your backend has the same for its users, with the relay token, under `/v1/users/:userId/memory`.
 - **Older files.** What an earlier version kept as `facts` is read as `fact` items, and the file is written back
-  without `facts` the next time it changes.
+  without `facts` when the relay loads it. An earlier version of the relay reads none of the profile: going back to
+  one loses it.
+- **Forgetting.** A forgotten item takes with it the remembered turns that said it, and the summary of older
+  conversations when that repeats it, so the assistant cannot read it there either.
 
 ### A summary of older turns
 

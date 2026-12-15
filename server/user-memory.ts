@@ -557,10 +557,40 @@ export function upsertProfileItem(
 /** Takes one item out of a memory. */
 function dropProfileItems(memory: UserConversationMemory, drop: (item: ProfileItem) => boolean): number {
   const before = memory.profile?.length ?? 0;
+  const dropped = (memory.profile ?? []).filter(drop);
   const kept = (memory.profile ?? []).filter((item) => !drop(item));
   if (kept.length > 0) memory.profile = kept;
   else delete memory.profile;
+  forgetWordsOf(memory, dropped);
   return before - kept.length;
+}
+
+/** Forgotten means gone: the turns that said it, and a summary that repeats it, are not kept for the model to read
+ *  ("forget my home address" with the address still in the last turns). */
+function forgetWordsOf(memory: UserConversationMemory, items: readonly ProfileItem[]): void {
+  const flat = (text: string) =>
+    text
+      .normalize("NFKC")
+      .toLocaleLowerCase()
+      .replace(/[\s\p{P}]/gu, "");
+  const gone = items.map((item) => flat(item.value)).filter((value) => value.length >= 2);
+  // The words it was saved from, too, which may say it differently from the value kept.
+  const said = items.map((item) => flat(item.said ?? "")).filter((words) => words.length >= 2);
+  if (gone.length === 0 && said.length === 0) return;
+  const mentions = (text: string) => {
+    const words = flat(text);
+    return (
+      gone.some((value) => words.includes(value)) ||
+      // Not a short "好的" that happens to be part of them.
+      (words.length >= 4 && said.some((source) => source.includes(words) || words.includes(source)))
+    );
+  };
+  memory.turns = memory.turns.filter((turn) => !mentions(turn.text));
+  if (memory.older) {
+    memory.older = memory.older.filter((turn) => !mentions(turn.text));
+    if (memory.older.length === 0) delete memory.older;
+  }
+  if (memory.summary && mentions(memory.summary.text)) delete memory.summary;
 }
 
 /** Forgets one item by its id, as the user asks in the app. False when there is none. */

@@ -7,7 +7,8 @@ import {
   externalUserMemoryKey,
   resetUserMemoryForTests,
   setUserMemorySummarizer,
-  userConversationMemory
+  userConversationMemory,
+  userProfile
 } from "../server/user-memory";
 
 // Remembering a user between conversations when the relay knows them only by
@@ -174,6 +175,55 @@ describe("remembering a token-identified user between conversations", () => {
     const third = await session(asUser("u-1"));
     expect(third.context().previousConversation!.summary).toBeUndefined();
     await third.controller.close();
+  });
+
+  it("learns about the user once when a conversation ends, and not for a session with no user or with it off", async () => {
+    remember();
+    vi.stubEnv("ANALYSIS_LLM_BASE_URL", "http://llm.local/v1");
+    vi.stubEnv("ANALYSIS_LLM_MODEL", "small");
+    const fetched = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    items: [
+                      { kind: "preference", label: "music", value: "jazz", quote: "I like jazz" },
+                      { kind: "place", label: "home", value: "Pudong", quote: "Rex lives in Pudong" }
+                    ],
+                    forget: []
+                  })
+                }
+              }
+            ]
+          })
+        )
+    );
+    vi.stubGlobal("fetch", fetched);
+    try {
+      const first = await session(asUser("u-1"));
+      first.say("rider", "I like jazz, and my dog is not here.");
+      first.say("agent", "Rex lives in Pudong.");
+      await first.controller.close();
+      await vi.waitFor(() =>
+        expect(userProfile(externalUserMemoryKey("u-1")).map((item) => item.value)).toEqual(["jazz"])
+      );
+      expect(fetched).toHaveBeenCalledTimes(1);
+
+      const anonymous = await session(undefined);
+      anonymous.say("rider", "I like jazz.");
+      await anonymous.controller.close();
+      remember({ conversation: { rememberUsers: true, learnAboutUsers: false } });
+      const off = await session(asUser("u-3"));
+      off.say("rider", "I like jazz.");
+      await off.controller.close();
+      expect(fetched).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("never shows one user another user's conversation, and nothing to a session without a user", async () => {

@@ -34,10 +34,12 @@ import {
   recordTesterTtsFallback,
   recordTesterTurnFeedback
 } from "./metrics";
+import { learnAboutUserAfterConversation, type LearningTurn } from "./profile-learning";
 import {
   externalUserMemoryKey,
   recordUserMemoryEvent,
   summarizeUserMemory,
+  savedPlace,
   userConversationMemory,
   userMemoryEnabled,
   userMemorySummariesOn
@@ -842,6 +844,8 @@ export class AgentSessionController {
   private resumeId?: string;
   /** Where this session's turns are remembered, for a user named by a session token. */
   private tokenUserMemoryKey?: string;
+  /** The finished turns of this conversation, for what is learned about the user when it ends. */
+  private readonly memoryTurns: Array<LearningTurn & { turnId?: string }> = [];
   private silenceFiller?: SilenceFiller;
   private noiseSuppressor?: NoiseSuppressor;
   /** The relay's setting, unless the device cleans its own microphone: decided at session.start,
@@ -891,7 +895,11 @@ export class AgentSessionController {
           if (this.demoTraffic) this.answerDeviceCommand(payload);
           recordTesterServerEvent(this.relaySessionId, payload, bytes);
           const memoryKey = this.authenticatedUser?.id ?? this.tokenUserMemoryKey;
-          if (memoryKey) recordUserMemoryEvent(memoryKey, withoutPersonalData(payload));
+          if (memoryKey) {
+            const safe = withoutPersonalData(payload);
+            recordUserMemoryEvent(memoryKey, safe);
+            this.rememberTurn(safe);
+          }
           if (this.registeredDeviceId && isFinalRiderTranscript(payload)) {
             this.hooks?.onRiderUtterance?.(this.registeredDeviceId, payload.text);
           }
@@ -1093,6 +1101,7 @@ export class AgentSessionController {
           // relative construction order above.
           routeActive: () => this.navHandler.activeRoute() !== undefined,
           captureNavigationStop: () => this.navHandler.captureStop(),
+          ...(memoryKey ? { savedPlace: (label: string) => savedPlace(memoryKey, label) } : {}),
           ...(durableMemory && (durableMemory.turns.length || durableMemory.profile?.length || earlier)
             ? {
                 previousConversation: {
@@ -1273,6 +1282,24 @@ export class AgentSessionController {
     });
   }
 
+  /** Keeps a finished turn of this conversation. A reply sent in pieces is one turn, as in the user's memory. */
+  private rememberTurn(payload: unknown): void {
+    const event = payload as { type?: unknown; speaker?: unknown; final?: unknown; text?: unknown; turnId?: unknown };
+    if (event?.type !== "transcript" || event.final === false || typeof event.text !== "string") return;
+    if (event.speaker !== "rider" && event.speaker !== "agent") return;
+    const text = event.text.trim();
+    if (!text) return;
+    const turnId = typeof event.turnId === "string" && event.turnId ? event.turnId : undefined;
+    const previous = this.memoryTurns.at(-1);
+    if (previous && turnId && previous.turnId === turnId && previous.speaker === event.speaker) {
+      previous.text = text;
+      previous.at = Date.now();
+      return;
+    }
+    this.memoryTurns.push({ at: Date.now(), speaker: event.speaker, text, ...(turnId ? { turnId } : {}) });
+    if (this.memoryTurns.length > 120) this.memoryTurns.shift();
+  }
+
   close(): Promise<void> {
     this.acceptingMessages = false;
     this.audioActive = false;
@@ -1286,7 +1313,10 @@ export class AgentSessionController {
         } finally {
           // The conversation is over: what has left the user's window of turns is folded into their summary.
           const memoryKey = this.authenticatedUser?.id ?? this.tokenUserMemoryKey;
-          if (memoryKey) void summarizeUserMemory(memoryKey);
+          if (memoryKey) {
+            void summarizeUserMemory(memoryKey);
+            void learnAboutUserAfterConversation(memoryKey, this.memoryTurns);
+          }
           this.noiseSuppressor?.close();
           this.noiseSuppressor = undefined;
           const detachHelmet = this.detachHelmet;

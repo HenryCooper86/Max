@@ -13,6 +13,7 @@
 | [Phone calls](telephony.md)                   | You want people to phone the assistant, or the assistant to phone them         |
 | [WebRTC transport](webrtc.md)                 | Your users are on mobile or poor networks and the agent's voice stalls         |
 | [Testing your agent](testing-agents.md)       | You want scripted or simulated conversations to check prompts, tools and flows |
+| [Test sets](evals.md)                         | You want to check, or add a case to, what the relay does with the user's words |
 | [Configuration](configuration.md)             | You are shaping the assistant or setting environment variables                 |
 | [Voice backends](backends.md)                 | You are choosing a model, or adding your own backend                           |
 | [Protocol](protocol.md)                       | You are writing a client in another language, an app or a device               |

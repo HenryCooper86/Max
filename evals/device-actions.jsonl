@@ -1,0 +1,194 @@
+{"words":"打开手电筒","expect":{"action":"torch.set","args":{"on":true}},"note":"Torch on"}
+{"words":"能帮我打开灯吗?","expect":{"action":"torch.set","args":{"on":true}},"note":"Torch on"}
+{"words":"开灯","expect":{"action":"torch.set","args":{"on":true}},"note":"Torch on"}
+{"words":"把手电筒打开","expect":{"action":"torch.set","args":{"on":true}},"note":"Torch on"}
+{"words":"帮我把灯打开一下","expect":{"action":"torch.set","args":{"on":true}},"note":"Torch on"}
+{"words":"手电筒打开","expect":{"action":"torch.set","args":{"on":true}},"note":"Torch on"}
+{"words":"开一下手电筒","expect":{"action":"torch.set","args":{"on":true}},"note":"Torch on"}
+{"words":"把手电筒开开","expect":{"action":"torch.set","args":{"on":true}},"note":"Torch on"}
+{"words":"Turn on the flashlight","expect":{"action":"torch.set","args":{"on":true}},"note":"Torch on"}
+{"words":"Hey, Max. Help me to turn on the torch.","expect":{"action":"torch.set","args":{"on":true}},"note":"Torch on"}
+{"words":"turn the flashlight on","expect":{"action":"torch.set","args":{"on":true}},"note":"Torch on"}
+{"words":"Can you switch my torch on please","expect":{"action":"torch.set","args":{"on":true}},"note":"Torch on"}
+{"words":"turn on the light","expect":{"action":"torch.set","args":{"on":true}},"note":"Torch on"}
+{"words":"Turn on the lights","expect":{"action":"torch.set","args":{"on":true}},"note":"Torch on"}
+{"words":"flashlight on","expect":{"action":"torch.set","args":{"on":true}},"note":"Torch on"}
+{"words":"Max, torch on please","expect":{"action":"torch.set","args":{"on":true}},"note":"Torch on"}
+{"words":"put the flashlight on","expect":{"action":"torch.set","args":{"on":true}},"note":"Torch on"}
+{"words":"light it up","expect":null,"note":"Torch on"}
+{"words":"关闭手电筒","expect":{"action":"torch.set","args":{"on":false}},"note":"Torch off"}
+{"words":"关灯","expect":{"action":"torch.set","args":{"on":false}},"note":"Torch off"}
+{"words":"能帮我把手电筒关吗?","expect":{"action":"torch.set","args":{"on":false}},"note":"Torch off"}
+{"words":"把手电筒关掉","expect":{"action":"torch.set","args":{"on":false}},"note":"Torch off"}
+{"words":"把灯关了","expect":{"action":"torch.set","args":{"on":false}},"note":"Torch off"}
+{"words":"手电筒关掉","expect":{"action":"torch.set","args":{"on":false}},"note":"Torch off"}
+{"words":"手电筒关一下","expect":{"action":"torch.set","args":{"on":false}},"note":"Torch off"}
+{"words":"灯关了吧","expect":{"action":"torch.set","args":{"on":false}},"note":"Torch off"}
+{"words":"帮我把手电筒给关了","expect":{"action":"torch.set","args":{"on":false}},"note":"Torch off"}
+{"words":"熄灯","expect":{"action":"torch.set","args":{"on":false}},"note":"Torch off"}
+{"words":"Turn off the flashlight","expect":{"action":"torch.set","args":{"on":false}},"note":"Torch off"}
+{"words":"turn the flashlight off","expect":{"action":"torch.set","args":{"on":false}},"note":"Torch off"}
+{"words":"Turn the torch off please","expect":{"action":"torch.set","args":{"on":false}},"note":"Torch off"}
+{"words":"switch off the light","expect":{"action":"torch.set","args":{"on":false}},"note":"Torch off"}
+{"words":"turn off the lights","expect":{"action":"torch.set","args":{"on":false}},"note":"Torch off"}
+{"words":"flashlight off","expect":{"action":"torch.set","args":{"on":false}},"note":"Torch off"}
+{"words":"Torch off.","expect":{"action":"torch.set","args":{"on":false}},"note":"Torch off"}
+{"words":"kill the flashlight","expect":{"action":"torch.set","args":{"on":false}},"note":"Torch off"}
+{"words":"can you shut off the flashlight","expect":{"action":"torch.set","args":{"on":false}},"note":"Torch off"}
+{"words":"开车的时候灯光暗","expect":null,"note":"Not a torch command"}
+{"words":"前面的灯好亮","expect":null,"note":"Not a torch command"}
+{"words":"the traffic light is red","expect":null,"note":"Not a torch command"}
+{"words":"别开灯","expect":null,"note":"Not a torch command"}
+{"words":"don't turn on the flashlight","expect":null,"note":"Not a torch command"}
+{"words":"is the flashlight on?","expect":null,"note":"Not a torch command"}
+{"words":"my flashlight on the phone is dead","expect":null,"note":"Not a torch command"}
+{"words":"我把灯关了","expect":null,"note":"Not a torch command"}
+{"words":"怎么关手电筒","expect":null,"note":"Not a torch command"}
+{"words":"how do I turn off the flashlight","expect":null,"note":"Not a torch command"}
+{"words":"我昨天关了手电筒","expect":null,"note":"Not a torch command"}
+{"words":"没有关手电筒","expect":null,"note":"Not a torch command"}
+{"words":"不是让你关灯","expect":null,"note":"Not a torch command"}
+{"words":"I didn't turn on the flashlight","expect":null,"note":"Not a torch command"}
+{"words":"never turn on the torch","expect":null,"note":"Not a torch command"}
+{"words":"I never turn off the flashlight","expect":null,"note":"Not a torch command"}
+{"words":"手电筒没有关，帮我关一下","expect":{"action":"torch.set","args":{"on":false}},"note":"Not a torch command"}
+{"words":"没开灯，开灯","expect":{"action":"torch.set","args":{"on":true}},"note":"A complaint, then the request"}
+{"words":"没关系 把灯关了","expect":{"action":"torch.set","args":{"on":false}},"note":"A complaint, then the request"}
+{"words":"录像没有关，关一下","expect":{"action":"camera.record","args":{"start":false}},"note":"A complaint, then the request"}
+{"words":"关一下录像","expect":{"action":"camera.record","args":{"start":false}},"note":"A complaint, then the request"}
+{"words":"I didn't ask you to turn on the flashlight","expect":null,"note":"A complaint, then the request"}
+{"words":"音乐没有停，停一下","expect":{"action":"music.control","args":{"control":"pause"}},"note":"A complaint, then the request"}
+{"words":"我没有说要录像，停一下","expect":{"action":"camera.record","args":{"start":false}},"note":"A complaint, then the request"}
+{"words":"没有关手电筒，算了","expect":null,"note":"A complaint, then the request"}
+{"words":"我没开灯，没事","expect":null,"note":"A complaint, then the request"}
+{"words":"没关灯，关灯","expect":{"action":"torch.set","args":{"on":false}},"note":"A complaint, then the request"}
+{"words":"灯关了，帮我开","expect":{"action":"torch.set","args":{"on":true}},"note":"A complaint, then the request"}
+{"words":"灯太亮了，关一下","expect":{"action":"torch.set","args":{"on":false}},"note":"A complaint, then the request"}
+{"words":"录像没有开，开始录像","expect":{"action":"camera.record","args":{"start":true}},"note":"A complaint, then the request"}
+{"words":"录像没有关，停止录像","expect":{"action":"camera.record","args":{"start":false}},"note":"A complaint, then the request"}
+{"words":"音乐没有放，放音乐","expect":{"action":"music.control","args":{"control":"play"}},"note":"A complaint, then the request"}
+{"words":"不是让你播放音乐，暂停","expect":{"action":"music.control","args":{"control":"pause"}},"note":"A complaint, then the request"}
+{"words":"导航没有开，导航到公司","expect":{"action":"navigation.start","args":{"query":"公司"}},"note":"A complaint, then the request"}
+{"words":"I didn't turn it on, turn on the flashlight","expect":{"action":"torch.set","args":{"on":true}},"note":"A complaint, then the request"}
+{"words":"recording didn't start, start recording","expect":{"action":"camera.record","args":{"start":true}},"note":"A complaint, then the request"}
+{"words":"这个灯开得好亮","expect":null,"note":"A complaint, then the request"}
+{"words":"灯开着呢","expect":null,"note":"A complaint, then the request"}
+{"words":"发短信给老王说把灯关了","expect":null,"note":"A complaint, then the request"}
+{"words":"打电话给妈妈说把灯关了","expect":{"action":"call.dial","args":{"name":"妈妈"}},"note":"A complaint, then the request"}
+{"words":"text mom turn off the lights","expect":null,"note":"A complaint, then the request"}
+{"words":"能帮我把灯关了吗","expect":{"action":"torch.set","args":{"on":false}},"note":"A complaint, then the request"}
+{"words":"手电筒开着吗","expect":null,"note":"A complaint, then the request"}
+{"words":"开始录像","expect":{"action":"camera.record","args":{"start":true}},"note":"Recording"}
+{"words":"帮我录个视频","expect":{"action":"camera.record","args":{"start":true}},"note":"Recording"}
+{"words":"帮我开始录音吧","expect":{"action":"camera.record","args":{"start":true}},"note":"Recording"}
+{"words":"start recording","expect":{"action":"camera.record","args":{"start":true}},"note":"Recording"}
+{"words":"record a video","expect":{"action":"camera.record","args":{"start":true}},"note":"Recording"}
+{"words":"Max 帮我停一下录像","expect":{"action":"camera.record","args":{"start":false}},"note":"Recording"}
+{"words":"停止录像","expect":{"action":"camera.record","args":{"start":false}},"note":"Recording"}
+{"words":"把录像停了","expect":{"action":"camera.record","args":{"start":false}},"note":"Recording"}
+{"words":"录像停一下","expect":{"action":"camera.record","args":{"start":false}},"note":"Recording"}
+{"words":"stop recording","expect":{"action":"camera.record","args":{"start":false}},"note":"Recording"}
+{"words":"stop the video","expect":{"action":"camera.record","args":{"start":false}},"note":"Recording"}
+{"words":"开始录像了吗","expect":null,"note":"Recording"}
+{"words":"可以开始录像了吗","expect":{"action":"camera.record","args":{"start":true}},"note":"Recording"}
+{"words":"能帮我停止录像了吗","expect":{"action":"camera.record","args":{"start":false}},"note":"Recording"}
+{"words":"可以停止导航了吗","expect":{"action":"navigation.stop","args":{}},"note":"Recording"}
+{"words":"现在可以拍照了吗","expect":{"action":"camera.photo","args":{}},"note":"Recording"}
+{"words":"is it recording?","expect":null,"note":"Recording"}
+{"words":"拍照","expect":{"action":"camera.photo","args":{}},"note":"Photo"}
+{"words":"帮我拍张照片","expect":{"action":"camera.photo","args":{}},"note":"Photo"}
+{"words":"take a photo","expect":{"action":"camera.photo","args":{}},"note":"Photo"}
+{"words":"take a picture","expect":{"action":"camera.photo","args":{}},"note":"Photo"}
+{"words":"snap a photo","expect":{"action":"camera.photo","args":{}},"note":"Photo"}
+{"words":"大声点","expect":{"action":"volume.set","args":{"direction":"up"}},"note":"Volume"}
+{"words":"声音大一点","expect":{"action":"volume.set","args":{"direction":"up"}},"note":"Volume"}
+{"words":"louder","expect":{"action":"volume.set","args":{"direction":"up"}},"note":"Volume"}
+{"words":"turn the volume up","expect":{"action":"volume.set","args":{"direction":"up"}},"note":"Volume"}
+{"words":"turn it up","expect":null,"note":"Volume"}
+{"words":"小声点","expect":{"action":"volume.set","args":{"direction":"down"}},"note":"Volume"}
+{"words":"turn the volume down","expect":{"action":"volume.set","args":{"direction":"down"}},"note":"Volume"}
+{"words":"quieter please","expect":{"action":"volume.set","args":{"direction":"down"}},"note":"Volume"}
+{"words":"放歌","expect":{"action":"music.control","args":{"control":"play"}},"note":"Music"}
+{"words":"播放音乐","expect":{"action":"music.control","args":{"control":"play"}},"note":"Music"}
+{"words":"play some music","expect":{"action":"music.control","args":{"control":"play"}},"note":"Music"}
+{"words":"play music","expect":{"action":"music.control","args":{"control":"play"}},"note":"Music"}
+{"words":"暂停音乐","expect":{"action":"music.control","args":{"control":"pause"}},"note":"Music"}
+{"words":"把音乐关了","expect":{"action":"music.control","args":{"control":"pause"}},"note":"Music"}
+{"words":"音乐停一下","expect":{"action":"music.control","args":{"control":"pause"}},"note":"Music"}
+{"words":"pause the music","expect":{"action":"music.control","args":{"control":"pause"}},"note":"Music"}
+{"words":"stop the music","expect":{"action":"music.control","args":{"control":"pause"}},"note":"Music"}
+{"words":"下一首","expect":{"action":"music.control","args":{"control":"next"}},"note":"Music"}
+{"words":"next song","expect":{"action":"music.control","args":{"control":"next"}},"note":"Music"}
+{"words":"skip this song","expect":{"action":"music.control","args":{"control":"next"}},"note":"Music"}
+{"words":"上一首","expect":{"action":"music.control","args":{"control":"previous"}},"note":"Music"}
+{"words":"previous song","expect":{"action":"music.control","args":{"control":"previous"}},"note":"Music"}
+{"words":"停止导航","expect":{"action":"navigation.stop","args":{}},"note":"Navigation"}
+{"words":"把导航关了","expect":{"action":"navigation.stop","args":{}},"note":"Navigation"}
+{"words":"stop navigation","expect":{"action":"navigation.stop","args":{}},"note":"Navigation"}
+{"words":"end the navigation","expect":{"action":"navigation.stop","args":{}},"note":"Navigation"}
+{"words":"打开相册","expect":{"action":"gallery.open","args":{}},"note":"Gallery"}
+{"words":"open the gallery","expect":{"action":"gallery.open","args":{}},"note":"Gallery"}
+{"words":"Turn it off.","before":{"torch":true},"expect":{"action":"torch.set","args":{"on":false}},"note":"follow-up right after something was switched on"}
+{"words":"turn it off please","before":{"torch":true},"expect":{"action":"torch.set","args":{"on":false}},"note":"follow-up right after something was switched on"}
+{"words":"switch it off","before":{"torch":true},"expect":{"action":"torch.set","args":{"on":false}},"note":"follow-up right after something was switched on"}
+{"words":"好嘞,那你现在帮我把它关。","before":{"torch":true},"expect":{"action":"torch.set","args":{"on":false}},"note":"follow-up right after something was switched on"}
+{"words":"关掉它","before":{"torch":true},"expect":{"action":"torch.set","args":{"on":false}},"note":"follow-up right after something was switched on"}
+{"words":"关了吧","before":{"torch":true},"expect":{"action":"torch.set","args":{"on":false}},"note":"follow-up right after something was switched on"}
+{"words":"把它关掉","before":{"torch":true},"expect":{"action":"torch.set","args":{"on":false}},"note":"follow-up right after something was switched on"}
+{"words":"关掉","before":{"torch":true},"expect":{"action":"torch.set","args":{"on":false}},"note":"follow-up right after something was switched on"}
+{"words":"可以关了","before":{"torch":true},"expect":{"action":"torch.set","args":{"on":false}},"note":"follow-up right after something was switched on"}
+{"words":"ok, off","before":{"torch":true},"expect":{"action":"torch.set","args":{"on":false}},"note":"follow-up right after something was switched on"}
+{"words":"Turn it off","before":{"recording":true},"expect":{"action":"camera.record","args":{"start":false}},"note":"follow-up right after something was switched on"}
+{"words":"停一下","before":{"recording":true},"expect":{"action":"camera.record","args":{"start":false}},"note":"follow-up right after something was switched on"}
+{"words":"stop it","before":{"recording":true},"expect":{"action":"camera.record","args":{"start":false}},"note":"follow-up right after something was switched on"}
+{"words":"stop it","before":{"music":true},"expect":null,"note":"follow-up right after something was switched on"}
+{"words":"停一下","before":{"music":true},"expect":null,"note":"follow-up right after something was switched on"}
+{"words":"stop","before":{"torch":true},"expect":null,"note":"follow-up right after something was switched on"}
+{"words":"关掉","before":{"music":true},"expect":{"action":"music.control","args":{"control":"pause"}},"note":"follow-up right after something was switched on"}
+{"words":"turn it off","before":{"music":true},"expect":{"action":"music.control","args":{"control":"pause"}},"note":"follow-up right after something was switched on"}
+{"words":"turn it back on","before":[{"torch":true},{"torch":false}],"expect":{"action":"torch.set","args":{"on":true}},"note":"follow-up: turns back on what was just turned off"}
+{"words":"再打开","before":[{"torch":true},{"torch":false}],"expect":{"action":"torch.set","args":{"on":true}},"note":"follow-up: turns back on what was just turned off"}
+{"words":"把它打开","before":[{"torch":true},{"torch":false}],"expect":{"action":"torch.set","args":{"on":true}},"note":"follow-up: turns back on what was just turned off"}
+{"words":"Turn it off.","expect":null,"note":"follow-up with nothing switched on stays conversation"}
+{"words":"关掉它","expect":null,"note":"follow-up with nothing switched on stays conversation"}
+{"words":"那好的，帮我取消。","before":{"recording":true},"expect":{"action":"camera.record","args":{"start":false}},"note":"cancel while a recording is active"}
+{"words":"那好的，帮我取消。","expect":null,"note":"cancel with nothing active"}
+{"words":"帮我取消","before":[{"recording":true},{"recording":false}],"expect":null,"note":"cancel after the recording was stopped"}
+{"words":"Max, cancel it","before":{"navigation":true},"expect":{"action":"navigation.stop","args":{}},"note":"cancel an active route"}
+{"words":"stop it","before":[{"navigation":true},{"recording":true}],"expect":{"action":"camera.record","args":{"start":false}},"note":"the latest of a route and a recording is the one stopped"}
+{"words":"没关系，把灯关了","expect":{"action":"torch.set","args":{"on":false}},"note":"complaint or negation, then the request (review rounds)"}
+{"words":"关下灯","expect":{"action":"torch.set","args":{"on":false}},"note":"complaint or negation, then the request (review rounds)"}
+{"words":"不要关灯","expect":null,"note":"complaint or negation, then the request (review rounds)"}
+{"words":"没关系，别录了","expect":{"action":"camera.record","args":{"start":false}},"note":"complaint or negation, then the request (review rounds)"}
+{"words":"关一下灯，录像继续","expect":{"action":"torch.set","args":{"on":false}},"note":"complaint or negation, then the request (review rounds)"}
+{"words":"没有开始录像，开始录像","expect":{"action":"camera.record","args":{"start":true}},"note":"complaint or negation, then the request (review rounds)"}
+{"words":"这不是开玩笑，打开手电筒","expect":{"action":"torch.set","args":{"on":true}},"note":"complaint or negation, then the request (review rounds)"}
+{"words":"不是让你关灯，我说的是音乐","expect":null,"note":"complaint or negation, then the request (review rounds)"}
+{"words":"给妈妈发短信说灯没关，我一会关","expect":{"action":"sms.compose","args":{"name":"妈妈","body":"灯没关，我一会关"}},"note":"complaint or negation, then the request (review rounds)"}
+{"words":"didn't work, turn it on","expect":null,"note":"complaint or negation, then the request (review rounds)"}
+{"words":"I did not want you to turn on the flashlight","expect":null,"note":"complaint or negation, then the request (review rounds)"}
+{"words":"I didn't mean to turn it off, turn on the flashlight","expect":{"action":"torch.set","args":{"on":true}},"note":"complaint or negation, then the request (review rounds)"}
+{"words":"I never asked to start recording","expect":null,"note":"complaint or negation, then the request (review rounds)"}
+{"words":"I'm not sure, but turn on the flashlight","expect":{"action":"torch.set","args":{"on":true}},"note":"complaint or negation, then the request (review rounds)"}
+{"words":"I'm not sure, play some music","expect":{"action":"music.control","args":{"control":"play"}},"note":"complaint or negation, then the request (review rounds)"}
+{"words":"music didn't start, play music","expect":{"action":"music.control","args":{"control":"play"}},"note":"complaint or negation, then the request (review rounds)"}
+{"words":"never mind, turn on the flashlight","expect":{"action":"torch.set","args":{"on":true}},"note":"complaint or negation, then the request (review rounds)"}
+{"words":"not really, turn on the torch","expect":{"action":"torch.set","args":{"on":true}},"note":"complaint or negation, then the request (review rounds)"}
+{"words":"not sure, stop the music","expect":{"action":"music.control","args":{"control":"pause"}},"note":"complaint or negation, then the request (review rounds)"}
+{"words":"not sure, take a photo","expect":{"action":"camera.photo","args":{}},"note":"complaint or negation, then the request (review rounds)"}
+{"words":"not too bright, turn on the flashlight please","expect":{"action":"torch.set","args":{"on":true}},"note":"complaint or negation, then the request (review rounds)"}
+{"words":"not working, turn on the flashlight","expect":{"action":"torch.set","args":{"on":true}},"note":"complaint or negation, then the request (review rounds)"}
+{"words":"please do not turn on the flashlight","expect":null,"note":"complaint or negation, then the request (review rounds)"}
+{"words":"please do not turn on the light","expect":null,"note":"complaint or negation, then the request (review rounds)"}
+{"words": "关一下音乐", "expect": {"action": "music.control", "args": {"control": "pause"}}}
+{"words": "把音乐关一下", "expect": {"action": "music.control", "args": {"control": "pause"}}}
+{"words": "I'm not going to need you to turn off the flashlight", "expect": null, "note": "hedged: not a request"}
+{"words": "it's not that I want to turn on the flashlight", "expect": null, "note": "hedged: not a request"}
+{"words": "not sure if I should turn on the flashlight", "expect": null, "note": "unsure: not a request"}
+{"words": "no need to turn off the light, just play music", "expect": {"action": "music.control", "args": {"control": "play"}}, "note": "the request is the second half"}
+{"words": "别关灯，放音乐", "expect": {"action": "music.control", "args": {"control": "play"}}, "note": "the request after a refusal"}
+{"words": "别慌，叫救护车", "expect": {"action": "call.dial", "args": {"number": "120"}}, "note": "a call for help after a refusal"}
+{"words": "不要放音乐，太吵了", "expect": null}
+{"words": "不用了，谢谢", "expect": null}
+{"words": "别关灯", "expect": null}
+{"words": "Don't stop the music, turn it up", "expect": null, "note": "unclear what 'it' is: nothing"}

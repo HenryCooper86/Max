@@ -293,7 +293,7 @@ const THIRD_PARTY_PLAYERS: Array<[RegExp, string]> = [
 /** "没有关手电筒", "不是让你关灯", "I didn't turn on the flashlight": an action said not to have happened, or
  *  not to be wanted, A request after it still asks ("手电筒没有关，帮我关一下"). */
 const NEGATED_ACT =
-  /(?:没有?(?!关系)|不是让你|不是叫你|不是要|不是)(?:说要?|让你|叫你|要)?(?:把[^，,。]{0,6})?(?:打开|关闭|关掉|关|开|拍|录|放|播|停|暂停)|\b(?:didn'?t|did not|never|not)\s+(?:\w+\s+){0,3}(?:turn|switch|shut|start|stop|take|play|pause|record|call)\b/i;
+  /(?:没有?(?!关系)|不是让你|不是叫你|不是要|不是)(?:说要?|让你|叫你|要)?(?:把[^，,。]{0,6})?(?:打开|关闭|关掉|关|开|拍|录|放|播|停|暂停)|\b(?:didn'?t|did not|never|not|no need to|don'?t need to)\s+(?:[\w']+\s+){0,5}(?:turn|switch|shut|start|stop|take|play|pause|record|call)\b/i;
 
 /** What a complaint names, as a request after it would name it. */
 const REQUEST_TOPICS: [RegExp, string][] = [
@@ -350,15 +350,17 @@ const commandIn = (raw: string): DeviceCommand | null => {
     return { action: "navigation.stop", args: {} };
   }
 
-  if (NEGATION.test(raw)) return null;
-  // "录像没有关，停止录像": what was said not to have happened, then the request. Only what comes after the
-  // last clause that says so is a request; with nothing after it, there is none.
-  // Inside a message or call ("发短信给妈妈说我没有关灯"), the words are passed on, and the grammar reads them so.
-  if (NEGATED_ACT.test(raw) && !PASSED_ON.test(raw)) {
+  // "别关灯，放音乐", "录像没有关，停止录像": a refusal, or what was said not to have happened, then the request.
+  // Only what comes after the last clause that refuses or denies is a request; with nothing after it, there is
+  // none. Inside a message or call ("发短信给妈妈说我没有关灯"), the words are passed on: a refusal there is
+  // nothing to act on, a denial is read with the message.
+  const refuses = (clause: string) => NEGATION.test(clause) || NEGATED_ACT.test(clause);
+  if (NEGATION.test(raw) && PASSED_ON.test(raw)) return null;
+  if (refuses(raw) && !PASSED_ON.test(raw)) {
     const clauses = raw.split(/[，,；;。.!！?？]+/).filter((clause) => clause.trim());
     let last = -1;
     clauses.forEach((clause, index) => {
-      if (NEGATED_ACT.test(clause)) last = index;
+      if (refuses(clause)) last = index;
     });
     const rest = clauses.slice(last + 1).join("，");
     if (!rest || rest === raw) return null;
@@ -633,7 +635,9 @@ function matchMusic(raw: string): DeviceCommand | null {
   else if (/(上一首|上一曲|previous (track|song)|\bprevious\s+(?:on\s+|in\s+)?qq\s*(音乐|music))/i.test(raw))
     control = "previous";
   else if (
-    /(暂停|停一下|停止|取消|关闭|关掉|关了|关上|\b(?:pause|stop|cancel|close|turn\s+off|switch\s+off)\b)/i.test(raw) &&
+    /(暂停|停一下|停止|取消|关闭|关掉|关了|关上|关一下|关下|\b(?:pause|stop|cancel|close|turn\s+off|switch\s+off)\b)/i.test(
+      raw
+    ) &&
     /(音乐|歌|music|song|playback)/i.test(raw)
   )
     control = "pause";

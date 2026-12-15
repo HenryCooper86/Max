@@ -41,6 +41,7 @@ import {
   DeviceActivityContext,
   PendingDeviceCommands,
   deviceSuccessSpeech,
+  planNavigation,
   reconcileDeviceResult,
   type DeviceActionName,
   type DeviceActionStatus,
@@ -688,6 +689,8 @@ export function createDoubaoProvider(
   // start() is ever called without it.
   let routeActiveFromContext: (() => boolean) | undefined;
   let captureNavigationStop: ProviderSessionContext["captureNavigationStop"];
+  // What the user has said about their places; absent where Max remembers nobody.
+  let savedPlaceFromContext: ProviderSessionContext["savedPlace"];
   // Enforces that navigation truth may originate only from the relay's own
   // nav.* speech (speakNavLine/speakNavPrompt — session-controller.ts), never
   // from the model's own TTS stream. Wired into the TtsSentenceStart/End and
@@ -1472,38 +1475,50 @@ export function createDoubaoProvider(
     if (general) return;
     // Where no location can be shared, the model says that it does not know.
     if (asksCurrentLocation(text) && !placeUnknown) {
-      claimTurn.commanded = true;
-      cutCurrentReply();
-      fallbackSpoke = true;
-      releaseOrdinarySpeechWaiters();
-      const answer = riderLocation.answer();
-      sendClient({ type: "status", state: "hearing", detail: "MAX 正在播报手机位置", cause: "relay" });
-      const delivery = createTranscriptDelivery();
-      if (sessionPlatform === "embedded") {
-        sendClient(transcriptEvent(delivery, "agent", answer, { final: true, useBrowserSpeech: true }));
-        void speakEmbedded(answer, {}, true).catch(() => {});
-      } else {
-        sendClient(transcriptEvent(delivery, "agent", answer, { final: true, useBrowserSpeech: false }));
-        queueMaxSpeech(answer);
-      }
+      speakRelayAnswer(riderLocation.answer(), "MAX 正在播报手机位置");
       return;
     }
     const command = deviceActivity.commandFor(text, sessionPlatform);
-    if (command) issueDeviceCommand(command);
+    if (!command) return;
+    const plan = planNavigation(command, savedPlaceFromContext);
+    if (plan.kind === "ask") {
+      // Nothing is sent: the device would search for the word "家". The user is asked for the address instead.
+      speakRelayAnswer(relaySpeech(plan.speech, speechLanguage), "MAX 正在询问地址");
+      return;
+    }
+    issueDeviceCommand(plan.command, plan.speech);
   }
 
-  function issueDeviceCommand(command: DeviceCommand): void {
+  /** The relay answers a request itself: the model's own reply is cut, and the line is shown and spoken. */
+  function speakRelayAnswer(answer: string, detail: string): void {
+    claimTurn.commanded = true;
+    cutCurrentReply();
+    fallbackSpoke = true;
+    releaseOrdinarySpeechWaiters();
+    sendClient({ type: "status", state: "hearing", detail, cause: "relay" });
+    const delivery = createTranscriptDelivery();
+    if (sessionPlatform === "embedded") {
+      sendClient(transcriptEvent(delivery, "agent", answer, { final: true, useBrowserSpeech: true }));
+      void speakEmbedded(answer, {}, true).catch(() => {});
+    } else {
+      sendClient(transcriptEvent(delivery, "agent", answer, { final: true, useBrowserSpeech: false }));
+      queueMaxSpeech(answer);
+    }
+  }
+
+  function issueDeviceCommand(command: DeviceCommand, spoken?: string): void {
     claimTurn.commanded = true;
     const activity = deviceActivity.track(command);
     const issued = pendingDeviceCommands.issue(
       command.action,
-      deviceSuccessSpeech(command),
+      spoken ?? deviceSuccessSpeech(command),
       Date.now(),
       command.action === "camera.look" || command.action === "gallery.describe" ? command.args.question : undefined,
       command.action === "vision.watch" ? command.args.on : undefined,
       activity
     );
     if (command.action === "navigation.stop") issued.onNavigationStopped = captureNavigationStop?.();
+    if (spoken) issued.keepOkSpeech = true;
     sendClient({
       type: "device.command",
       commandId: issued.commandId,
@@ -2900,6 +2915,7 @@ export function createDoubaoProvider(
       started = true;
       routeActiveFromContext = context?.routeActive;
       captureNavigationStop = context?.captureNavigationStop;
+      savedPlaceFromContext = context?.savedPlace;
       general = Boolean(assistant().preset.general);
       turns = createTurnHistory(general ? context : undefined);
       // The turns of the conversation this session carries on, if it resumes one.

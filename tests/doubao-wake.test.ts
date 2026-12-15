@@ -673,8 +673,8 @@ describe("createDoubaoProvider — wake-word gating", () => {
     const { client, send } = makeClient();
     const { provider, upstream } = await startLiveSession(client);
 
-    await riderTurn(upstream, "Max 帮我导航回家");
-    await agentReply(upstream, "已设置回家路线。");
+    await riderTurn(upstream, "Max 帮我导航去天安门");
+    await agentReply(upstream, "已设置去天安门的路线。");
 
     vi.setSystemTime(1_000_000 + 8_000); // inside the 12 s follow-up window
     await riderTurn(upstream, "大概要多久");

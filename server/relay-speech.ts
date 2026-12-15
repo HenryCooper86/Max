@@ -43,6 +43,16 @@ const LINES: Record<string, string> = {
   "没有执行这个操作所需的设备权限，请在系统设置中检查。":
     "The device permission for that is missing. Check it in system settings.",
   "没找到这个地方。": "I couldn't find that place.",
+  "好的，导航回家。": "Navigating home.",
+  "好的，导航去公司。": "Navigating to work.",
+  "我还不知道你家在哪里。告诉我，比如“我家在某某路”，我就记住。":
+    "I don't know where your home is yet. Tell me, for example “my home is on Main Street”, and I'll remember it.",
+  "我还不知道你公司在哪里。告诉我，比如“我公司在某某路”，我就记住。":
+    "I don't know where your work is yet. Tell me, for example “my work is on Main Street”, and I'll remember it.",
+  "我不知道你家在哪里。请直接说地址，比如“导航到某某路”。":
+    "I don't know where your home is. Say the address, for example “navigate to Main Street”.",
+  "我不知道你公司在哪里。请直接说地址，比如“导航到某某路”。":
+    "I don't know where your work is. Say the address, for example “navigate to Main Street”.",
   "路线规划失败。": "I couldn't plan a route.",
   "这台服务器的导航服务还没配置好，请告诉管理员。":
     "Navigation isn't set up on this server yet. Please tell the administrator.",
@@ -288,6 +298,8 @@ const HAZARD_TEXT: Record<string, string> = {
 function english(text: string): string {
   const known = LINES[text];
   if (known) return known;
+  const named = /^好的，导航去(.+)。$/u.exec(text);
+  if (named) return `Navigating to ${named[1]}.`;
   const failed = ACTION_FAILED.exec(text);
   if (failed && ACTIONS[failed[1]!]) return `${ACTIONS[failed[1]!]} didn't work.`;
   const route = ROUTE_FOUND.exec(text);

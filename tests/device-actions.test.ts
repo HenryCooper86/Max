@@ -670,7 +670,11 @@ describe("extractDeviceCommandForPlatform — camera.look is embedded-only", () 
 describe("extractDeviceCommand — navigation", () => {
   it("starts guidance in Chinese and English", () => {
     expect(extractDeviceCommand("Max 导航去天安门")).toEqual({ action: "navigation.start", args: { query: "天安门" } });
-    expect(extractDeviceCommand("Max 带我去公司")).toEqual({ action: "navigation.start", args: { query: "公司" } });
+    // Work is the user's saved place, which the relay looks up (planNavigation).
+    expect(extractDeviceCommand("Max 带我去公司")).toEqual({
+      action: "navigation.start",
+      args: { query: "公司", place: "work" }
+    });
     expect(extractDeviceCommand("Max navigate to the airport")).toEqual({
       action: "navigation.start",
       args: { query: "the airport" }

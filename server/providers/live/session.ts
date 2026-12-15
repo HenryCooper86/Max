@@ -61,6 +61,7 @@ import {
   DeviceActivityContext,
   PendingDeviceCommands,
   deviceSuccessSpeech,
+  planNavigation,
   reconcileDeviceResult,
   type DeviceActionName,
   type DeviceActionStatus,
@@ -2183,21 +2184,31 @@ export function createLiveProvider(
 
   function dispatchDeviceCommand(text: string): void {
     const command = deviceActivity.commandFor(text, sessionPlatform);
-    if (command) issueDeviceCommand(command);
+    if (!command) return;
+    const plan = planNavigation(command, sessionContext?.savedPlace);
+    if (plan.kind === "ask") {
+      // Nothing is sent: the device would search for the word "家". The user is asked for the address instead.
+      claimTurn.commanded = true;
+      truncateReply();
+      speakLine(plan.speech);
+      return;
+    }
+    issueDeviceCommand(plan.command, plan.speech);
   }
 
-  function issueDeviceCommand(command: DeviceCommand): void {
+  function issueDeviceCommand(command: DeviceCommand, spoken?: string): void {
     claimTurn.commanded = true;
     const activity = deviceActivity.track(command);
     const issued = pendingDeviceCommands.issue(
       command.action,
-      deviceSuccessSpeech(command),
+      spoken ?? deviceSuccessSpeech(command),
       now(),
       command.action === "camera.look" || command.action === "gallery.describe" ? command.args.question : undefined,
       command.action === "vision.watch" ? command.args.on : undefined,
       activity
     );
     if (command.action === "navigation.stop") issued.onNavigationStopped = captureNavigationStop?.();
+    if (spoken) issued.keepOkSpeech = true;
     send({
       type: "device.command",
       commandId: issued.commandId,

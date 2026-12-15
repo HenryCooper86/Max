@@ -91,7 +91,9 @@ import { createDoubaoProvider } from "../server/providers/doubao";
 import { createMockProvider } from "../server/providers/mock";
 import type { AgentProvider } from "../server/providers/types";
 import { createMockRouteProvider, type NavPromptSpeech } from "../server/routing";
-import { AgentSessionController, type ProviderFactory } from "../server/session-controller";
+import { AgentSessionController, type AgentSessionHooks, type ProviderFactory } from "../server/session-controller";
+import { assistantProfileFrom, setAssistantProfileForTests } from "../server/assistant";
+import { resetUserMemoryForTests } from "../server/user-memory";
 import { metrics } from "../server/metrics";
 
 // Doubao server-response event codes (EventReceive is a non-exported const enum).
@@ -156,7 +158,12 @@ function captureDeviceCommandId(send: ReturnType<typeof vi.fn>, action: string):
  *  providerFactory closure — AgentSessionController keeps its own provider
  *  reference private, and speakNavLine has no client-event path of its own
  *  for a test to drive it through. */
-async function startSession(platform: string, voiceGender: "male" | "female" = "female", language?: string) {
+async function startSession(
+  platform: string,
+  voiceGender: "male" | "female" = "female",
+  language?: string,
+  hooks?: AgentSessionHooks
+) {
   const send = vi.fn();
   const client = { readyState: 1, OPEN: 1, bufferedAmount: 0, send, close: vi.fn() };
   let capturedProvider!: AgentProvider;
@@ -164,7 +171,15 @@ async function startSession(platform: string, voiceGender: "male" | "female" = "
     capturedProvider = createDoubaoProvider(c, silentLog, telemetry);
     return capturedProvider;
   };
-  const controller = new AgentSessionController(client as never, providerFactory, silentLog);
+  const controller = new AgentSessionController(
+    client as never,
+    providerFactory,
+    silentLog,
+    "127.0.0.1",
+    undefined,
+    undefined,
+    hooks
+  );
 
   await controller.handleMessage(
     Buffer.from(
@@ -189,6 +204,8 @@ async function startSession(platform: string, voiceGender: "male" | "female" = "
 }
 
 afterEach(() => {
+  setAssistantProfileForTests();
+  resetUserMemoryForTests();
   upstreamInstances.length = 0;
   mockDescribeFrame.mockReset();
   synthesizedText.length = 0;
@@ -1709,6 +1726,74 @@ describe("what the wearer asks of the device, as they say it (the torch that wou
     await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { text: "好的,正在关闭手电筒。" }));
     expect(commands(send)).toHaveLength(1);
     expect(agentLines(send)).not.toContain("我刚才没有真的执行这个操作，请再说一遍。");
+    await controller.close();
+  });
+});
+
+describe("doubao navigation to a saved place", () => {
+  // A user the relay remembers: the id their own product put in the session token.
+  const remembered = (): AgentSessionHooks => ({ deviceRegistrationAuthorized: false, tokenGrant: { userId: "u-1" } });
+  const remember = () =>
+    setAssistantProfileForTests(
+      assistantProfileFrom({ device: "motorcycle-helmet", conversation: { rememberUsers: true } })
+    );
+  const navigationCommands = (send: ReturnType<typeof vi.fn>) =>
+    clientEvents(send).filter((event) => event.type === "device.command" && event.action === "navigation.start");
+  const agentLines = (send: ReturnType<typeof vi.fn>) =>
+    clientEvents(send)
+      .filter((event) => event.type === "transcript" && event.speaker === "agent")
+      .map((event) => event.text);
+
+  it("asks for the address and sends nothing while home is unknown, then navigates to what was said", async () => {
+    stubWeatherFetch();
+    remember();
+    const { controller, send, upstream } = await startSession("ios", "female", undefined, remembered());
+
+    await riderTurn(upstream, "Max 带我回家");
+    expect(navigationCommands(send)).toEqual([]);
+    expect(agentLines(send)).toContain("我还不知道你家在哪里。告诉我，比如“我家在某某路”，我就记住。");
+
+    // Said later in the same conversation, so it counts.
+    await riderTurn(upstream, "我家在浦东世纪大道100号");
+    await riderTurn(upstream, "Max 带我回家");
+    const [command] = navigationCommands(send);
+    expect(command).toMatchObject({ args: { query: "浦东世纪大道100号" } });
+    expect(command!.args).not.toHaveProperty("place");
+
+    await controller.handleMessage(
+      Buffer.from(JSON.stringify({ type: "device.result", commandId: command!.commandId, status: "ok" })),
+      false
+    );
+    expect(agentLines(send)).toContain("好的，导航回家。");
+    expect(agentLines(send).some((line) => String(line).includes("世纪大道"))).toBe(false);
+    await controller.close();
+  });
+
+  it("asks in English, and never promises to remember for an anonymous session", async () => {
+    stubWeatherFetch();
+    remember();
+    const remembering = await startSession("ios", "female", "en", remembered());
+    await riderTurn(remembering.upstream, "Max, take me home");
+    expect(navigationCommands(remembering.send)).toEqual([]);
+    expect(agentLines(remembering.send)).toContain(
+      "I don't know where your home is yet. Tell me, for example “my home is on Main Street”, and I'll remember it."
+    );
+    await remembering.controller.close();
+
+    const anonymous = await startSession("ios");
+    await riderTurn(anonymous.upstream, "Max 导航去公司");
+    expect(navigationCommands(anonymous.send)).toEqual([]);
+    expect(agentLines(anonymous.send)).toContain("我不知道你公司在哪里。请直接说地址，比如“导航到某某路”。");
+    await anonymous.controller.close();
+  });
+
+  it("still sends a named destination as spoken, and ignores talk of home", async () => {
+    stubWeatherFetch();
+    const { controller, send, upstream } = await startSession("ios");
+    await riderTurn(upstream, "Max 我想回家了");
+    expect(navigationCommands(send)).toEqual([]);
+    await riderTurn(upstream, "Max 导航到外滩");
+    expect(navigationCommands(send)[0]).toMatchObject({ args: { query: "外滩" } });
     await controller.close();
   });
 });

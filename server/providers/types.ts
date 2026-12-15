@@ -78,6 +78,10 @@ export type ProviderSessionContext = {
    *  guard (or any other reason to know route state) omits reading it;
    *  session-controller.ts passes it unconditionally. */
   routeActive?: () => boolean;
+  /** The address the user gave for a place ("home", "work", or a name they used), or undefined when they have not
+   *  said. Live, so a place said earlier in this conversation counts. Present only where Max remembers the user:
+   *  an anonymous session has none, and a navigation request for "home" there asks for the address instead. */
+  savedPlace?: (label: string) => string | undefined;
   /** Captures the route generation being stopped. Invoke the returned callback
    * only when the device confirms it stopped; a newer route must survive a
    * delayed acknowledgment for this command. */

@@ -1822,3 +1822,107 @@ describe("a dropped upstream connection", () => {
     await provider.close();
   });
 });
+
+describe("navigation to a saved place", () => {
+  const places: Record<string, string> = {
+    home: "浦东新区世纪大道100号",
+    work: "静安区南京西路1号",
+    妈妈家: "徐汇区漕溪路8号"
+  };
+  const lookup = (label: string) => places[label];
+
+  async function ask(words: string, options: { savedPlace?: typeof lookup; language?: string } = {}) {
+    const { client, provider, engine } = await open("manual-capable", {
+      start: options.language ? { language: options.language } : {},
+      context: options.savedPlace ? { savedPlace: options.savedPlace } : {}
+    });
+    engine().events.onSpeechStarted();
+    engine().events.onRiderTranscript(words, true);
+    return { client, provider, engine };
+  }
+
+  it("sends the saved address for home, and speaks the place, not the address", async () => {
+    const { client, provider } = await ask("Max，带我回家", { savedPlace: lookup });
+    const [command] = client.of("device.command");
+    expect(command).toMatchObject({ action: "navigation.start", args: { query: "浦东新区世纪大道100号" } });
+    expect(command!.args).not.toHaveProperty("place");
+    // The route summary that follows names the address; the place's own line stands.
+    provider.attachNavOkSpeech?.("已找到世纪大道100号，全程12公里，预计30分钟。仅供参考，请注意实际路况。");
+    await provider.deviceResult?.({ type: "device.result", commandId: command!.commandId as string, status: "ok" });
+    const spoken = client.of("transcript").at(-1)!;
+    expect(spoken).toMatchObject({ speaker: "agent", text: "好的，导航回家。" });
+    expect(String(spoken.text)).not.toContain("浦东");
+    await provider.close();
+  });
+
+  it("says it in English for an English session", async () => {
+    const { client, provider } = await ask("Max, take me to work", { savedPlace: lookup, language: "en" });
+    const [command] = client.of("device.command");
+    expect(command).toMatchObject({ args: { query: "静安区南京西路1号" } });
+    await provider.deviceResult?.({ type: "device.result", commandId: command!.commandId as string, status: "ok" });
+    expect(client.of("transcript").at(-1)).toMatchObject({ text: "Navigating to work." });
+    await provider.close();
+  });
+
+  it("sends nothing and asks for the address when home is not known", async () => {
+    const { client, provider, engine } = await ask("Max，导航回家", { savedPlace: () => undefined });
+    expect(client.of("device.command")).toEqual([]);
+    expect(client.of("transcript").at(-1)).toMatchObject({
+      speaker: "agent",
+      text: "我还不知道你家在哪里。告诉我，比如“我家在某某路”，我就记住。",
+      final: true
+    });
+    expect(engine().cancelled).toBe(0);
+    await provider.close();
+  });
+
+  it("asks in English, and for work", async () => {
+    const { client, provider } = await ask("Max, navigate to work", { savedPlace: () => undefined, language: "en" });
+    expect(client.of("device.command")).toEqual([]);
+    expect(client.of("transcript").at(-1)).toMatchObject({
+      text: "I don't know where your work is yet. Tell me, for example “my work is on Main Street”, and I'll remember it."
+    });
+    await provider.close();
+  });
+
+  it("does not promise to remember when nobody is remembered", async () => {
+    const { client, provider } = await ask("Max，带我回家");
+    expect(client.of("device.command")).toEqual([]);
+    const line = String(client.of("transcript").at(-1)!.text);
+    expect(line).toBe("我不知道你家在哪里。请直接说地址，比如“导航到某某路”。");
+    expect(line).not.toContain("记住");
+    await provider.close();
+  });
+
+  it("uses a place said earlier in the same conversation", async () => {
+    const saved = new Map<string, string>();
+    const { client, provider, engine } = await open("manual-capable", {
+      context: { savedPlace: (label) => saved.get(label) }
+    });
+    engine().events.onSpeechStarted();
+    engine().events.onRiderTranscript("Max，导航回家", true);
+    expect(client.of("device.command")).toEqual([]);
+    saved.set("home", "杨浦区国定路1号");
+    engine().events.onSpeechStarted();
+    engine().events.onRiderTranscript("Max，导航回家", true);
+    expect(client.of("device.command")[0]).toMatchObject({ args: { query: "杨浦区国定路1号" } });
+    await provider.close();
+  });
+
+  it("uses the address of a named place when there is one, and the words otherwise", async () => {
+    const known = await ask("Max，导航到妈妈家", { savedPlace: lookup });
+    expect(known.client.of("device.command")[0]).toMatchObject({ args: { query: "徐汇区漕溪路8号" } });
+    await known.provider.close();
+    const unknown = await ask("Max，导航到外滩", { savedPlace: lookup });
+    expect(unknown.client.of("device.command")[0]).toMatchObject({ args: { query: "外滩" } });
+    await unknown.provider.close();
+  });
+
+  it("does nothing about talk of home or work", async () => {
+    for (const words of ["Max，我想回家了", "Max，公司今天很忙", "Max, I want to go home"]) {
+      const { client, provider } = await ask(words, { savedPlace: lookup });
+      expect(client.of("device.command")).toEqual([]);
+      await provider.close();
+    }
+  });
+});

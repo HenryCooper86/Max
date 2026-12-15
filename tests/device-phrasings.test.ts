@@ -19,6 +19,11 @@ const NEXT = { action: "music.control", args: { control: "next" } };
 const PREVIOUS = { action: "music.control", args: { control: "previous" } };
 const NAV_STOP = { action: "navigation.stop", args: {} };
 const GALLERY = { action: "gallery.open", args: {} };
+// The user's own home or work: the relay resolves these to the address they gave before the device is told.
+const HOME_ZH = { action: "navigation.start", args: { query: "家", place: "home" } };
+const HOME_EN = { action: "navigation.start", args: { query: "home", place: "home" } };
+const HOME_ZH_WORK = { action: "navigation.start", args: { query: "公司", place: "work" } };
+const WORK_EN = { action: "navigation.start", args: { query: "work", place: "work" } };
 
 /** Asked on their own: the words alone say what to do. */
 const DIRECT: Array<[string, Expected]> = [
@@ -96,7 +101,7 @@ const DIRECT: Array<[string, Expected]> = [
   ["录像没有关，停止录像", { action: "camera.record", args: { start: false } }],
   ["音乐没有放，放音乐", { action: "music.control", args: { control: "play" } }],
   ["不是让你播放音乐，暂停", { action: "music.control", args: { control: "pause" } }],
-  ["导航没有开，导航到公司", { action: "navigation.start", args: { query: "公司" } }],
+  ["导航没有开，导航到公司", HOME_ZH_WORK],
   ["I didn't turn it on, turn on the flashlight", TORCH_ON],
   ["recording didn't start, start recording", { action: "camera.record", args: { start: true } }],
   ["这个灯开得好亮", null],
@@ -106,6 +111,36 @@ const DIRECT: Array<[string, Expected]> = [
   ["text mom turn off the lights", null],
   ["能帮我把灯关了吗", TORCH_OFF],
   ["手电筒开着吗", null],
+  // Home and work, asked for
+  ["带我回家", HOME_ZH],
+  ["导航回家", HOME_ZH],
+  ["送我回家", HOME_ZH],
+  ["请带我回家吧", HOME_ZH],
+  ["回家", HOME_ZH],
+  ["导航到家", HOME_ZH],
+  ["导航去公司", HOME_ZH_WORK],
+  ["去公司", HOME_ZH_WORK],
+  ["带我去上班", HOME_ZH_WORK],
+  ["take me home", HOME_EN],
+  ["navigate home", HOME_EN],
+  ["drive me home", HOME_EN],
+  ["directions home", HOME_EN],
+  ["Max, take me home please", HOME_EN],
+  ["navigate to work", WORK_EN],
+  ["take me to work", WORK_EN],
+  ["take me to the office", WORK_EN],
+  ["导航到妈妈家", { action: "navigation.start", args: { query: "妈妈家" } }],
+  // Home and work, talked about
+  ["我想回家了", null],
+  ["我要下班回家了", null],
+  ["回家的路上好堵", null],
+  ["我想去公司", null],
+  ["公司今天很忙", null],
+  ["I want to go home", null],
+  ["I want to go to the office", null],
+  ["I'm going home soon", null],
+  ["home sweet home", null],
+  ["work was hard today", null],
   // Recording
   ["开始录像", RECORD_START],
   ["帮我录个视频", RECORD_START],

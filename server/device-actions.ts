@@ -10,6 +10,7 @@
 
 import { randomUUID } from "node:crypto";
 import { navigationServiceProblem } from "./navigation-health";
+import { normalizePlaceLabel } from "./profile-statements";
 
 export type DeviceActionName =
   | "torch.set"
@@ -46,7 +47,7 @@ export type DeviceCommand =
   | { action: "gallery.open"; args: Record<string, never> }
   | { action: "gallery.describe"; args: { kind: "photo" | "video" | "latest"; question?: string } }
   | { action: "vision.watch"; args: { on: boolean } }
-  | { action: "navigation.start"; args: { query: string } }
+  | { action: "navigation.start"; args: { query: string; place?: SavedPlaceKind } }
   | { action: "navigation.stop"; args: Record<string, never> }
   | { action: "system.shutdown"; args: { cancel?: boolean } };
 
@@ -723,6 +724,8 @@ function matchNavigation(raw: string): DeviceCommand | null {
   ) {
     return { action: "navigation.stop", args: {} };
   }
+  const homeOrWork = matchHomeOrWork(raw);
+  if (homeOrWork) return homeOrWork;
   for (const { pattern, reject } of NAVIGATION_STARTS) {
     const groups = pattern.exec(raw)?.groups;
     const query = clean(groups?.query ?? groups?.query2 ?? "")
@@ -731,9 +734,104 @@ function matchNavigation(raw: string): DeviceCommand | null {
       .replace(/(?:吧|吗|呢|啊|呀|一下)$/, "")
       .trim();
     if (!query || reject?.test(query)) continue;
+    // "我想回家了" and "I want to go to the office" are talk about home or work, not a request: only the
+    // grammar above, which wants a clear request, may turn those words into a destination.
+    if (isHomeOrWork(query)) continue;
     return { action: "navigation.start", args: { query } };
   }
   return null;
+}
+
+/** Which of the two places everyone has a request for names, once, in the words a profile uses. */
+type SavedPlaceKind = "home" | "work";
+
+function isHomeOrWork(query: string): boolean {
+  const word = query.replace(/(?:了|啦|吧|啊|呀)$/u, "");
+  const label = normalizePlaceLabel(word);
+  return label === "home" || label === "work" || /^(?:上班|下班)$/u.test(word);
+}
+
+function placeKind(word: string): SavedPlaceKind | undefined {
+  if (/^上班$/u.test(word)) return "work";
+  const label = normalizePlaceLabel(word);
+  return label === "home" || label === "work" ? label : undefined;
+}
+
+/** What is said before a request for directions: a wake word, a courtesy. */
+const COURTESY_ZH = /^(?:max[\s,，]*)?(?:(?:请|麻烦你?|帮我|给我|你)\s*)*/iu;
+const TRAILING_ZH = /(?:[，,。.!！?？\s]|吧|啊|呀|哈|谢谢|好吗|可以吗|一下)+$/u;
+const PLACE_ZH = "(家里|我家|家|我公司|公司|单位|办公室|上班)";
+/** 带我回家, 导航去公司, 送我去上班: a request that names its way of asking. */
+const HOME_WORK_ASKED_ZH = new RegExp(
+  `^(?:(?:开始|启动|打开|开)?导航(?:一下)?|带我们?|送我们?|载我|领我|陪我|开车送我|规划(?:一条)?(?:去|回|到)?)\\s*(?:回去|返回|去|到|回|往)?\\s*${PLACE_ZH}$`,
+  "u"
+);
+/** 回家, 去公司: said on its own, a request. */
+const HOME_WORK_BARE_ZH =
+  /^(?:回家里|回我家|回家|回公司|回单位|回办公室|去公司|到公司|去单位|到单位|去办公室|到办公室)$/u;
+const COURTESY_EN = /^(?:(?:hey\s+)?max[\s,]*)?(?:(?:please|can you|could you|would you|will you)\s+)*/iu;
+const TRAILING_EN = /(?:[\s,.!?]|please|thanks|thank you|now|for me)+$/iu;
+const HOME_WORK_ASKED_EN = new RegExp(
+  "^(?:(?:navigate|route)(?:\\s+(?:me|us))?|(?:take|drive|bring|get|guide|send)\\s+(?:me|us)|(?:give\\s+(?:me|us)\\s+)?directions|(?:start|begin)\\s+navigation|show\\s+(?:me|us)\\s+the\\s+way)(?:\\s+back)?(?:\\s+(?:to|for))?\\s+(.+)$",
+  "iu"
+);
+
+/** "带我回家", "navigate to work": the request for the user's own home or work, to be resolved to an address by
+ *  the relay before anything reaches the device. Nothing that merely talks about home or work matches. */
+function matchHomeOrWork(raw: string): DeviceCommand | null {
+  const zh = raw.replace(COURTESY_ZH, "").replace(TRAILING_ZH, "");
+  const asked = HOME_WORK_ASKED_ZH.exec(zh);
+  const word = asked?.[1] ?? (HOME_WORK_BARE_ZH.test(zh) ? zh.replace(/^(?:回|去|到)/u, "").replace(/^我/u, "") : "");
+  const zhKind = word ? placeKind(word) : undefined;
+  if (zhKind) return { action: "navigation.start", args: { query: zhKind === "home" ? "家" : "公司", place: zhKind } };
+  const en = raw.replace(COURTESY_EN, "").replace(TRAILING_EN, "");
+  const english = HOME_WORK_ASKED_EN.exec(en)?.[1];
+  const enKind = english ? placeKind(english.trim()) : undefined;
+  if (enKind) return { action: "navigation.start", args: { query: enKind, place: enKind } };
+  return null;
+}
+
+/** What the relay does with a request to navigate, once it knows what the user has said about their places. */
+export type NavigationPlan =
+  { kind: "send"; command: DeviceCommand; speech?: string } | { kind: "ask"; speech: string };
+
+/** The address a place stands for, when the user has said it. Present only where Max remembers the user. */
+export type SavedPlaceLookup = (label: string) => string | undefined;
+
+/** The line for a home or work the relay does not know. Where nothing is remembered it does not promise to. */
+function placeAskSpeech(place: SavedPlaceKind, canRemember: boolean): string {
+  const word = place === "home" ? "家" : "公司";
+  return canRemember
+    ? `我还不知道你${word}在哪里。告诉我，比如“我${word}在某某路”，我就记住。`
+    : `我不知道你${word}在哪里。请直接说地址，比如“导航到某某路”。`;
+}
+
+/** What is said when navigation starts to a saved place: its name, never the address. */
+function placeNavSpeech(place: string): string {
+  if (place === "home") return "好的，导航回家。";
+  if (place === "work") return "好的，导航去公司。";
+  return `好的，导航去${place}。`;
+}
+
+/**
+ * Settles where a navigation.start goes before the device is told. "家" or "work" is never a destination a map
+ * can find: the user's home or work is the address they gave, and with none the relay asks for it instead of
+ * sending a word that would be searched for as a place. A named place ("妈妈家") is looked up the same way and
+ * stays as spoken when there is no such place.
+ */
+export function planNavigation(command: DeviceCommand, savedPlace?: SavedPlaceLookup): NavigationPlan {
+  if (command.action !== "navigation.start") return { kind: "send", command };
+  const { query, place } = command.args;
+  const address = savedPlace?.(place ?? query);
+  if (address) {
+    return {
+      kind: "send",
+      command: { action: "navigation.start", args: { query: address } },
+      speech: placeNavSpeech(place ?? query)
+    };
+  }
+  if (place) return { kind: "ask", speech: placeAskSpeech(place, savedPlace !== undefined) };
+  return { kind: "send", command };
 }
 
 /** Ordinary device-result deadline. Navigation gets longer below because route
@@ -982,6 +1080,8 @@ export type IssuedDeviceCommand = {
   expiresAt: number;
   /** Deterministic confirmation to speak on success; see deviceSuccessSpeech. */
   okSpeech?: string;
+  /** The line is the relay's own and stands: the route summary names the address, which a saved place does not say. */
+  keepOkSpeech?: boolean;
   question?: string;
   /** The requested vision.watch toggle state. Task 3 flips the embedded
    *  watch governor on the matching device.result "ok". */
@@ -1049,7 +1149,7 @@ export class PendingDeviceCommands {
       if (issued.action !== action || now >= issued.expiresAt) continue;
       if (!target || issued.issuedAt >= target.issuedAt) target = issued;
     }
-    if (target) target.okSpeech = okSpeech;
+    if (target && !target.keepOkSpeech) target.okSpeech = okSpeech;
   }
 
   /** Removes and returns every command that has outlived the timeout. */

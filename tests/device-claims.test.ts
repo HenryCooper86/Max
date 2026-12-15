@@ -33,6 +33,14 @@ describe("what a reply claims to have done", () => {
     "手电筒在设置里也能打开",
     "今天天气不错，适合骑行。",
     "好的，我在。",
+    // The relay's own lines about a saved place.
+    "好的，导航回家。",
+    "好的，导航去公司。",
+    "Navigating home.",
+    "Navigating to work.",
+    "我还不知道你家在哪里。告诉我，比如“我家在某某路”，我就记住。",
+    "我不知道你公司在哪里。请直接说地址，比如“导航到某某路”。",
+    "I don't know where your home is yet. Tell me, for example “my home is on Main Street”, and I'll remember it.",
     "开车的时候注意灯光。",
     // Found in review: mentions, instructions, abilities, negations and the start of an offer.
     "好的，录像文件保存在相册里。",

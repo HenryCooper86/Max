@@ -68,7 +68,7 @@
 {"words":"录像没有关，停止录像","expect":{"action":"camera.record","args":{"start":false}},"note":"A complaint, then the request"}
 {"words":"音乐没有放，放音乐","expect":{"action":"music.control","args":{"control":"play"}},"note":"A complaint, then the request"}
 {"words":"不是让你播放音乐，暂停","expect":{"action":"music.control","args":{"control":"pause"}},"note":"A complaint, then the request"}
-{"words":"导航没有开，导航到公司","expect":{"action":"navigation.start","args":{"query":"公司"}},"note":"A complaint, then the request"}
+{"words":"导航没有开，导航到公司","expect":{"action":"navigation.start","args":{"query":"公司","place":"work"}},"note":"A complaint, then the request"}
 {"words":"I didn't turn it on, turn on the flashlight","expect":{"action":"torch.set","args":{"on":true}},"note":"A complaint, then the request"}
 {"words":"recording didn't start, start recording","expect":{"action":"camera.record","args":{"start":true}},"note":"A complaint, then the request"}
 {"words":"这个灯开得好亮","expect":null,"note":"A complaint, then the request"}
@@ -192,3 +192,26 @@
 {"words": "不用了，谢谢", "expect": null}
 {"words": "别关灯", "expect": null}
 {"words": "Don't stop the music, turn it up", "expect": null, "note": "unclear what 'it' is: nothing"}
+{"words":"带我回家","expect":{"action":"navigation.start","args":{"query":"家","place":"home"}},"note":"Home and work"}
+{"words":"导航回家","expect":{"action":"navigation.start","args":{"query":"家","place":"home"}},"note":"Home and work"}
+{"words":"送我回家","expect":{"action":"navigation.start","args":{"query":"家","place":"home"}},"note":"Home and work"}
+{"words":"回家","expect":{"action":"navigation.start","args":{"query":"家","place":"home"}},"note":"Home and work"}
+{"words":"导航去公司","expect":{"action":"navigation.start","args":{"query":"公司","place":"work"}},"note":"Home and work"}
+{"words":"去公司","expect":{"action":"navigation.start","args":{"query":"公司","place":"work"}},"note":"Home and work"}
+{"words":"带我去上班","expect":{"action":"navigation.start","args":{"query":"公司","place":"work"}},"note":"Home and work"}
+{"words":"take me home","expect":{"action":"navigation.start","args":{"query":"home","place":"home"}},"note":"Home and work"}
+{"words":"navigate home","expect":{"action":"navigation.start","args":{"query":"home","place":"home"}},"note":"Home and work"}
+{"words":"drive me home","expect":{"action":"navigation.start","args":{"query":"home","place":"home"}},"note":"Home and work"}
+{"words":"directions home","expect":{"action":"navigation.start","args":{"query":"home","place":"home"}},"note":"Home and work"}
+{"words":"navigate to work","expect":{"action":"navigation.start","args":{"query":"work","place":"work"}},"note":"Home and work"}
+{"words":"take me to work","expect":{"action":"navigation.start","args":{"query":"work","place":"work"}},"note":"Home and work"}
+{"words":"take me to the office","expect":{"action":"navigation.start","args":{"query":"work","place":"work"}},"note":"Home and work"}
+{"words":"导航到妈妈家","expect":{"action":"navigation.start","args":{"query":"妈妈家"}},"note":"Home and work"}
+{"words":"我想回家了","expect":null,"note":"Talk of home or work, not a request"}
+{"words":"我要下班回家了","expect":null,"note":"Talk of home or work, not a request"}
+{"words":"回家的路上好堵","expect":null,"note":"Talk of home or work, not a request"}
+{"words":"I want to go home","expect":null,"note":"Talk of home or work, not a request"}
+{"words":"I'm going home soon","expect":null,"note":"Talk of home or work, not a request"}
+{"words":"home sweet home","expect":null,"note":"Talk of home or work, not a request"}
+{"words":"公司今天很忙","expect":null,"note":"Talk of home or work, not a request"}
+{"words":"work was hard today","expect":null,"note":"Talk of home or work, not a request"}

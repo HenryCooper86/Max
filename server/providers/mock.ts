@@ -25,6 +25,7 @@ import {
   DeviceActivityContext,
   PendingDeviceCommands,
   deviceSuccessSpeech,
+  planNavigation,
   reconcileDeviceResult,
   type DeviceActionName,
   type DeviceActionStatus
@@ -80,7 +81,8 @@ const SCENARIOS: Record<DemoScenario, ScenarioProfile> = {
       riderAdvice: "天气风险较低，保持正常安全骑行。"
     },
     turns: [
-      { rider: "Max，导航去公司", agent: "好的，开始导航，全程约 3 公里。", latencyBase: 96 },
+      // A place by name: "公司" is the user's saved work place, which a demo has none of.
+      { rider: "Max，导航去科技园", agent: "好的，开始导航，全程约 3 公里。", latencyBase: 96 },
       // Exercises the device-action path end to end without Doubao credentials.
       { rider: "Max，打开手电筒", agent: "好的，手电筒已经打开。", latencyBase: 94 },
       { rider: "Max，拍照", agent: "好的，拍好了。", latencyBase: 92 },
@@ -237,6 +239,9 @@ const GUIDED_TOUR: [DemoScenario, ...DemoScenario[]] = ["commute", "wind", "fuel
 /** One guided chapter shows ~2 turns at the 6 s conversation cadence. */
 const GUIDED_CHAPTER_MS = 14_000;
 
+/** What dispatchDeviceCommand returns when it asked the user for a place instead of sending anything. */
+const ASKED = Symbol("asked");
+
 export function createMockProvider(
   client: WebSocket,
   telemetry?: ProviderTelemetry,
@@ -257,6 +262,7 @@ export function createMockProvider(
   // alerts on the embedded board, which detects hazards for real.
   let sessionPlatform: string | undefined;
   let captureNavigationStop: ProviderSessionContext["captureNavigationStop"];
+  let savedPlace: ProviderSessionContext["savedPlace"];
   let guidedStep = 0;
   // True from the moment a scripted turn begins (emitConversation) until its
   // 650 ms reply timer fires — the mock's stand-in for "a rider turn is
@@ -330,13 +336,20 @@ export function createMockProvider(
    *  feature be demonstrated and QA'd with no Doubao credentials. Gated by
    *  sessionPlatform the same way server/providers/doubao.ts is — see
    *  DeviceActivityContext.commandFor's platform gate. */
-  function dispatchDeviceCommand(text: string): string | undefined {
-    const command = deviceActivity.commandFor(text, sessionPlatform);
-    if (!command) return undefined;
+  function dispatchDeviceCommand(text: string): string | typeof ASKED | undefined {
+    const asked = deviceActivity.commandFor(text, sessionPlatform);
+    if (!asked) return undefined;
+    // "带我回家": the saved address is sent, never the word; with none, the user is asked for it.
+    const plan = planNavigation(asked, savedPlace);
+    if (plan.kind === "ask") {
+      send(transcriptEvent(createTranscriptDelivery(), "agent", plan.speech, { final: true }));
+      return ASKED;
+    }
+    const { command } = plan;
     const activity = deviceActivity.track(command);
     const issued = pendingDeviceCommands.issue(
       command.action,
-      deviceSuccessSpeech(command),
+      plan.speech ?? deviceSuccessSpeech(command),
       Date.now(),
       command.action === "camera.look" || command.action === "gallery.describe" ? command.args.question : undefined,
       command.action === "vision.watch" ? command.args.on : undefined,
@@ -426,8 +439,10 @@ export function createMockProvider(
     replyPending = true;
     send({ type: "status", state: "hearing", detail: "正在聆听骑手讲话" });
     send(transcriptEvent(riderDelivery, "rider", turn.rider, { final: true }));
-    const commandId = dispatchDeviceCommand(turn.rider);
-    const command = commandId ? { id: commandId, answered: false } : undefined;
+    const dispatched = dispatchDeviceCommand(turn.rider);
+    // Asked for a place it does not know: that question is the reply, not the script's.
+    const command =
+      dispatched === ASKED ? { id: "", answered: true } : dispatched ? { id: dispatched, answered: false } : undefined;
     turnCommand = command;
     memory = updateSessionMemory(memory, turn.rider, rideContext.mode);
     emitMemory();
@@ -550,6 +565,7 @@ export function createMockProvider(
       sessionPlatform = event.platform;
       speechLanguage = sessionLanguage(event.language, assistant().languages);
       captureNavigationStop = context?.captureNavigationStop;
+      savedPlace = context?.savedPlace;
       scenario = event.scenario ?? "commute";
       const profile = SCENARIOS[scenario];
       rideContext = {

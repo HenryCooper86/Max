@@ -177,4 +177,24 @@ describe("mock provider turn prompts", () => {
     expect(said()).toContain("前方150米右转");
     await provider.close();
   });
+
+  it("never sends the word home or work as a destination", async () => {
+    vi.useFakeTimers();
+    const messages: Array<Record<string, unknown>> = [];
+    const client = {
+      OPEN: 1,
+      readyState: 1,
+      send: (raw: string) => messages.push(JSON.parse(raw))
+    } as unknown as Parameters<typeof createMockProvider>[0];
+    const provider = createMockProvider(client);
+    await provider.start({ type: "session.start", sampleRate: 16000, channels: 1, platform: "ios" });
+    await provider.startAudio();
+    for (let step = 0; step < 20; step += 1) vi.advanceTimersByTime(6000);
+    const destinations = messages
+      .filter((message) => message.type === "device.command" && message.action === "navigation.start")
+      .map((message) => (message.args as { query?: string }).query);
+    expect(destinations.length).toBeGreaterThan(0);
+    for (const query of destinations) expect(query).not.toMatch(/^(?:家|公司|home|work)$/i);
+    await provider.close();
+  });
 });

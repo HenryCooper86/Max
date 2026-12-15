@@ -411,6 +411,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshHealth()
     }
 
+    /** What the relay remembers about the signed-in rider; null until loaded. */
+    var memory by mutableStateOf<AuthClient.Memory?>(null)
+        private set
+    var memoryLoading by mutableStateOf(false)
+        private set
+    var memoryError by mutableStateOf<String?>(null)
+        private set
+    /** Bumped on each request and on sign-out, so a late answer for an earlier account or request is dropped. */
+    private var memoryRequest = 0L
+
+    /** GET /auth/memory; nothing is asked when signed out. */
+    fun refreshMemory() {
+        if (!isLoggedIn) { clearMemoryState(); return }
+        val request = ++memoryRequest
+        memoryLoading = true
+        authClient.fetchMemory(relayUrl.trim(), relaySessionToken, allowSelfSigned) { loaded, error ->
+            if (request != memoryRequest) return@fetchMemory
+            memoryLoading = false
+            if (loaded != null) { memory = loaded; memoryError = null } else memoryError = error
+        }
+    }
+
+    /** Deletes one remembered item, or everything when `id` is null, then reloads the list. */
+    fun deleteMemory(id: String?) {
+        if (!isLoggedIn) return
+        val request = ++memoryRequest
+        authClient.deleteMemory(relayUrl.trim(), relaySessionToken, id, allowSelfSigned) { success, error ->
+            if (request != memoryRequest) return@deleteMemory
+            if (success) {
+                memoryError = null
+                // Shown gone at once; the reload below confirms what the relay really holds.
+                memory = memory?.let { m -> if (id == null) m.copy(items = emptyList(), factCount = 0, turnCount = 0, summarized = false) else m.copy(items = m.items.filterNot { it.id == id }) }
+                refreshMemory()
+            } else {
+                memoryError = error
+            }
+        }
+    }
+
+    private fun clearMemoryState() {
+        memoryRequest++
+        memory = null; memoryLoading = false; memoryError = null
+    }
+
     /** Best-effort GET /health: applies optional assistant branding and the voice backend list. */
     fun refreshHealth(delayMs: Long = 0) {
         healthJob?.cancel()
@@ -521,6 +565,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             authUsername = ""
             authDisplayName = ""
             authRole = ""
+            clearMemoryState()
             prefs.edit()
                 .remove(KEY_AUTH_USER_ID)
                 .remove(KEY_AUTH_USERNAME)
@@ -566,6 +611,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 sessionRelay = url
                 secureTokens.write(KEY_SESSION_TOKEN, login.token)
                 prefs.edit().putString(KEY_SESSION_RELAY, url).apply()
+                clearMemoryState()
                 authUserId = login.user.id
                 authUsername = login.user.username
                 authDisplayName = login.user.displayName
@@ -614,6 +660,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             companion.stopRide(); companion.disconnect(); helmetDiscovery.stop(); session.riderSignedOut()
         }
         authClient.logout(sessionRelay, sessionToken, allowSelfSigned)
+        clearMemoryState()
         if (inUse) session.acknowledgeAuthRequired()
         sessionToken = ""
         secureTokens.remove(KEY_SESSION_TOKEN)

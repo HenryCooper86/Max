@@ -33,6 +33,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import io.github.henrycooper86.max.agent.AuthClient
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -133,6 +135,8 @@ internal fun SettingsPanel(
             LoginFields(viewModel)
         }
     }
+
+    if (viewModel.isLoggedIn) MemorySection(viewModel)
 
     AssistantSection(viewModel)
 
@@ -305,6 +309,112 @@ internal fun SettingsPanel(
             onClick = { if (state.transcript.isNotEmpty()) viewModel.clearTranscript() }
         ) { ChevronIcon() }
         SettingsBlock { Text(relocalize(state.statusText), color = c.textSecondary, style = VisorType.caption) }
+    }
+}
+
+// ---- what Max knows about the signed-in rider ------------------------------------------
+
+/** The order the groups are listed in, and which stored kinds fall into each. */
+internal enum class MemoryGroup(val title: Str, val kinds: Set<String>) {
+    NAME(Str.MEMORY_GROUP_NAME, setOf("name")),
+    PLACES(Str.MEMORY_GROUP_PLACES, setOf("place")),
+    PEOPLE(Str.MEMORY_GROUP_PEOPLE, setOf("person")),
+    PREFERENCES(Str.MEMORY_GROUP_PREFERENCES, setOf("preference")),
+    OTHER(Str.MEMORY_GROUP_OTHER, emptySet())
+}
+
+/** Groups items for display, keeping the server's newest-first order, except that home and work lead the places. */
+internal fun groupMemoryItems(items: List<AuthClient.MemoryItem>): List<Pair<MemoryGroup, List<AuthClient.MemoryItem>>> {
+    fun groupOf(item: AuthClient.MemoryItem) =
+        MemoryGroup.entries.firstOrNull { item.kind in it.kinds } ?: MemoryGroup.OTHER
+    fun placeRank(item: AuthClient.MemoryItem) = when (item.label?.trim()?.lowercase()) { "home" -> 0; "work" -> 1; else -> 2 }
+    return MemoryGroup.entries.mapNotNull { group ->
+        val members = items.filter { groupOf(it) == group }
+        if (members.isEmpty()) null
+        else group to (if (group == MemoryGroup.PLACES) members.sortedBy(::placeRank) else members)
+    }
+}
+
+/** What the row calls an item: home and work in the app's language, anything else as the rider named it. */
+@Composable
+private fun memoryLabel(item: AuthClient.MemoryItem): String? = when (item.label?.trim()?.lowercase()) {
+    null, "" -> null
+    "home" -> if (item.kind == "place") tr(Str.MEMORY_HOME) else item.label
+    "work" -> if (item.kind == "place") tr(Str.MEMORY_WORK) else item.label
+    else -> item.label
+}
+
+@Composable
+private fun MemorySection(viewModel: MainViewModel) {
+    val c = Visor.colors
+    // The panel composes this only while open, so each opening reloads.
+    LaunchedEffect(viewModel.authUserId) { viewModel.refreshMemory() }
+    var deleting by remember { mutableStateOf<AuthClient.MemoryItem?>(null) }
+    var forgetAll by remember { mutableStateOf(false) }
+    val memory = viewModel.memory
+
+    SettingsGroup(tr(Str.MEMORY_TITLE, "name" to viewModel.assistantName)) {
+        when {
+            memory == null && viewModel.memoryError != null -> SettingsBlock {
+                Text(viewModel.memoryError.orEmpty(), color = c.danger, style = VisorType.caption)
+                VisorButton(tr(Str.MEMORY_RETRY), onClick = viewModel::refreshMemory)
+            }
+            memory == null -> SettingsBlock {
+                Text(tr(Str.MEMORY_LOADING), color = c.textSecondary, style = VisorType.caption)
+            }
+            else -> {
+                if (!memory.enabled) {
+                    SettingsBlock { Text(tr(Str.MEMORY_OFF), color = c.textSecondary, style = VisorType.caption) }
+                }
+                if (memory.items.isEmpty()) {
+                    SettingsBlock { Text(tr(Str.MEMORY_EMPTY, "name" to viewModel.assistantName), color = c.textSecondary, style = VisorType.caption) }
+                }
+                if (memory.items.isNotEmpty()) {
+                    SettingsBlock { Text(tr(Str.MEMORY_HELP, "name" to viewModel.assistantName), color = c.textSecondary, style = VisorType.caption) }
+                }
+                groupMemoryItems(memory.items).forEach { (group, items) ->
+                    SettingsBlock { Text(tr(group.title), color = c.textTertiary, style = VisorType.label) }
+                    items.forEach { item ->
+                        MemoryRow(item) { deleting = item }
+                    }
+                }
+                viewModel.memoryError?.let { error ->
+                    SettingsBlock { Text(error, color = c.danger, style = VisorType.caption) }
+                }
+                if (memory.items.isNotEmpty() || memory.factCount > 0 || memory.turnCount > 0) {
+                    SettingsRow(tr(Str.MEMORY_FORGET_ALL), titleColor = c.danger, onClick = { forgetAll = true }) { ChevronIcon() }
+                }
+            }
+        }
+    }
+
+    deleting?.let { item ->
+        VisorAlertDialog(
+            onDismissRequest = { deleting = null }, title = tr(Str.MEMORY_DELETE_TITLE),
+            text = { DialogText(tr(Str.MEMORY_DELETE_BODY, "value" to item.value)) },
+            confirmButton = { VisorButton(tr(Str.DELETE), { deleting = null; viewModel.deleteMemory(item.id) }, style = VisorButtonStyle.DANGER) },
+            dismissButton = { VisorButton(tr(Str.CANCEL), { deleting = null }, style = VisorButtonStyle.GHOST) }
+        )
+    }
+    if (forgetAll) {
+        VisorAlertDialog(
+            onDismissRequest = { forgetAll = false }, title = tr(Str.MEMORY_FORGET_ALL_TITLE),
+            text = { DialogText(tr(Str.MEMORY_FORGET_ALL_BODY)) },
+            confirmButton = { VisorButton(tr(Str.MEMORY_FORGET_ALL), { forgetAll = false; viewModel.deleteMemory(null) }, style = VisorButtonStyle.DANGER) },
+            dismissButton = { VisorButton(tr(Str.CANCEL), { forgetAll = false }, style = VisorButtonStyle.GHOST) }
+        )
+    }
+}
+
+@Composable
+private fun MemoryRow(item: AuthClient.MemoryItem, onDelete: () -> Unit) {
+    val c = Visor.colors
+    val label = memoryLabel(item)
+    val said = item.said.trim().takeIf { it.isNotEmpty() }?.let { tr(Str.MEMORY_SAID, "said" to it) }
+    SettingsRow(title = item.value, supporting = listOfNotNull(label, said).joinToString(" · ").ifEmpty { null }, supportingColor = c.textSecondary) {
+        if (item.learned) VisorTag(tr(Str.MEMORY_LEARNED))
+        VisorButton(tr(Str.DELETE), onClick = onDelete, style = VisorButtonStyle.GHOST,
+            modifier = Modifier.semantics { contentDescription = tr(Str.MEMORY_DELETE_ITEM, "value" to item.value) })
     }
 }
 

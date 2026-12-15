@@ -18,6 +18,10 @@
     Where memory is on and a chat model is set (`ANALYSIS_LLM_*`, or a chat model for the conversation), each
     conversation of a remembered user is now sent to that model when it ends. Set it to `false` to keep them from it.
     Clear statements work without it.
+  - `npm run eval` measures it: `evals/user-memory.jsonl` has 140 short conversations, each with what Max must know
+    afterwards, what forgetting must remove, and where "带我回家" or "take me to the gym" must lead. Writing it found
+    four misses, now fixed: "其实你叫我阿杰就好" kept the old name, "别忘了我的名字" was saved as a note, "forget what I
+    just said" did not forget a note, and "take me to the gym" did not find the gym the user had saved.
 - **WebRTC is a full second connection, and the web app has it.** Settings → Connection → Voice connection chooses
   `WebSocket` (still the default) or `WebRTC` in the web, iOS and Android apps alike, and shows which one the session
   uses. The web app had only the WebSocket; in the phone apps it was a switch marked beta. Where WebRTC cannot be used,

@@ -1,0 +1,140 @@
+{"turns": ["你好，我叫小王", {"agent": "你好小王，今天去哪？"}], "expect": {"profile": [{"kind": "name", "value": "小王"}]}, "note": "Name in a greeting"}
+{"turns": ["叫我老王就行"], "expect": {"profile": [{"kind": "name", "value": "老王"}]}, "note": "What to call me"}
+{"turns": ["Max，我的名字是李雷"], "expect": {"profile": [{"kind": "name", "value": "李雷"}]}, "note": "Name after the wake word"}
+{"turns": ["my name is Alice", {"agent": "Nice to meet you, Alice"}], "expect": {"profile": [{"kind": "name", "value": "Alice"}]}, "note": "English name"}
+{"turns": ["call me Mike"], "expect": {"profile": [{"kind": "name", "value": "Mike"}]}, "note": "English nickname"}
+{"turns": ["我叫小明，不对，我叫小红"], "expect": {"profile": [{"kind": "name", "value": "小红"}]}, "note": "Corrects themselves in the same turn"}
+{"turns": ["我叫小明", {"agent": "好的小明"}, "其实你叫我阿杰就好"], "expect": {"profile": [{"kind": "name", "value": "阿杰"}]}, "note": "A later name replaces the earlier one"}
+{"turns": ["my name is Bob", {"agent": "Hi Bob"}, "actually, call me Rob"], "expect": {"profile": [{"kind": "name", "value": "Rob"}]}, "note": "A later English name replaces the earlier one"}
+{"turns": ["请记住我叫小明"], "expect": {"profile": [{"kind": "name", "value": "小明"}]}, "note": "Remember + name is the name, not a note"}
+{"turns": ["my name is Bob and I live in Paris"], "expect": {"profile": [{"kind": "name", "value": "Bob"}, {"kind": "place", "label": "home", "value": "Paris"}]}, "note": "Two things in one sentence"}
+{"turns": ["我家在浦东新区世纪大道100号"], "expect": {"profile": [{"kind": "place", "label": "home", "value": "浦东新区世纪大道100号"}]}, "note": "Home address"}
+{"turns": ["我住在杭州"], "expect": {"profile": [{"kind": "place", "label": "home", "value": "杭州"}]}, "note": "Where I live is home"}
+{"turns": ["对了，我家就在世纪大道"], "expect": {"profile": [{"kind": "place", "label": "home", "value": "世纪大道"}]}, "note": "Home, after a filler"}
+{"turns": ["I live at 12 Main Street"], "expect": {"profile": [{"kind": "place", "label": "home", "value": "12 Main Street"}]}, "note": "English home address"}
+{"turns": ["my home address is 12 Main Street"], "expect": {"profile": [{"kind": "place", "label": "home", "value": "12 Main Street"}]}, "note": "English home address, long form"}
+{"turns": ["我以前住在北京，现在住在上海"], "expect": {"profile": [{"kind": "place", "label": "home", "value": "上海"}]}, "note": "Now, not before"}
+{"turns": ["我不住在浦东，我住在徐汇"], "expect": {"profile": [{"kind": "place", "label": "home", "value": "徐汇"}]}, "note": "Corrects where they live"}
+{"turns": ["我家在浦东", {"agent": "好的"}, "我搬家了，现在住在徐汇"], "expect": {"profile": [{"kind": "place", "label": "home", "value": "徐汇"}]}, "note": "A later home replaces the earlier one"}
+{"turns": ["I live in Boston", {"agent": "Got it"}, "I currently live in Berlin"], "expect": {"profile": [{"kind": "place", "label": "home", "value": "Berlin"}]}, "note": "A later English home replaces the earlier one"}
+{"turns": ["我家在浦东，导航回家"], "expect": {"profile": [{"kind": "place", "label": "home", "value": "浦东"}]}, "note": "Says home and asks to go there in one breath"}
+{"turns": ["我在腾讯上班"], "expect": {"profile": [{"kind": "place", "label": "work", "value": "腾讯"}]}, "note": "Workplace"}
+{"turns": ["我公司在张江高科技园区碧波路690号"], "expect": {"profile": [{"kind": "place", "label": "work", "value": "张江高科技园区碧波路690号"}]}, "note": "Work address"}
+{"turns": ["我们公司在陆家嘴"], "expect": {"profile": [{"kind": "place", "label": "work", "value": "陆家嘴"}]}, "note": "Our company"}
+{"turns": ["I work at Acme Corp"], "expect": {"profile": [{"kind": "place", "label": "work", "value": "Acme Corp"}]}, "note": "English workplace"}
+{"turns": ["my office is at 5 Oak Ave"], "expect": {"profile": [{"kind": "place", "label": "work", "value": "5 Oak Ave"}]}, "note": "English office address"}
+{"turns": ["我现在在上海工作，我家在浦东"], "expect": {"profile": [{"kind": "place", "label": "work", "value": "上海"}, {"kind": "place", "label": "home", "value": "浦东"}]}, "note": "Work and home in one sentence"}
+{"turns": ["我家在浦东", {"agent": "好的"}, "我公司在张江"], "expect": {"profile": [{"kind": "place", "label": "home", "value": "浦东"}, {"kind": "place", "label": "work", "value": "张江"}]}, "note": "Home and work in separate turns"}
+{"turns": ["别忘了我公司在张江"], "expect": {"profile": [{"kind": "place", "label": "work", "value": "张江"}]}, "note": "Don't forget + work"}
+{"turns": ["妈妈家在中山路5号"], "expect": {"profile": [{"kind": "place", "label": "妈妈家", "value": "中山路5号"}]}, "note": "A named place"}
+{"turns": ["健身房的地址是南京路100号"], "expect": {"profile": [{"kind": "place", "label": "健身房", "value": "南京路100号"}]}, "note": "The gym's address"}
+{"turns": ["老家在湖南长沙"], "expect": {"profile": [{"kind": "place", "label": "老家", "value": "湖南长沙"}]}, "note": "Hometown"}
+{"turns": ["my gym is at 5 Park Road"], "expect": {"profile": [{"kind": "place", "label": "gym", "value": "5 Park Road"}]}, "note": "English gym"}
+{"turns": ["我老婆叫小红"], "expect": {"profile": [{"kind": "person", "label": "老婆", "value": "小红"}]}, "note": "Spouse's name"}
+{"turns": ["我女儿叫朵朵", {"agent": "朵朵真好听"}], "expect": {"profile": [{"kind": "person", "label": "女儿", "value": "朵朵"}]}, "note": "Daughter's name"}
+{"turns": ["my dog is called Rex"], "expect": {"profile": [{"kind": "person", "label": "dog", "value": "Rex"}]}, "note": "Pet's name"}
+{"turns": ["my wife's name is Anna"], "expect": {"profile": [{"kind": "person", "label": "wife", "value": "Anna"}]}, "note": "English spouse's name"}
+{"turns": ["我喜欢听周杰伦"], "expect": {"profile": [{"kind": "preference", "label": "music", "value": "周杰伦"}]}, "note": "Music taste"}
+{"turns": ["I really like listening to Coldplay"], "expect": {"profile": [{"kind": "preference", "label": "music", "value": "Coldplay"}]}, "note": "English music taste"}
+{"turns": ["记住我的车是蓝色的"], "expect": {"profile": [{"kind": "fact", "value": "我的车是蓝色的"}]}, "note": "Remember + anything else is a note"}
+{"turns": ["remember that my bike is named Nova"], "expect": {"profile": [{"kind": "fact", "value": "my bike is named Nova"}]}, "note": "English note"}
+{"turns": ["我叫小王", {"agent": "好的小王"}, "我家在浦东", {"agent": "记住了"}, "我老婆叫小红", {"agent": "好的"}, "我喜欢听周杰伦"], "expect": {"profile": [{"kind": "name", "value": "小王"}, {"kind": "place", "label": "home", "value": "浦东"}, {"kind": "person", "label": "老婆", "value": "小红"}, {"kind": "preference", "label": "music", "value": "周杰伦"}]}, "note": "A whole introduction over several turns"}
+{"turns": ["我叫什么名字"], "expect": {"profile": []}, "note": "Asks their name"}
+{"turns": ["你知道我叫什么吗"], "expect": {"profile": []}, "note": "Asks if Max knows their name"}
+{"turns": ["what's my name"], "expect": {"profile": []}, "note": "English: asks their name"}
+{"turns": ["叫我下车"], "expect": {"profile": []}, "note": "An order, not a name"}
+{"turns": ["叫我起床"], "expect": {"profile": []}, "note": "Wake me up"}
+{"turns": ["我叫了一辆车"], "expect": {"profile": []}, "note": "Called a car"}
+{"turns": ["call me back"], "expect": {"profile": []}, "note": "Call me back"}
+{"turns": ["call me a taxi"], "expect": {"profile": []}, "note": "Call me a taxi"}
+{"turns": ["我是医生"], "expect": {"profile": []}, "note": "Says what they do, not their name"}
+{"turns": ["I'm Bob"], "expect": {"profile": []}, "note": "Too ambiguous"}
+{"turns": ["他叫小明"], "expect": {"profile": []}, "note": "Somebody else's name"}
+{"turns": ["my friend's name is Bob"], "expect": {"profile": []}, "note": "A friend's name"}
+{"turns": ["我家在吃饭"], "expect": {"profile": []}, "note": "My family is eating"}
+{"turns": ["我家在装修"], "expect": {"profile": []}, "note": "My home is being redone"}
+{"turns": ["我家在三楼"], "expect": {"profile": []}, "note": "A floor, not an address"}
+{"turns": ["我公司在加班"], "expect": {"profile": []}, "note": "Work is doing overtime"}
+{"turns": ["我公司在裁员"], "expect": {"profile": []}, "note": "Work is laying off"}
+{"turns": ["我在地铁上班"], "expect": {"profile": []}, "note": "Not a workplace"}
+{"turns": ["我在家上班"], "expect": {"profile": []}, "note": "Working from home"}
+{"turns": ["I work at 9am"], "expect": {"profile": []}, "note": "A time, not a workplace"}
+{"turns": ["I work from home"], "expect": {"profile": []}, "note": "Working from home"}
+{"turns": ["I work in marketing"], "expect": {"profile": []}, "note": "A field, not a workplace"}
+{"turns": ["我家在哪里"], "expect": {"profile": []}, "note": "Asks where home is"}
+{"turns": ["where do I live"], "expect": {"profile": []}, "note": "English: asks where home is"}
+{"turns": ["我不住在上海"], "expect": {"profile": []}, "note": "Says where they don't live"}
+{"turns": ["I don't live in Paris"], "expect": {"profile": []}, "note": "English: where they don't live"}
+{"turns": ["我以前住在北京"], "expect": {"profile": []}, "note": "Where they used to live"}
+{"turns": ["I used to live in Paris"], "expect": {"profile": []}, "note": "English: where they used to live"}
+{"turns": ["我想住在上海"], "expect": {"profile": []}, "note": "A wish"}
+{"turns": ["如果我家在浦东就好了"], "expect": {"profile": []}, "note": "A wish"}
+{"turns": ["我大概住在上海"], "expect": {"profile": []}, "note": "A guess"}
+{"turns": ["我住在如家酒店"], "expect": {"profile": []}, "note": "A hotel stay, not a home"}
+{"turns": ["I live in a hotel"], "expect": {"profile": []}, "note": "A hotel stay"}
+{"turns": ["我朋友住在上海"], "expect": {"profile": []}, "note": "Somebody else's home"}
+{"turns": ["my friend lives in Paris"], "expect": {"profile": []}, "note": "Somebody else's home"}
+{"turns": ["他在腾讯上班"], "expect": {"profile": []}, "note": "Somebody else's work"}
+{"turns": ["我老婆在腾讯上班"], "expect": {"profile": []}, "note": "Spouse's work"}
+{"turns": ["我妈叫我回家"], "expect": {"profile": []}, "note": "Mum wants me home, not her name"}
+{"turns": ["我老婆是医生"], "expect": {"profile": []}, "note": "What the spouse does"}
+{"turns": ["my wife is a doctor"], "expect": {"profile": []}, "note": "What the spouse does"}
+{"turns": ["我喜欢听音乐"], "expect": {"profile": []}, "note": "Too general to keep"}
+{"turns": ["我不喜欢听周杰伦"], "expect": {"profile": []}, "note": "Dislike"}
+{"turns": ["I like listening to you"], "expect": {"profile": []}, "note": "Not music"}
+{"turns": ["他说\"我叫小明\""], "expect": {"profile": []}, "note": "Quoted"}
+{"turns": ["我住在北京，不对，上海"], "expect": {"profile": []}, "note": "Unsure where"}
+{"turns": ["导航回家"], "expect": {"profile": []}, "note": "A request, not a statement"}
+{"turns": ["今天天气怎么样"], "expect": {"profile": []}, "note": "Small talk"}
+{"turns": ["帮我打开手电筒"], "expect": {"profile": []}, "note": "A device request"}
+{"turns": ["忘掉它"], "expect": {"profile": []}, "note": "Forget what? Nothing to forget"}
+{"turns": ["别忘了我的名字"], "expect": {"profile": []}, "note": "Don't forget: not a forget request, and no name"}
+{"turns": [{"agent": "你叫小王对吧？"}, "嗯"], "expect": {"profile": []}, "note": "Max's guess is not the user's word"}
+{"turns": [{"agent": "你家在浦东吗？"}, "对"], "expect": {"profile": []}, "note": "Max's question answered with yes saves nothing: only what the user said"}
+{"turns": ["我叫小王吗？"], "expect": {"profile": []}, "note": "Asking, with the name in it"}
+{"turns": ["我家在浦东吗？"], "expect": {"profile": []}, "note": "Asking, with the place in it"}
+{"turns": ["我叫小王", {"agent": "好的小王"}, "今天天气不错", "忘掉我的名字"], "expect": {"profile": [], "gone": ["小王"], "kept": ["今天天气不错"]}, "note": "Forgets the name and the words that said it"}
+{"turns": ["my name is Alice", {"agent": "Nice to meet you, Alice"}, "what's the weather", "forget my name"], "expect": {"profile": [], "gone": ["Alice"], "kept": ["what's the weather"]}, "note": "English: forgets the name"}
+{"turns": ["我家在浦东新区世纪大道100号", {"agent": "记住了"}, "我公司在张江", "忘掉我家的地址"], "expect": {"profile": [{"kind": "place", "label": "work", "value": "张江"}], "gone": ["世纪大道"], "kept": ["我公司在张江"]}, "note": "Forgets home, keeps work"}
+{"turns": ["I live at 12 Main Street", "I work at Acme Corp", "forget where I live"], "expect": {"profile": [{"kind": "place", "label": "work", "value": "Acme Corp"}], "gone": ["Main Street"], "kept": ["I work at Acme Corp"]}, "note": "English: forgets home, keeps work"}
+{"turns": ["我公司在张江", "我家在浦东", "忘掉我的公司"], "expect": {"profile": [{"kind": "place", "label": "home", "value": "浦东"}], "gone": ["张江"], "kept": ["我家在浦东"]}, "note": "Forgets work, keeps home"}
+{"turns": ["我叫小王", "我家在浦东", "忘掉我刚才说的"], "expect": {"profile": [{"kind": "name", "value": "小王"}], "gone": ["浦东"], "kept": ["我叫小王"]}, "note": "Forgets only the latest thing"}
+{"turns": ["I live in Boston", "my name is Bob", "forget what I just said"], "expect": {"profile": [{"kind": "place", "label": "home", "value": "Boston"}], "gone": ["Bob"]}, "note": "English: forgets only the latest thing"}
+{"turns": ["我叫小王", "我家在浦东", "我老婆叫小红", "忘掉关于我的一切"], "expect": {"profile": [], "gone": ["小王", "浦东", "小红"]}, "note": "Forgets everything about them"}
+{"turns": ["my name is Bob", "I live in Paris", "forget everything about me"], "expect": {"profile": [], "gone": ["Bob", "Paris"]}, "note": "English: forgets everything"}
+{"turns": ["我叫小王", "忘掉我的名字", "我叫老李"], "expect": {"profile": [{"kind": "name", "value": "老李"}], "gone": ["小王"]}, "note": "A name said after forgetting is kept"}
+{"turns": ["我叫小王", "忘掉我的家"], "expect": {"profile": [{"kind": "name", "value": "小王"}], "kept": ["我叫小王"]}, "note": "Forgetting a home that was never said changes nothing"}
+{"turns": ["我叫小王", "别忘了我的名字"], "expect": {"profile": [{"kind": "name", "value": "小王"}], "kept": ["我叫小王"]}, "note": "Don't forget is not forget"}
+{"turns": ["我叫小王", "你还记得我的名字吗"], "expect": {"profile": [{"kind": "name", "value": "小王"}]}, "note": "Asking is not forgetting"}
+{"turns": ["记住我的车是蓝色的", "忘掉我刚才说的"], "expect": {"profile": [], "gone": ["蓝色"]}, "note": "Forgets the latest note"}
+{"turns": ["我家在浦东新区世纪大道100号"], "then": "带我回家", "expect": {"profile": [{"kind": "place", "label": "home", "value": "浦东新区世纪大道100号"}], "navigate": {"to": "浦东新区世纪大道100号"}}, "note": "Home goes to the address said"}
+{"turns": ["我住在杭州"], "then": "导航回家", "expect": {"profile": [{"kind": "place", "label": "home", "value": "杭州"}], "navigate": {"to": "杭州"}}, "note": "Where they live is where home leads"}
+{"turns": ["我公司在张江"], "then": "Max 带我去公司", "expect": {"profile": [{"kind": "place", "label": "work", "value": "张江"}], "navigate": {"to": "张江"}}, "note": "Work goes to the work address"}
+{"turns": ["I live at 12 Main Street"], "then": "take me home", "expect": {"profile": [{"kind": "place", "label": "home", "value": "12 Main Street"}], "navigate": {"to": "12 Main Street"}}, "note": "English home"}
+{"turns": ["I work at Acme Corp"], "then": "navigate to work", "expect": {"profile": [{"kind": "place", "label": "work", "value": "Acme Corp"}], "navigate": {"to": "Acme Corp"}}, "note": "English work"}
+{"turns": ["I live at 12 Main Street"], "then": "导航回家", "expect": {"profile": [{"kind": "place", "label": "home", "value": "12 Main Street"}], "navigate": {"to": "12 Main Street"}}, "note": "English home, Chinese request"}
+{"turns": ["我家在浦东"], "then": "take me home", "expect": {"profile": [{"kind": "place", "label": "home", "value": "浦东"}], "navigate": {"to": "浦东"}}, "note": "Chinese home, English request"}
+{"turns": ["我家在浦东", "我住在徐汇"], "then": "带我回家", "expect": {"profile": [{"kind": "place", "label": "home", "value": "徐汇"}], "navigate": {"to": "徐汇"}}, "note": "Goes to the newer home"}
+{"turns": ["妈妈家在中山路5号"], "then": "带我去妈妈家", "expect": {"profile": [{"kind": "place", "label": "妈妈家", "value": "中山路5号"}], "navigate": {"to": "中山路5号"}}, "note": "A named place goes to its address"}
+{"turns": ["健身房在南京路100号"], "then": "导航去健身房", "expect": {"profile": [{"kind": "place", "label": "健身房", "value": "南京路100号"}], "navigate": {"to": "南京路100号"}}, "note": "The gym"}
+{"turns": ["老家在湖南长沙"], "then": "导航去老家", "expect": {"profile": [{"kind": "place", "label": "老家", "value": "湖南长沙"}], "navigate": {"to": "湖南长沙"}}, "note": "Hometown"}
+{"turns": ["the gym is at 5 Park Road"], "then": "take me to the gym", "expect": {"profile": [{"kind": "place", "label": "gym", "value": "5 Park Road"}], "navigate": {"to": "5 Park Road"}}, "note": "English gym"}
+{"turns": [], "then": "带我回家", "expect": {"profile": [], "navigate": "ask"}, "note": "No home yet: asks for it instead of searching for 家"}
+{"turns": [], "then": "导航去公司", "expect": {"profile": [], "navigate": "ask"}, "note": "No work yet: asks"}
+{"turns": [], "then": "take me home", "expect": {"profile": [], "navigate": "ask"}, "note": "English, no home yet: asks"}
+{"turns": ["我公司在张江"], "then": "带我回家", "expect": {"profile": [{"kind": "place", "label": "work", "value": "张江"}], "navigate": "ask"}, "note": "Work known, home not: asks for home"}
+{"turns": ["我家在浦东", "忘掉我家的地址"], "then": "带我回家", "expect": {"profile": [], "gone": ["浦东"], "navigate": "ask"}, "note": "A forgotten home is asked for again"}
+{"turns": ["我家在浦东吗？"], "then": "带我回家", "expect": {"profile": [], "navigate": "ask"}, "note": "A question saved nothing, so home is asked for"}
+{"turns": ["我朋友住在上海"], "then": "带我回家", "expect": {"profile": [], "navigate": "ask"}, "note": "A friend's home is not theirs"}
+{"turns": [], "then": "带我去妈妈家", "expect": {"profile": [], "navigate": {"to": "妈妈家"}}, "note": "An unknown named place is searched as said"}
+{"turns": ["我家在浦东"], "then": "导航去家乐福", "expect": {"profile": [{"kind": "place", "label": "home", "value": "浦东"}], "navigate": {"to": "家乐福"}}, "note": "A shop with 家 in its name is not home"}
+{"turns": ["我家在浦东"], "then": "我不想回家", "expect": {"profile": [{"kind": "place", "label": "home", "value": "浦东"}], "navigate": null}, "note": "Not wanting to go home is no request"}
+{"turns": ["我家在浦东"], "then": "别导航回家", "expect": {"profile": [{"kind": "place", "label": "home", "value": "浦东"}], "navigate": null}, "note": "Refused navigation is no request"}
+{"turns": ["我家在浦东"], "then": "我家在浦东", "expect": {"profile": [{"kind": "place", "label": "home", "value": "浦东"}], "navigate": null}, "note": "Saying where home is, again, is no request to go"}
+{"turns": ["其实你叫我阿杰就好"], "expect": {"profile": [{"kind": "name", "value": "阿杰"}]}, "note": "其实 opens the sentence"}
+{"turns": ["don't forget my name"], "expect": {"profile": []}, "note": "English: don't forget my name is no note"}
+{"turns": ["别忘了我家"], "expect": {"profile": []}, "note": "Names a thing, says nothing about it"}
+{"turns": ["remember me"], "expect": {"profile": []}, "note": "Nothing to note"}
+{"turns": ["别忘了我对花生过敏"], "expect": {"profile": [{"kind": "fact", "value": "我对花生过敏"}]}, "note": "Don't forget + something about them is a note"}
+{"turns": ["remember that my bike is named Nova", "forget what I just said"], "expect": {"profile": [], "gone": ["Nova"]}, "note": "English: forgets the latest note"}
+{"turns": ["my gym is at 5 Park Road"], "then": "take me to my gym", "expect": {"profile": [{"kind": "place", "label": "gym", "value": "5 Park Road"}], "navigate": {"to": "5 Park Road"}}, "note": "My gym"}

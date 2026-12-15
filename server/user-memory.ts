@@ -714,9 +714,13 @@ export function recordUserMemoryEvent(userIdInput: unknown, payload: unknown, no
         } else {
           // "Remember …" about anything else is kept as it was said.
           const explicitFact = extractExplicitMemoryFact(turn.text);
-          if (explicitFact) {
-            changed =
-              Boolean(putProfileItem(current, { kind: "fact", value: explicitFact, source: "said" }, now)) || changed;
+          const stored = explicitFact
+            ? putProfileItem(current, { kind: "fact", value: explicitFact, source: "said" }, now)
+            : undefined;
+          // A note is what "forget what I just said" forgets, like anything else the user just said.
+          if (stored) {
+            lastSaid.set(userId, stored.id);
+            changed = true;
           }
         }
       }

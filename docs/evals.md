@@ -10,9 +10,12 @@ npx vitest run tests/evals.test.ts   # the same scoring as a test: CI fails when
 
 ## What is measured
 
-| File                         | Asks                                                                                   |
-| ---------------------------- | -------------------------------------------------------------------------------------- |
-| `evals/device-actions.jsonl` | Which device command (torch, recording, music, navigation...) the words become, if any |
+| File                         | Asks                                                                                                         |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `evals/device-actions.jsonl` | Which device command (torch, recording, music, navigation...) the words become, if any                       |
+| `evals/user-memory.jsonl`    | What Max knows about the user after a conversation, what forgetting removes, and where "home" or "work" lead |
+
+## Device actions
 
 One case is one line of JSON:
 
@@ -36,9 +39,38 @@ One case is one line of JSON:
 A wrong action is a failure, and so is doing something when `expect` is `null`: a command that should not have
 happened is worse than one that was missed.
 
+## What Max remembers
+
+One case is one short conversation, run through the same memory store the relay uses, kept in memory only: no file is
+read or written, whatever `USER_MEMORY_FILE` says.
+
+```json
+{
+  "turns": ["我叫小王", { "agent": "好的小王" }, "今天天气不错", "忘掉我的名字"],
+  "expect": { "profile": [], "gone": ["小王"], "kept": ["今天天气不错"] },
+  "note": "forgets the name and the words that said it"
+}
+```
+
+- `turns`: the conversation in order. A string is what the user said; `{"agent": "..."}` is Max's reply, which never
+  tells Max anything about the user.
+- `expect.profile`: everything Max knows afterwards, in any order. `[]` when nothing may be kept. Only the fields
+  written are compared, so `{"kind": "name"}` does not care what the name is, but an item Max knows and the case does
+  not list is a failure.
+- `expect.gone` (optional): words found nowhere afterwards: not in the profile, not in the stored turns, not in what
+  the next conversation is told.
+- `expect.kept` (optional): turns that must still be stored, so forgetting one thing does not take the rest.
+- `then` and `expect.navigate` (optional): a request said after the conversation, and where it leads: `{"to":
+"address"}`, `"ask"` when Max must ask for the address, or `null` when the words are no request to go anywhere.
+  Navigating to the word 家, 公司, 单位, home, work or office is a failure whatever the case expects: a map would search for it.
+
+The model that learns from a conversation once it ends (`conversation.learnAboutUsers`) is not in this set: its
+answers change from run to run. This set measures what is decided without a model.
+
 ## Adding a case from a real conversation
 
-1. Copy only the words the user said that were misread, or read right for a reason worth keeping.
+1. Copy only the words the user said that were misread, or read right for a reason worth keeping. A memory case keeps
+   only the turns it needs.
 2. Take out anything personal: names, street names, phone numbers, workplaces. Use a stand-in (`妈妈`, `外滩`,
    `Alex`) that keeps the sentence shaped the same way. If a case only fails with the real name, it is about the
    grammar, so find the words around the name that matter.

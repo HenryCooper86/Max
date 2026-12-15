@@ -308,6 +308,14 @@ describe("what the user said about themselves", () => {
     expect(brief()).toEqual(["name=小明"]);
   });
 
+  it("forgets a note the user just asked Max to remember, as what they just said", () => {
+    say("我家在浦东", 1);
+    say("记住我的车是蓝色的", 2);
+    say("忘掉我刚才说的", 3);
+    expect(brief()).toEqual(["place/home=浦东"]);
+    expect(JSON.stringify(userConversationMemory(aliceId))).not.toContain("蓝色");
+  });
+
   it("does not read the same final twice when a provider sends it again", () => {
     say("我家在浦东", 1);
     say("我叫小明", 2);

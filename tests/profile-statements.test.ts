@@ -35,6 +35,7 @@ describe("what the user says about themselves", () => {
       ["你可以叫我老王", "name=老王"],
       ["你可以叫我老王就行", "name=老王"],
       ["你就叫我阿杰", "name=阿杰"],
+      ["其实你叫我阿杰就好", "name=阿杰"],
       ["请叫我小红", "name=小红"],
       ["Max，我叫小明", "name=小明"],
       ["麦克斯，我叫小明", "name=小明"],
@@ -776,6 +777,18 @@ describe("what the user says about themselves", () => {
       expect(extractExplicitMemoryFact("I rode to work today")).toBe("");
       expect(extractExplicitMemoryFact("")).toBe("");
       expect(extractExplicitMemoryFact(undefined)).toBe("");
+      // A thing named with nothing said about it asks Max to keep what it knows: no note.
+      for (const bare of [
+        "别忘了我的名字",
+        "别忘了我家",
+        "don't forget my name",
+        "remember my address",
+        "remember me"
+      ]) {
+        expect(extractExplicitMemoryFact(bare)).toBe("");
+      }
+      expect(extractExplicitMemoryFact("别忘了我对花生过敏")).toBe("我对花生过敏");
+      expect(extractExplicitMemoryFact("remember my name is spelled with a K")).toBe("my name is spelled with a K");
     });
 
     it("does not read a question about remembering as a statement", () => {
@@ -884,6 +897,10 @@ describe("what the user says about themselves", () => {
       expect(normalizePlaceLabel("Mom’s  Place")).toBe("mom's place");
       expect(normalizePlaceLabel("妈妈家")).toBe("妈妈家");
       expect(normalizePlaceLabel("健身房")).toBe("健身房");
+      // "take me to the gym" finds the gym saved from "my gym is at…".
+      expect(normalizePlaceLabel("the gym")).toBe("gym");
+      expect(normalizePlaceLabel("my gym")).toBe("gym");
+      expect(normalizePlaceLabel("the")).toBe("the");
       expect(normalizePlaceLabel(undefined)).toBe("");
       expect(normalizePlaceLabel(7)).toBe("");
     });

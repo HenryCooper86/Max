@@ -81,15 +81,21 @@ function afterRemember(text: string): string {
  */
 export function extractExplicitMemoryFact(value: unknown): string {
   const text = cleanText(value, MAX_TURN_CHARS);
-  return text ? afterRemember(withoutWakeWord(text)) : "";
+  const fact = text ? afterRemember(withoutWakeWord(text)) : "";
+  return BARE_THING.test(fact) ? "" : fact;
 }
+
+/** A thing named with nothing said about it: "别忘了我的名字" asks Max to keep what it knows, and is no note. */
+const BARE_THING =
+  /^(?:(?:我的?|我们的?)\s*(?:名字|姓名|生日|地址|住址|家|家的地址|公司|单位|工作|电话|电话号码|手机号|车|车牌)|(?:my|our)\s+(?:name|birthday|address|home|home address|house|work|office|job|phone number|number|car|plate)|me|我)[\s。.!！]*$/iu;
 
 /** Words that open a sentence without being part of it: "对了，我叫…", "Hi, my name is…". */
 const FILLER =
   /^(?:(?:你好|您好|嗨|哈喽|喂|嘿)[\s,，、]*|(?:对了|嗯+|哦+|噢|呃|额|好的|好吧|好|行|那个|那么|就是|其实|顺便说一下|顺便|告诉你|跟你说|我跟你说|我告诉你|请问|那|所以|然后|还有|另外|而且)[\s,，、]+|(?:hi|hello|hey|oh|ok|okay|so|well|yeah|yes|um|uh|and|also|then|by the way|btw|actually|just|please|anyway)[\s,，]+)/iu;
 
 /** The same words with no space after, which Chinese does not need. */
-const FILLER_JOINED = /^(?:对了|嗯+|哦+|好的|其实|顺便|那个|就是|然后|还有|另外|请问)(?=我|叫我|你可以|现在|目前)/u;
+const FILLER_JOINED =
+  /^(?:对了|嗯+|哦+|好的|其实|顺便|那个|就是|然后|还有|另外|请问)(?=我|叫我|你可以|你就?叫我|现在|目前)/u;
 
 function stripOpening(text: string): string {
   let current = text.trim();
@@ -290,7 +296,11 @@ const WORK_WORDS = new Set([
 /** One way to write a place's label: "Home", "我家" and "my house" are all "home". */
 export function normalizePlaceLabel(label: unknown): string {
   if (typeof label !== "string") return "";
-  const text = label.normalize("NFKC").toLowerCase().replace(/[’‘`]/gu, "'").replace(/\s+/gu, " ").trim();
+  const said = label.normalize("NFKC").toLowerCase().replace(/[’‘`]/gu, "'").replace(/\s+/gu, " ").trim();
+  if (HOME_WORDS.has(said)) return HOME;
+  if (WORK_WORDS.has(said)) return WORK;
+  // "take me to the gym" is the gym the user saved as "my gym is at…".
+  const text = said.replace(/^(?:the|my|our) (?=\S)/u, "");
   if (HOME_WORDS.has(text)) return HOME;
   if (WORK_WORDS.has(text)) return WORK;
   return text;

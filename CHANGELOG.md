@@ -21,9 +21,8 @@
   nothing, and the model said it was done. The relay now understands these, and many more ways of asking for every
   action, in English and Chinese; "it" also means the torch or the music; and "turn it back on" turns on again what
   was just turned off.
-  - A reply that says it did something on the device that was not sent is caught. Where the user asked for it and the
-    action is harmless (the torch, music, volume, a photo, a recording), the relay does it, and the device's result is
-    heard instead. Anything else, such as a call, is cut off, and the user is told it was not done.
+  - A reply that says it did something on the device that was not sent ("好的，正在关闭手电筒") is cut off, and the
+    user is told it was not done. The relay never carries out what only the reply said.
   - "开车的时候灯光暗" no longer turns the torch on, and "开始录像了吗" no longer starts a recording.
 - **No made-up weather.** A user who shared no location got the weather of a place built into the relay (Seoul), and the
   assistant could call it the weather where they are. There is now no weather until the app sends a location, and the

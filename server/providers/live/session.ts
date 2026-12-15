@@ -2515,8 +2515,7 @@ export function createLiveProvider(
 
   /**
    * Whether the reply so far says it did something on the device that this turn's words did not send
-   * (server/device-claims.ts): what the user asked for and is harmless is sent now, and its result is
-   * heard in place of the reply; anything else is cut off, and the user told it was not done.
+   * (server/device-claims.ts): it is cut off, and the user told it was not done.
    */
   function checkDeviceClaim(whole = false): void {
     if (general || !claimTurn.actedOn || claimTurn.commanded || claimTurn.dealtWith === replyCount) return;
@@ -2531,20 +2530,11 @@ export function createLiveProvider(
       reply: said,
       userText: claimTurn.words,
       commanded: claimTurn.commanded,
-      platform: sessionPlatform,
-      alreadyAs: (command) => deviceActivity.alreadyAs(command),
-      lastSwitched: deviceActivity.lastSwitched()
+      alreadyAs: (command) => deviceActivity.alreadyAs(command)
     });
     if (judgement.kind === "none") return;
     claimTurn.dealtWith = replyCount;
-    log.info("reply claimed a device action the user's words did not send", {
-      action: judgement.command.action,
-      done: judgement.kind === "act"
-    });
-    if (judgement.kind === "act") {
-      issueDeviceCommand(judgement.command);
-      return;
-    }
+    log.info("reply claimed a device action the user's words did not send", { action: judgement.command.action });
     truncateReply();
     // The model's own picture stays honest: a later "did that work?" is answered from this.
     if (engineReady) {

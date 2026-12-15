@@ -127,7 +127,7 @@ export function extractDeviceCommandForPlatform(text: string, platform: string |
 }
 
 /** Whether a client on `platform` acts on `action` (see PLATFORM_RESTRICTED_ACTIONS). */
-export function actionAllowedOn(action: DeviceActionName, platform: string | undefined): boolean {
+function actionAllowedOn(action: DeviceActionName, platform: string | undefined): boolean {
   const allowedPlatforms = PLATFORM_RESTRICTED_ACTIONS[action];
   return !allowedPlatforms || allowedPlatforms.includes(platform ?? "");
 }
@@ -228,12 +228,6 @@ export class DeviceActivityContext {
     return (this.asked[intent.target] ?? this.active[intent.target]) === intent.active;
   }
 
-  /** The action of the thing last switched on or off, for a user who says "it". */
-  lastSwitched(): DeviceActionName | undefined {
-    const target = this.recent.at(-1);
-    return target === undefined ? undefined : TARGET_ACTIONS[target];
-  }
-
   track(command: DeviceCommand): DeviceActivityIntent | undefined {
     const intent = activityOf(command);
     if (!intent) return undefined;
@@ -268,13 +262,6 @@ export class DeviceActivityContext {
     this.recent = [...this.recent.filter((candidate) => candidate !== target), target];
   }
 }
-
-const TARGET_ACTIONS: Record<DeviceActivityIntent["target"], DeviceActionName> = {
-  torch: "torch.set",
-  recording: "camera.record",
-  navigation: "navigation.stop",
-  music: "music.control"
-};
 
 function activityOf(command: DeviceCommand): DeviceActivityIntent | undefined {
   switch (command.action) {
@@ -484,8 +471,13 @@ const TORCH_STATE_QUESTION =
 /** Words for someone else: a message dictated, or something to tell a person ("…说把灯关了"). */
 const PASSED_ON = /(短信|消息|信息|打电话|告诉|跟[^，,。]{1,8}说|给[^，,。]{1,8}说|\b(?:text|message|tell|call)\b)/i;
 
+/** "怎么关手电筒", "how do I turn off the flashlight": asking how, which the model answers. */
+const HOW_TO = /(怎么|如何|怎样|\bhow\s+(?:do|can|to|would|should)\b)/i;
+
 function matchTorch(raw: string): DeviceCommand | null {
-  if ((TORCH_STATE_QUESTION.test(raw) && !POLITE_REQUEST.test(raw)) || PASSED_ON.test(raw)) return null;
+  if ((TORCH_STATE_QUESTION.test(raw) && !POLITE_REQUEST.test(raw)) || PASSED_ON.test(raw) || HOW_TO.test(raw)) {
+    return null;
+  }
   // Off first: "把灯关了" holds 灯 and 了, and nothing in an off request reads as on.
   if (TORCH_OFF.some((pattern) => pattern.test(raw))) return { action: "torch.set", args: { on: false } };
   if (TORCH_ON.some((pattern) => pattern.test(raw))) return { action: "torch.set", args: { on: true } };

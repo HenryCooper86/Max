@@ -60,66 +60,34 @@ describe("what a reply claims to have done", () => {
 
 describe("what is done about it", () => {
   const judge = (reply: string, userText: string, extra: Partial<Parameters<typeof judgeDeviceClaim>[0]> = {}) =>
-    judgeDeviceClaim({ reply, userText, commanded: false, platform: "android", alreadyAs: () => false, ...extra });
+    judgeDeviceClaim({ reply, userText, commanded: false, alreadyAs: () => false, ...extra });
 
-  it("does what the user asked when only the reply put it in words the grammar knows", () => {
-    const torch = { lastSwitched: "torch.set" as const };
-    expect(judge("好的,正在关闭手电筒。", "好嘞,那你现在帮我把它关。", torch)).toEqual({
-      kind: "act",
-      command: TORCH_OFF
-    });
-    expect(judge("Okay, turning off the flashlight.", "could you kill it", torch)).toEqual({
-      kind: "act",
-      command: TORCH_OFF
-    });
-    expect(judge("Okay, turning on the flashlight.", "Max, 转 on the flashlight")).toEqual({
-      kind: "act",
-      command: TORCH_ON
-    });
+  it("cuts off a claim the user's words did not send, and never carries it out", () => {
+    // Read from the model's words, what to do was found to be what the user had refused, or only asked about.
+    for (const [reply, words] of [
+      ["好的,正在关闭手电筒。", "好嘞,那你现在帮我把它弄一下。"],
+      ["好的，正在关闭手电筒。", "别关手电筒"],
+      ["好的，正在关闭手电筒。", "怎么关手电筒"],
+      ["Turning on the flashlight.", "don't turn on the flashlight"],
+      ["正在把声音调小。", "声音太小了"],
+      ["正在暂停音乐。", "我想听音乐"],
+      ["好的,正在帮你拨打电话给妈妈。", "今天风好大"]
+    ] as const) {
+      expect(judge(reply, words), `${words} / ${reply}`).toMatchObject({ kind: "undone" });
+    }
   });
 
-  it("does nothing the user did not name", () => {
-    // "It" is the music, not the light.
-    expect(judge("好的,正在关闭手电筒。", "把它关了", { lastSwitched: "music.control" })).toMatchObject({
-      kind: "undone"
-    });
-  });
-
-  it("switches nothing the user did not ask that way, or only asked about", () => {
-    expect(judge("好的，正在打开手电筒。", "太亮了")).toMatchObject({ kind: "undone" });
-    expect(judge("好的，正在关闭手电筒。", "前面红绿灯怎么样")).toMatchObject({ kind: "undone" });
-    expect(judge("手电筒已经开了。", "手电筒开着吗")).toEqual({ kind: "none" });
-    expect(judge("The flashlight is off.", "is the flashlight on?")).toEqual({ kind: "none" });
-    // Said as how things are, never switched on its word.
-    expect(judge("手电筒已经开了。", "手电筒")).toMatchObject({ kind: "undone" });
-  });
-
-  it("never does the opposite of what was asked", () => {
-    expect(judge("正在把声音调小。", "声音太小了")).toMatchObject({ kind: "undone" });
-    expect(judge("正在暂停音乐。", "我想听音乐")).toMatchObject({ kind: "undone" });
-    expect(judge("正在把声音调大。", "声音太小了")).toMatchObject({ kind: "act" });
-    expect(judge("好的，正在为你播放音乐。", "我想听音乐")).toMatchObject({ kind: "act" });
-    expect(judge("Playing music helps you relax.", "I like music")).toEqual({ kind: "none" });
-  });
-
-  it("never takes a photo or records on the model's word", () => {
-    expect(judge("好的，正在帮你拍照。", "帮我拍一下前面")).toMatchObject({ kind: "undone" });
-    expect(judge("好的，正在开始录像。", "录一下这段路")).toMatchObject({ kind: "undone" });
-  });
-
-  it("says a claim was not done when nobody asked for it", () => {
-    expect(judge("好的,正在关闭手电筒。", "今天风好大")).toEqual({ kind: "undone", command: TORCH_OFF });
-  });
-
-  it("never places a call or sends a message on the model's word", () => {
-    expect(judge("好的，正在拨打给妈妈。", "帮我打给妈妈")).toMatchObject({ kind: "undone" });
-  });
-
-  it("leaves a reply alone when the user's words sent the command", () => {
+  it("leaves the reply alone when the user's words sent the command", () => {
     expect(judge("好的,正在关闭手电筒。", "关闭手电筒", { commanded: true })).toEqual({ kind: "none" });
   });
 
-  it("lets a true report through", () => {
+  it("lets a true report through, and an answer to a question about how things are", () => {
     expect(judge("手电筒已经关了。", "手电筒关了吗", { alreadyAs: () => true })).toEqual({ kind: "none" });
+    expect(judge("手电筒已经开了。", "手电筒开着吗")).toEqual({ kind: "none" });
+    expect(judge("The flashlight is off.", "is the flashlight on?")).toEqual({ kind: "none" });
+  });
+
+  it("leaves a description alone", () => {
+    expect(judge("Playing music helps you relax.", "I like music")).toEqual({ kind: "none" });
   });
 });

@@ -708,7 +708,7 @@ export function createDoubaoProvider(
     suppressItem: (itemId) => suppressedItemIds.add(itemId)
   });
   // The same handling for a reply that says it did something on the device the relay never sent
-  // (server/device-claims.ts). What the user asked for and is harmless is sent instead (judgeClaim).
+  // (server/device-claims.ts).
   const deviceClaimGuard = navFabricationGuard({
     routeActive: () => false,
     truncateReply: () => truncateInterruptedReply(),
@@ -1927,8 +1927,8 @@ export function createDoubaoProvider(
     return true;
   }
 
-  /** Whether the reply so far claims a device action nobody did: one the user asked for is done now.
-   *  Before the turn's words were acted on there is nothing to judge it against: it is judged then. */
+  /** Whether the reply so far claims a device action nobody did (server/device-claims.ts). Before the
+   *  turn's words were acted on there is nothing to judge it against: it is judged then. */
   function judgeClaim(text: string): boolean {
     // One honest line a reply: navigation's guard has spoken for this one.
     if (general || !claimTurn.actedOn || claimTurn.commanded || fabricationSuppressed) return false;
@@ -1936,20 +1936,10 @@ export function createDoubaoProvider(
       reply: text,
       userText: riderTurnText,
       commanded: claimTurn.commanded,
-      platform: sessionPlatform,
-      alreadyAs: (command) => deviceActivity.alreadyAs(command),
-      lastSwitched: deviceActivity.lastSwitched()
+      alreadyAs: (command) => deviceActivity.alreadyAs(command)
     });
     if (judgement.kind === "none") return false;
-    log.info("reply claimed a device action the user's words did not send", {
-      action: judgement.command.action,
-      done: judgement.kind === "act"
-    });
-    if (judgement.kind === "act") {
-      // Its result replaces the reply, as for a command the words sent themselves.
-      issueDeviceCommand(judgement.command);
-      return false;
-    }
+    log.info("reply claimed a device action the user's words did not send", { action: judgement.command.action });
     return true;
   }
 

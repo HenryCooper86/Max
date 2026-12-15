@@ -421,14 +421,14 @@ describe("live voice session", () => {
     }
   });
 
-  it("does what the reply says it does when the wearer asked for it in other words", async () => {
+  it("never carries out what only the reply said", async () => {
     const { client, provider, engine } = await open("manual-capable");
     engine().events.onSpeechStarted();
-    engine().events.onRiderTranscript("Max，帮我把灯弄灭", true);
-    expect(client.of("device.command")).toEqual([]);
+    engine().events.onRiderTranscript("Max，别关手电筒", true);
     engine().events.onResponseStarted();
     engine().events.onAgentText("好的，正在关闭手电筒。");
-    expect(client.of("device.command")).toMatchObject([{ action: "torch.set", args: { on: false } }]);
+    expect(client.of("device.command")).toEqual([]);
+    expect(client.of("transcript").at(-1)).toMatchObject({ text: "我刚才没有真的执行这个操作，请再说一遍。" });
     await provider.close();
   });
 

@@ -1681,13 +1681,13 @@ describe("what the wearer asks of the device, as they say it (the torch that wou
     }
   );
 
-  it("sends what the user asked for when only the reply put it in words the relay knows", async () => {
+  it("never carries out what only the reply said, and says it was not done", async () => {
     stubWeatherFetch();
     const { controller, send, upstream } = await startSession("android");
-    await riderTurn(upstream, "Max 帮我把灯弄灭");
-    expect(commands(send)).toEqual([]);
+    await riderTurn(upstream, "Max 别关手电筒");
     await upstream.emit("message", jsonFrame(TTS_SENTENCE_START, { text: "好的,正在关闭手电筒,马上就好。" }));
-    expect(commands(send)).toMatchObject([{ action: "torch.set", args: { on: false } }]);
+    expect(commands(send)).toEqual([]);
+    expect(agentLines(send)).toContain("我刚才没有真的执行这个操作，请再说一遍。");
     await controller.close();
   });
 

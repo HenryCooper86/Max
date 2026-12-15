@@ -81,6 +81,10 @@ const DIRECT: Array<[string, Expected]> = [
   ["手电筒没有关，帮我关一下", TORCH_OFF],
   // A complaint, then the request: the request is what counts.
   ["没开灯，开灯", TORCH_ON],
+  ["没关系 把灯关了", TORCH_OFF],
+  ["录像没有关，关一下", { action: "camera.record", args: { start: false } }],
+  ["关一下录像", { action: "camera.record", args: { start: false } }],
+  ["I didn't ask you to turn on the flashlight", null],
   ["音乐没有停，停一下", { action: "music.control", args: { control: "pause" } }],
   ["我没有说要录像，停一下", { action: "camera.record", args: { start: false } }],
   ["没有关手电筒，算了", null],

@@ -293,7 +293,7 @@ const THIRD_PARTY_PLAYERS: Array<[RegExp, string]> = [
 /** "没有关手电筒", "不是让你关灯", "I didn't turn on the flashlight": an action said not to have happened, or
  *  not to be wanted, A request after it still asks ("手电筒没有关，帮我关一下"). */
 const NEGATED_ACT =
-  /(?:没有?|不是让你|不是叫你|不是要|不是)(?:说要?|让你|叫你|要)?(?:把[^，,。]{0,6})?(?:打开|关闭|关掉|关|开|拍|录|放|播|停|暂停)|\b(?:didn'?t|did not|never|not)\s+(?:\w+\s+)?(?:turn|switch|shut|start|stop|take|play|pause|record|call)\b/i;
+  /(?:没有?(?!关系)|不是让你|不是叫你|不是要|不是)(?:说要?|让你|叫你|要)?(?:把[^，,。]{0,6})?(?:打开|关闭|关掉|关|开|拍|录|放|播|停|暂停)|\b(?:didn'?t|did not|never|not)\s+(?:\w+\s+){0,3}(?:turn|switch|shut|start|stop|take|play|pause|record|call)\b/i;
 
 /** What a complaint names, as a request after it would name it. */
 const REQUEST_TOPICS: [RegExp, string][] = [
@@ -566,10 +566,12 @@ function matchCamera(raw: string): DeviceCommand | null {
   // 刚才的 / 我们的. 录音 is accepted on stop because this product has no
   // audio-only recorder, while Doubao ASR commonly substitutes it for 录像.
   if (
-    /(停止|结束|暂停|关闭|关掉|停一下|停下|停)(?!车).{0,3}(录像|录制|录影|录音|摄像|拍视频|视频|拍摄)/.test(raw) ||
+    /(停止|结束|暂停|关闭|关掉|关一下|关下|停一下|停下|停)(?!车).{0,3}(录像|录制|录影|录音|摄像|拍视频|视频|拍摄)/.test(
+      raw
+    ) ||
     /(stop|end|finish|pause)\s+(the\s+|this\s+)?(video|recording|filming|record)/i.test(raw) ||
     // 把录像停了, 录像停一下
-    /(?:^|把|将|帮我)(?:录像|录制|录影|视频)(?:给)?(?:停了|停掉|停一下|停下|停止|关了|关掉|结束)/.test(raw)
+    /(?:^|把|将|帮我)(?:录像|录制|录影|视频)(?:给)?(?:停了|停掉|停一下|停下|停止|关了|关掉|关一下|关下|结束)/.test(raw)
   ) {
     return { action: "camera.record", args: { start: false } };
   }

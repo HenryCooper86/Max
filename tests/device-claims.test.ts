@@ -50,7 +50,9 @@ describe("what a reply claims to have done", () => {
     "I'll turn on the flashlight when it gets dark.",
     "Playing the music you like is my thing.",
     "Now turning off the flashlight is easy: just ask.",
-    "手电筒还没开"
+    "手电筒还没开",
+    // Found in the third review.
+    "Playing music helps you relax."
   ])("claims nothing: %s", (sentence) => {
     expect(claimedDeviceCommand(sentence)).toBeNull();
   });
@@ -90,6 +92,14 @@ describe("what is done about it", () => {
     expect(judge("The flashlight is off.", "is the flashlight on?")).toEqual({ kind: "none" });
     // Said as how things are, never switched on its word.
     expect(judge("手电筒已经开了。", "手电筒")).toMatchObject({ kind: "undone" });
+  });
+
+  it("never does the opposite of what was asked", () => {
+    expect(judge("正在把声音调小。", "声音太小了")).toMatchObject({ kind: "undone" });
+    expect(judge("正在暂停音乐。", "我想听音乐")).toMatchObject({ kind: "undone" });
+    expect(judge("正在把声音调大。", "声音太小了")).toMatchObject({ kind: "act" });
+    expect(judge("好的，正在为你播放音乐。", "我想听音乐")).toMatchObject({ kind: "act" });
+    expect(judge("Playing music helps you relax.", "I like music")).toEqual({ kind: "none" });
   });
 
   it("never takes a photo or records on the model's word", () => {

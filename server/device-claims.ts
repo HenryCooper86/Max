@@ -42,11 +42,31 @@ const NAMED_IN_WORDS: Partial<Record<DeviceActionName, RegExp>> = {
   "volume.set": /(声音|音量|大声|小声|听不清|听不见|volume|louder|quieter|softer|can'?t hear)/i,
   "navigation.stop": /(导航|路线|navigation|directions|route)/i
 };
-/** Which way the user's words turn the light: the claim's way must be theirs ("太亮了" turns nothing on). */
-const TORCH_WAY = {
-  on: /(打开|开启|点亮|开|\bon\b)/i,
-  off: /(关|灭|熄|\boff\b|\bkill\b|\bcut\b)/i
-};
+/** Whether the user's words ask for what the claim does, and not its opposite: "太亮了" turns nothing on,
+ *  "声音太小了" turns nothing down, "我想听音乐" pauses nothing. */
+function askedThatWay(command: DeviceCommand, words: string): boolean {
+  switch (command.action) {
+    case "torch.set":
+      return (command.args.on ? /(打开|开启|点亮|开|\bon\b)/i : /(关|灭|熄|\boff\b|\bkill\b|\bcut\b)/i).test(words);
+    case "volume.set":
+      return (
+        command.args.direction === "up"
+          ? /(大声|大一?点|调大|调高|太小|太轻|听不清|听不见|louder|volume up|turn (?:it )?up|speak up|can'?t hear|too quiet)/i
+          : /(小声|小一?点|调小|调低|太大|太吵|太响|quieter|softer|volume down|turn (?:it )?down|too loud|lower)/i
+      ).test(words);
+    case "music.control":
+      return {
+        play: /(放|播|听|继续|来点|\b(?:play|resume|put on|listen)\b)/i,
+        pause: /(停|暂停|关|安静|\b(?:pause|stop|turn off|quiet)\b)/i,
+        next: /(下一|切|换|\b(?:next|skip|another)\b)/i,
+        previous: /(上一|\b(?:previous|back|last)\b)/i
+      }[command.args.control].test(words);
+    case "navigation.stop":
+      return /(停|结束|取消|关|退出|不用|\b(?:stop|end|cancel|exit|quit|off)\b)/i.test(words);
+    default:
+      return false;
+  }
+}
 /** "它", "it": the thing last switched, when the claim names that one. */
 const POINTS_BACK = /(它|这个|那个|\bit\b|\bthat\b)/i;
 
@@ -58,7 +78,7 @@ const DOING_EN =
   /\b(?:i'?m|i am|i'?ve|i have)\s+(?:now\s+|just\s+|already\s+)?(?:turn|switch|shut|start|stop|tak|took|play|paus|call|dial|send|sent)\w*|^(?:(?:ok(?:ay)?|sure|done|alright|right)[\s,!.]+)?(?:now\s+)?(?:turning|switching|starting|stopping|taking|playing|pausing|calling|dialing|sending)\b/i;
 /** A refusal, a condition, an offer, a question, an instruction or a list of abilities. */
 const NOT_DOING =
-  /(没法|无法|不能|不了|没有|还没|做不到|不支持|暂不|不会|不用|不要|别|如果|可以说|你可以|就行|记得|建议|下次|的时候|功能|要不要|需要我|是否|吗|？|\?|\bnot\b|n'?t\b|cannot|unable|\bif\b|\bwhen(?:ever)?\b|\bonce\b|as soon as|\blater\b|\bis\b|\bare\b|you can|just say|just ask|try saying|remember|would you like|do you want|shall i|should i|not supported)/i;
+  /(没法|无法|不能|不了|没有|还没|做不到|不支持|暂不|不会|不用|不要|别|如果|可以说|你可以|就行|记得|建议|下次|的时候|功能|要不要|需要我|是否|吗|？|\?|\bnot\b|n'?t\b|cannot|unable|\bif\b|\bwhen(?:ever)?\b|\bonce\b|as soon as|\blater\b|\bis\b|\bare\b|\b(?:helps?|makes?|keeps?|gives?|lets|can|will|would|could|may|might)\b|you can|just say|just ask|try saying|remember|would you like|do you want|shall i|should i|not supported)/i;
 
 /** The model's -ing and -ed forms, as the grammar reads a request. */
 const VERB_FORMS: Array<[RegExp, string]> = [
@@ -140,7 +160,7 @@ export function judgeDeviceClaim(input: {
   const named =
     NAMED_IN_WORDS[command.action]?.test(input.userText) ||
     (POINTS_BACK.test(input.userText) && input.lastSwitched === command.action);
-  const way = command.action !== "torch.set" || TORCH_WAY[command.args.on ? "on" : "off"].test(input.userText);
+  const way = askedThatWay(command, input.userText);
   if (
     !claim.state &&
     way &&

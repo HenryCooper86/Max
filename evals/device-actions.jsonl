@@ -215,3 +215,11 @@
 {"words":"home sweet home","expect":null,"note":"Talk of home or work, not a request"}
 {"words":"公司今天很忙","expect":null,"note":"Talk of home or work, not a request"}
 {"words":"work was hard today","expect":null,"note":"Talk of home or work, not a request"}
+{"words": "我不要拍照，拍照太麻烦", "expect": null, "note": "a refusal and its reason"}
+{"words": "不要拍照，拍照会分心", "expect": null, "note": "a refusal and its reason"}
+{"words": "不要打开相机，拍照会分心", "expect": null, "note": "a refusal and its reason"}
+{"words": "别开灯，开灯费电", "expect": null, "note": "a refusal and its reason"}
+{"words": "不要导航，导航太烦了", "expect": null, "note": "a refusal and its reason"}
+{"words": "别导航，导航去哪里我知道", "expect": null, "note": "a refusal and its reason"}
+{"words": "不想听歌，声音太大了", "expect": null, "note": "a refusal and its reason"}
+{"words": "don't turn on the flashlight, turn on the flashlight later", "expect": null, "note": "a refusal and its reason"}

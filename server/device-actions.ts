@@ -296,6 +296,11 @@ const THIRD_PARTY_PLAYERS: Array<[RegExp, string]> = [
 const NEGATED_ACT =
   /(?:没有?(?!关系)|不是让你|不是叫你|不是要|不是)(?:说要?|让你|叫你|要)?(?:把[^，,。]{0,6})?(?:打开|关闭|关掉|关|开|拍|录|放|播|停|暂停)|\b(?:didn'?t|did not|never|not|no need to|don'?t need to)\s+(?:[\w']+\s+){0,5}(?:turn|switch|shut|start|stop|take|play|pause|record|call)\b/i;
 
+/** A clause said as a reason for a refusal ("拍照会分心", "开灯费电", "导航太烦了", "…later"). */
+const REASON = /(会|太|费|很|麻烦|分心|烦|因为|所以|我知道|\b(?:too|later|because|anyway)\b)/i;
+/** The words of a refusal, to read what it refused. */
+const REFUSAL_WORDS = /(别|不要|不用|不想|没必要|don'?t|do not|no need to|no need)\s*/gi;
+
 /** What a complaint names, as a request after it would name it. */
 const REQUEST_TOPICS: [RegExp, string][] = [
   [/(手电|闪光灯|灯)/, "把手电筒"],
@@ -367,7 +372,16 @@ const commandIn = (raw: string): DeviceCommand | null => {
     if (!rest || rest === raw) return null;
     // "音乐没有停，停一下": the request says what to do, the complaint before it to what.
     const topic = REQUEST_TOPICS.find(([named]) => named.test(clauses.slice(0, last + 1).join("")))?.[1];
-    return commandIn(rest) ?? (topic ? commandIn(topic + rest.replace(/^\s*(?:帮我|请|麻烦你?|你)/, "")) : null);
+    const asked = commandIn(rest) ?? (topic ? commandIn(topic + rest.replace(/^\s*(?:帮我|请|麻烦你?|你)/, "")) : null);
+    // After a refusal, what follows may be the reason: "不要拍照，拍照会分心", "别开灯，开灯费电". Neither the refused
+    // thing again, nor anything said as a reason, is a request.
+    const refused = clauses[last]!;
+    if (asked && NEGATION.test(refused)) {
+      if (REASON.test(rest)) return null;
+      const unrefused = commandIn(refused.replace(REFUSAL_WORDS, ""));
+      if (unrefused && JSON.stringify(unrefused) === JSON.stringify(asked)) return null;
+    }
+    return asked;
   }
 
   // Emergency first: "报警" must never be read as a contact named 警.

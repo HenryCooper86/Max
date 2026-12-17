@@ -438,7 +438,8 @@ those of a voice session, and typing works on a relay whose voice backend is Dou
 chat model is `TEXT_LLM_*`, else the one that goes with the voice backend the user picked: Ark for Doubao, the local
 model for a local backend (typed words then stay on the owner's hardware too), else the pipeline's. Replies go out as transcripts that
 are never marked for the client to speak, at most 20 turns a minute are taken from one user, and no voice minutes are counted.
-[The protocol](protocol.md#text-chats) has the wire format.
+A `get_weather` tool of their own finds a named city (Open-Meteo's place search) or uses the client's position, since a
+text chat often has none. [The protocol](protocol.md#text-chats) has the wire format.
 
 Adding a backend: [voice backends](backends.md#add-a-backend).
 

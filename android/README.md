@@ -336,7 +336,16 @@ The emulator forwards the host Mac's microphone, so the full voice loop is testa
     does not confirm it is closed at once with "Text chat is not available on this relay". No
     microphone, audio session, `audio.start`, playback, foreground service, wake lock, location
     stream, crash monitoring or camera starts for it, and the status line, visor and top bar never
-    look like a voice session. The relay's idle close (4001) returns the chat to "not connected"
+    look like a voice session. Weather needs a position, so each connect (and reconnect) takes one
+    position, only when location permission is already granted (typing never asks): a fix at most
+    10 minutes old and within 25 km goes into `session.start` as `lat`/`lon`; otherwise one current-location
+    request (network or GPS, up to 8 s) is made and its result goes out as a single `location.update`
+    (no speed) once the session has started. Nothing is sent without permission, with location off, or
+    when no fix comes; the request is cancelled when the chat closes or hands-free starts, and the
+    position is never logged. Max answers in the app's language (Chinese only when Settings picks it or
+    the system language is Chinese under "follow system"), whatever language is typed; changing the
+    language, or the system language under "follow system", ends the open chat so the next message
+    starts a new conversation in it (nothing unsent is lost). The relay's idle close (4001) returns the chat to "not connected"
     without an error and the next send resumes the conversation. The socket is kept only while Chat
     is open and the app in front (about 30 s of grace, longer while a reply is still coming).
   - **Voice session whose backend reports `capabilities.textInput`:** the typed turn goes into the

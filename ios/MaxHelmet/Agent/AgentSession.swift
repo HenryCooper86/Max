@@ -301,6 +301,12 @@ final class AgentSession: NSObject, ObservableObject {
     private var lastEchoedText = ""
     /// The relay echoed a message and no reply text has come since.
     private var replyPending = false
+    /// The text chat's own one-shot position (weather), and where it stands for the current socket.
+    private lazy var textLocator: TextChatLocating = TextChatLocator()
+    private var textLocation: CLLocationCoordinate2D?
+    private var textStartSent = false
+    private var textLocationInStart = false
+    private var textLocationOwed = false
     /// The last signed-in account the text chat belonged to (nil: none yet).
     private var textChatOwnerId: String?
     /// Relay address, credential, certificate rule and voice choice the open (or last) text chat used.
@@ -1330,7 +1336,13 @@ final class AgentSession: NSObject, ObservableObject {
 
     /// The app language changed: a live session restarts so the assistant
     /// speaks the new language (same as changing the voice).
-    func languageChanged() { restartIfConnected() }
+    func languageChanged() {
+        // A text chat does not go on in the old language: it closes (unsent words stay as not sent, to tap
+        // again) and the next message starts a new conversation in the new one.
+        if textMode { closeTextChat() }
+        textResumeId = nil
+        restartIfConnected()
+    }
 
     private func restartIfConnected() {
         if state.value.handsFree && webSocket != nil { restartSession() }
@@ -1456,9 +1468,15 @@ final class AgentSession: NSObject, ObservableObject {
             $0.feedbackFloorId = self.transcriptTurn
         }
         let current = state.value
-        // A text chat sends no position: it starts no location stream, and asks for no permission.
-        let startLocation = !textMode && ProcessInfo.processInfo.systemUptime - lastLocationFixAt <= 15 ? location : nil
+        // A text chat's position is its own one-shot (see startTextLocation): there if it came in time, never waited for.
+        let startLocation = textMode
+            ? textLocation
+            : (ProcessInfo.processInfo.systemUptime - lastLocationFixAt <= 15 ? location : nil)
         locationOwedToRelay = !textMode && startLocation == nil
+        if textMode {
+            textStartSent = true
+            textLocationInStart = startLocation != nil
+        }
         task.send(.string(buildSessionStart(
             voiceGender: current.voiceGender,
             voicePersonality: current.voicePersonality,
@@ -2577,6 +2595,38 @@ extension AgentSession: URLSessionDelegate {
     }
 }
 
+// MARK: - text chat location
+
+/// The one position a text chat sends for its weather: found only when location is already allowed, once, for
+/// a few seconds, with its own manager, so it cannot disturb the voice, crash, companion or navigation location.
+protocol TextChatLocating: AnyObject {
+    /// Location is already allowed: finding the position raises no permission question.
+    var isAllowed: Bool { get }
+    /// One lookup; nil when no fix comes in time or the lookup is stopped.
+    func locate(_ done: @escaping (CLLocationCoordinate2D?) -> Void)
+    func cancel()
+}
+
+final class TextChatLocator: TextChatLocating {
+    private let provider: LocationProvider
+
+    init(provider: LocationProvider = LocationProvider()) {
+        self.provider = provider
+        provider.lookupTimeout = 8
+        provider.accuracyLimit = 25_000
+        provider.maximumAge = 600
+    }
+
+    var isAllowed: Bool { provider.isAuthorized }
+
+    func locate(_ done: @escaping (CLLocationCoordinate2D?) -> Void) {
+        guard provider.isAuthorized else { done(nil); return }
+        provider.resolveOnce(done)
+    }
+
+    func cancel() { provider.stop() }
+}
+
 // MARK: - session location
 
 /// The startup callback is bounded, but fresh fixes continue throughout the
@@ -2589,6 +2639,11 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate, RideLocationS
     private var completion: ((CLLocationCoordinate2D?) -> Void)?
     private var generation = 0
     private var tracking = false
+    /// How long one lookup waits, and what a fix may be: the defaults suit navigation and crash; the weather
+    /// lookup of a text chat accepts a coarse, older position.
+    var lookupTimeout: TimeInterval = 2.5
+    var accuracyLimit: Double = 100
+    var maximumAge: TimeInterval = 15
 
     /// `manager` is replaced only by tests.
     init(manager: CLLocationManager = CLLocationManager()) {
@@ -2602,6 +2657,11 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate, RideLocationS
     /// iOS has not asked for location permission yet: the next lookup shows its question.
     var asksPermission: Bool { manager.authorizationStatus == .notDetermined }
 
+    /// Location is already allowed (reduced accuracy included): a lookup raises no question.
+    var isAuthorized: Bool {
+        manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways
+    }
+
     func resolve(_ completion: @escaping (CLLocationCoordinate2D?) -> Void) {
         generation += 1
         let owner = generation
@@ -2612,7 +2672,7 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate, RideLocationS
         case .authorizedWhenInUse, .authorizedAlways: requestCurrentLocation()
         default: finish(nil)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + lookupTimeout) { [weak self] in
             guard let self, self.generation == owner else { return }
             self.finish(nil)
         }
@@ -2636,21 +2696,25 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate, RideLocationS
         manager.stopUpdatingLocation()
     }
 
-    static func isFresh(_ location: CLLocation, now: Date = Date()) -> Bool {
+    static func isFresh(_ location: CLLocation, now: Date = Date(), accuracyLimit: Double = 100, maximumAge: TimeInterval = 15) -> Bool {
         let age = now.timeIntervalSince(location.timestamp)
-        return age >= -5 && age <= 15 && location.horizontalAccuracy.isFinite
-            && location.horizontalAccuracy >= 0 && location.horizontalAccuracy <= 100
+        return age >= -5 && age <= maximumAge && location.horizontalAccuracy.isFinite
+            && location.horizontalAccuracy >= 0 && location.horizontalAccuracy <= accuracyLimit
             && CLLocationCoordinate2DIsValid(location.coordinate)
     }
 
     private func requestCurrentLocation() {
         guard tracking else { return }
         manager.startUpdatingLocation()
-        if let cached = manager.location, Self.isFresh(cached) { accept(cached) }
+        if let cached = manager.location, isAcceptable(cached) { accept(cached) }
+    }
+
+    private func isAcceptable(_ location: CLLocation) -> Bool {
+        Self.isFresh(location, accuracyLimit: accuracyLimit, maximumAge: maximumAge)
     }
 
     private func accept(_ location: CLLocation) {
-        guard tracking, Self.isFresh(location) else { return }
+        guard tracking, isAcceptable(location) else { return }
         onFix?(location)
         onUpdate?(location.coordinate)
         finish(location.coordinate)
@@ -2663,7 +2727,7 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate, RideLocationS
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        if let fix = locations.last(where: { Self.isFresh($0) }) { accept(fix) }
+        if let fix = locations.last(where: { isAcceptable($0) }) { accept(fix) }
     }
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         // Core Location keeps trying after "location unknown"; the timeout in
@@ -3255,6 +3319,7 @@ extension AgentSession {
         textCloseWork = nil
         guard textMode else { return }
         textMode = false
+        stopTextLocation()
         intentionalClose = true
         reconnectWorkItem?.cancel()
         reconnectWorkItem = nil
@@ -3278,7 +3343,7 @@ extension AgentSession {
     private func queueTextChat(_ text: String, url: String, authToken: String, allowSelfSignedTls: Bool) {
         stopReadingAloud()
         // A changed relay, credential, certificate rule or voice choice starts a new conversation on the new one.
-        let key = [url, authToken, allowSelfSignedTls ? "1" : "0", state.voiceProvider ?? ""].joined(separator: "\n")
+        let key = [url, authToken, allowSelfSignedTls ? "1" : "0", state.voiceProvider ?? "", VisorTheme.shared.language.rawValue].joined(separator: "\n")
         if let old = textChatKey, old != key {
             closeTextChat()
             textResumeId = nil
@@ -3319,7 +3384,9 @@ extension AgentSession {
             $0.textChatActive = true
             $0.authRequired = false
         }
-        if !connect() {
+        if connect() {
+            startTextLocation()
+        } else {
             textMode = false
             finishTextChatOffline(failing: true, notice: L("st.badRelayURL"))
         }
@@ -3341,7 +3408,47 @@ extension AgentSession {
             $0.connection = .ready
             $0.statusText = L("st.ready")
         }
+        sendTextLocationIfOwed()
         flushTextOutbox()
+    }
+
+    // MARK: weather position
+
+    /// One position for the relay's weather, only when location is already allowed: typing never raises the
+    /// permission question and never leaves a location stream running. Not logged, and it feeds nothing else.
+    private func startTextLocation() {
+        textLocator.cancel()
+        textLocation = nil
+        textStartSent = false
+        textLocationInStart = false
+        textLocationOwed = false
+        guard textLocator.isAllowed else { return }
+        textLocator.locate { [weak self] coordinate in
+            DispatchQueue.main.async { self?.textLocationArrived(coordinate) }
+        }
+    }
+
+    private func textLocationArrived(_ coordinate: CLLocationCoordinate2D?) {
+        guard textMode, let coordinate, !textLocationInStart else { return }
+        textLocation = coordinate
+        // session.start already went out without it: one location.update once the session has started.
+        if textStartSent {
+            textLocationOwed = true
+            sendTextLocationIfOwed()
+        }
+    }
+
+    private func sendTextLocationIfOwed() {
+        guard textLocationOwed, textSocketReady, let socket = webSocket, let coordinate = textLocation else { return }
+        textLocationOwed = false
+        textLocationInStart = true
+        socket.send(.string(buildLocationUpdate(lat: coordinate.latitude, lon: coordinate.longitude, speedKmh: nil))) { _ in }
+    }
+
+    private func stopTextLocation() {
+        textLocator.cancel()
+        textLocationOwed = false
+        textStartSent = false
     }
 
     /// Writes every queued message to the socket, oldest first, once each.
@@ -3399,6 +3506,7 @@ extension AgentSession {
     /// The text chat cannot go on (the relay did not honor it): the socket is closed, never left as a voice session.
     private func failTextChat(_ notice: String) {
         textMode = false
+        stopTextLocation()
         intentionalClose = true
         reconnectWorkItem?.cancel()
         reconnectWorkItem = nil
@@ -3450,6 +3558,7 @@ extension AgentSession {
         let close = FinalRelayClose(task.closeCode.rawValue)
         let status = (task.response as? HTTPURLResponse).map(\.statusCode)
         textMode = false
+        stopTextLocation()
 
         func offline(notice: String? = nil) {
             finishTextChatOffline(failing: true, notice: notice)
@@ -3497,7 +3606,9 @@ extension AgentSession {
         withTransportLock { webSocket = nil }
         textMode = true
         intentionalClose = false
-        if !connect() {
+        if connect() {
+            startTextLocation()
+        } else {
             textMode = false
             finishTextChatOffline(failing: true)
         }
@@ -3548,6 +3659,8 @@ extension AgentSession {
     /// Tests: what a text chat must never have: audio capture, a transmitting mic, a voice session.
     var debugTextChatAudioIdle: Bool { !captureStarted && !transmitting && !lifecycle.active && !state.handsFree }
     var debugTextMode: Bool { textMode }
+    /// Tests: the text chat's position finder.
+    func debugUseTextLocator(_ locator: any TextChatLocating) { textLocator = locator }
     var debugTextResumeId: String? { textResumeId }
     /// Tests: the bike's speed, as a mock relay session reports it.
     func debugSetRideSpeed(_ kmh: Double) {

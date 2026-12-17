@@ -55,6 +55,16 @@ class TextChatSession(
         fun memory(): SessionMemory
         /** The rider's chosen voice backend, as a voice session sends it; null when none was picked. */
         fun voiceProvider(): String?
+        /**
+         * A recent last-known position, good enough for the weather, or null. Never prompts: null when location
+         * permission is not already granted.
+         */
+        fun lastFix(): Pair<Double, Double>?
+        /**
+         * One current-location request (no stream, no service, no prompt), answered through [onFix] at most once and
+         * never when the permission is missing, location is off, or no fix comes in time. Returns what cancels it.
+         */
+        fun requestFix(onFix: (Pair<Double, Double>) -> Unit): () -> Unit
         /** The relay refused the credential this chat presented: the sign-in flow takes over. */
         fun credentialRefused(route: CrashRoute)
         /** A device.command; the host carries it out and answers through [send]. */
@@ -116,6 +126,12 @@ class TextChatSession(
     private var graceJob: Job? = null
     private var reconnectJob: Job? = null
     private var present = false
+    /** This connection's one position: [fix] once known, [fixSent] once the relay has it, [started] after session.started. */
+    private var fix: Pair<Double, Double>? = null
+    private var fixSent = false
+    private var started = false
+    private var fixRequest: Any? = null
+    private var cancelFix: (() -> Unit)? = null
     private val commandIds = linkedSetOf<String>()
 
     /** Whether a text socket is open or opening. */
@@ -217,6 +233,9 @@ class TextChatSession(
         resumeId = null; memory = null; awaitingAnswer = null
     }
 
+    /** The app language changed: the open chat ends and the next message starts a new conversation in it. */
+    fun languageChanged() = voiceProviderChanged()
+
     /** Forgets the conversation's relay-side id and what is unsent: another account, a sign-out, a cleared chat. */
     fun forget() = synchronized(lock) {
         stop()
@@ -258,6 +277,14 @@ class TextChatSession(
             return
         }
         _state.update { it.copy(link = Link.CONNECTING) }
+        dropFix()
+        fix = runCatching { host.lastFix() }.getOrNull(); fixSent = false; started = false
+        if (fix == null) {
+            // The answer may come on another thread before requestFix has returned.
+            val asked = Any()
+            fixRequest = asked
+            cancelFix = runCatching { host.requestFix { position -> onFix(position, asked) } }.getOrNull()
+        }
         val created = clientFor(allowSelfSigned).newWebSocket(request, listener())
         socket = created
         latest = created
@@ -268,13 +295,14 @@ class TextChatSession(
             synchronized(lock) {
                 if (webSocket !== socket) return
                 val info = clientInfo()
+                if (fix != null) fixSent = true
                 webSocket.send(
                     buildSessionStart(
                         voiceGender = VoiceGender.FEMALE,
                         voicePersonality = null,
                         rideMode = RideMode.NAVIGATION,
                         scenario = DemoScenario.COMMUTE,
-                        lat = null, lon = null,
+                        lat = fix?.first, lon = fix?.second,
                         testerId = "android-native",
                         testerRegion = TimeZone.getDefault().id,
                         appVersion = info.appVersion,
@@ -327,6 +355,8 @@ class TextChatSession(
                         return
                     }
                     resumeId = event.resume
+                    started = true
+                    sendLateFix(source)
                     _state.update { it.copy(link = Link.READY) }
                     transmitWaiting(source)
                 }
@@ -417,6 +447,7 @@ class TextChatSession(
             if (ended !== socket) return
             if (ended === closedSocket) return
             closedSocket = ended
+            dropFix()
             socket = null
             latest = null
             _state.update { it.copy(link = Link.IDLE, waiting = false) }
@@ -469,7 +500,33 @@ class TextChatSession(
         }
     }
 
+    /** A one-shot position arrived: held until the session has started, then sent once. Under no lock yet. */
+    private fun onFix(position: Pair<Double, Double>, asked: Any) {
+        synchronized(lock) {
+            if (fixRequest !== asked) return
+            fixRequest = null
+            cancelFix = null
+            if (fix == null) fix = position
+            val current = socket ?: return
+            if (started) sendLateFix(current)
+        }
+    }
+
+    private fun sendLateFix(target: WebSocket) {
+        val position = fix ?: return
+        if (fixSent || !started) return
+        fixSent = true
+        target.send(buildLocationUpdate(position.first, position.second, null))
+    }
+
+    private fun dropFix() {
+        fixRequest = null
+        cancelFix?.let { runCatching { it() } }
+        cancelFix = null
+    }
+
     private fun closeSocket() {
+        dropFix()
         val current = socket ?: return
         socket = null
         latest = null

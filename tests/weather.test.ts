@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { assessWeatherRisk, buildWeatherSummary, describeWeatherCode, fetchRiderWeather } from "../server/weather";
+import {
+  assessWeatherRisk,
+  buildWeatherSummary,
+  describeWeatherCode,
+  fetchRiderWeather,
+  findPlace
+} from "../server/weather";
 
 describe("describeWeatherCode", () => {
   it("maps clear sky", () => {
@@ -49,6 +55,46 @@ describe("buildWeatherSummary", () => {
 
   it("stays quiet about wind when it is calm", () => {
     expect(buildWeatherSummary("晴", 20, 5)).not.toContain("横风");
+  });
+});
+
+describe("findPlace", () => {
+  const listing = (known: Record<string, object[]>) => {
+    const asked: string[] = [];
+    const request = (async (url: URL) => {
+      const name = url.searchParams.get("name")!;
+      asked.push(name);
+      return new Response(JSON.stringify(known[name] ? { results: known[name] } : {}));
+    }) as unknown as typeof fetch;
+    return { asked, request };
+  };
+  const beijing = {
+    name: "北京",
+    admin1: "北京市",
+    country: "中国",
+    latitude: 39.9,
+    longitude: 116.4,
+    population: 18960744
+  };
+  const hamlet = { name: "北京市", admin1: "伊利诺伊州", country: "美国", latitude: 41, longitude: -88 };
+
+  it("finds a place by the name it is listed under, however it was said", async () => {
+    const { asked, request } = listing({ 北京: [hamlet, beijing], 北京市: [hamlet] });
+    expect(await findPlace("北京市", "zh", request)).toEqual({ name: "北京, 北京市, 中国", lat: 39.9, lon: 116.4 });
+    expect(asked).toEqual(["北京"]);
+    expect(await findPlace("北京，中国", "zh", request)).toMatchObject({ lat: 39.9 });
+  });
+
+  it("takes a lone hamlet, but does not choose between several", async () => {
+    expect(await findPlace("Tiny", "en", listing({ Tiny: [hamlet] }).request)).toMatchObject({ lat: 41 });
+    expect(await findPlace("Tiny", "en", listing({ Tiny: [hamlet, hamlet] }).request)).toBeUndefined();
+  });
+
+  it("finds nothing rather than guessing, and reports a failed lookup", async () => {
+    expect(await findPlace("Nowhereville", "en", listing({}).request)).toBeUndefined();
+    expect(await findPlace(" ", "en", listing({}).request)).toBeUndefined();
+    const down = (async () => new Response("", { status: 503 })) as unknown as typeof fetch;
+    await expect(findPlace("Paris", "en", down)).rejects.toThrow("503");
   });
 });
 

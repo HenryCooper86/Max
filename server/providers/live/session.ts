@@ -71,12 +71,14 @@ import { createHazardInjector } from "../../hazard-injector";
 import { createLogger, type Logger } from "../../logger";
 import { metrics } from "../../metrics";
 import {
+  baseLanguage,
   buildLanguageInteractionPrompt,
   buildSessionLanguagePrompt,
   buildToolGroundingPrompt,
   TOOL_ANNOUNCE_RULE,
   buildNoWeatherPrompt,
   buildWeatherPrompt,
+  buildWeatherToolPrompt,
   promptAudience,
   sessionLanguage
 } from "../../prompts";
@@ -99,10 +101,10 @@ import { buildPreviousConversationPrompt } from "../../user-memory";
 import { buildChatCompletionsEndpoint, selectVisionProvider } from "../../vision";
 import { createFrameAssembler } from "../../vision-frames";
 import { createVisionGovernor } from "../../vision-governor";
-import { fetchRiderWeather } from "../../weather";
+import { fetchRiderWeather, findPlace, type RiderWeather } from "../../weather";
 import { createToolBroker, type ToolBroker } from "../../tools/broker";
 import { toolErrorText } from "../../tools/schema";
-import type { ToolDefinition } from "../../tools";
+import { defineTool, type ToolContext, type ToolDefinition } from "../../tools";
 import { serverTools as installedServerTools } from "../../tools/registry";
 import type { AgentProvider, ProviderSessionContext, ProviderTelemetry, SessionStartEvent } from "../types";
 import {
@@ -133,6 +135,9 @@ export type LiveSessionOptions = {
   wakeDecisionMs?: number;
   connectTimeoutMs?: number;
   fetchWeather?: typeof fetchRiderWeather;
+  findPlace?: typeof findPlace;
+  /** How long a question about the weather waits for the client's position. */
+  locationWaitMs?: number;
   wakeWord?: boolean;
   /** The relay's own tools; defaults to those loaded from the config. */
   serverTools?: () => readonly ToolDefinition[];
@@ -229,6 +234,9 @@ const BACKGROUND_STARTED = JSON.stringify({
   note: "This takes a while and runs in the background. Tell the user it has started and carry on with the conversation. Do not call it again for the same request. You will be given the result when it is ready."
 });
 const END_SESSION_TOOL = "end_session";
+const WEATHER_TOOL = "get_weather";
+/** A phone asked for its position when the chat opens has it within seconds, or not at all. */
+const LOCATION_WAIT_MS = 5_000;
 const TRANSFER_AGENT_TOOL = "transfer_to_agent";
 /** How many agents a conversation passes through by rule, one handover of the model's. */
 const MAX_ENTRY_MOVES = 4;
@@ -858,8 +866,11 @@ export function createLiveProvider(
       rideContext,
       memory,
       previousConversation,
-      weatherRole:
-        weatherRole || general || placeUnknown || weatherLocation ? weatherRole : buildNoWeatherPrompt(audience()),
+      weatherRole: looksUpWeather()
+        ? weatherRole + buildWeatherToolPrompt(audience(), WEATHER_TOOL)
+        : weatherRole || general || placeUnknown || weatherLocation
+          ? weatherRole
+          : buildNoWeatherPrompt(audience()),
       locationRole: riderLocation.isFresh() ? riderLocation.role(audience()) : "",
       wakeWord: wakeWordEnabled,
       trustedContext,
@@ -1178,6 +1189,7 @@ export function createLiveProvider(
         }
       });
     }
+    if (looksUpWeather()) built.push(weatherTool());
     if (roster.length > 0) {
       built.push({
         name: TRANSFER_AGENT_TOOL,
@@ -2302,6 +2314,58 @@ export function createLiveProvider(
   });
 
   // ---- Weather --------------------------------------------------------------
+
+  /** A text chat looks the weather up when asked: it may have no position, and typing a city's name is easy. */
+  function looksUpWeather(): boolean {
+    return textChat && !general && !placeUnknown;
+  }
+
+  /** The user's own position, waiting a little for one the client may still be finding. */
+  async function positionSoon(signal: AbortSignal): Promise<WeatherLocation | undefined> {
+    const until = Date.now() + (options.locationWaitMs ?? LOCATION_WAIT_MS);
+    while (weatherLocation?.source !== "rider" && !closed && !signal.aborted && Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return weatherLocation;
+  }
+
+  function currentWeather(weather: RiderWeather): Record<string, unknown> {
+    const { description, temperatureC, windSpeedKmh, isDay, riderAdvice } = weather;
+    const now = { description, temperatureC, windSpeedKmh, isDay };
+    return audience() === "rider" ? { ...now, riderAdvice } : now;
+  }
+
+  async function lookUpWeather(place: string, context: ToolContext): Promise<unknown> {
+    if (place) {
+      const found = await (options.findPlace ?? findPlace)(place, baseLanguage(context.language) || "en");
+      if (!found) return { error: "No town or city of that name was found. Ask the user which city they mean." };
+      return { place: found.name, ...currentWeather(await fetchWeather(found.lat, found.lon)) };
+    }
+    const here = await positionSoon(context.signal);
+    if (!here) return { error: "The user's position is not known. Ask which city they mean." };
+    const weather = currentWeather(await fetchWeather(here.lat, here.lon));
+    return here.source === "rider"
+      ? { place: "where the user is", ...weather }
+      : { place: "the service's default place, not where the user is: say so", ...weather };
+  }
+
+  function weatherTool(): ToolDefinition {
+    return defineTool<{ place?: string }>({
+      name: WEATHER_TOOL,
+      description: "The weather right now, in a town or city or where the user is. No forecast.",
+      parameters: {
+        type: "object",
+        properties: {
+          place: {
+            type: "string",
+            description:
+              "The town or city the user named, by its English name (New York for 纽约), with the region or country after a comma when they said it. Leave it out for the weather where the user is."
+          }
+        }
+      },
+      handler: ({ place }, context) => lookUpWeather(typeof place === "string" ? place.trim() : "", context)
+    });
+  }
 
   async function refreshWeather(announce: boolean): Promise<void> {
     const location = weatherLocation;
@@ -3576,7 +3640,7 @@ export function createLiveProvider(
 
       if (!general && typeof event.lat === "number" && typeof event.lon === "number") {
         weatherLocation = { lat: event.lat, lon: event.lon, source: "rider" };
-        void riderLocation.update(event.lat, event.lon).then(refreshInstructions, () => undefined);
+        if (!textChat) void riderLocation.update(event.lat, event.lon).then(refreshInstructions, () => undefined);
       }
 
       // A failed connect rejects: the relay reports the upstream's own message
@@ -3735,6 +3799,8 @@ export function createLiveProvider(
         weatherRole = "";
         void refreshWeather(false);
       }
+      // A text chat's position is good enough for the weather, and may be too rough or old to name a street from.
+      if (textChat) return;
       await riderLocation.update(lat, lon);
       refreshInstructions();
     },

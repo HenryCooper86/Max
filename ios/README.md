@@ -398,8 +398,14 @@ hide the toggle, use the hardened `Info.plist`, and require a trusted certificat
     nothing; the first send opens the `/agent` socket (same URL, credential and handling of 401, 1008, 4001
     and 4003 as hands-free) with `session.start` carrying `modality: "text"`, shows the message as
     sending, and sends `text.input` once the relay's `session.started` says `modality: "text"`. No
-    microphone, audio session, permission prompt, location, crash detection or spoken reply is involved:
-    hands-free never starts from it, and the Visor and the badge stay "not connected". Without that
+    microphone, audio session, permission prompt, crash detection or spoken reply is involved:
+    hands-free never starts from it, and the Visor and the badge stay "not connected". For the weather it
+    sends one position, one shot (up to about 8 s, a coarse fix is fine), only when location permission is
+    already granted: in `session.start` if it is there in time, otherwise as one `location.update` (no speed)
+    after `session.started`. It never asks for permission, leaves no location stream running, is not logged
+    and feeds no ride speed or crash detection. Max answers in the app's language (Chinese when Settings
+    or the system language says so, otherwise English, whatever is typed); changing the language closes
+    the chat and the next message starts a new conversation in it. Without that
     modality the socket is closed with "Text chat is not available on this relay". The relay's echo of
     the words is the message in the log (nothing shows twice); the answer streams in under a typing
     indicator ("Max is thinking" to VoiceOver). The relay's idle close (4001) returns to "not connected"

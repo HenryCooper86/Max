@@ -263,6 +263,11 @@ no voice backend is opened, so it works on a relay whose voice backend takes no 
 - Send `text.input` events, and `image.input` where `capabilities.imageInput` is true. The answer arrives as
   [transcripts](#transcripts): partial ones while it is written, then the final one. There are no audio frames, and
   `useBrowserSpeech` is never true. `audio.start` is an error.
+- The assistant looks the weather up when asked, in a city the user names or where they are. For the second, send `lat`
+  and `lon` with `session.start`, or one `location.update` as soon as the position is known: a question about the weather
+  waits up to 5 seconds for it, and then asks for a city. The position is used for nothing else, so a rough one will do.
+  The apps send it only where location is allowed already.
+- Answers are in the session's `language`, whatever language is typed, as in a voice session.
 - Tools, device commands, memory and guardrails work as in a voice session. The last 40 turns are kept for
   [resuming](#resuming) with every device preset, not only `app`.
 - At most 20 typed turns a minute for one user (or one address, without sign-in), over all their connections; more are answered with an `error` event. A text chat uses no voice minutes, but a user

@@ -114,6 +114,47 @@ export async function fetchRiderWeather(lat: number, lon: number): Promise<Rider
   };
 }
 
+export type FoundPlace = { name: string; lat: number; lon: number };
+
+const GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search";
+
+/** The ways a place may be listed. A Chinese city is listed without its suffix: "上海市" alone finds a village. */
+function placeNames(place: string): string[] {
+  const said = place.trim().slice(0, 100);
+  const first = said.split(/[,，]/)[0]!.trim();
+  const bare = (name: string) => name.replace(/(?:特别行政区|[市区县])$/, "");
+  return [...new Set([bare(said), said, bare(first), first])].filter((name) => name.length >= 2);
+}
+
+/**
+ * Looks up a town or city by name; undefined when none is found, or only several hamlets that share the name.
+ * Throws on network/HTTP error.
+ */
+export async function findPlace(
+  place: string,
+  language = "en",
+  request: typeof fetch = fetch
+): Promise<FoundPlace | undefined> {
+  for (const name of placeNames(place)) {
+    const url = new URL(GEOCODING_URL);
+    url.search = new URLSearchParams({ name, count: "10", language, format: "json" }).toString();
+    const response = await request(url, { signal: AbortSignal.timeout(4000) });
+    if (!response.ok) throw new Error(`Place lookup failed with HTTP ${response.status}`);
+    const body = (await response.json()) as { results?: Array<Record<string, unknown>> };
+    const results = (body.results ?? []).filter(
+      (result) => Number.isFinite(result.latitude) && Number.isFinite(result.longitude)
+    );
+    const people = (result: Record<string, unknown>) => Number(result.population) || 0;
+    // The service's own order can put a hamlet before the city everybody means.
+    const found = [...results].sort((one, other) => people(other) - people(one))[0];
+    if (!found || (people(found) === 0 && results.length > 1)) continue;
+    // With the region and country, so that the answer can say which Springfield it is about.
+    const parts = [found.name, found.admin1, found.country].filter((part) => typeof part === "string" && part);
+    return { name: [...new Set(parts)].join(", "), lat: found.latitude as number, lon: found.longitude as number };
+  }
+  return undefined;
+}
+
 export function assessWeatherRisk(description: string, windSpeedKmh: number) {
   const severeWeather = /雷|冰雹|大雨|强|冻雨|大雪/.test(description);
   if (severeWeather || windSpeedKmh >= 45) {

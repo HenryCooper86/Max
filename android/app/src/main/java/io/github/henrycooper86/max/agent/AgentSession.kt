@@ -181,6 +181,10 @@ class AgentSession(
         /** Mirrors IDLE_CLOSE_CODE in shared/agent.ts: the relay closed this idle
          * session to free its upstream slot; auto-reconnecting would defeat it. */
         const val IDLE_CLOSE_CODE = 4001
+        const val ONE_SHOT_FIX_MS = 8_000L
+        /** What the weather of a text chat needs to know: roughly where the rider is, and lately. */
+        const val WEATHER_FIX_AGE_MS = 600_000L
+        const val WEATHER_FIX_ACCURACY_M = 25_000f
 
         /** Mirrors USAGE_LIMIT_CLOSE_CODE in shared/agent.ts: the account's voice minutes are
          * spent, and every reconnect would be refused the same way. */
@@ -416,6 +420,8 @@ class AgentSession(
             override fun typingLocked() = crash.controller.active || (currentSpeedKmh() ?: 0.0) >= io.github.henrycooper86.max.actions.WALKING_PACE_KMH
             override fun memory() = _state.value.sessionMemory
             override fun voiceProvider() = _state.value.voiceProvider
+            override fun lastFix() = lastKnownFix(WEATHER_FIX_AGE_MS, WEATHER_FIX_ACCURACY_M)
+            override fun requestFix(onFix: (Pair<Double, Double>) -> Unit) = oneShotFix(onFix)
             override fun credentialRefused(route: io.github.henrycooper86.max.crash.CrashRoute) {
                 deviceScope.launch {
                     crash.controller.refusedBy(route)
@@ -1024,7 +1030,10 @@ class AgentSession(
     }
 
     /** The app language changed: a live session restarts so the assistant follows it, like a voice change. */
-    fun languageChanged() = restartIfConnected()
+    fun languageChanged() {
+        textChat.languageChanged()
+        restartIfConnected()
+    }
 
     /** Selects the relay voice backend; restarts the session like a gender change. */
     fun setVoiceProvider(id: String?) {
@@ -2344,27 +2353,52 @@ class AgentSession(
     // ---- location ----------------------------------------------------------
 
     /**
-     * Fresh cached fix for session startup; the continuous stream supplies later fixes.
+     * The newest cached fix no older than [maxAgeMs] and no coarser than [maxAccuracyM]; null without permission.
+     * The defaults suit a session start, whose continuous stream supplies later fixes. Never logged.
      */
     @SuppressLint("MissingPermission")
-    private suspend fun resolveLocation(): Pair<Double, Double>? {
+    private fun lastKnownFix(maxAgeMs: Long = 15_000, maxAccuracyM: Float = 100f): Pair<Double, Double>? {
         if (!hasLocationPermission()) return null
-        return withContext(Dispatchers.IO) {
-            runCatching {
-                val manager = context.getSystemService(LocationManager::class.java) ?: return@runCatching null
-                listOf(
-                    LocationManager.GPS_PROVIDER,
-                    LocationManager.NETWORK_PROVIDER,
-                    LocationManager.PASSIVE_PROVIDER
-                ).mapNotNull { provider ->
-                    runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
-                }.filter {
+        return runCatching {
+            val manager = context.getSystemService(LocationManager::class.java) ?: return@runCatching null
+            listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
+                .mapNotNull { provider -> runCatching { manager.getLastKnownLocation(provider) }.getOrNull() }
+                .filter {
                     val age = android.os.SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos
-                    age in 0..15_000_000_000L && it.hasAccuracy() && it.accuracy in 0f..100f
+                    age in 0..maxAgeMs * 1_000_000 && it.hasAccuracy() && it.accuracy in 0f..maxAccuracyM
                 }.maxByOrNull { it.elapsedRealtimeNanos }?.let { it.latitude to it.longitude }
-            }.getOrNull()
-        }
+        }.getOrNull()
     }
+
+    /**
+     * One current-location request for a text chat: coarse is fine, up to [ONE_SHOT_FIX_MS]. No stream, no service,
+     * no prompt (nothing happens without permission). The returned function cancels it.
+     */
+    @SuppressLint("MissingPermission")
+    private fun oneShotFix(onFix: (Pair<Double, Double>) -> Unit): () -> Unit {
+        if (!hasLocationPermission()) return {}
+        val manager = context.getSystemService(LocationManager::class.java) ?: return {}
+        val provider = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
+            .firstOrNull { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) } ?: return {}
+        val cancellation = android.os.CancellationSignal()
+        var done = false
+        val deliver = { location: android.location.Location? ->
+            if (!done && location != null && !cancellation.isCanceled) { done = true; onFix(location.latitude to location.longitude) }
+        }
+        val timeout = scope.launch { delay(ONE_SHOT_FIX_MS); cancellation.cancel() }
+        runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                manager.getCurrentLocation(provider, cancellation, context.mainExecutor) { location -> deliver(location) }
+            } else {
+                val listener = android.location.LocationListener { location -> deliver(location) }
+                manager.requestSingleUpdate(provider, listener, android.os.Looper.getMainLooper())
+                cancellation.setOnCancelListener { runCatching { manager.removeUpdates(listener) } }
+            }
+        }.onFailure { timeout.cancel() }
+        return { timeout.cancel(); cancellation.cancel() }
+    }
+
+    private suspend fun resolveLocation(): Pair<Double, Double>? = withContext(Dispatchers.IO) { lastKnownFix() }
 
     @SuppressLint("MissingPermission")
     private suspend fun resolveCrashLocation(): Pair<Double, Double>? = withContext(Dispatchers.IO) {

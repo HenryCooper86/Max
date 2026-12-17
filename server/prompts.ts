@@ -177,6 +177,16 @@ export function buildNoWeatherPrompt(audience: PromptAudience): string {
   );
 }
 
+/** For a text chat, which can look the weather up itself. */
+export function buildWeatherToolPrompt(audience: PromptAudience, tool: string): string {
+  const who = audience === "rider" ? "骑手" : "用户";
+  return (
+    `\n\n[查询天气] 被问到某个地方的天气，或上面没有${who}所在地的天气时，调用 ${tool} 查询，` +
+    `不要先说没有数据。${who}没说地点就不传 place。查不到${who}的位置时，问${who}在哪个城市。` +
+    `只有当前天气，没有预报；不要猜测天气，也不要猜测${who}在哪里。`
+  );
+}
+
 const SESSION_LANGUAGE_NAMES: Record<string, { zh: string; en: string }> = {
   zh: { zh: "中文", en: "Chinese" },
   en: { zh: "English", en: "English" },

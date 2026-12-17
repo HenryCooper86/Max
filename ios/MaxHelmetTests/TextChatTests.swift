@@ -1,3 +1,4 @@
+import CoreLocation
 import XCTest
 @testable import MaxHelmet
 
@@ -29,6 +30,17 @@ private final class ChatSocket: RelaySocket {
     func sent(type: String) -> [String] { sent.filter { $0.contains("\"type\":\"\(type)\"") } }
 }
 
+/// The text chat's position finder in memory: whether location is allowed, and when a fix arrives.
+private final class FakeLocator: TextChatLocating {
+    var isAllowed = false
+    private(set) var lookups = 0
+    private(set) var cancels = 0
+    private var done: ((CLLocationCoordinate2D?) -> Void)?
+    func locate(_ done: @escaping (CLLocationCoordinate2D?) -> Void) { lookups += 1; self.done = done }
+    func cancel() { cancels += 1; done = nil }
+    func deliver(_ coordinate: CLLocationCoordinate2D?) { let handler = done; done = nil; handler?(coordinate) }
+}
+
 private func textStarted(resume: String? = "rsm_text", modality: String? = "text") -> String {
     var event = #"{"type":"session.started","provider":"chat","mode":"live","capabilities":{"textInput":true,"synthesizedAudio":false}"#
     if let resume { event += #","resume":"\#(resume)""# }
@@ -45,10 +57,12 @@ final class TextChatSessionTests: XCTestCase {
     private var session: AgentSession!
     private var sockets: [ChatSocket] = []
     private var requests: [URLRequest] = []
+    private let locator = FakeLocator()
     private let url = "ws://127.0.0.1:9/agent"
 
     override func setUp() async throws {
         session = AgentSession()
+        session.debugUseTextLocator(locator)
         session.debugUseSockets { [unowned self] request in
             let socket = ChatSocket()
             self.sockets.append(socket)
@@ -118,7 +132,8 @@ final class TextChatSessionTests: XCTestCase {
         XCTAssertEqual(json["sampleRate"] as? Int, 16000)
         XCTAssertEqual(json["channels"] as? Int, 1)
         XCTAssertEqual(json["platform"] as? String, "ios")
-        XCTAssertNil(json["lat"], "a text chat sends no position")
+        XCTAssertNil(json["lat"], "no position when location is not allowed")
+        XCTAssertEqual(locator.lookups, 0, "and no lookup, so no permission question")
         XCTAssertTrue(socket.sent(type: "audio.start").isEmpty)
         XCTAssertTrue(session.debugTextChatAudioIdle, "no capture, no transmitting, no voice session")
         XCTAssertFalse(session.state.handsFree)
@@ -331,6 +346,127 @@ final class TextChatSessionTests: XCTestCase {
         // The next message lets go of it: under a newer answer it would read as that answer's.
         XCTAssertNil(send("something else"))
         XCTAssertEqual(session.state.textOutbox.map(\.text), ["something else"])
+    }
+
+    // MARK: weather position and language
+
+    private let place = CLLocationCoordinate2D(latitude: 31.23, longitude: 121.47)
+
+    private func sentJSON(_ text: String) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+    }
+
+    func testNoPermissionMeansNoLookupNoPositionNoUpdate() async throws {
+        locator.isAllowed = false
+        let socket = try await readyChat()
+        XCTAssertEqual(locator.lookups, 0)
+        XCTAssertNil(try sentJSON(try XCTUnwrap(socket.sent(type: "session.start").first))["lat"])
+        XCTAssertTrue(socket.sent(type: "location.update").isEmpty)
+    }
+
+    func testAPositionThereBeforeSessionStartGoesInIt() async throws {
+        locator.isAllowed = true
+        XCTAssertNil(send("hello"))
+        XCTAssertEqual(locator.lookups, 1)
+        locator.deliver(place)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let socket = try XCTUnwrap(sockets.last)
+        session.debugSocketOpened(socket)
+        let start = try sentJSON(try XCTUnwrap(socket.sent(type: "session.start").first))
+        XCTAssertEqual(start["lat"] as? Double, 31.23)
+        XCTAssertEqual(start["lon"] as? Double, 121.47)
+        socket.deliver(textStarted())
+        try await waitUntil("ready") { self.session.state.connection == .ready }
+        XCTAssertTrue(socket.sent(type: "location.update").isEmpty, "already sent in session.start")
+    }
+
+    func testALatePositionIsOneUpdateAfterTheSessionStartedWithNoSpeed() async throws {
+        locator.isAllowed = true
+        let socket = try await readyChat()
+        XCTAssertNil(try sentJSON(try XCTUnwrap(socket.sent(type: "session.start").first))["lat"])
+        XCTAssertTrue(socket.sent(type: "location.update").isEmpty)
+        locator.deliver(place)
+        try await waitUntil("update") { !socket.sent(type: "location.update").isEmpty }
+        let update = try sentJSON(try XCTUnwrap(socket.sent(type: "location.update").first))
+        XCTAssertEqual(update["lat"] as? Double, 31.23)
+        XCTAssertNil(update["speedKmh"])
+        XCTAssertEqual(socket.sent(type: "location.update").count, 1)
+    }
+
+    func testAPositionBetweenStartAndStartedWaitsForTheSession() async throws {
+        locator.isAllowed = true
+        XCTAssertNil(send("hello"))
+        let socket = try XCTUnwrap(sockets.last)
+        session.debugSocketOpened(socket)
+        locator.deliver(place)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(socket.sent(type: "location.update").isEmpty, "not before session.started")
+        socket.deliver(textStarted())
+        try await waitUntil("update") { !socket.sent(type: "location.update").isEmpty }
+        XCTAssertEqual(socket.sent(type: "location.update").count, 1)
+    }
+
+    func testClosingTheChatBeforeTheFixSendsNothingAndStopsTheLookup() async throws {
+        locator.isAllowed = true
+        let socket = try await readyChat()
+        let cancels = locator.cancels
+        session.closeTextChat()
+        XCTAssertGreaterThan(locator.cancels, cancels)
+        locator.deliver(place)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(socket.sent(type: "location.update").isEmpty)
+    }
+
+    func testStartingHandsFreeStopsTheLookup() async throws {
+        locator.isAllowed = true
+        _ = try await readyChat()
+        let cancels = locator.cancels
+        session.closeTextChat()
+        XCTAssertGreaterThan(locator.cancels, cancels)
+        XCTAssertFalse(session.debugTextMode)
+    }
+
+    func testEachChoiceOfLanguageSendsItsResolvedLanguage() async throws {
+        let theme = VisorTheme.shared
+        let before = theme.languageChoice
+        defer { theme.selectLanguage(before) }
+        let cases: [(AppLanguageChoice, String)] = [(.system, "zh"), (.zh, "zh"), (.en, "en")]  // system is Chinese under test
+        for (choice, expected) in cases {
+            theme.selectLanguage(choice)
+            session.closeTextChat()
+            sockets.removeAll()
+            XCTAssertNil(send("hi"))
+            let socket = try XCTUnwrap(sockets.last)
+            session.debugSocketOpened(socket)
+            let start = try sentJSON(try XCTUnwrap(socket.sent(type: "session.start").first))
+            XCTAssertEqual(start["language"] as? String, expected, "\(choice)")
+        }
+        // "Follow the system" with an English or a Chinese system language, outside the test shortcut.
+        XCTAssertEqual(Loc.resolve(choice: .system, preferred: ["en-US"], underTest: false), .en)
+        XCTAssertEqual(Loc.resolve(choice: .system, preferred: ["zh-Hans-CN"], underTest: false), .zh)
+    }
+
+    func testALanguageChangeClosesTheOpenChatAndTheNextMessageStartsFresh() async throws {
+        let theme = VisorTheme.shared
+        let before = theme.languageChoice
+        defer { theme.selectLanguage(before) }
+        theme.selectLanguage(.zh)
+        let first = try await readyChat()
+        XCTAssertEqual(session.debugTextResumeId, "rsm_text")
+        XCTAssertNil(send("unsent one"))   // sent, not yet echoed
+        theme.selectLanguage(.en)
+        session.languageChanged()
+        XCTAssertTrue(first.cancelled)
+        XCTAssertFalse(session.debugTextMode)
+        XCTAssertFalse(session.state.handsFree, "no voice session")
+        XCTAssertNil(session.debugTextResumeId)
+        XCTAssertTrue(session.state.textOutbox.contains { $0.text == "unsent one" }, "nothing unsent is lost")
+        XCTAssertNil(send("next"))
+        let second = try XCTUnwrap(sockets.last)
+        session.debugSocketOpened(second)
+        let start = try sentJSON(try XCTUnwrap(second.sent(type: "session.start").first))
+        XCTAssertEqual(start["language"] as? String, "en")
+        XCTAssertNil(start["resume"])
     }
 
     // MARK: accounts, relay changes, ready, clear

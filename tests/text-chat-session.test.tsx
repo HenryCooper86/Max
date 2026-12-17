@@ -200,6 +200,32 @@ describe("a text chat on the web page", () => {
     expect(agent.textConnected).toBe(true);
   });
 
+  it("tells the relay where the user is when location is allowed already, and never asks for it", async () => {
+    const getCurrentPosition = vi.fn((found: (position: unknown) => void) =>
+      found({ coords: { latitude: 39.9, longitude: 116.4 } })
+    );
+    const allow = (state: string) =>
+      vi.stubGlobal("navigator", {
+        language: "en-US",
+        geolocation: { getCurrentPosition },
+        permissions: { query: async () => ({ state, addEventListener() {}, removeEventListener() {} }) }
+      });
+    const chat = async () => {
+      await mount();
+      send("weather?");
+      await advance(10);
+      receive(last(), started());
+      await advance(10);
+      return last().sent.filter((message) => message.type === "location.update");
+    };
+    allow("prompt");
+    expect(await chat()).toEqual([]);
+    expect(getCurrentPosition).not.toHaveBeenCalled();
+    act(() => renderer?.unmount());
+    allow("granted");
+    expect(await chat()).toEqual([{ type: "location.update", lat: 39.9, lon: 116.4 }]);
+  });
+
   it("never starts audio: no mic, no audio.start, no playback context, no auto speech", async () => {
     await mount();
     send("hi");

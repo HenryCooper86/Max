@@ -40,6 +40,17 @@ class TextChatSessionTest {
         @Volatile var voice = false
         @Volatile var locked = false
         @Volatile var provider: String? = null
+        @Volatile var cached: Pair<Double, Double>? = null
+        @Volatile var permitted = true
+        val requests = java.util.concurrent.atomic.AtomicInteger()
+        val cancelled = java.util.concurrent.atomic.AtomicInteger()
+        @Volatile var deliver: ((Pair<Double, Double>) -> Unit)? = null
+        override fun lastFix() = if (permitted) cached else null
+        override fun requestFix(onFix: (Pair<Double, Double>) -> Unit): () -> Unit {
+            if (!permitted) return {}
+            requests.incrementAndGet(); deliver = onFix
+            return { cancelled.incrementAndGet(); deliver = null }
+        }
         val turns = CopyOnWriteArrayList<Triple<Speaker, String, Boolean>>()
         val refused = CopyOnWriteArrayList<CrashRoute>()
         override fun pushTranscript(speaker: Speaker, text: String, final: Boolean, turnId: String, deliveryId: String) {
@@ -434,5 +445,105 @@ class TextChatSessionTest {
         // A late error still offers ask-again.
         c.send("""{"type":"error","message":"No answer"}""")
         await("unanswered") { chat.state.value.unanswered != null }
+    }
+
+    @Test
+    fun `without location permission no position is asked for or sent`() {
+        host.permitted = false; host.cached = 1.0 to 2.0
+        send("weather?"); answerStart(1)
+        await("sent") { textInputs().isNotEmpty() }
+        host.deliver?.invoke(3.0 to 4.0)
+        Thread.sleep(100)
+        assertFalse(relay.sessionStarts()[0].has("lat"))
+        assertEquals(0, host.requests.get())
+        assertTrue(relay.events("location.update").isEmpty())
+    }
+
+    @Test
+    fun `a fresh last known position goes in session start and no request is made`() {
+        host.cached = 31.5 to 121.25
+        send("weather?"); answerStart(1)
+        await("sent") { textInputs().isNotEmpty() }
+        val start = relay.sessionStarts()[0]
+        assertEquals(31.5, start.getDouble("lat"), 0.0); assertEquals(121.25, start.getDouble("lon"), 0.0)
+        assertEquals(0, host.requests.get())
+        assertTrue(relay.events("location.update").isEmpty())
+    }
+
+    @Test
+    fun `a position that comes late is sent once as a location update after the session started`() {
+        send("weather?")
+        await("session.start") { relay.sessionStarts().isNotEmpty() }
+        assertFalse(relay.sessionStarts()[0].has("lat"))
+        assertEquals(1, host.requests.get())
+        // Before session.started: held, not sent.
+        host.deliver!!.invoke(10.5 to 20.5)
+        Thread.sleep(100)
+        assertTrue(relay.events("location.update").isEmpty())
+        relay.current!!.send(started())
+        await("update") { relay.events("location.update").size == 1 }
+        val update = relay.events("location.update")[0]
+        assertEquals(10.5, update.getDouble("lat"), 0.0); assertEquals(20.5, update.getDouble("lon"), 0.0)
+        assertFalse(update.has("speedKmh"))
+        await("text sent") { textInputs().isNotEmpty() }
+        Thread.sleep(100)
+        assertEquals(1, relay.events("location.update").size)
+    }
+
+    @Test
+    fun `a position after the session started is sent at once`() {
+        send("weather?"); answerStart(1)
+        await("sent") { textInputs().isNotEmpty() }
+        host.deliver!!.invoke(1.5 to 2.5)
+        await("update") { relay.events("location.update").size == 1 }
+    }
+
+    @Test
+    fun `a chat closed before the fix sends nothing and cancels the request`() {
+        send("weather?")
+        await("session.start") { relay.sessionStarts().isNotEmpty() }
+        val late = host.deliver!!
+        chat.stop()
+        assertEquals(1, host.cancelled.get())
+        late.invoke(1.0 to 2.0)
+        Thread.sleep(100)
+        assertTrue(relay.events("location.update").isEmpty())
+    }
+
+    @Test
+    fun `the session start language follows the resolved app language`() {
+        val cases = listOf(
+            Triple(io.github.henrycooper86.max.ui.LanguagePreference.SYSTEM, java.util.Locale.CHINA, "zh"),
+            Triple(io.github.henrycooper86.max.ui.LanguagePreference.SYSTEM, java.util.Locale.US, "en"),
+            Triple(io.github.henrycooper86.max.ui.LanguagePreference.ZH, java.util.Locale.US, "zh"),
+            Triple(io.github.henrycooper86.max.ui.LanguagePreference.EN, java.util.Locale.CHINA, "en"),
+        )
+        cases.forEachIndexed { i, (preference, system, wire) ->
+            io.github.henrycooper86.max.ui.Localization.apply(preference, system)
+            chat.stop()
+            send("hi $i"); answerStart(i + 1)
+            await("sent $i") { textInputs().size == i + 1 }
+            assertEquals("$preference/$system", wire, relay.sessionStarts()[i].getString("language"))
+        }
+    }
+
+    @Test
+    fun `a language change closes the open chat, keeps what is unsent and starts a new conversation`() {
+        send("one"); answerStart(1, started(resume = "rsm_a"))
+        await("sent") { textInputs() == listOf("one") }
+        relay.current!!.send(transcript("rider", "one")); relay.current!!.send(transcript("agent", "ok", turn = "t2"))
+        await("answered") { host.turns.size == 2 }
+        chat.languageChanged()
+        await("closed") { !chat.connected }
+        send("two"); answerStart(2)
+        await("sent two") { textInputs() == listOf("one", "two") }
+        assertFalse(relay.sessionStarts()[1].has("resume"))
+    }
+
+    @Test
+    fun `a language change keeps a message that was not sent yet`() {
+        send("pending"); await("session.start") { relay.sessionStarts().isNotEmpty() }
+        chat.languageChanged()
+        assertEquals(listOf("pending"), chat.state.value.outgoing.map { it.text })
     }
 }

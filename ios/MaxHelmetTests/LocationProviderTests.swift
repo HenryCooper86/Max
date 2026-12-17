@@ -20,6 +20,13 @@ final class LocationProviderTests: XCTestCase {
                    horizontalAccuracy: 10, verticalAccuracy: 10, timestamp: Date())
     }
 
+    func testTheWeatherLookupAcceptsACoarseOlderFixOnlyWhenAskedTo() {
+        let coarse = CLLocation(coordinate: .init(latitude: 31.23, longitude: 121.47), altitude: 0,
+                                horizontalAccuracy: 5_000, verticalAccuracy: 5_000, timestamp: Date().addingTimeInterval(-120))
+        XCTAssertFalse(LocationProvider.isFresh(coarse))
+        XCTAssertTrue(LocationProvider.isFresh(coarse, accuracyLimit: 25_000, maximumAge: 600))
+    }
+
     func testLocationUnknownKeepsWaitingAndARealFailureEndsTheLookup() {
         let manager = CountingLocationManager()
         let provider = LocationProvider(manager: manager)

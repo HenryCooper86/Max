@@ -15,7 +15,12 @@ import { parseClientEvent } from "../server/session-controller";
 import { createUsageMeter } from "../server/usage";
 
 type Sent = Record<string, unknown>;
-type ChatRequest = { model: string; thinking?: unknown; messages: Array<{ role: string; content: unknown }> };
+type ChatRequest = {
+  model: string;
+  thinking?: unknown;
+  messages: Array<{ role: string; content: unknown }>;
+  tools?: Array<{ function: { name: string } }>;
+};
 
 class FakeClient {
   OPEN = 1;
@@ -57,6 +62,24 @@ function stream(...deltas: string[]): Response {
   return new Response([...lines, "data: [DONE]\n\n"].join(""), { status: 200 });
 }
 
+/** The model asking for the weather. */
+function weatherCall(args: object): Response {
+  const call = { index: 0, id: "c1", function: { name: "get_weather", arguments: JSON.stringify(args) } };
+  return new Response(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [call] } }] })}\n\ndata: [DONE]\n\n`, {
+    status: 200
+  });
+}
+
+const weatherAt = vi.fn(async (lat: number) => ({
+  description: "晴",
+  temperatureC: Math.round(lat),
+  windSpeedKmh: 5,
+  isDay: true,
+  riskLevel: "normal" as const,
+  riderAdvice: "",
+  summary: ""
+}));
+
 function chat(options: { replies?: () => Response; now?: () => number } = {}) {
   const requests: ChatRequest[] = [];
   const request = vi.fn(async (_url: unknown, init?: RequestInit) => {
@@ -75,7 +98,15 @@ function chat(options: { replies?: () => Response; now?: () => number } = {}) {
     createLogger("test"),
     undefined,
     // The relay's wake word is on: typing is addressing the assistant all the same.
-    { textChat: true, wakeWord: true, fetchWeather: async () => null as never, serverTools: () => [], now: options.now }
+    {
+      textChat: true,
+      wakeWord: true,
+      fetchWeather: weatherAt,
+      findPlace: async (place) => (place === "Beijing" ? { name: "Beijing, China", lat: 40, lon: 116 } : undefined),
+      locationWaitMs: 300,
+      serverTools: () => [],
+      now: options.now
+    }
   );
   return { client, provider, requests };
 }
@@ -107,6 +138,47 @@ describe("a text chat", () => {
     expect(client.of("status").at(-1)?.state).toBe("ready");
     expect(requests[0]).toMatchObject({ model: "writer", thinking: { type: "disabled" } });
     await provider.close();
+  });
+
+  describe("asked about the weather", () => {
+    /** Asks, and returns what the model was told by the tool. */
+    async function ask(args: object, meanwhile?: (provider: ReturnType<typeof chat>["provider"]) => unknown) {
+      let calls = 0;
+      const { client, provider, requests } = chat({
+        replies: () => (++calls === 1 ? weatherCall(args) : stream("Done."))
+      });
+      await provider.start(START);
+      await provider.textInput?.("weather?");
+      await meanwhile?.(provider);
+      await vi.waitFor(() => expect(client.said("agent").at(-1)).toMatchObject({ text: "Done.", final: true }));
+      await provider.close();
+      expect(requests[0]!.tools?.map((tool) => tool.function.name)).toContain("get_weather");
+      return String(requests[1]!.messages.find((message) => message.role === "tool")?.content);
+    }
+
+    it("uses the position for the weather only: it may be too rough to say where the user is", async () => {
+      const { client, provider, requests } = chat();
+      await provider.start({ ...START, lat: 31.5, lon: 121.5 });
+      await provider.updateLocation?.(31.5, 121.5);
+      await provider.textInput?.("where am I?");
+      await vi.waitFor(() => expect(client.said("agent").at(-1)).toMatchObject({ final: true }));
+      await provider.close();
+      expect(JSON.stringify(requests)).not.toContain("31.5");
+    });
+
+    it("looks up the place the user named", async () => {
+      expect(await ask({ place: "Beijing" })).toMatch(/Beijing, China.*"temperatureC":40/);
+      expect(await ask({ place: "Nowhere" })).toContain("which city");
+    });
+
+    it("waits a moment for the phone's position, and asks for a city without one", async () => {
+      const there = await ask({}, async (provider) => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        await provider.updateLocation?.(31, 121);
+      });
+      expect(there).toMatch(/where the user is.*"temperatureC":31/);
+      expect(await ask({})).toContain("which city");
+    });
   });
 
   it("says so when the model answers with nothing, and takes the next message", async () => {

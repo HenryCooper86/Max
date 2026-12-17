@@ -851,6 +851,21 @@ export function useHelmetAgent() {
     return () => document.removeEventListener("visibilitychange", evaluateChatIdle);
   }, [evaluateChatIdle]);
 
+  /**
+   * Tells a text chat where the user is, for the weather: once, and only where location is allowed already.
+   * Typing a message is no moment for a permission prompt.
+   */
+  const shareTextChatLocation = useCallback((socket: AgentSocket) => {
+    if (locationPermissionRef.current !== "granted") return;
+    void getRiderLocation().then((location) => {
+      if (!location) return;
+      locationRef.current = location;
+      if (socketRef.current !== socket || socket.readyState !== WebSocket.OPEN) return;
+      relayLocationRef.current = location;
+      socket.send(JSON.stringify({ type: "location.update", lat: location.lat, lon: location.lon }));
+    });
+  }, []);
+
   const connect = useCallback(
     (resume = false, text = false) => {
       const existing = socketRef.current;
@@ -1079,6 +1094,7 @@ export function useHelmetAgent() {
               return;
             }
             textReadyRef.current = true;
+            shareTextChatLocation(socket);
             if (textOpenTimerRef.current !== null) window.clearTimeout(textOpenTimerRef.current);
             textOpenTimerRef.current = null;
             resumeIdRef.current = event.resume ?? null;
@@ -1415,6 +1431,7 @@ export function useHelmetAgent() {
       stopMic,
       clearTextTimers,
       evaluateChatIdle,
+      shareTextChatLocation,
       failChatTurn,
       restoreChatDraft,
       setChatTurn,

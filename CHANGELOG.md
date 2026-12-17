@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **Type to Max when you cannot talk.** With hands-free off, a message typed in Chat (web, iOS and Android) opens a
+  silent text chat: no microphone, written replies, and a speaker button on each one to hear it. It works whatever the
+  voice backend is, because a chat model answers, and it uses no voice minutes. The chat history is kept on the device.
+  - Ask for the weather in any city, or where you are. The apps send a position for that only where location is allowed
+    already, and typing never asks for it.
+  - Max answers in the language chosen in Settings or set by the system, whatever language you type. Changing it starts
+    a new conversation.
+  - Typing is locked while the phone knows it is moving at 5 km/h or more, and navigation still needs hands-free.
+  - For your own clients: `session.start.modality: "text"` and `textChat` in `GET /health` (see
+    [the protocol](docs/protocol.md#text-chats)); `TEXT_LLM_*` picks the model and `TEXT_CHAT=off` turns it off.
+- **The apps update over the air.** The relay hosts the newest builds, and each app checks what it downloads before
+  using it, so nobody has to carry packages around. See [app updates](docs/updates.md).
+  - Android shows a new version and its notes under Settings → App updates. It accepts only a newer build signed with the
+    same key, installs after a tap and Android's own confirmation, and never during a hands-free conversation.
+  - The RDK helmet board takes releases signed by the maintainer, switches only when the helmet is idle, and goes back
+    to the previous release if the new one does not work.
+  - iPhone updates go through TestFlight, as Apple requires; the app says when there is a newer build. This needs an
+    Apple Developer account.
+  - `npm run publish:updates` publishes a build from the maintainer's Mac.
 - **Max remembers what you tell it about yourself.** Say "我叫小明", "my name is Bob", "我家在浦东" or "I work at 5 Oak
   Ave", and Max keeps it in a profile for your next conversation, and calls you by your name now and then. It
   also answers "what do you know about me" from the profile. "忘掉我的名字", "forget my home address", "forget what I

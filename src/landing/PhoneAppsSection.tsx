@@ -60,6 +60,13 @@ export function PhoneAppsSection() {
       )
     },
     {
+      title: say("不方便说话就打字", "Type when you can’t talk"),
+      text: say(
+        "在聊天里打字，Max 用文字回复，不开麦克风，也不出声。想听时，点回复旁的喇叭。",
+        "Type in Chat and Max writes back, with no microphone and no sound. Tap the speaker on a reply to hear it."
+      )
+    },
+    {
       title: say("导航与路况", "Navigation and ride context"),
       text: say(
         "逐向导航、到达时间和改道，以及天气和前方危险提醒。",
@@ -78,6 +85,13 @@ export function PhoneAppsSection() {
       text: say(
         "检测到疑似摔车后先问你是否还好，没有回应才拉响警报。只有在你开启后才会通知紧急联系人。",
         "After a suspected crash it asks if you are OK, then sounds an alarm if you do not answer. It alerts an emergency contact only if you turned that on."
+      )
+    },
+    {
+      title: say("在线更新", "Updates over the air"),
+      text: say(
+        "Android 应用从你的中继下载新版本，核对签名后由你点安装，免提对话中不会安装。iPhone 的更新通过 TestFlight 发布。",
+        "The Android app gets new versions from your relay, checks the signature and installs when you tap, never during a hands-free conversation. iPhone updates go through TestFlight."
       )
     }
   ];
@@ -122,8 +136,8 @@ export function PhoneAppsSection() {
       </ul>
       <p className="phoneAvailability" data-reveal="">
         {say(
-          "两个应用尚未上架 App Store 或 Google Play。请用 Xcode 或 Android Studio 从源码构建，并连接到你自己的中继。",
-          "The apps are not in the App Store or Google Play yet. Build them from source with Xcode or Android Studio and point them at your relay."
+          "两个应用尚未上架 App Store 或 Google Play。请用 Xcode 或 Android Studio 从源码构建，并连接到你自己的中继。用发布密钥签名的 Android 版本装好后，会自己提示更新。",
+          "The apps are not in the App Store or Google Play yet. Build them from source with Xcode or Android Studio and point them at your relay. Once installed, an Android build signed with your release key tells you when there is a new version."
         )}
       </p>
     </section>

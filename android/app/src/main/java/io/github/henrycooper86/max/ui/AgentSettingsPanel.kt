@@ -38,6 +38,7 @@ import io.github.henrycooper86.max.agent.AuthClient
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -192,8 +193,6 @@ internal fun SettingsPanel(
                     viewModel.relayUrl, viewModel::updateRelayUrl, tr(Str.RELAY_FIELD), mono = true,
                     supporting = if (relaySetupRequired(viewModel.relayUrl)) tr(Str.RELAY_FIELD_UNSET) else null
                 )
-                // Optional shared relay secret, sent in the Authorization header.
-                VisorTextField(viewModel.authToken, viewModel::updateAuthToken, tr(Str.TOKEN_FIELD), secret = true)
             }
             SegmentedRow(
                 tr(Str.TRANSPORT), listOf(false, true), viewModel.preferWebRtc,
@@ -203,8 +202,20 @@ internal fun SettingsPanel(
             SettingsBlock {
                 Text(tr(Str.TRANSPORT_HINT), color = c.textTertiary, style = VisorType.caption)
             }
-            if (BuildConfig.DEBUG) {
-                SettingsSwitchRow(tr(Str.TRUST_SELF), viewModel.allowSelfSigned, viewModel::updateAllowSelfSigned)
+            // Signing in covers most riders, so the operator token waits behind "Advanced".
+            var showAdvanced by rememberSaveable { mutableStateOf(false) }
+            SettingsDisclosureRow(tr(Str.ADVANCED), showAdvanced) { showAdvanced = it }
+            if (showAdvanced) {
+                SettingsBlock {
+                    // Optional shared relay secret, sent in the Authorization header.
+                    VisorTextField(
+                        viewModel.authToken, viewModel::updateAuthToken, tr(Str.TOKEN_FIELD), secret = true,
+                        supporting = tr(Str.TOKEN_HINT)
+                    )
+                }
+                if (BuildConfig.DEBUG) {
+                    SettingsSwitchRow(tr(Str.TRUST_SELF), viewModel.allowSelfSigned, viewModel::updateAllowSelfSigned)
+                }
             }
         }
     }

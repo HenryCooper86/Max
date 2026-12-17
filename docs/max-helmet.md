@@ -664,8 +664,9 @@ full-screen login page to anyone without a session, the `/testing/*` evidence
 APIs require a login (or the relay token), `/testing/clear` requires an
 **admin** login, and the `/agent` WebSocket refuses anonymous connections —
 so an account is required to use the voice assistant at all, like a normal
-authenticated web app. Native apps connect by pasting the relay token (or a
-session token) into their 认证令牌 field. Login/registration attempts are
+authenticated web app. Native apps connect by signing in under 设置 → 账号,
+or with the relay token (or a session token) pasted into 设置 → 连接 → 高级 →
+认证令牌. Login/registration attempts are
 rate-limited per IP (`AUTH_ATTEMPTS_PER_MINUTE`, default 10). On relays with
 `RELAY_AUTH_TOKEN` set, self-registration additionally requires that token (or
 an invite) — otherwise a stranger could mint a session that bypasses it — and
@@ -692,7 +693,7 @@ with them; admin accounts cannot be deleted — `POST /auth/admin/users/delete`,
 overview at `GET /auth/admin/overview`). Reviewers and administrators can copy
 their session token from the workspace profile menu (复制令牌 — reviewers in
 Testing, administrators in Administration) and paste it into the iOS/Android
-认证令牌 field to connect the native apps.
+认证令牌 field (设置 → 连接 → 高级) when they cannot sign in there.
 
 Authenticated conversation memory is stored separately in
 `~/.max-relay/user-memory.json`. `GET /auth/memory` returns only
@@ -1130,16 +1131,16 @@ on a developer machine.
 
 ## Troubleshooting
 
-| Symptom                             | Check                                                                                                                                                                                                                                                              |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/health` fails                     | Make sure `npm run dev:server` is running and port `8787` is not already occupied.                                                                                                                                                                                 |
-| Browser cannot open mic             | Use `localhost` or HTTPS; browsers block mic capture on insecure non-local origins.                                                                                                                                                                                |
-| Native app says offline             | Verify the relay URL for emulator/simulator/LAN and confirm the server listens on `0.0.0.0`.                                                                                                                                                                       |
-| Native app says 需要登录 (HTTP 401) | Accounts are active on the relay: open 设置 → 账号 in the app and sign in with your web-platform username/password (the settings sheet opens automatically on 401). Pasting a token from the web HUD's 复制令牌（App 用） into 认证令牌 still works as a fallback. |
-| Doubao session starts but no voice  | Confirm `DOUBAO_API_KEY` or legacy credentials, resource ID, realtime model, and voice IDs.                                                                                                                                                                        |
-| Weather does not appear             | Grant location permission or set `DEFAULT_RIDER_LAT` / `DEFAULT_RIDER_LON` in `.env`.                                                                                                                                                                              |
-| Self-signed relay fails mobile      | On Android, install the test CA and enable device-installed CAs in Debug. On iOS, enable the Debug test-certificate option.                                                                                                                                        |
-| WebSocket test fails with `EPERM`   | The test binds `127.0.0.1`; rerun in an environment that permits local loopback listeners.                                                                                                                                                                         |
+| Symptom                             | Check                                                                                                                                                                                                                                                                                   |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/health` fails                     | Make sure `npm run dev:server` is running and port `8787` is not already occupied.                                                                                                                                                                                                      |
+| Browser cannot open mic             | Use `localhost` or HTTPS; browsers block mic capture on insecure non-local origins.                                                                                                                                                                                                     |
+| Native app says offline             | Verify the relay URL for emulator/simulator/LAN and confirm the server listens on `0.0.0.0`.                                                                                                                                                                                            |
+| Native app says 需要登录 (HTTP 401) | Accounts are active on the relay: open 设置 → 账号 in the app and sign in with your web-platform username/password (the settings sheet opens automatically on 401). Pasting a token from the web HUD's 复制令牌（App 用） into 认证令牌 (设置 → 连接 → 高级) still works as a fallback. |
+| Doubao session starts but no voice  | Confirm `DOUBAO_API_KEY` or legacy credentials, resource ID, realtime model, and voice IDs.                                                                                                                                                                                             |
+| Weather does not appear             | Grant location permission or set `DEFAULT_RIDER_LAT` / `DEFAULT_RIDER_LON` in `.env`.                                                                                                                                                                                                   |
+| Self-signed relay fails mobile      | On Android, install the test CA and enable device-installed CAs in Debug. On iOS, enable the Debug test-certificate option.                                                                                                                                                             |
+| WebSocket test fails with `EPERM`   | The test binds `127.0.0.1`; rerun in an environment that permits local loopback listeners.                                                                                                                                                                                              |
 
 ## Next Steps
 

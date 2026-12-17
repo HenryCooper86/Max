@@ -200,6 +200,7 @@ struct SettingsPanel: View {
     let state: AgentSession.State
     @ObservedObject var viewModel: MainViewModel
     @State private var showUnpairConfirmation = false
+    @State private var showAdvancedConnection = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Visor.Space.s6) {
@@ -254,7 +255,7 @@ struct SettingsPanel: View {
 
     /// Sign in with the same username/password as the web HUD; the session
     /// token then rides the /agent URL automatically. The manual 认证令牌 field
-    /// in 连接 stays as the operator fallback.
+    /// in 连接 → 高级 stays as the operator fallback.
     private var accountGroup: some View {
         VisorGroup(title: L("set.account")) {
             if viewModel.isLoggedIn {
@@ -438,29 +439,33 @@ struct SettingsPanel: View {
                     divider: false
                 ) { viewModel.preferWebRTC = $0 }
                 VisorRow(subtitle: L("set.transport.hint"))
-                #if DEBUG
-                VisorFieldRow(
-                    title: L("set.token"),
-                    hint: L("set.token.hint"),
-                    divider: true
-                ) {
-                    SecureField(L("set.token"), text: $viewModel.authToken)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled(true)
-                }
-                VisorToggleRow(title: L("set.selfSigned"), isOn: $viewModel.allowSelfSigned, divider: false)
-                #else
-                VisorFieldRow(
-                    title: L("set.token"),
-                    hint: L("set.token.hint"),
-                    divider: false
-                ) {
-                    SecureField(L("set.token"), text: $viewModel.authToken)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled(true)
-                }
-                #endif
+                VisorDisclosureRow(
+                    title: L("set.advanced"),
+                    isExpanded: $showAdvancedConnection,
+                    divider: showAdvancedConnection
+                )
+                .accessibilityIdentifier("advancedConnection")
+                if showAdvancedConnection { advancedConnectionRows }
             }
+        }
+    }
+
+    /// Signing in covers most riders, so the operator token waits behind "Advanced".
+    @ViewBuilder
+    private var advancedConnectionRows: some View {
+        #if DEBUG
+        tokenRow(divider: true)
+        VisorToggleRow(title: L("set.selfSigned"), isOn: $viewModel.allowSelfSigned, divider: false)
+        #else
+        tokenRow(divider: false)
+        #endif
+    }
+
+    private func tokenRow(divider: Bool) -> some View {
+        VisorFieldRow(title: L("set.token"), hint: L("set.token.hint"), divider: divider) {
+            SecureField(L("set.token"), text: $viewModel.authToken)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled(true)
         }
     }
 

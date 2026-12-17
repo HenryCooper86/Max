@@ -138,6 +138,27 @@ struct VisorChevronRow: View {
     }
 }
 
+/// A row that shows or hides the rows below it.
+struct VisorDisclosureRow: View {
+    let title: String
+    @Binding var isExpanded: Bool
+    var divider = true
+
+    var body: some View {
+        Button { isExpanded.toggle() } label: {
+            VisorRow(title: title, divider: divider) {
+                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                    .hudIcon(13, relativeTo: .footnote)
+                    .foregroundStyle(Visor.textTertiary)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(L(isExpanded ? "common.expanded" : "common.collapsed"))
+    }
+}
+
 /// A row with a trailing switch.
 struct VisorToggleRow: View {
     let title: String

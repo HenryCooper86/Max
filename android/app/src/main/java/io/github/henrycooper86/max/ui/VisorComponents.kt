@@ -22,6 +22,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -47,6 +49,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -217,6 +220,24 @@ internal fun ChevronIcon() {
         tint = Visor.colors.textTertiary,
         modifier = Modifier.size(20.dp)
     )
+}
+
+/** A row that shows or hides the rows below it. */
+@Composable
+internal fun SettingsDisclosureRow(title: String, expanded: Boolean, onExpandedChange: (Boolean) -> Unit) {
+    val state = tr(if (expanded) Str.EXPANDED else Str.COLLAPSED)
+    SettingsRow(
+        title,
+        modifier = Modifier.semantics { stateDescription = state },
+        onClick = { onExpandedChange(!expanded) }
+    ) {
+        Icon(
+            if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+            contentDescription = null,
+            tint = Visor.colors.textTertiary,
+            modifier = Modifier.size(20.dp)
+        )
+    }
 }
 
 /**

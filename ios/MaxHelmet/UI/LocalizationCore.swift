@@ -70,6 +70,8 @@ extension LocalizationTable {
         ("common.cancel", "取消", "Cancel"),
         ("common.ok", "好", "OK"),
         ("common.selected", "已选择", "Selected"),
+        ("common.expanded", "已展开", "Expanded"),
+        ("common.collapsed", "已收起", "Collapsed"),
         ("hazard.dir.front", "前方", "Ahead"),
         ("hazard.dir.rear", "后方", "Behind"),
         ("hazard.dir.left", "左侧", "Left"),

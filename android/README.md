@@ -257,9 +257,9 @@ The emulator forwards the host Mac's microphone, so the full voice loop is testa
 ## Core mobile features
 
 - Tap the helmet to start/stop the voice session, matching iOS. Mute remains a separate utility action.
-- Responsive portrait/landscape regions keep the helmet, map, music, captions, and utilities reachable, with system-bar insets and labeled controls.
+- Responsive portrait/landscape regions keep the helmet, map, music, chat, and utilities reachable, with system-bar insets and labeled controls.
 - Turn-state ring with the web HUD's captions and palette (待机 / 请讲话 / 聆听 / 思考 / 回答)
-- Live transcript with in-place partial updates and agent-line dedup (same rules as the web client)
+- Live transcript (the Chat card) with in-place partial updates and agent-line dedup (same rules as the web client)
 - Transcript JSON export via the system share sheet (导出日志, same payload as the web export). A new export
   deletes earlier exports in the app's cache that are at least 5 minutes old (a newer one may still be
   read by the app it was shared with); clearing the transcript or signing out deletes every export.
@@ -325,9 +325,36 @@ The emulator forwards the host Mac's microphone, so the full voice loop is testa
   Android 8-11); the route is re-applied when the call ends.
 - Audio focus for the whole hands-free session (see _Audio notes_): a phone call pauses listening
   and Max's voice, and hanging up resumes both.
-- Typed turns: when the backend reports `capabilities.textInput`, the captions panel shows a text
-  field that sends `text.input`. It is locked at 5 km/h and above (phone GPS speed), and usable
-  when speed is unknown.
+- Chat (the old captions pill): the card with the conversation log, voice turns and typed turns
+  together (the last 200, kept on this device for a signed-in account), and a composer that is always
+  there. It is multi-line, grows to about five lines, takes 2000 characters, and its send button waits
+  for text. What it does depends on the state:
+  - **No voice session, and `/health` says `textChat: true`:** a silent text chat. Opening Chat
+    connects nothing; the first send opens the same `/agent` socket with `session.start` carrying
+    `modality: "text"` (same auth header, close codes and `resume` id as voice), shows the message as
+    sending, and sends `text.input` once `session.started` confirms `modality: "text"`. A relay that
+    does not confirm it is closed at once with "Text chat is not available on this relay". No
+    microphone, audio session, `audio.start`, playback, foreground service, wake lock, location
+    stream, crash monitoring or camera starts for it, and the status line, visor and top bar never
+    look like a voice session. The relay's idle close (4001) returns the chat to "not connected"
+    without an error and the next send resumes the conversation. The socket is kept only while Chat
+    is open and the app in front (about 30 s of grace, longer while a reply is still coming).
+  - **Voice session whose backend reports `capabilities.textInput`:** the typed turn goes into the
+    voice session, as before (with the picture and camera buttons when those capabilities are
+    reported).
+  - **Voice session without it (Doubao):** the composer is shown disabled, "End hands-free to type".
+  - **No voice session and no `textChat` in `/health`:** disabled, "This relay has no text chat".
+  - **Moving at 5 km/h or more, or a crash check-in:** locked. A text chat alone runs no GPS, so
+    speed is known only while hands-free runs (an unknown speed leaves typing open).
+    A 401 or a 1008 opens the usual sign-in and keeps the message ("Sign in, then tap to retry"). If the
+    link drops before the relay has echoed a message, it is sent again once after a reconnect, then
+    marked "Not sent · tap to retry"; once the rider echo has come it is never sent again by itself, and
+    a missing answer is offered as "tap to ask again". While waiting for the answer an assistant bubble
+    shows a typing indicator ("Max is thinking" to TalkBack). Message text can be selected and copied,
+    bare http(s) links are tappable, and replies are plain text. Each assistant message has a speaker
+    button that reads that one message aloud with the phone's own voice (tap again to stop); it is never
+    automatic and not shown during hands-free. "Clear chat" asks first, then deletes the history stored
+    on the device and starts a fresh conversation. Opening Chat refreshes `/health`.
 - Pictures: when the backend also reports `capabilities.imageInput`, the field has a picture button.
   It opens the system photo picker (no storage permission), turns the photo upright by its EXIF
   data, scales it to 1024 pixels on its longer side and sends it as `image.input`, a JPEG that fits

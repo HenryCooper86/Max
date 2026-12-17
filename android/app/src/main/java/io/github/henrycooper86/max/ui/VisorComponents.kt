@@ -383,13 +383,16 @@ internal fun VisorTextField(
     mono: Boolean = false,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     /** A line under the field (what is missing, what it is for); none when null. */
-    supporting: String? = null
+    supporting: String? = null,
+    /** More than one line, growing up to [maxLines] (the chat composer); the default is one line. */
+    maxLines: Int = 1
 ) {
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         enabled = enabled,
-        singleLine = true,
+        singleLine = maxLines == 1,
+        maxLines = maxLines,
         label = { Text(label, style = VisorType.caption) },
         supportingText = supporting?.let { { Text(it, style = VisorType.caption) } },
         textStyle = if (mono) VisorType.mono else VisorType.body,

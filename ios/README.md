@@ -223,7 +223,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer /usr/bin/xcrun simctl l
 The simulator can connect to the Mac relay at `ws://localhost:8787/agent`.
 
 To record the guided demo ride without tapping (Debug builds only, relay on `VOICE_PROVIDER=mock`),
-give the simulator a location and launch with `--debug-demo-ride`, which turns on captions and the
+give the simulator a location and launch with `--debug-demo-ride`, which opens Chat and turns on the
 guided tour and starts hands-free. `--debug-language zh|en` picks the app language. The homepage
 recording `public/video/phone-ios.mp4` was made this way. `phone-templates.mp4` is the same build
 launched with `--debug-language zh` alone, then tapped through Settings to each template under
@@ -297,7 +297,7 @@ hide the toggle, use the hardened `Info.plist`, and require a trusted certificat
 
 - Helmet-only session toggle: tap the helmet once to start mic streaming and the relay session, then tap it again to stop. Mute is a separate, 44-point utility available only while the session is active.
 - Native AMap route card: the first route shows a one-time Chinese disclosure before any AMap API use. Choosing **暂不启用** preserves maneuver text, ETA, prompts, rerouting, and stop-navigation while showing **地图未启用**; **启用地图** lets the rider reconsider. After acceptance, a configured key and valid geometry show the native AMap iOS 3D Map SDK; a missing key, invalid geometry, map load failure, or simulator shows an honest unavailable state instead. The app does not use the AMap Location SDK and has no MapKit fallback.
-- SwiftUI turn-state HUD with the same captions, colors, controls, and ride cards as Android/web.
+- SwiftUI turn-state HUD with the same chat, colors, controls, and ride cards as Android/web.
 - Voice gender, speaking style, ride mode, and demo scenario selectors. Settings › Voice offers the twelve speaking
   styles (`VoicePersonality`). Until the listener picks one the app sends none, so the relay uses the owner's
   `voice.style` and the screen shows it as the current choice.
@@ -388,8 +388,33 @@ hide the toggle, use the hardened `Info.plist`, and require a trusted certificat
   attempt too. Route changes (a Bluetooth helmet
   connecting or dropping) are debounced and re-assert the voice route without dropping the relay, and
   a media-services reset rebuilds the audio engine.
-- Typed turns: when the backend reports `capabilities.textInput`, the captions card has a text field
-  that sends `text.input` (for noise, or riders who cannot speak). When the backend also reports
+- Chat (the pill that used to say Captions): the card holds the log of spoken and typed turns (the last 200
+  stay on this phone, per account, and do not sync) and always has a composer: multi-line up to five
+  lines, 2000 characters, send disabled while empty, the keyboard never covers it, the list follows the newest
+  message unless the rider scrolled up, and the greeting steps aside while the keyboard is up. Messages
+  can be selected and copied, bare http(s) links are tappable, replies are plain text. A "Clear chat"
+  action (with confirmation) deletes the history stored on this device. The composer by case:
+  - No hands-free session and `/health` has `textChat: true`: a **text chat**. Opening Chat connects
+    nothing; the first send opens the `/agent` socket (same URL, credential and handling of 401, 1008, 4001
+    and 4003 as hands-free) with `session.start` carrying `modality: "text"`, shows the message as
+    sending, and sends `text.input` once the relay's `session.started` says `modality: "text"`. No
+    microphone, audio session, permission prompt, location, crash detection or spoken reply is involved:
+    hands-free never starts from it, and the Visor and the badge stay "not connected". Without that
+    modality the socket is closed with "Text chat is not available on this relay". The relay's echo of
+    the words is the message in the log (nothing shows twice); the answer streams in under a typing
+    indicator ("Max is thinking" to VoiceOver). The relay's idle close (4001) returns to "not connected"
+    silently and the next send reconnects with the last `resume`. A drop before the echo reconnects once
+    and sends again; after the echo nothing is sent twice and the turn shows "tap to retry". A 401 keeps
+    the words as not sent and opens the sign-in. The socket lives only while Chat is open and the app is in
+    front (30 s grace), then closes; starting hands-free closes it first (one socket at a time).
+  - A hands-free session whose backend reports `capabilities.textInput`: the typed turn goes into that session.
+  - A hands-free session without it (Doubao): the composer is visible but disabled, "End hands-free to type".
+  - No hands-free session and no `textChat` on the relay: disabled, "This relay has no text chat".
+  - Typing is locked at 5 km/h or more (when the speed is known) and during a crash check-in.
+
+  Each assistant message has a small speaker that reads that one message with the system voice
+  (`AVSpeechSynthesizer`); tap again to stop. It never starts by itself and is not offered during hands-free.
+  In a voice session the composer also takes more than text: when the backend also reports
   `capabilities.imageInput`, the field has a picture button: it opens the system photo picker (which
   needs no photo-library permission), reads the photo with ImageIO upright and at 1024 pixels on its
   longer side, and sends it as `image.input`, a JPEG that fits the relay's limit (quality and then
@@ -408,6 +433,7 @@ hide the toggle, use the hardened `Info.plist`, and require a trusted certificat
   note says so. A frame starts no reply: the assistant sees the newest with the next thing said. While a relay-side tool runs (`tool.activity`) the Visor
   shows thinking (three dots); nothing is written. The app declares no client tools; an unexpected `tool.call` gets
   one `tool.result` error at once so the model does not wait out the timeout.
+
 - Ride speed comes from the phone's own GPS (`CLLocation.speed` from the session's existing location
   stream). It feeds crash detection, the SMS gate and the typing lock. A fix counts only with speed
   accuracy of 3 m/s or better; a fix without a usable speed makes the speed unknown at once. GPS speed
@@ -572,7 +598,7 @@ hide the toggle, use the hardened `Info.plist`, and require a trusted certificat
   `action.cancelled` then, and its late completion sends nothing. A destination
   waiting for the rider's yes is not confirmed, and nothing said during the
   incident confirms a route; music the app plays is paused and not resumed afterwards; the keyboard
-  closes and the typed field takes no focus until the incident is over. The check-in line, the "not
+  closes and the chat field takes no focus until the incident is over. The check-in line, the "not
   notified, call now" line and the ack line are not cut by rider speech, partial or final, unless it
   cancels the check-in (nor by anything else but a cancel; see above). From the check-in to the
   incident's end the crash screen is on top: every sheet, alert, dialog and picker the app has open
@@ -629,7 +655,7 @@ audio + session logic; the `UI/` layer is the SwiftUI HUD.
 | `Agent/WebRTCRelaySocket.swift` | The relay over WebRTC (the **Voice connection** setting): Google's WebRTC with the app's own audio device, so the engine above stays in charge of the audio. Falls back to the WebSocket. See [docs/webrtc.md](../docs/webrtc.md#in-the-ios-and-android-apps) | `sdk/src/webrtc.ts`                                                                       |
 | `Agent/UserMemory.swift`        | The "what Max knows about you" list: decoding the `GET /auth/memory` answer (screen: `UI/UserMemorySection.swift`)                                                                                                                                            | `src/lib/auth.ts` (memory calls), profile menu                                            |
 | `Agent/AgentSession.swift`      | Relay WebSocket, reconnect backoff, transcript dedup, barge-in, `AVSpeechSynthesizer` TTS fallback, location, self-signed TLS, published state                                                                                                                | `useHelmetAgent` in `src/hooks/useHelmetAgent.ts`, `AgentSession.kt`                      |
-| `UI/AgentScreen.swift`          | Voice-mode screen: animated Visor and mascot centerpiece (the Visor shows the turn state; words only for what must be read), ADAS banner, captions overlay, minimal controls, and the unified 设置 sheet                                                      | `src/components/VisorVisual.tsx`, `src/components/Mascot.tsx`, `AgentScreen.kt`           |
+| `UI/AgentScreen.swift`          | Voice-mode screen: animated Visor and mascot centerpiece (the Visor shows the turn state; words only for what must be read), ADAS banner, Chat card (log and composer), minimal controls, and the unified 设置 sheet                                          | `src/components/VisorVisual.tsx`, `src/components/Mascot.tsx`, `AgentScreen.kt`           |
 | `UI/MainViewModel.swift`        | Relay/cert preferences, Keychain-backed tokens, hands-free toggle, transcript export share sheet                                                                                                                                                              | `MainViewModel.kt`                                                                        |
 | `UI/HudTheme.swift`             | Design tokens                                                                                                                                                                                                                                                 | `src/styles.css`, `theme/Theme.kt`                                                        |
 | `UI/VisorTemplate.swift`        | The ten design templates and how the relay's, the owner's and the wearer's choices combine                                                                                                                                                                    | `src/lib/templates.ts`, `ui/theme/VisorTemplates.kt`                                      |

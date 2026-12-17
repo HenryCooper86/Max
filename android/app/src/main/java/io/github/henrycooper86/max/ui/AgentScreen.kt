@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,7 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Headset
 import androidx.compose.material.icons.filled.Image
 import android.Manifest
@@ -76,6 +78,7 @@ import io.github.henrycooper86.max.crash.CrashPhase
 import io.github.henrycooper86.max.crash.incident
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -275,7 +278,7 @@ fun AgentScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun AgentScreenContent(
     viewModel: MainViewModel,
@@ -300,6 +303,18 @@ private fun AgentScreenContent(
             viewModel.handleAuthRequired()
         }
     }
+    // A text chat's socket lives only while the Chat card is open and the app is in front.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var inFront by remember { mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_START) inFront = true
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) inFront = false
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(viewModel.showCaptions, inFront) { viewModel.chatPresent(viewModel.showCaptions && inFront) }
     // The details sheet's state is kept above the layout, so turning the phone does not reopen it.
     val guidance = state.navGuidance
     LaunchedEffect(guidance?.destinationName, guidance?.confirmationId) {
@@ -307,6 +322,22 @@ private fun AgentScreenContent(
     }
     // Opening settings refreshes /health so the backend list is current.
     LaunchedEffect(viewModel.showPreferences) { if (viewModel.showPreferences) viewModel.refreshHealth() }
+
+    // With the keyboard up the Chat card is kept at the end of the page: the composer must not sit behind the keyboard
+    // when a message arrives or the list grows.
+    val chatState by viewModel.textChatState.collectAsStateWithLifecycle()
+    val portraitScroll = rememberScrollState()
+    val landscapeScroll = rememberScrollState()
+    val keyboardUp = WindowInsets.isImeVisible
+    // Whenever the page's length changes (a message, the typing dots, a notice, a growing draft), it follows.
+    LaunchedEffect(viewModel.showCaptions, keyboardUp) {
+        if (viewModel.showCaptions && keyboardUp) {
+            androidx.compose.runtime.snapshotFlow { portraitScroll.maxValue to landscapeScroll.maxValue }.collect { (p, l) ->
+                portraitScroll.scrollTo(p)
+                landscapeScroll.scrollTo(l)
+            }
+        }
+    }
 
     Box(
         modifier = Modifier.fillMaxSize().background(c.bg).mascotFollowsTouches(),
@@ -337,23 +368,33 @@ private fun AgentScreenContent(
             }
             val utilities: @Composable () -> Unit = {
                 MusicPlaybackCard(viewModel.music, assistantName = name)
-                if (viewModel.showCaptions) CaptionsOverlay(
-                    items = state.transcript, assistantName = name,
-                    canFlag = state::canFlagTurn, onFlag = viewModel::flagTurn,
-                    typedInput = typedInputMode(state), onSend = viewModel::sendText,
-                    pictures = imageInputReady(state), onPicture = viewModel::sendPicture,
-                    video = if (state.capabilities.videoInput) VideoControls(
-                        active = state.videoActive,
-                        canStart = state.connection == ConnectionState.READY,
-                        front = viewModel.videoFront,
-                        preview = videoPreview,
-                        note = videoNote,
-                        onStart = viewModel::startVideo,
-                        onDenied = viewModel::videoPermissionDenied,
-                        onStop = viewModel::stopVideo,
-                        onSwitch = viewModel::switchVideoCamera
-                    ) else null
-                )
+                if (viewModel.showCaptions) {
+                    val speaking by viewModel.speakingMessage.collectAsStateWithLifecycle()
+                    val composer = viewModel.composerMode(state, crashActive = crashCoversScreen(crashUi.phase))
+                    val actions = remember(viewModel) {
+                        ChatActions(
+                            onSend = viewModel::sendText, onRetry = viewModel::retryChatMessage,
+                            onRetryUnanswered = viewModel::retryUnansweredChat, onSpeak = viewModel::speakMessage,
+                            onClear = viewModel::clearTranscript, onFlag = viewModel::flagTurn, onPicture = viewModel::sendPicture
+                        )
+                    }
+                    ChatCard(
+                        items = state.transcript, assistantName = name, composer = composer, chat = chatState,
+                        handsFree = state.handsFree, speaking = speaking, canFlag = state::canFlagTurn, actions = actions,
+                        pictures = imageInputReady(state),
+                        video = if (state.capabilities.videoInput) VideoControls(
+                            active = state.videoActive,
+                            canStart = state.connection == ConnectionState.READY,
+                            front = viewModel.videoFront,
+                            preview = videoPreview,
+                            note = videoNote,
+                            onStart = viewModel::startVideo,
+                            onDenied = viewModel::videoPermissionDenied,
+                            onStop = viewModel::stopVideo,
+                            onSwitch = viewModel::switchVideoCamera
+                        ) else null
+                    )
+                }
             }
             val visor: @Composable (Dp) -> Unit = { width ->
                 Box(contentAlignment = Alignment.Center) {
@@ -393,7 +434,7 @@ private fun AgentScreenContent(
                             UtilityPills(state, viewModel)
                         }
                         Column(
-                            Modifier.weight(0.54f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                            Modifier.weight(0.54f).fillMaxHeight().verticalScroll(landscapeScroll),
                             verticalArrangement = Arrangement.spacedBy(VisorSpace.x3)
                         ) {
                             alerts(); utilities()
@@ -402,7 +443,7 @@ private fun AgentScreenContent(
                 } else {
                     // Visor first, directly under the top bar; everything else follows it.
                     Column(
-                        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = VisorSpace.x4),
+                        Modifier.weight(1f).fillMaxWidth().verticalScroll(portraitScroll).padding(top = VisorSpace.x4),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(VisorSpace.x4, Alignment.Top)
                     ) {
@@ -599,7 +640,7 @@ private fun UtilityPills(state: AgentSession.State, viewModel: MainViewModel) {
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         verticalArrangement = Arrangement.spacedBy(VisorSpace.x1)
     ) {
-        UtilityPill(Icons.Filled.ClosedCaption, tr(Str.PILL_CAPTIONS), on = viewModel.showCaptions, onClick = viewModel::toggleCaptions)
+        UtilityPill(Icons.AutoMirrored.Filled.Chat, tr(Str.PILL_CAPTIONS), on = viewModel.showCaptions, onClick = viewModel::toggleCaptions)
         if (state.handsFree) {
             UtilityPill(
                 if (state.micMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
@@ -662,304 +703,6 @@ private fun RecordingNotice() {
     ) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(c.danger))
         Text(tr(Str.RECORDING_NOTICE), color = c.textSecondary, style = VisorType.bodySmall)
-    }
-}
-
-// ---- optional transcript ---------------------------------------------------------------
-
-@Composable
-private fun CaptionsOverlay(
-    items: List<TranscriptItem>,
-    assistantName: String,
-    canFlag: (TranscriptItem) -> Boolean = { false },
-    onFlag: (TranscriptItem, String) -> Unit = { _, _ -> },
-    typedInput: TypedInputMode = TypedInputMode.HIDDEN,
-    onSend: (String) -> Boolean = { false },
-    pictures: Boolean = false,
-    onPicture: (Uri, String, (ImageRefusal?) -> Unit) -> Unit = { _, _, _ -> },
-    video: VideoControls? = null
-) {
-    val c = Visor.colors
-    val listState = rememberLazyListState()
-    val locale = LocalLocale.current.platformLocale
-    val timeFormat = remember(locale) { SimpleDateFormat("HH:mm", locale) }
-
-    LaunchedEffect(items.size, items.lastOrNull()?.text) {
-        if (items.isNotEmpty()) listState.animateScrollToItem(items.lastIndex)
-    }
-
-    VisorCard {
-        if (items.isEmpty()) {
-            Text(
-                text = tr(Str.CAPTIONS_EMPTY),
-                color = c.textTertiary,
-                style = VisorType.bodySmall,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(vertical = VisorSpace.x4)
-            )
-        } else {
-            LazyColumn(
-                state = listState,
-                verticalArrangement = Arrangement.spacedBy(VisorSpace.x3),
-                modifier = Modifier.fillMaxWidth().height(220.dp)
-            ) {
-                items(items, key = { it.id }) { item ->
-                    ChatBubble(
-                        item = item,
-                        assistantName = assistantName,
-                        time = timeFormat.format(Date(item.at)),
-                        flaggable = canFlag(item),
-                        onFlag = { reason -> onFlag(item, reason) }
-                    )
-                }
-            }
-        }
-        if (typedInput != TypedInputMode.HIDDEN) TypedTurnField(typedInput, onSend, pictures, onPicture, video)
-    }
-}
-
-/** The camera controls for a session that takes live video; null when it does not. */
-private class VideoControls(
-    val active: Boolean,
-    val canStart: Boolean,
-    val front: Boolean,
-    val preview: Bitmap?,
-    val note: Str?,
-    val onStart: () -> Unit,
-    val onDenied: () -> Unit,
-    val onStop: () -> Unit,
-    val onSwitch: () -> Unit
-)
-
-/** A typed turn for backends that accept text.input; disabled while the bike is moving. */
-@Composable
-private fun TypedTurnField(
-    mode: TypedInputMode,
-    onSend: (String) -> Boolean,
-    pictures: Boolean,
-    onPicture: (Uri, String, (ImageRefusal?) -> Unit) -> Unit,
-    video: VideoControls?
-) {
-    val c = Visor.colors
-    val context = LocalContext.current
-    // The camera permission is asked when the video is first turned on; a refusal is a note, not an error.
-    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) video?.onStart?.invoke() else video?.onDenied?.invoke()
-    }
-    var draft by rememberSaveable { mutableStateOf("") }
-    val ready = mode == TypedInputMode.READY
-    val send = { if (ready && draft.isNotBlank() && onSend(draft)) draft = "" }
-    // What became of the last picture, said under the field until the next one. Not kept when the screen is
-    // made again (a new language, a new font size): a picture on its way then could not take "Sending…" away.
-    var pictureNote by remember { mutableStateOf<Str?>(null) }
-    var sendingPicture by remember { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            sendingPicture = true
-            pictureNote = Str.PICTURE_SENDING
-            // What is typed goes with the picture, as one turn. It leaves the field now, so that it cannot be
-            // sent a second time, and comes back if the picture does not go.
-            val words = draft
-            draft = ""
-            onPicture(uri, words) { refusal ->
-                sendingPicture = false
-                if (refusal != null && words.isNotBlank()) {
-                    draft = (if (draft.isBlank()) words else "$words $draft").take(MAX_TEXT_INPUT_CHARS)
-                }
-                pictureNote = when (refusal) {
-                    // With words the assistant answers at once: nothing more to say here.
-                    null -> if (words.isBlank()) Str.PICTURE_SENT else null
-                    ImageRefusal.NOT_READY -> Str.PICTURE_NOT_READY
-                    ImageRefusal.TOO_FAST -> Str.PICTURE_TOO_FAST
-                    ImageRefusal.TOO_MANY -> Str.PICTURE_TOO_MANY
-                    ImageRefusal.TOO_LARGE -> Str.PICTURE_UNREADABLE
-                }
-            }
-        }
-    }
-    Column(modifier = Modifier.fillMaxWidth()) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(VisorSpace.x2),
-        modifier = Modifier.fillMaxWidth().padding(top = VisorSpace.x3)
-    ) {
-        VisorTextField(
-            value = draft,
-            onValueChange = { draft = it.take(MAX_TEXT_INPUT_CHARS) },
-            label = if (ready) tr(Str.TYPE_HINT) else tr(Str.TYPE_STOP_FIRST),
-            enabled = ready,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { send() }),
-            modifier = Modifier.weight(1f)
-        )
-        if (pictures) {
-            IconButton(
-                onClick = {
-                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                },
-                enabled = ready && !sendingPicture
-            ) {
-                Icon(
-                    Icons.Filled.Image,
-                    contentDescription = tr(Str.PICTURE_SHOW),
-                    tint = if (ready && !sendingPicture) c.textSecondary else c.textTertiary
-                )
-            }
-        }
-        if (video != null) {
-            // Like the field and the picture button, it is not turned on while the bike moves; off always works.
-            val usable = video.active || (video.canStart && ready)
-            IconButton(
-                onClick = {
-                    when {
-                        video.active -> video.onStop()
-                        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED ->
-                            video.onStart()
-                        else -> cameraPermission.launch(Manifest.permission.CAMERA)
-                    }
-                },
-                enabled = usable
-            ) {
-                Icon(
-                    if (video.active) Icons.Filled.Videocam else Icons.Filled.VideocamOff,
-                    contentDescription = tr(if (video.active) Str.VIDEO_STOP else Str.VIDEO_START),
-                    tint = if (video.active) c.accent else if (usable) c.textSecondary else c.textTertiary
-                )
-            }
-        }
-        IconButton(onClick = send, enabled = ready && draft.isNotBlank()) {
-            Icon(
-                Icons.AutoMirrored.Filled.Send,
-                contentDescription = tr(Str.TYPE_SEND),
-                tint = if (ready && draft.isNotBlank()) c.accent else c.textTertiary
-            )
-        }
-    }
-    if (video != null) {
-        if (video.active) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(VisorSpace.x2),
-                modifier = Modifier.padding(top = VisorSpace.x1).semantics { liveRegion = LiveRegionMode.Polite }
-            ) {
-                val preview = video.preview
-                Box(
-                    modifier = Modifier.size(width = 96.dp, height = 72.dp).clip(RoundedCornerShape(8.dp)).background(c.surface2),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (preview != null) Image(
-                        bitmap = preview.asImageBitmap(),
-                        contentDescription = tr(Str.LIVE_VIDEO_SEEN),
-                        contentScale = ContentScale.Crop,
-                        // The front camera shows as a mirror does; what is sent is not turned.
-                        modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = if (video.front) -1f else 1f }
-                    )
-                }
-                IconButton(onClick = video.onSwitch) {
-                    Icon(Icons.Filled.Cameraswitch, contentDescription = tr(Str.VIDEO_SWITCH), tint = c.textSecondary)
-                }
-                Text(tr(Str.VIDEO_ON), color = c.textSecondary, style = VisorType.caption, modifier = Modifier.weight(1f))
-            }
-        } else video.note?.let { note ->
-            Text(
-                tr(note),
-                color = c.textSecondary,
-                style = VisorType.caption,
-                modifier = Modifier.padding(top = VisorSpace.x1).semantics { liveRegion = LiveRegionMode.Polite }
-            )
-        }
-    }
-    pictureNote?.let { note ->
-        Text(
-            tr(note),
-            color = c.textSecondary,
-            style = VisorType.caption,
-            modifier = Modifier
-                .padding(top = VisorSpace.x1)
-                .semantics { liveRegion = LiveRegionMode.Polite }
-        )
-    }
-    }
-}
-
-@Composable
-private fun ChatBubble(
-    item: TranscriptItem,
-    assistantName: String,
-    time: String,
-    flaggable: Boolean = false,
-    onFlag: (String) -> Unit = {}
-) {
-    val c = Visor.colors
-    val isUser = item.speaker == Speaker.RIDER
-    val speakerColor = if (isUser) c.user else c.textSecondary
-
-    Box(
-        modifier = Modifier.fillMaxWidth(),
-        contentAlignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
-    ) {
-        Column(
-            horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
-            modifier = Modifier.padding(start = if (isUser) 40.dp else 0.dp, end = if (isUser) 0.dp else 40.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .clip(VisorShapes.card)
-                    .background(if (isUser) c.userSoft else c.surface2)
-                    .padding(horizontal = VisorSpace.x3, vertical = VisorSpace.x2)
-            ) {
-                Text(item.text, color = c.text, style = VisorType.body)
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(VisorSpace.x2),
-                modifier = Modifier.padding(top = VisorSpace.x1)
-            ) {
-                Text(
-                    text = if (isUser) tr(Str.SPEAKER_YOU) else assistantName,
-                    color = speakerColor,
-                    style = VisorType.caption.copy(fontWeight = FontWeight.SemiBold)
-                )
-                Text(time, color = c.textTertiary, style = VisorType.monoCaption)
-                if (!item.final) Text("…", color = c.textTertiary, style = VisorType.caption)
-                if (item.feedback != null) {
-                    Text("⚑ ${item.feedback}", color = c.danger, style = VisorType.caption.copy(fontWeight = FontWeight.SemiBold))
-                } else if (flaggable) {
-                    // One tap opens the preset reasons: no typing mid-ride.
-                    var reasonsOpen by remember { mutableStateOf(false) }
-                    val crashCovers = LocalCrashCovers.current
-                    LaunchedEffect(crashCovers) { if (crashCovers) reasonsOpen = false }
-                    Box {
-                        Text(
-                            text = tr(Str.FLAG_ISSUE),
-                            color = c.danger,
-                            style = VisorType.caption.copy(fontWeight = FontWeight.SemiBold),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(VisorShapes.pill)
-                                .background(c.dangerSoft)
-                                .clickable(role = Role.Button) { reasonsOpen = !crashCovers }
-                                .padding(horizontal = VisorSpace.x2, vertical = 2.dp)
-                        )
-                        DropdownMenu(
-                            expanded = reasonsOpen && !crashCovers,
-                            onDismissRequest = { reasonsOpen = false },
-                            containerColor = c.surface2
-                        ) {
-                            TURN_FLAG_REASONS.forEach { reason ->
-                                DropdownMenuItem(
-                                    text = { Text(flagReasonLabel(reason), color = c.text, style = VisorType.body) },
-                                    onClick = {
-                                        reasonsOpen = false
-                                        onFlag(reason)
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 

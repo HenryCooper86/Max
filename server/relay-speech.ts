@@ -81,6 +81,8 @@ const LINES: Record<string, string> = {
   "头盔上没有手机功能，这个我做不了。": "This device has no phone, so I can't do that.",
   "这个功能头盔上还没上线。": "That isn't available on this device yet.",
   "已取消导航。": "Navigation cancelled.",
+  "打字聊天时还不能做这个，请开启免提后再说一次。":
+    "I can't do that from a typed chat yet. Turn on hands-free and ask again.",
   "手机定位未连接，请打开 Max 并开始头盔骑行。": "The phone's location isn't connected. Open the app and start a ride.",
   // Device action successes (deviceSuccessSpeech).
   "拍好了。": "Got it.",

@@ -139,7 +139,8 @@ export function validateAgentEvent(value: unknown): AgentEvent | null {
             }
           : undefined,
         resume: isString(value.resume) && value.resume ? value.resume : undefined,
-        webrtc: value.webrtc === true ? true : undefined
+        webrtc: value.webrtc === true ? true : undefined,
+        modality: value.modality === "text" ? "text" : undefined
       };
     }
 

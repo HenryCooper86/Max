@@ -175,7 +175,7 @@ final class LocalizationTests: XCTestCase {
 
     func testEnglishSpotChecks() {
         let en = AppLanguage.en
-        XCTAssertEqual(Loc.string("pill.captions", en), "Captions")
+        XCTAssertEqual(Loc.string("pill.captions", en), "Chat")
         XCTAssertEqual(Loc.string("a11y.toggle.start", en), "Start hands-free")
         XCTAssertEqual(Loc.string("set.lang.system", en), "Follow system")
         XCTAssertEqual(Loc.string("caption.rider.other", en), "You")

@@ -12,6 +12,7 @@ each user a monthly allowance, or to bill your own customers. It needs no billin
 ## What is counted
 
 - **Minutes** are the time a voice connection is open, by the second. A 90-second session is 1.5 minutes.
+  A [text chat](protocol.md#text-chats) uses none: it is listed with 0 seconds.
 - **The user** is whoever the session belongs to: the `userId` your backend put on the
   [session token](security.md#session-tokens), or the signed-in account of the relay's own app. Sessions with neither
   are counted as `anonymous`, and visitors of the [public demo](configuration.md#public-demo) as `public-demo`. A

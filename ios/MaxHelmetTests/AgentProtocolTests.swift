@@ -294,13 +294,13 @@ final class AgentProtocolTests: XCTestCase {
     }
 
     func testSessionStartedKeepsTheResumeIdAndTheRelayProtocol() {
-        guard case let .sessionStarted(_, _, _, resume, relayProtocol) = parseAgentEvent(
+        guard case let .sessionStarted(_, _, _, resume, relayProtocol, _) = parseAgentEvent(
             #"{"type":"session.started","provider":"openai","mode":"live","capabilities":{},"protocol":2,"resume":"rsm_abc"}"#
         ) else { return XCTFail("Expected session.started") }
         XCTAssertEqual(resume, "rsm_abc")
         XCTAssertEqual(relayProtocol, 2)
         // A relay older than resumption and the version handshake says neither.
-        guard case let .sessionStarted(_, _, _, olderResume, olderProtocol) = parseAgentEvent(
+        guard case let .sessionStarted(_, _, _, olderResume, olderProtocol, _) = parseAgentEvent(
             #"{"type":"session.started","provider":"openai","mode":"live","capabilities":{}}"#
         ) else { return XCTFail("Expected session.started") }
         XCTAssertNil(olderResume)
@@ -312,14 +312,14 @@ final class AgentProtocolTests: XCTestCase {
             #"{"type":"session.started","provider":"openai","mode":"live","capabilities":{},"resume":""}"#,
             #"{"type":"session.started","provider":"openai","mode":"live","capabilities":{},"resume":17}"#
         ] {
-            guard case let .sessionStarted(_, _, _, resume, _) = parseAgentEvent(json) else { return XCTFail("Expected session.started") }
+            guard case let .sessionStarted(_, _, _, resume, _, _) = parseAgentEvent(json) else { return XCTFail("Expected session.started") }
             XCTAssertNil(resume, json)
         }
     }
 
     func testSessionStartedReadsTheRelayProtocolOnlyAsANumber() {
         func relayProtocol(_ value: String) -> Int? {
-            guard case let .sessionStarted(_, _, _, _, version) = parseAgentEvent(
+            guard case let .sessionStarted(_, _, _, _, version, _) = parseAgentEvent(
                 #"{"type":"session.started","provider":"openai","mode":"live","capabilities":{},"protocol":\#(value)}"#
             ) else { return nil }
             return version

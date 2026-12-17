@@ -114,7 +114,16 @@ xcrun devicectl device process launch --device "$UDID" io.github.henrycooper86.m
 
 ## 已实现能力
 
-- 点头盔开关免手会话；会话中可单独静音。界面提供状态、可选字幕、ADAS 横幅、天气、风险摘要、场景和设置。
+- 点头盔开关免手会话；会话中可单独静音。界面提供状态、可选聊天（原“字幕”）、ADAS 横幅、天气、风险摘要、场景和设置。
+- 聊天（原“字幕”按钮）：卡片显示语音和打字的对话记录（每个账号在本机保留最近 200 条，不跨设备同步），并始终带有输入框：最多约 5 行、2000 字，为空时发送键不可用，键盘不会遮住输入框，列表跟随最新消息（骑手向上翻看时不跟随）。消息可选择、复制，裸 http(s) 链接可点，回复为纯文本。“清空聊天”（需确认）删除本机保存的记录。输入框随情况而定：
+  - 没有免提会话且 `/health` 带 `textChat: true`：**文字聊天**。打开聊天不会连接；第一次发送才打开 `/agent` 套接字（地址、凭据以及对 401、1008、4001、4003 的处理与免提相同），`session.start` 带 `modality: "text"`，消息先显示为“发送中”，待中继的 `session.started` 确认 `modality: "text"` 后发送 `text.input`。不涉及麦克风、音频会话、权限弹窗、定位、摔车检测，也不朗读回复；不会由此启动免提，头盔和状态标签保持“未连接”。中继没有确认该模式时关闭套接字并提示“此中继暂不能文字聊天”。中继回传的原话即对话中的那条消息（不会重复）；回答流式显示，并有输入中指示（读屏为“Max 正在思考”）。中继空闲关闭（4001）静默回到“未连接”，下次发送用上次的 `resume` 重连。回显前断线只重连一次并重发；回显之后不会再发第二遍，该轮显示“点按重试”。401 时保留未发出的文字并打开登录。只在聊天打开且 App 在前台时保持连接（约 30 秒宽限），之后关闭；开启免提会先关闭文字聊天（同一时间只有一个套接字）。
+  - 免提会话且后端报告 `capabilities.textInput`：打字进入该会话。
+  - 免提会话但后端不支持（豆包）：输入框可见但不可用，“结束免提后可打字”。
+  - 没有免提且中继没有 `textChat`：不可用，“此中继不支持文字聊天”。
+  - 已知车速 ≥ 5 km/h 或摔车询问期间不能打字。
+
+  每条 Max 的消息有小喇叭，用系统语音（`AVSpeechSynthesizer`）朗读这一条，再点停止；绝不自动朗读，免提期间不提供。
+
 - 设置 › 语音 提供十二种说话风格（`VoicePersonality`）。听者没选之前，App 不发送风格，中继使用主人的 `voice.style`，界面也把它显示为当前选择。
 - 外观：设置 › 外观 提供 App 语言、十种设计模板（`UI/VisorTemplate.swift`：Visor、Daylight、Beacon、Ember、Holo、Paper、Blossom、Forest、Ocean、Mono）和十种语音显示（`UI/VoiceVisualizer.swift`）。中继的 `assistant.template` 设定默认值；主人固定模板后，选择项隐藏并有说明。中继的 `/brand/logo` 是默认标志时，App 显示 Max 的蜂鸟；主人有自己的 PNG 时显示它。
 - 语音传输方式：设置 › 连接 › **语音传输方式** 可选 `WebSocket`（默认）或 `WebRTC`（`Agent/WebRTCRelaySocket.swift`）。选 WebRTC 时，App 每次开始都向中继请求；中继关闭了它或没有 UDP 通路时，改用 WebSocket，设置里显示当前在用哪一种。采集和播放仍由 App 自己的音频引擎负责，WebRTC 只承载音频。见 [docs/webrtc.md](../docs/webrtc.md#in-the-ios-and-android-apps)。WebRTC 测试用 `ios/scripts/test-webrtc-relay.sh` 在模拟器上对两个本地中继运行（一个开启 WebRTC，一个关闭）。
@@ -143,13 +152,13 @@ xcrun devicectl device process launch --device "$UDID" io.github.henrycooper86.m
 
 ## 代码结构与同步检查
 
-| 路径                                          | 职责                                  |
-| --------------------------------------------- | ------------------------------------- |
-| `Agent/AgentProtocol.swift`                   | 事件、字幕、骑行状态和纯逻辑          |
-| `Agent/MicStreamer.swift`、`PcmPlayer.swift`  | 音频采集、播放、回声消除与打断        |
-| `Agent/AgentSession.swift`                    | WebSocket 会话、重连、字幕、TTS、定位 |
-| `UI/AgentScreen.swift`、`MainViewModel.swift` | 主界面、设置和状态                    |
-| `MaxHelmetApp.swift`                          | App 入口                              |
+| 路径                                          | 职责                                            |
+| --------------------------------------------- | ----------------------------------------------- |
+| `Agent/AgentProtocol.swift`、`TextChat.swift` | 事件、字幕、骑行状态、文字聊天纯逻辑            |
+| `Agent/MicStreamer.swift`、`PcmPlayer.swift`  | 音频采集、播放、回声消除与打断                  |
+| `Agent/AgentSession.swift`                    | WebSocket 会话、文字聊天、重连、字幕、TTS、定位 |
+| `UI/AgentScreen.swift`、`MainViewModel.swift` | 主界面、设置和状态                              |
+| `MaxHelmetApp.swift`                          | App 入口                                        |
 
 网页/服务端的事件、骑行模式、语言和字幕规则变更时，应同步检查 `Agent/`、Android 对应模块与协议测试。Apple Music、蓝牙、扬声器回声、锁屏导航、后台定位、实际地图图块均需要物理 iPhone 验收。
 

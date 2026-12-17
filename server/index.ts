@@ -174,7 +174,13 @@ import {
 } from "./studio";
 import { createStudioVoicesRouter, jsonParserExceptStudioVoices } from "./studio-voices";
 import { loadStudioBackends, saveStudioBackends, studioBackendsState } from "./studio-backends";
-import { chooseVoiceProvider, createSelectableProvider, createVoiceProvider } from "./providers/factory";
+import {
+  chooseVoiceProvider,
+  createSelectableProvider,
+  createTextChatProvider,
+  createVoiceProvider
+} from "./providers/factory";
+import { createTypedTurnLimiter, textChatStage } from "./providers/live/text-chat";
 import type { AgentProvider, ProviderTelemetry } from "./providers/types";
 import { AgentSessionController } from "./session-controller";
 import { markClientActivity, startWatchdog, trackClient } from "./watchdog";
@@ -963,6 +969,7 @@ app.get("/health", (_req, res) => {
   res.json({
     ...health,
     webrtc: Boolean(webRtc),
+    textChat: Boolean(textChatStage(config.voiceProvider)),
     ...(publicDemo?.available() && health.credentials !== "missing"
       ? { demo: { seconds: publicDemo.settings.seconds } }
       : {})
@@ -2053,18 +2060,30 @@ server.on("upgrade", (request, socket, head) => {
   });
 });
 
+const typedTurns = createTypedTurnLimiter();
+
 function selectProvider(
   client: WebSocket,
   sessionLog: Logger,
   telemetry: ProviderTelemetry,
   /** The assistant as this conversation's variant has it, in an A/B test. */
-  profile?: AssistantProfile
+  profile: AssistantProfile | undefined,
+  /** Where a client may ask for a text chat (not a phone call): who it is, and what to do when the session is one. */
+  text?: { user: string; onStart: () => void }
 ): AgentProvider {
-  return createSelectableProvider((requested) => {
+  return createSelectableProvider(({ voiceProvider: requested, modality }) => {
     const id = chooseVoiceProvider(requested, {
       fallback: config.voiceProvider,
       switching: config.voiceProviderSwitching
     });
+    const stage = modality === "text" && text ? textChatStage(id) : undefined;
+    if (text && stage) {
+      text.onStart();
+      return createTextChatProvider(stage, client, sessionLog, telemetry, {
+        ...(profile ? { profile } : {}),
+        allowTypedTurn: (at) => typedTurns.allow(text.user, at)
+      });
+    }
     if (id !== config.voiceProvider) sessionLog.info("session picked its own voice backend", { provider: id });
     return createVoiceProvider(id, client, sessionLog, telemetry, profile ? { profile } : {});
   });
@@ -2529,7 +2548,10 @@ wss.on("connection", (client, request) => {
             serverTools: () => projectServerTools(runtime.studio, runtime.webhookSecret),
             ...(runtime.studio.voice ? { voice: runtime.studio.voice } : {})
           })
-        : selectProvider(socket, sessionLog, telemetry, variant?.profile)),
+        : selectProvider(socket, sessionLog, telemetry, variant?.profile, {
+            user: `${authenticatedUser?.id ?? tokenGrant?.userId ?? address}`,
+            onStart: () => meteredSession.withoutVoice()
+          })),
     sessionLog,
     address,
     region,

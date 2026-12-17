@@ -101,8 +101,11 @@ export function useAudioPlayback({ voiceGenderRef, transmittingRef, onInterrupte
 
   // Browser-TTS fallback, used when Doubao returns reply text but no audio.
   const speakNow = useCallback(
-    (text: string) => {
-      if (!("speechSynthesis" in window) || !text.trim()) return;
+    (text: string, onEnd?: () => void) => {
+      if (!("speechSynthesis" in window) || !text.trim()) {
+        onEnd?.();
+        return;
+      }
       window.speechSynthesis.cancel();
       // Speak each reply in its own language; forcing a Chinese voice makes
       // English replies fall silent.
@@ -123,10 +126,17 @@ export function useAudioPlayback({ voiceGenderRef, transmittingRef, onInterrupte
         utterance.pitch = matched ? 1.06 : 1.16;
         utterance.rate = 1.04;
       }
+      if (onEnd) {
+        utterance.onend = onEnd;
+        utterance.onerror = onEnd;
+      }
       window.speechSynthesis.speak(utterance);
     },
     [voiceGenderRef]
   );
+
+  /** Reads one message aloud when the rider taps its speaker button; `onEnd` runs when it ends or is cut. */
+  const readAloud = useCallback((text: string, onEnd: () => void) => speakNow(text, onEnd), [speakNow]);
 
   const speak = useCallback(
     (text: string) => {
@@ -325,6 +335,7 @@ export function useAudioPlayback({ voiceGenderRef, transmittingRef, onInterrupte
     stopAgentSpeech,
     dropReplyAudio,
     speak,
+    readAloud,
     speakWarning,
     ensurePlaybackContext,
     closePlayback,

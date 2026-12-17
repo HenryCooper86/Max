@@ -80,3 +80,39 @@ fun typedInputMode(state: AgentSession.State): TypedInputMode = when {
     (state.speedKmh ?: 0.0) >= io.github.henrycooper86.max.actions.WALKING_PACE_KMH -> TypedInputMode.STOP_TO_TYPE
     else -> TypedInputMode.READY
 }
+
+/** What the Chat card's composer does, for the state of the voice session, the relay and the rider's safety. */
+enum class ComposerMode {
+    /** No voice session, and the relay takes text chats: sending connects a silent text session. */
+    TEXT_CHAT,
+    /** A voice session that accepts typed turns: the turn goes into it, as before. */
+    VOICE_TYPED,
+    /** A voice session whose backend takes no typed turns: visible, disabled. */
+    END_HANDS_FREE,
+    /** No voice session and a relay without text chat: visible, disabled. */
+    NO_TEXT_CHAT,
+    /** Moving at walking pace or faster. */
+    STOP_TO_TYPE,
+    /** A crash check-in is open. */
+    CRASH_LOCKED;
+
+    val enabled: Boolean get() = this == TEXT_CHAT || this == VOICE_TYPED
+}
+
+/**
+ * The composer's mode. Typing is locked during a crash check-in and, on the walking-pace rule of [typedInputMode],
+ * while the known speed is 5 km/h or more (an unknown speed fails open: no GPS runs for a text chat alone).
+ */
+fun composerMode(state: AgentSession.State, textChatAvailable: Boolean, crashActive: Boolean): ComposerMode {
+    if (crashActive) return ComposerMode.CRASH_LOCKED
+    val moving = (state.speedKmh ?: 0.0) >= io.github.henrycooper86.max.actions.WALKING_PACE_KMH
+    return if (state.handsFree) when {
+        state.connection != ConnectionState.READY || !state.capabilities.textInput -> ComposerMode.END_HANDS_FREE
+        moving -> ComposerMode.STOP_TO_TYPE
+        else -> ComposerMode.VOICE_TYPED
+    } else when {
+        !textChatAvailable -> ComposerMode.NO_TEXT_CHAT
+        moving -> ComposerMode.STOP_TO_TYPE
+        else -> ComposerMode.TEXT_CHAT
+    }
+}

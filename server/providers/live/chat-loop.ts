@@ -19,6 +19,8 @@ export type ChatStage = {
   reasoningEffort?: string;
   /** The owner says this chat model can see pictures. The relay cannot tell. */
   images?: boolean;
+  /** Fields of the vendor's own that go into every request. */
+  body?: Readonly<Record<string, unknown>>;
   /** How long the model may take to start answering, and to stall. Default: `DEFAULT_STREAM_DEADLINES`. */
   deadlines?: StreamDeadlines;
 };
@@ -363,6 +365,7 @@ export function createChatLoop(options: ChatLoopOptions): ChatLoop {
           model: stage.model,
           messages,
           stream: true,
+          ...stage.body,
           ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
           ...(tools.length
             ? {

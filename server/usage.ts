@@ -103,6 +103,8 @@ export type UsageMeter = {
 type OpenSession = {
   /** A tool call was made in this session. */
   toolCall(): void;
+  /** The session turned out to be a text chat: it uses none of the voice minutes. */
+  withoutVoice(): void;
   /** Ends the session and records it. Safe to call twice. */
   close(at?: number): SessionUsage | undefined;
 };
@@ -334,10 +336,15 @@ export function createUsageMeter(
       const userKey = userId ?? ANONYMOUS;
       live.set(sessionId, { userKey, startedAt: at });
       let toolCalls = 0;
+      let voice = true;
       let closed: SessionUsage | undefined;
       return {
         toolCall() {
           toolCalls += 1;
+        },
+        withoutVoice() {
+          voice = false;
+          live.delete(sessionId);
         },
         close(endedAt = now()) {
           if (closed) return closed;
@@ -347,7 +354,7 @@ export function createUsageMeter(
             ...(userId ? { userId } : {}),
             startedAt: at,
             endedAt,
-            seconds: Math.max(0, Math.round(endedAt - at) / 1000),
+            seconds: voice ? Math.max(0, Math.round(endedAt - at) / 1000) : 0,
             toolCalls
           };
           // A session that spans midnight at a month's end is booked to the

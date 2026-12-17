@@ -1,0 +1,550 @@
+import XCTest
+@testable import MaxHelmet
+
+// Text chat: typing to Max with no microphone, no audio session and no spoken reply.
+
+/// A relay socket in memory that records what is sent and delivers what a test hands it.
+private final class ChatSocket: RelaySocket {
+    var closeCode: URLSessionWebSocketTask.CloseCode = .normalClosure
+    var response: URLResponse?
+    private(set) var sent: [String] = []
+    private(set) var cancelled = false
+    private var onReceive: ((Result<URLSessionWebSocketTask.Message, Error>) -> Void)?
+
+    func resume() {}
+    func send(_ message: URLSessionWebSocketTask.Message, completionHandler: @escaping @Sendable (Error?) -> Void) {
+        if case .string(let text) = message { sent.append(text) }
+        completionHandler(nil)
+    }
+    func receive(completionHandler: @escaping @Sendable (Result<URLSessionWebSocketTask.Message, Error>) -> Void) { onReceive = completionHandler }
+    func cancel(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) { cancelled = true }
+    func sendPing(pongReceiveHandler: @escaping @Sendable (Error?) -> Void) { pongReceiveHandler(nil) }
+
+    func deliver(_ text: String) {
+        let handler = onReceive
+        onReceive = nil
+        handler?(.success(.string(text)))
+    }
+
+    func sent(type: String) -> [String] { sent.filter { $0.contains("\"type\":\"\(type)\"") } }
+}
+
+private func textStarted(resume: String? = "rsm_text", modality: String? = "text") -> String {
+    var event = #"{"type":"session.started","provider":"chat","mode":"live","capabilities":{"textInput":true,"synthesizedAudio":false}"#
+    if let resume { event += #","resume":"\#(resume)""# }
+    if let modality { event += #","modality":"\#(modality)""# }
+    return event + #","protocol":1}"#
+}
+
+private func transcript(_ speaker: String, _ text: String, final: Bool, turn: String, delivery: String = "d1") -> String {
+    #"{"type":"transcript","turnId":"\#(turn)","deliveryId":"\#(delivery)","speaker":"\#(speaker)","text":"\#(text)","final":\#(final),"useBrowserSpeech":false}"#
+}
+
+@MainActor
+final class TextChatSessionTests: XCTestCase {
+    private var session: AgentSession!
+    private var sockets: [ChatSocket] = []
+    private var requests: [URLRequest] = []
+    private let url = "ws://127.0.0.1:9/agent"
+
+    override func setUp() async throws {
+        session = AgentSession()
+        session.debugUseSockets { [unowned self] request in
+            let socket = ChatSocket()
+            self.sockets.append(socket)
+            self.requests.append(request)
+            return socket
+        }
+    }
+
+    override func tearDown() async throws {
+        session.closeTextChat()
+        session.stop()
+    }
+
+    /// Why the message was refused, or nil when it was taken.
+    private func send(_ text: String, token: String = "tok") -> TextChatRejection? {
+        if case let .failure(reason) = session.sendTextChatMessage(text, url: url, authToken: token, allowSelfSignedTls: false) { return reason }
+        return nil
+    }
+
+    /// Opens, starts, and leaves a ready text chat on the first socket.
+    private func readyChat() async throws -> ChatSocket {
+        XCTAssertNil(send("hello"))
+        let socket = try XCTUnwrap(sockets.last)
+        session.debugSocketOpened(socket)
+        socket.deliver(textStarted())
+        try await waitUntil("ready") { self.session.state.connection == .ready }
+        return socket
+    }
+
+    // MARK: composer state (behaviour 1)
+
+    func testComposerStateForEveryCase() {
+        var caps = ProviderCapabilities()
+        // No voice session and the relay takes text chats: enabled, and opening Chat connects nothing.
+        XCTAssertEqual(composerMode(handsFree: false, connection: .offline, capabilities: caps, relayHasTextChat: true), .textChat)
+        XCTAssertTrue(sockets.isEmpty)
+        // No voice session and no text chat on the relay: disabled with its reason.
+        XCTAssertEqual(composerMode(handsFree: false, connection: .offline, capabilities: caps, relayHasTextChat: false), .disabled(.noTextChat))
+        XCTAssertEqual(L(ComposerDisabledReason.noTextChat.textKey, in: .en), "This relay has no text chat")
+        XCTAssertEqual(L(ComposerDisabledReason.noTextChat.textKey, in: .zh), "此中继不支持文字聊天")
+        // Hands-free on a backend that takes typed turns: today's behaviour.
+        caps.textInput = true
+        XCTAssertEqual(composerMode(handsFree: true, connection: .ready, capabilities: caps, relayHasTextChat: true), .voiceSession)
+        // Hands-free without typed turns (Doubao): shown but disabled.
+        caps.textInput = false
+        XCTAssertEqual(composerMode(handsFree: true, connection: .ready, capabilities: caps, relayHasTextChat: true), .disabled(.endHandsFree))
+        XCTAssertEqual(L(ComposerDisabledReason.endHandsFree.textKey, in: .en), "End hands-free to type")
+        XCTAssertEqual(L(ComposerDisabledReason.endHandsFree.textKey, in: .zh), "结束免提后可打字")
+        // Still connecting: its capabilities are not known yet.
+        caps.textInput = true
+        XCTAssertEqual(composerMode(handsFree: true, connection: .connecting, capabilities: caps, relayHasTextChat: true), .disabled(.endHandsFree))
+    }
+
+    func testRelayHealthReadsTextChat() {
+        XCTAssertTrue(RelayHealthClient.parse(data: Data(#"{"textChat":true}"#.utf8))?.textChat == true)
+        XCTAssertTrue(RelayHealthClient.parse(data: Data(#"{"textChat":false}"#.utf8))?.textChat == false)
+        XCTAssertTrue(RelayHealthClient.parse(data: Data(#"{"ok":true}"#.utf8))?.textChat == false, "absent means no")
+    }
+
+    // MARK: connecting
+
+    func testSessionStartCarriesTextModalityAndNoAudioStarts() async throws {
+        let socket = try await readyChat()
+        let start = try XCTUnwrap(socket.sent(type: "session.start").first)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(start.utf8)) as? [String: Any])
+        XCTAssertEqual(json["modality"] as? String, "text")
+        XCTAssertEqual(json["sampleRate"] as? Int, 16000)
+        XCTAssertEqual(json["channels"] as? Int, 1)
+        XCTAssertEqual(json["platform"] as? String, "ios")
+        XCTAssertNil(json["lat"], "a text chat sends no position")
+        XCTAssertTrue(socket.sent(type: "audio.start").isEmpty)
+        XCTAssertTrue(session.debugTextChatAudioIdle, "no capture, no transmitting, no voice session")
+        XCTAssertFalse(session.state.handsFree)
+        XCTAssertTrue(session.state.textChatActive)
+        XCTAssertEqual(session.state.capabilities.synthesizedAudio, false)
+        // The credential goes in the header, as for voice.
+        XCTAssertEqual(requests.first?.value(forHTTPHeaderField: "Authorization"), "Bearer tok")
+    }
+
+    func testVoiceSessionStartCarriesNoModality() throws {
+        let json = buildSessionStart(voiceGender: .female, voicePersonality: nil, rideMode: .navigation, scenario: .commute, lat: nil, lon: nil)
+        XCTAssertFalse(json.contains("modality"))
+    }
+
+    func testConnectsOnFirstSendThenFlushesOnce() async throws {
+        XCTAssertTrue(sockets.isEmpty, "nothing connects before a send")
+        XCTAssertNil(send("  first  "))
+        XCTAssertEqual(sockets.count, 1)
+        XCTAssertEqual(session.state.textOutbox.map(\.status), [.queued])
+        XCTAssertTrue(session.state.awaitingReply)
+        let socket = sockets[0]
+        session.debugSocketOpened(socket)
+        XCTAssertTrue(socket.sent(type: "text.input").isEmpty, "not before the relay has started the session")
+        socket.deliver(textStarted())
+        try await waitUntil("flushed") { socket.sent(type: "text.input").count == 1 }
+        XCTAssertTrue(socket.sent(type: "text.input")[0].contains("\"text\":\"first\""))
+        XCTAssertEqual(session.state.textOutbox.map(\.status), [.sent])
+        // A second message goes straight out on the open socket; the first is not sent again.
+        XCTAssertNil(send("second"))
+        XCTAssertEqual(socket.sent(type: "text.input").count, 2)
+        XCTAssertEqual(sockets.count, 1)
+    }
+
+    func testTheEchoReplacesTheSendingMessageAndTheReplyStreams() async throws {
+        let socket = try await readyChat()
+        socket.deliver(#"{"type":"status","state":"thinking","detail":""}"#)
+        socket.deliver(transcript("rider", "hello", final: true, turn: "t1", delivery: "r1"))
+        try await waitUntil("echo") { self.session.state.transcript.count == 1 }
+        XCTAssertTrue(session.state.textOutbox.isEmpty, "the echo is the message: nothing shows twice")
+        socket.deliver(transcript("agent", "Hi", final: false, turn: "t2", delivery: "a1"))
+        socket.deliver(transcript("agent", "Hi there", final: false, turn: "t2", delivery: "a1"))
+        try await waitUntil("streamed") { self.session.state.transcript.last?.text == "Hi there" }
+        XCTAssertTrue(session.state.awaitingReply)
+        socket.deliver(transcript("agent", "Hi there", final: true, turn: "t2", delivery: "a1"))
+        try await waitUntil("answered") { !self.session.state.awaitingReply }
+        XCTAssertEqual(session.state.transcript.count, 2)
+        XCTAssertEqual(session.state.transcript.last?.final, true)
+    }
+
+    func testNothingIsSpokenAutomatically() async throws {
+        let speech = RecordingSpeech()
+        session.debugUseSpeechOutput(speech)
+        let socket = try await readyChat()
+        socket.deliver(#"{"type":"transcript","turnId":"t2","deliveryId":"a1","speaker":"agent","text":"Hello","final":true}"#)
+        try await waitUntil("shown") { self.session.state.transcript.count == 1 }
+        XCTAssertTrue(speech.given.isEmpty, "even with useBrowserSpeech absent a text chat never speaks")
+    }
+
+    func testAnUnhonoredModalityClosesTheSocketAndSaysSo() async throws {
+        XCTAssertNil(send("hi"))
+        let socket = sockets[0]
+        session.debugSocketOpened(socket)
+        socket.deliver(textStarted(modality: nil))
+        try await waitUntil("closed") { socket.cancelled }
+        XCTAssertEqual(session.state.textNotice, L("chat.unavailableRelay"))
+        XCTAssertEqual(L("chat.unavailableRelay", in: .en), "Text chat is not available on this relay")
+        XCTAssertFalse(session.debugTextMode)
+        XCTAssertEqual(session.state.connection, .offline)
+        XCTAssertTrue(socket.sent(type: "text.input").isEmpty, "the message never went to a voice session")
+        XCTAssertEqual(session.state.textOutbox.map(\.status), [.failed])
+    }
+
+    // MARK: idle close, reconnect, no double send
+
+    func testAnIdleCloseIsSilentAndTheNextSendResumes() async throws {
+        let socket = try await readyChat()
+        socket.deliver(transcript("rider", "hello", final: true, turn: "t1", delivery: "r1"))
+        socket.deliver(transcript("agent", "Hi", final: true, turn: "t2", delivery: "a1"))
+        try await waitUntil("answered") { !self.session.state.awaitingReply && self.session.state.transcript.count == 2 }
+        socket.closeCode = .init(rawValue: 4001)!
+        session.debugSocketClosed(socket)
+        XCTAssertNil(session.state.textNotice, "no error")
+        XCTAssertEqual(session.state.connection, .offline)
+        XCTAssertFalse(session.state.textChatActive)
+        XCTAssertTrue(session.state.textOutbox.isEmpty)
+        XCTAssertEqual(sockets.count, 1, "an idle close does not reconnect by itself")
+
+        XCTAssertNil(send("again"))
+        XCTAssertEqual(sockets.count, 2)
+        let second = sockets[1]
+        session.debugSocketOpened(second)
+        let start = try XCTUnwrap(second.sent(type: "session.start").first)
+        XCTAssertTrue(start.contains("\"resume\":\"rsm_text\""), "the last resume id from session.started")
+        XCTAssertTrue(start.contains("\"modality\":\"text\""))
+        second.deliver(textStarted(resume: "rsm_text2"))
+        try await waitUntil("sent") { second.sent(type: "text.input").count == 1 }
+    }
+
+    func testADropBeforeTheEchoReconnectsOnceAndResendsOnce() async throws {
+        let first = try await readyChat()
+        XCTAssertEqual(first.sent(type: "text.input").count, 1)
+        // The socket drops with no echo for "hello".
+        session.debugSocketClosed(first)
+        XCTAssertEqual(sockets.count, 2, "one reconnect")
+        let second = sockets[1]
+        XCTAssertEqual(session.state.textOutbox.map(\.status), [.queued])
+        session.debugSocketOpened(second)
+        second.deliver(textStarted())
+        try await waitUntil("resent") { second.sent(type: "text.input").count == 1 }
+        XCTAssertTrue(second.sent(type: "text.input")[0].contains("hello"))
+        // It drops again before the echo: no second reconnect, the message is marked failed with a retry.
+        session.debugSocketClosed(second)
+        XCTAssertEqual(sockets.count, 2)
+        XCTAssertEqual(session.state.textOutbox.map(\.status), [.failed])
+        XCTAssertFalse(session.state.awaitingReply)
+    }
+
+    func testADropAfterTheEchoNeverResendsAndOffersARetry() async throws {
+        let socket = try await readyChat()
+        socket.deliver(transcript("rider", "hello", final: true, turn: "t1", delivery: "r1"))
+        socket.deliver(transcript("agent", "Hi", final: false, turn: "t2", delivery: "a1"))
+        try await waitUntil("streaming") { self.session.state.transcript.count == 2 }
+        session.debugSocketClosed(socket)
+        XCTAssertEqual(sockets.count, 1, "no reconnect and no resend")
+        XCTAssertEqual(socket.sent(type: "text.input").count, 1)
+        let failed = try XCTUnwrap(session.state.textOutbox.first)
+        XCTAssertEqual(failed.status, .failed)
+        XCTAssertTrue(failed.echoed)
+        // Tapping retry is the rider's own act: it sends again, on a new connection.
+        _ = session.retryTextChatMessage(id: failed.id, url: url, authToken: "tok", allowSelfSignedTls: false)
+        XCTAssertEqual(sockets.count, 2)
+        XCTAssertEqual(session.state.textOutbox.count, 1)
+        XCTAssertEqual(session.state.textOutbox.first?.status, .queued)
+    }
+
+    func testARelayErrorShowsInTheChatAndTheSessionGoesOn() async throws {
+        let socket = try await readyChat()
+        socket.deliver(#"{"type":"error","message":"Something went wrong"}"#)
+        try await waitUntil("notice") { self.session.state.textNotice == "Something went wrong" }
+        XCTAssertEqual(session.state.connection, .ready)
+        XCTAssertFalse(socket.cancelled)
+        XCTAssertFalse(session.state.awaitingReply)
+    }
+
+    func testARefusedLoginKeepsTheWordsAndAsksForSignIn() async throws {
+        XCTAssertNil(send("keep me"))
+        let socket = sockets[0]
+        socket.response = HTTPURLResponse(url: URL(string: "http://127.0.0.1:9/agent")!, statusCode: 401, httpVersion: nil, headerFields: nil)
+        session.debugSocketClosed(socket)
+        XCTAssertTrue(session.state.authRequired)
+        XCTAssertFalse(session.state.authRequiredRestartsHandsFree, "a sign-in never starts hands-free by itself")
+        let kept = try XCTUnwrap(session.state.textOutbox.first)
+        XCTAssertEqual(kept.text, "keep me")
+        XCTAssertEqual(kept.status, .failed)
+        XCTAssertEqual(sockets.count, 1)
+    }
+
+    // MARK: device commands, session.ended, errors
+
+    func testRoutesAreRefusedInATextChat() async throws {
+        let socket = try await readyChat()
+        for command in [
+            #"{"type":"device.command","commandId":"c1","action":"navigation.start","args":{"query":"the park"},"tier":"normal"}"#,
+            #"{"type":"device.command","commandId":"c2","action":"destination.show","args":{"query":"the park"},"tier":"normal"}"#,
+        ] {
+            socket.deliver(command)
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        let results = socket.sent(type: "device.result")
+        XCTAssertEqual(results.count, 2)
+        for result in results {
+            XCTAssertTrue(result.contains("\"status\":\"unsupported\""))
+            XCTAssertTrue(result.contains("\"reason\":\"text.chat\""))
+        }
+        XCTAssertTrue(socket.sent(type: "nav.request").isEmpty)
+        XCTAssertNil(session.state.guidance)
+    }
+
+    func testSessionEndedClearsTheResumeIdButABare4001KeepsIt() async throws {
+        let socket = try await readyChat()
+        XCTAssertEqual(session.debugTextResumeId, "rsm_text")
+        socket.closeCode = .init(rawValue: 4001)!
+        session.debugSocketClosed(socket)
+        XCTAssertEqual(session.debugTextResumeId, "rsm_text", "an idle close keeps it")
+
+        XCTAssertNil(send("again"))
+        let second = sockets[1]
+        session.debugSocketOpened(second)
+        second.deliver(textStarted(resume: "rsm_two"))
+        try await waitUntil("ready") { self.session.state.connection == .ready }
+        second.deliver(#"{"type":"session.ended","reason":"done"}"#)
+        try await waitUntil("cleared") { self.session.debugTextResumeId == nil }
+    }
+
+    func testAnErrorAfterTheEchoStopsTheDotsAndNeverResends() async throws {
+        let socket = try await readyChat()
+        socket.deliver(transcript("rider", "hello", final: true, turn: "t1", delivery: "r1"))
+        try await waitUntil("echo") { self.session.state.transcript.count == 1 }
+        XCTAssertTrue(session.state.awaitingReply)
+        socket.deliver(#"{"type":"error","message":"model failed"}"#)
+        try await waitUntil("error") { self.session.state.textNotice == "model failed" }
+        XCTAssertFalse(session.state.awaitingReply)
+        // The echoed message is offered again, for the rider's own tap.
+        XCTAssertEqual(session.state.textOutbox.map(\.status), [.failed])
+        XCTAssertEqual(session.state.textOutbox.first?.text, "hello")
+        session.debugSocketClosed(socket)
+        XCTAssertEqual(sockets.count, 1, "no reconnect")
+        XCTAssertEqual(socket.sent(type: "text.input").count, 1, "never sent twice")
+        XCTAssertEqual(session.state.textOutbox.count, 1)
+        // The next message lets go of it: under a newer answer it would read as that answer's.
+        XCTAssertNil(send("something else"))
+        XCTAssertEqual(session.state.textOutbox.map(\.text), ["something else"])
+    }
+
+    // MARK: accounts, relay changes, ready, clear
+
+    private let accountA = "11111111-1111-4111-8111-111111111111"
+    private let accountB = "22222222-2222-4222-8222-222222222222"
+
+    private func queueUnsent() {
+        // Queued with no socket going anywhere: stays as words that were not sent.
+        XCTAssertNil(send("unsent words"))
+        session.closeTextChat()
+    }
+
+    func testTheSameAccountKeepsUnsentWordsAcrossASignOut() {
+        session.selectTranscriptOwner(accountA)
+        queueUnsent()
+        session.selectTranscriptOwner(nil)
+        session.selectTranscriptOwner(accountA)
+        XCTAssertEqual(session.state.textOutbox.map(\.text), ["unsent words"])
+    }
+
+    func testSigningOutOnPurposeForgetsThem() {
+        session.selectTranscriptOwner(accountA)
+        queueUnsent()
+        session.riderSignedOut(relay: "wss://relay.example", token: "t")
+        XCTAssertTrue(session.state.textOutbox.isEmpty)
+    }
+
+    func testAnotherAccountNeverSeesThem() {
+        session.selectTranscriptOwner(accountA)
+        queueUnsent()
+        session.selectTranscriptOwner(nil)
+        session.selectTranscriptOwner(accountB)
+        XCTAssertTrue(session.state.textOutbox.isEmpty)
+        XCTAssertNil(session.state.textNotice)
+        session.selectTranscriptOwner(accountA)
+        session.selectTranscriptOwner(accountB)
+        XCTAssertTrue(session.state.textOutbox.isEmpty)
+    }
+
+    func testDirectSwitchClears() {
+        session.selectTranscriptOwner(accountA)
+        queueUnsent()
+        session.selectTranscriptOwner(accountB)
+        XCTAssertTrue(session.state.textOutbox.isEmpty)
+    }
+
+    func testWordsTypedSignedOutSurviveTheFirstSignIn() {
+        session.selectTranscriptOwner(nil)
+        queueUnsent()
+        session.selectTranscriptOwner(accountA)
+        XCTAssertEqual(session.state.textOutbox.map(\.text), ["unsent words"])
+    }
+
+    func testTheVoiceChoiceGoesInTheTextChatStartAndAChangeStartsANewChat() async throws {
+        session.setVoiceProvider("local-a")
+        let first = try await readyChat()
+        let start = try XCTUnwrap(first.sent(type: "session.start").first)
+        XCTAssertTrue(start.contains("\"voiceProvider\":\"local-a\""))
+        session.setVoiceProvider("local-b")
+        XCTAssertNil(send("next"))
+        XCTAssertTrue(first.cancelled, "the open chat closes")
+        XCTAssertNil(session.debugTextResumeId)
+        XCTAssertEqual(sockets.count, 2)
+        session.debugSocketOpened(sockets[1])
+        XCTAssertTrue(try XCTUnwrap(sockets[1].sent(type: "session.start").first).contains("\"voiceProvider\":\"local-b\""))
+        XCTAssertFalse(try XCTUnwrap(sockets[1].sent(type: "session.start").first).contains("\"resume\""))
+    }
+
+    func testAChangedRelayOrCredentialConnectsAnew() async throws {
+        let first = try await readyChat()
+        XCTAssertEqual(session.debugTextResumeId, "rsm_text")
+        XCTAssertNil(send("again", token: "other"))
+        XCTAssertTrue(first.cancelled)
+        XCTAssertEqual(sockets.count, 2)
+        XCTAssertEqual(requests[1].value(forHTTPHeaderField: "Authorization"), "Bearer other")
+        XCTAssertNil(session.debugTextResumeId)
+        // Same settings: the open socket is reused.
+        sockets[1].closeCode = .normalClosure
+        session.debugSocketOpened(sockets[1])
+        sockets[1].deliver(textStarted(resume: "rsm_2"))
+        try await waitUntil("ready") { self.session.state.connection == .ready }
+        XCTAssertNil(send("same", token: "other"))
+        XCTAssertEqual(sockets.count, 2)
+        // A changed self-signed rule also does.
+        if case .success = session.sendTextChatMessage("x", url: url, authToken: "other", allowSelfSignedTls: true) {}
+        XCTAssertEqual(sockets.count, 3)
+    }
+
+    func testReadyWithoutReplyTextEndsTheWaitButNotEarly() async throws {
+        let socket = try await readyChat()
+        // A ready before the echo of the message just sent does not remove the dots.
+        socket.deliver(#"{"type":"status","state":"ready","detail":""}"#)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(session.state.awaitingReply)
+        socket.deliver(transcript("rider", "hello", final: true, turn: "t1", delivery: "r1"))
+        try await waitUntil("echo") { self.session.state.transcript.count == 1 }
+        XCTAssertTrue(session.state.awaitingReply)
+        try await Task.sleep(nanoseconds: 150_000_000)
+        socket.deliver(#"{"type":"status","state":"ready","detail":""}"#)
+        try await waitUntil("dots off") { !self.session.state.awaitingReply }
+    }
+
+    func testClearingTheChatEndsTheConversation() async throws {
+        let socket = try await readyChat()
+        socket.deliver(transcript("rider", "hello", final: true, turn: "t1", delivery: "r1"))
+        try await waitUntil("echo") { self.session.state.transcript.count == 1 }
+        socket.deliver(#"{"type":"error","message":"boom"}"#)
+        try await waitUntil("error") { self.session.state.textNotice == "boom" }
+        session.clearTranscript()
+        XCTAssertTrue(socket.cancelled)
+        XCTAssertNil(session.debugTextResumeId)
+        XCTAssertTrue(session.state.textOutbox.isEmpty)
+        XCTAssertNil(session.state.textNotice)
+        XCTAssertFalse(session.state.awaitingReply)
+        XCTAssertNil(send("fresh"))
+        session.debugSocketOpened(sockets[1])
+        XCTAssertFalse(try XCTUnwrap(sockets[1].sent(type: "session.start").first).contains("\"resume\""))
+    }
+
+    // MARK: safety and lifecycle
+
+    func testTypingLocksWhileMoving() {
+        session.debugSetRideSpeed(30)
+        XCTAssertEqual(send("hi"), .moving)
+        XCTAssertTrue(sockets.isEmpty)
+        XCTAssertTrue(session.state.textOutbox.isEmpty)
+        session.debugSetRideSpeed(2)
+        XCTAssertNil(send("hi"))
+    }
+
+    func testTypingLocksDuringACrashCheckIn() {
+        if case .failure = validateTextChatMessage("hi", speedKmh: nil, incident: true) {} else { XCTFail("a check-in locks typing") }
+        XCTAssertEqual(validateTextChatMessage("  ", speedKmh: nil, incident: false), .failure(.empty))
+        XCTAssertEqual(validateTextChatMessage(String(repeating: "a", count: 2001), speedKmh: nil, incident: false), .failure(.tooLong))
+        XCTAssertEqual(validateTextChatMessage(String(repeating: "a", count: 2000), speedKmh: nil, incident: false), .success(String(repeating: "a", count: 2000)))
+    }
+
+    func testStartingVoiceClosesTheTextChat() async throws {
+        try session.prepareSyntheticAudioQA()
+        defer { session.finishSyntheticAudioQA() }
+        let chat = try await readyChat()
+        session.start(url: url, authToken: "tok", allowSelfSignedTls: false)
+        XCTAssertTrue(chat.cancelled, "one /agent socket at a time")
+        XCTAssertFalse(session.debugTextMode)
+        XCTAssertFalse(session.state.textChatActive)
+        XCTAssertTrue(session.state.handsFree)
+        // While hands-free runs, a text chat message is refused: it goes into the voice session instead.
+        XCTAssertEqual(send("nope"), .handsFree)
+    }
+
+    func testTheChatClosesAfterTheGraceWhenLeft() async throws {
+        session.textChatCloseGrace = 0.05
+        let socket = try await readyChat()
+        session.setTextChatVisible(false)
+        try await waitUntil("closed") { socket.cancelled }
+        XCTAssertFalse(session.state.textChatActive)
+        // Coming back inside the grace keeps it.
+        let again = try await { () -> ChatSocket in
+            XCTAssertNil(self.send("two"))
+            let next = try XCTUnwrap(self.sockets.last)
+            self.session.debugSocketOpened(next)
+            next.deliver(textStarted())
+            try await waitUntil("ready") { self.session.state.connection == .ready }
+            return next
+        }()
+        session.setTextChatVisible(false)
+        session.setTextChatVisible(true)
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertFalse(again.cancelled)
+    }
+
+    func testClearingTheChatEmptiesTheLog() async throws {
+        let socket = try await readyChat()
+        socket.deliver(transcript("rider", "hello", final: true, turn: "t1", delivery: "r1"))
+        try await waitUntil("echo") { self.session.state.transcript.count == 1 }
+        session.clearTranscript()
+        XCTAssertTrue(session.state.transcript.isEmpty)
+    }
+
+    // MARK: reading aloud
+
+    func testASpeakerReadsOneMessageAndTapAgainStops() async throws {
+        let speech = RecordingSpeech()
+        session.debugUseSpeechOutput(speech)
+        let socket = try await readyChat()
+        socket.deliver(transcript("agent", "Read me", final: true, turn: "t2", delivery: "a1"))
+        try await waitUntil("shown") { self.session.state.transcript.count == 1 }
+        let item = session.state.transcript[0]
+        session.toggleReadAloud(item)
+        XCTAssertEqual(speech.given.map(\.text), ["Read me"])
+        XCTAssertEqual(session.state.readingAloudId, item.id)
+        session.toggleReadAloud(item)
+        XCTAssertNil(session.state.readingAloudId)
+        XCTAssertEqual(speech.given.count, 1)
+    }
+
+    func testLinksAreTappableAndRepliesStayPlain() {
+        let text = linkedMessage("see https://example.com/a and **not bold** or ftp://x.y")
+        XCTAssertEqual(text.runs.compactMap(\.link).map(\.absoluteString), ["https://example.com/a"])
+        XCTAssertEqual(String(text.characters), "see https://example.com/a and **not bold** or ftp://x.y")
+    }
+}
+
+/// While the keyboard is up over the chat the card keeps its room, so the field being typed in never disappears.
+final class TextChatLayoutTests: XCTestCase {
+    func testTheChatCardSurvivesTheKeyboardOnASmallScreen() {
+        let size = CGSize(width: 335, height: 330)
+        let closed = hudDeterministicAllocation(layout: .portrait, available: size, inputs: HudLayoutInputs(captionsRequested: true, handsFreeActive: false))
+        XCTAssertFalse(closed.captionsVisible, "without the keyboard a card this short yields, as before")
+        let typing = hudDeterministicAllocation(layout: .portrait, available: size, inputs: HudLayoutInputs(captionsRequested: true, handsFreeActive: false, typing: true))
+        XCTAssertTrue(typing.captionsVisible)
+        XCTAssertEqual(typing.helmetDiameter, HudMetrics.helmetMinDiameter)
+        let off = hudDeterministicAllocation(layout: .portrait, available: size, inputs: HudLayoutInputs(captionsRequested: false, handsFreeActive: false, typing: true))
+        XCTAssertFalse(off.captionsVisible, "typing never opens a chat that is closed")
+    }
+}

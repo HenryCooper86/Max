@@ -6,7 +6,9 @@ import { createGeminiLiveEngine } from "./live/gemini-live";
 import { createRealtimeEngine, grokDialect, localRealtimeDialect, openAiDialect } from "./live/openai-realtime";
 import { createMaxSpeechEngine } from "./live/max-speech";
 import { createPipelineEngine, localPipelineSettings } from "./live/pipeline";
-import { createLiveProvider, type LiveBackend } from "./live/session";
+import { createLiveProvider, type LiveBackend, type LiveSessionOptions } from "./live/session";
+import type { ChatStage } from "./live/chat-loop";
+import { createTextChatEngine, textChatCapabilities } from "./live/text-chat";
 import { createMockProvider } from "./mock";
 import { createAppDemoProvider } from "./app-demo";
 import { assistant, type AssistantProfile } from "../assistant";
@@ -110,6 +112,28 @@ export function createVoiceProvider(
   }
 }
 
+/** Builds the provider of a text chat (`session.start.modality: "text"`), whatever the voice backend is. */
+export function createTextChatProvider(
+  stage: ChatStage,
+  client: WebSocket,
+  log: Logger,
+  telemetry: ProviderTelemetry,
+  overrides: Pick<ProviderOverrides, "profile"> & Pick<LiveSessionOptions, "allowTypedTurn"> = {}
+): AgentProvider {
+  return createLiveProvider(
+    client,
+    {
+      id: "text",
+      label: assistant().languages[0] === "zh" ? "文字聊天" : "Text chat",
+      capabilities: textChatCapabilities(stage),
+      createEngine: (engineLog) => createTextChatEngine(engineLog, stage)
+    },
+    log,
+    telemetry,
+    { ...overrides, textChat: true }
+  );
+}
+
 /**
  * Which backend a session gets. A client may ask for one, and gets it only
  * when switching is allowed and the relay holds that backend's credentials —
@@ -130,11 +154,11 @@ export function chooseVoiceProvider(
  * `session.start` says which backend the client wants. This stands in until
  * then and becomes the chosen backend at `start`.
  */
-export function createSelectableProvider(create: (requested: string | undefined) => AgentProvider): AgentProvider {
+export function createSelectableProvider(create: (start: SessionStartEvent) => AgentProvider): AgentProvider {
   let chosen: AgentProvider | undefined;
   return {
     async start(event: SessionStartEvent, context) {
-      chosen = create(event.voiceProvider);
+      chosen = create(event);
       await chosen.start(event, context);
     },
     startAudio: async () => chosen?.startAudio(),

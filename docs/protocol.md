@@ -191,6 +191,7 @@ First message. The fields that matter for an app or a website:
 | `memory`           | object            | The last `session.memory` event, echoed back when you restart a session.                       |
 | `protocol`         | integer           | The protocol version your client speaks. See [Versions](#versions).                            |
 | `resume`           | string            | The `resume` of an earlier `session.started`, when reconnecting. See [Resuming](#resuming).    |
+| `modality`         | string            | `"text"` for a [text chat](#text-chats). Absent or `"voice"`: a voice session.                 |
 
 Fields for QA and telemetry, all optional strings of at most 40 to 160 bytes without control characters: `testerId`,
 `testerRegion`, `testingCampaignId`, `testingTestCaseId`, `testingRunId`, `testingAssignmentId`, `appVersion`,
@@ -242,8 +243,31 @@ transcript and the assistant answers aloud.
 ```
 
 `text` must be non-empty after trimming and at most 2000 characters. When the backend does not accept typed turns, the
-relay answers with an `error` event. Doubao and the original helmet demo do not accept them; every other backend does.
-`session.started.capabilities.textInput` tells you in advance; it is absent on relays older than typed input.
+relay answers with an `error` event. In a voice session Doubao and the original helmet demo do not accept them; every
+other backend does. `session.started.capabilities.textInput` tells you in advance; it is absent on relays older than
+typed input. A [text chat](#text-chats) takes typed turns whatever the voice backend is.
+
+### Text chats
+
+A session without any audio, for when talking is inconvenient. Typed turns are answered in writing by a chat model, and
+no voice backend is opened, so it works on a relay whose voice backend takes no typed turns.
+
+```json
+{ "type": "session.start", "sampleRate": 16000, "channels": 1, "modality": "text" }
+```
+
+- `GET /health` says `"textChat": true` when the relay has a chat model for it (`TEXT_LLM_*`, see
+  [configuration](configuration.md)). The field is absent on older relays.
+- `session.started` carries `"modality": "text"` when the session is one. Without it the relay did not honor the request
+  and started a voice session: close it, unless that is what you want.
+- Send `text.input` events, and `image.input` where `capabilities.imageInput` is true. The answer arrives as
+  [transcripts](#transcripts): partial ones while it is written, then the final one. There are no audio frames, and
+  `useBrowserSpeech` is never true. `audio.start` is an error.
+- Tools, device commands, memory and guardrails work as in a voice session. The last 40 turns are kept for
+  [resuming](#resuming) with every device preset, not only `app`.
+- At most 20 typed turns a minute for one user (or one address, without sign-in), over all their connections; more are answered with an `error` event. A text chat uses no voice minutes, but a user
+  whose minutes are used up is still refused at connect.
+- Phone calls, the public demo and Max Cloud projects do not have text chats.
 
 ### image.input
 
@@ -509,7 +533,7 @@ new session with the conversation so far, and with the agent it was with, and do
 - It only works for the same user (the signed-in account, or the `userId` of the session token) on the same deployment.
 - Send it only on a reconnect. To start a new conversation, leave it out.
 - The state is kept in the relay's memory for 10 minutes after the last turn, holds the last 40 turns of at most 600
-  characters, and exists only for `app` assistants. It is lost when the relay restarts. Details and limits are in
+  characters, and exists only for `app` assistants and [text chats](#text-chats). It is lost when the relay restarts. Details and limits are in
   [running a conversation](conversations.md#carrying-a-conversation-across-a-dropped-connection).
 
 ### session.ended

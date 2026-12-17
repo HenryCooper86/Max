@@ -192,6 +192,7 @@ const MAX_CLIENT_JSON_BYTES = 256 * 1024;
 const MAX_CLIENT_AUDIO_BYTES = 32 * 1024;
 const VOICE_GENDERS = new Set(["female", "male"]);
 const VOICE_PERSONALITIES = new Set<string>(VOICE_STYLE_IDS);
+const SESSION_MODALITIES = new Set(["voice", "text"]);
 const RIDE_MODES = new Set(["ride", "stop", "navigation", "emergency"]);
 const DEMO_SCENARIOS = new Set(["commute", "wind", "fuel", "group", "emergency", "adas", "crash"]);
 const MEMORY_LANGUAGES = new Set(["zh", "en"]);
@@ -747,6 +748,7 @@ export function parseClientEvent(data: RawData): ClientEvent {
     if (audio) value.audio = audio;
     else delete value.audio;
   }
+  assertOptionalEnum(value.modality, SESSION_MODALITIES, "modality");
   assertOptionalEnum(value.rideMode, RIDE_MODES, "rideMode");
   assertOptionalEnum(value.scenario, DEMO_SCENARIOS, "scenario");
   assertOptionalTesterId(value.testerId);

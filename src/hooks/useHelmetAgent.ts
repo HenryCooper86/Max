@@ -14,6 +14,7 @@ import {
   type AudioPlan,
   type ConnectionState,
   type ProviderCapabilities,
+  type SessionModality,
   type VoiceEqualizer,
   type VoiceEqualizerOptions,
   type VoicePersonality
@@ -83,6 +84,7 @@ import type {
 } from "../types";
 import { useAudioPlayback } from "./useAudioPlayback";
 import { displayedMetricLatency } from "../lib/metric-latency";
+import { CHAT_IDLE_GRACE_MS, CHAT_MAX_CHARS, turnWaiting, type ChatTurn } from "../lib/text-chat";
 import { useMicCapture } from "./useMicCapture";
 
 const storedSettings = loadStoredSettings();
@@ -266,6 +268,49 @@ export function useHelmetAgent() {
 
   const [starting, setStarting] = useState(false);
 
+  // Text chat: the same socket and session code, started with `modality: "text"`. Nothing here is a voice
+  // session, so none of the voice state (connected, connectionState, turnState) is touched by it.
+  /** The socket in `socketRef` is a text chat. */
+  const textModeRef = useRef(false);
+  /** The text chat's relay session has started (`session.started` with `modality: "text"`). */
+  const textReadyRef = useRef(false);
+  const [textConnected, setTextConnected] = useState(false);
+  const [chatTurn, setChatTurnState] = useState<ChatTurn | null>(null);
+  const chatTurnRef = useRef<ChatTurn | null>(null);
+  const chatKeyRef = useRef(0);
+  const [chatNotice, setChatNotice] = useState<VoiceNotice | null>(null);
+  /** Turns that failed, each with its own retry. Nothing a rider typed is dropped because another message followed. */
+  const [chatFailed, setChatFailedState] = useState<ChatTurn[]>([]);
+  const chatFailedRef = useRef<ChatTurn[]>([]);
+  /** Text the relay never took, waiting to go back in front of the composer's draft. */
+  const unsentRef = useRef<string[]>([]);
+  const [unsentSeq, setUnsentSeq] = useState(0);
+  /** An assistant line has come for the turn that is waiting. */
+  const replyTextRef = useRef(false);
+  /** The failed turn that failed because the relay said `ready` with no answer: a late answer takes it back. */
+  const readyFailedKeyRef = useRef<number | null>(null);
+  /** What the running voice session can do, apart from the `/health` of the default backend. */
+  const [sessionCapabilities, setSessionCapabilities] = useState<ProviderCapabilities | null>(null);
+  const sessionCapabilitiesRef = useRef<ProviderCapabilities | null>(null);
+  const endChatRef = useRef<() => void>(() => {});
+  const chatOpenRef = useRef(false);
+  const chatIdleTimerRef = useRef<number | null>(null);
+  const textOpenTimerRef = useRef<number | null>(null);
+  const [speakingId, setSpeakingId] = useState<number | null>(null);
+  const speakingRef = useRef<number | null>(null);
+  const setSessionCaps = useCallback((next: ProviderCapabilities | null) => {
+    sessionCapabilitiesRef.current = next;
+    setSessionCapabilities(next);
+  }, []);
+  const setChatFailed = useCallback((next: ChatTurn[]) => {
+    chatFailedRef.current = next.slice(-20);
+    setChatFailedState(chatFailedRef.current);
+  }, []);
+  const setChatTurn = useCallback((next: ChatTurn | null) => {
+    chatTurnRef.current = next;
+    setChatTurnState(next);
+  }, []);
+
   const socketRef = useRef<AgentSocket | null>(null);
   const transmittingRef = useRef(false);
   // Mic frames are accepted only after the relay confirms the upstream
@@ -279,7 +324,7 @@ export function useHelmetAgent() {
   const intentionalCloseRef = useRef(false);
   const reconnectAttemptsRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
-  const connectRef = useRef<(resume?: boolean) => void>(() => {});
+  const connectRef = useRef<(resume?: boolean, text?: boolean) => void>(() => {});
   const isLiveRef = useRef(false);
   const voiceGenderRef = useRef<VoiceGender>(storedSettings.voiceGender ?? "female");
   const voicePersonalityRef = useRef<VoicePersonality | undefined>(storedSettings.voiceStyle);
@@ -351,6 +396,7 @@ export function useHelmetAgent() {
     stopAgentSpeech,
     dropReplyAudio,
     speak,
+    readAloud,
     speakWarning,
     ensurePlaybackContext,
     closePlayback,
@@ -466,6 +512,8 @@ export function useHelmetAgent() {
   const selectTranscriptOwner = useCallback((userId: string | null) => {
     if (transcriptOwnerRef.current === userId) return;
     transcriptOwnerRef.current = userId;
+    // Another account never sees this one's chat: its text chat, failed turns and unsent text end here.
+    endChatRef.current();
     const restored = userId ? loadStoredTranscript(userId) : [];
     transcriptTurnRef.current = restored.at(-1)?.id ?? 0;
     // The carried-over destination and intent belong to the account that made
@@ -691,21 +739,135 @@ export function useHelmetAgent() {
     };
   }, [attachMicrophone, sendAudioStart, stopMic]);
 
+  /** A waiting chat turn that cannot go on: shown as failed, with a tap to retry. */
+  const failChatTurn = useCallback(() => {
+    const turn = chatTurnRef.current;
+    if (!turn) return;
+    setChatTurn(null);
+    setChatFailed([
+      ...chatFailedRef.current,
+      { ...turn, phase: "failed", failure: turn.phase === "echoed" ? "interrupted" : "notSent" }
+    ]);
+  }, [setChatFailed, setChatTurn]);
+
+  /** Gives a turn the relay never took back to the composer, so nothing the rider typed is lost. */
+  const restoreChatDraft = useCallback(() => {
+    const turn = chatTurnRef.current;
+    if (!turn) return;
+    if (turn.phase === "echoed") {
+      failChatTurn();
+      return;
+    }
+    setChatTurn(null);
+    unsentRef.current.push(turn.text);
+    setUnsentSeq((count) => count + 1);
+  }, [failChatTurn, setChatTurn]);
+
+  /** The text handed back to the composer, to go in front of whatever is typed there. */
+  const takeUnsentDraft = useCallback((): string => {
+    const text = unsentRef.current.join("\n");
+    unsentRef.current = [];
+    return text;
+  }, []);
+
+  const clearTextTimers = useCallback(() => {
+    if (chatIdleTimerRef.current !== null) window.clearTimeout(chatIdleTimerRef.current);
+    if (textOpenTimerRef.current !== null) window.clearTimeout(textOpenTimerRef.current);
+    chatIdleTimerRef.current = null;
+    textOpenTimerRef.current = null;
+  }, []);
+
+  /** Closes the text chat, if one is open. `keepResume`: the next one carries the conversation on. */
+  const closeTextChat = useCallback(
+    (keepResume = false) => {
+      clearTextTimers();
+      const socket = socketRef.current;
+      if (textModeRef.current && socket) {
+        intentionalCloseRef.current = true;
+        socketRef.current = null;
+        socket.close();
+        navController.reset();
+        setNavState({ phase: "idle" });
+        if (!keepResume) resumeIdRef.current = null;
+        failChatTurn();
+      }
+      textModeRef.current = false;
+      textReadyRef.current = false;
+      setTextConnected(false);
+    },
+    [clearTextTimers, failChatTurn, navController]
+  );
+
+  /** Ends the conversation: the text chat, its resume id, every waiting or failed turn, the notice and the speech. */
+  const endChat = useCallback(() => {
+    closeTextChat(false);
+    // The conversation a text chat would carry on is over; a running voice session keeps its own.
+    if (!socketRef.current) resumeIdRef.current = null;
+    setChatTurn(null);
+    setChatFailed([]);
+    unsentRef.current = [];
+    readyFailedKeyRef.current = null;
+    setChatNotice(null);
+    if (speakingRef.current !== null) stopAgentSpeech(false);
+    speakingRef.current = null;
+    setSpeakingId(null);
+  }, [closeTextChat, setChatFailed, setChatTurn, stopAgentSpeech]);
+  useEffect(() => {
+    endChatRef.current = endChat;
+  }, [endChat]);
+
+  /** The text chat stays open only while Chat is showing and the page is in front, plus a short grace. */
+  const evaluateChatIdle = useCallback(() => {
+    if (!textModeRef.current || !socketRef.current) return;
+    const inFront = chatOpenRef.current && !(typeof document !== "undefined" && document.hidden);
+    if (inFront) {
+      if (chatIdleTimerRef.current !== null) window.clearTimeout(chatIdleTimerRef.current);
+      chatIdleTimerRef.current = null;
+      return;
+    }
+    if (chatIdleTimerRef.current !== null) return;
+    chatIdleTimerRef.current = window.setTimeout(() => {
+      chatIdleTimerRef.current = null;
+      closeTextChat(true);
+    }, CHAT_IDLE_GRACE_MS);
+  }, [closeTextChat]);
+
+  const setChatOpen = useCallback(
+    (open: boolean) => {
+      chatOpenRef.current = open;
+      // Reading aloud belongs to the open Chat.
+      if (!open && speakingRef.current !== null) {
+        speakingRef.current = null;
+        setSpeakingId(null);
+        stopAgentSpeech(false);
+      }
+      evaluateChatIdle();
+    },
+    [evaluateChatIdle, stopAgentSpeech]
+  );
+
+  useEffect(() => {
+    document.addEventListener("visibilitychange", evaluateChatIdle);
+    return () => document.removeEventListener("visibilitychange", evaluateChatIdle);
+  }, [evaluateChatIdle]);
+
   const connect = useCallback(
-    (resume = false) => {
+    (resume = false, text = false) => {
       const existing = socketRef.current;
       if (existing && (existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING)) {
         return;
       }
       intentionalCloseRef.current = false;
+      const isText = text;
       // Only a reconnect after a drop carries the conversation on; a start the
       // rider asked for (or a settings restart) begins a new one.
       if (!resume) resumeIdRef.current = null;
       const resumeId = resume ? resumeIdRef.current : null;
-      setConnectionState("connecting");
+      if (!isText) setConnectionState("connecting");
 
       const failedAt = webRtcFailedAtRef.current;
       const webRtc =
+        !isText &&
         transportRef.current === "webrtc" &&
         webRtcOfferedRef.current !== false &&
         (failedAt === null || Date.now() - failedAt >= WEBRTC_RETRY_AFTER_MS);
@@ -719,10 +881,29 @@ export function useHelmetAgent() {
           : undefined
       );
       // Open already when a settings change or a reconnect replaces a live session.
-      attachMicrophone(socket);
+      if (!isText) attachMicrophone(socket);
       socket.binaryType = "arraybuffer";
       socketRef.current = socket;
+      textModeRef.current = isText;
+      textReadyRef.current = false;
       providerReadyRef.current = false;
+      if (isText) {
+        // A chat that never starts is not left waiting: its turn is shown as not sent.
+        if (textOpenTimerRef.current !== null) window.clearTimeout(textOpenTimerRef.current);
+        textOpenTimerRef.current = window.setTimeout(() => {
+          textOpenTimerRef.current = null;
+          if (socketRef.current !== socket || textReadyRef.current) return;
+          intentionalCloseRef.current = true;
+          socketRef.current = null;
+          textModeRef.current = false;
+          setTextConnected(false);
+          socket.close();
+          navController.reset();
+          setNavState({ phase: "idle" });
+          failChatTurn();
+          setChatNotice({ kind: "error", key: "chat.notice.connectFailed" });
+        }, OPEN_TIMEOUT_MS);
+      }
       // Each session announces its own plan.
       bargeInModeRef.current = "relay";
 
@@ -742,6 +923,49 @@ export function useHelmetAgent() {
         confirmedAtOnce = false;
       };
 
+      /** The text chat's socket closed. Only a turn still waiting for its answer is worth a word. */
+      const closedTextChat = (code: number) => {
+        clearTextTimers();
+        textReadyRef.current = false;
+        textModeRef.current = false;
+        socketRef.current = null;
+        setTextConnected(false);
+        navController.reset();
+        setNavState({ phase: "idle" });
+        if (intentionalCloseRef.current) return;
+        const turn = chatTurnRef.current;
+        if (code === UNAUTHORIZED_CLOSE_CODE || code === USAGE_LIMIT_CLOSE_CODE) {
+          resumeIdRef.current = null;
+          restoreChatDraft();
+          if (code === UNAUTHORIZED_CLOSE_CODE) setAuthRejections((count) => count + 1);
+          setChatNotice((current) =>
+            current && "text" in current
+              ? current
+              : {
+                  kind: "error",
+                  key: code === USAGE_LIMIT_CLOSE_CODE ? "voice.notice.usageLimit" : "voice.notice.sessionExpired"
+                }
+          );
+          return;
+        }
+        // An idle close, or any drop with nothing waiting, is just "not connected": the next send reconnects
+        // and carries the conversation on.
+        if (!turn || !turnWaiting(turn)) return;
+        // Its words were shown back, so the relay has the turn: sending it again could ask twice.
+        if (turn.phase === "echoed") {
+          failChatTurn();
+          return;
+        }
+        if (turn.retried) {
+          failChatTurn();
+          setChatNotice({ kind: "error", key: "chat.notice.connectFailed" });
+          return;
+        }
+        // Not echoed, so it may not have arrived: one reconnect, and the turn goes out again only from there.
+        setChatTurn({ ...turn, phase: "connecting", retried: true });
+        connectRef.current(true, true);
+      };
+
       socket.addEventListener("open", () => {
         reconnectAttemptsRef.current = 0;
         // A pending backoff retry is moot once a connection is open.
@@ -749,13 +973,17 @@ export function useHelmetAgent() {
           window.clearTimeout(reconnectTimerRef.current);
           reconnectTimerRef.current = null;
         }
-        setConnected(true);
-        setSessionTransport(socketTransport(socket));
-        setConnectionState("relay");
-        // Only turns from THIS relay session are flaggable: the relay matches
-        // turn.feedback against its current session transcript, so flagging a
-        // restored/previous-session turn could tag the wrong turn.
-        setFeedbackFloorId(transcriptTurnRef.current);
+        if (isText) {
+          setTextConnected(true);
+        } else {
+          setConnected(true);
+          setSessionTransport(socketTransport(socket));
+          setConnectionState("relay");
+          // Only turns from THIS relay session are flaggable: the relay matches
+          // turn.feedback against its current session transcript, so flagging a
+          // restored/previous-session turn could tag the wrong turn.
+          setFeedbackFloorId(transcriptTurnRef.current);
+        }
         const location = locationRef.current;
         relayLocationRef.current = location;
         const sessionEqualizer = equalizerForSession(
@@ -770,7 +998,10 @@ export function useHelmetAgent() {
             channels: 1,
             // What the browser is already doing to the microphone, when it has
             // told us (see docs/audio/contract.md). Left out until it has.
-            ...deviceAudioDeclaration(audioProcessingRef.current),
+            // A text chat has no microphone.
+            ...(isText
+              ? { modality: "text" satisfies SessionModality }
+              : deviceAudioDeclaration(audioProcessingRef.current)),
             // Mid-edit (field cleared) the last real id keeps stats continuity.
             testerId: testerIdRef.current || lastNonEmptyTesterIdRef.current,
             testerRegion: testerRegionLabel(),
@@ -798,6 +1029,7 @@ export function useHelmetAgent() {
         );
         // The guided tour and audio stream live in the provider instance, so a
         // fresh session must be told about both again.
+        if (isText) return;
         if (guidedDemoRef.current) socket.send(JSON.stringify({ type: "demo.guided", enabled: true }));
         if (transmittingRef.current) sendAudioStart(socket);
       });
@@ -831,11 +1063,42 @@ export function useHelmetAgent() {
             resumeIdRef.current = null;
             return;
           }
+          if (event.type === "session.started" && isText) {
+            // A relay that did not honor the text chat would have started a voice session: end it.
+            if (event.modality !== "text") {
+              clearTextTimers();
+              intentionalCloseRef.current = true;
+              socketRef.current = null;
+              textModeRef.current = false;
+              setTextConnected(false);
+              socket.close();
+              navController.reset();
+              setNavState({ phase: "idle" });
+              restoreChatDraft();
+              setChatNotice({ kind: "error", key: "chat.notice.unavailable" });
+              return;
+            }
+            textReadyRef.current = true;
+            if (textOpenTimerRef.current !== null) window.clearTimeout(textOpenTimerRef.current);
+            textOpenTimerRef.current = null;
+            resumeIdRef.current = event.resume ?? null;
+            endedReasonRef.current = null;
+            setChatNotice(null);
+            // The turn that asked for this connection goes out now, once.
+            const waiting = chatTurnRef.current;
+            if (waiting?.phase === "connecting") {
+              setChatTurn({ ...waiting, phase: "sent" });
+              socket.send(JSON.stringify({ type: "text.input", text: waiting.text }));
+            }
+            evaluateChatIdle();
+            return;
+          }
           if (event.type === "session.started") {
             providerReadyRef.current = true;
             setProvider(event.provider);
             setSessionProvider(event.provider);
             setCapabilities(event.capabilities);
+            setSessionCaps(event.capabilities);
             // Over WebRTC the relay drops the rest of the reply as it says `hearing`: nothing is left to confirm.
             bargeInModeRef.current = socketTransport(socket) === "webrtc" ? "relay" : (event.audio?.bargeIn ?? "relay");
             isLiveRef.current = event.mode !== "mock";
@@ -844,10 +1107,23 @@ export function useHelmetAgent() {
             resumeIdRef.current = event.resume ?? null;
             setNotice(null);
           }
-          if (event.type === "connection") {
+          if (event.type === "connection" && !isText) {
             setConnectionState(event.state);
           }
-          if (event.type === "status") {
+          if (event.type === "status" && isText && event.state === "ready") {
+            // The relay is done with the turn. An echoed turn with no assistant line is an empty answer: the
+            // composer must not wait for it for ever. A `ready` before the echo (or at session start) is not about it.
+            const waiting = chatTurnRef.current;
+            if (waiting?.phase === "echoed") {
+              if (replyTextRef.current) {
+                setChatTurn(null);
+              } else {
+                readyFailedKeyRef.current = waiting.key;
+                failChatTurn();
+              }
+            }
+          }
+          if (event.type === "status" && !isText) {
             if (event.state === "hearing") {
               // A reply the relay cut itself has no wearer's voice behind it to
               // confirm: stop now, whatever the plan says.
@@ -863,7 +1139,27 @@ export function useHelmetAgent() {
             // The user's words cut nothing: `hearing` did when the speech began, and by now what plays may be the
             // answer to them.
             pushTranscript(event.speaker, event.text, event.final !== false, event.turnId, event.deliveryId);
-            if (event.speaker === "agent" && (event.useBrowserSpeech ?? event.final !== false)) {
+            // The relay showing the typed words back means it has the turn; its answer finishes the wait.
+            const waiting = chatTurnRef.current;
+            if (event.speaker === "agent") {
+              replyTextRef.current = true;
+              // An answer that came after `ready` already marked its turn failed: it was not failed after all.
+              if (readyFailedKeyRef.current !== null) {
+                const key = readyFailedKeyRef.current;
+                readyFailedKeyRef.current = null;
+                setChatFailed(chatFailedRef.current.filter((turn) => turn.key !== key));
+              }
+            }
+            if (waiting && event.final !== false) {
+              if (event.speaker === "rider" && waiting.phase !== "echoed") {
+                replyTextRef.current = false;
+                readyFailedKeyRef.current = null;
+                setChatTurn({ ...waiting, phase: "echoed" });
+              }
+              if (event.speaker === "agent") setChatTurn(null);
+            }
+            // Nothing is spoken on its own in a text chat; the rider taps a message to hear it.
+            if (!isText && event.speaker === "agent" && (event.useBrowserSpeech ?? event.final !== false)) {
               const spoken = spokenDeliveryIdsRef.current;
               if (!spoken.has(event.deliveryId)) {
                 spoken.add(event.deliveryId);
@@ -878,22 +1174,24 @@ export function useHelmetAgent() {
           if (event.type === "hazard.alert") {
             // Proactive ADAS warning: cut any in-progress agent speech so the
             // alert is heard immediately, speak it, then surface it and auto-dismiss.
-            if (event.interrupt) {
+            if (event.interrupt && !isText) {
               stopAgentSpeech();
               // After `hearing` the relay has dropped the reply itself; here it goes on sending it.
               if (socket instanceof RtcFirstSocket) socket.clearSpeech();
             }
-            void speakWarning(`${event.message} ${event.advice}`, { language: sessionLanguageRef.current }).then(
-              (result) => {
-                if (socketRef.current === socket && result === "unavailable") {
-                  setNotice({ kind: "error", key: "voice.notice.safetyTone", passing: true });
+            if (!isText) {
+              void speakWarning(`${event.message} ${event.advice}`, { language: sessionLanguageRef.current }).then(
+                (result) => {
+                  if (socketRef.current === socket && result === "unavailable") {
+                    setNotice({ kind: "error", key: "voice.notice.safetyTone", passing: true });
+                  }
                 }
-              }
-            );
+              );
+            }
             // Only status events (gated on transmittingRef) ever map turnState
             // back, so don't set "speaking" when hands-free is off — it would
             // stick until the next mic toggle.
-            if (transmittingRef.current) setTurnState("speaking");
+            if (transmittingRef.current && !isText) setTurnState("speaking");
             // A non-numeric TTC would make the auto-dismiss timeout NaN, which
             // fires immediately — flashing the safety banner for one frame.
             const ttcSeconds = Number.isFinite(event.ttcSeconds) ? event.ttcSeconds : 6;
@@ -976,7 +1274,17 @@ export function useHelmetAgent() {
             });
           }
           if (event.type === "device.command") {
-            if (event.action === "music.control") {
+            if (isText && event.action !== "music.control") {
+              // A text chat has no route to guide and no screen of a phone's: say so at once.
+              socket.send(
+                JSON.stringify({
+                  type: "device.result",
+                  commandId: event.commandId,
+                  status: "unsupported",
+                  reason: "text.chat"
+                })
+              );
+            } else if (event.action === "music.control") {
               const control = event.args.control;
               if (["play", "pause", "next", "previous"].includes(String(control))) {
                 void musicController
@@ -1000,12 +1308,17 @@ export function useHelmetAgent() {
               navController.handleDeviceCommand(event);
             }
           }
-          if (event.type === "nav.route" || event.type === "nav.error") {
+          if (!isText && (event.type === "nav.route" || event.type === "nav.error")) {
             navController.handleAgentEvent(event);
           }
           // Most of the relay's errors are about one request, and the conversation goes on. One that
           // ends it is followed by a close, which decides what stays on screen.
-          if (event.type === "error") setNotice({ kind: "error", text: event.message, passing: true });
+          if (event.type === "error") {
+            // The turn it answers is over, and the message asks the rider to send again: it can be retried.
+            if (chatTurnRef.current) failChatTurn();
+            if (isText) setChatNotice({ kind: "error", text: event.message });
+            else setNotice({ kind: "error", text: event.message, passing: true });
+          }
         } catch {
           // A message this client cannot handle is dropped; the next one still counts.
         }
@@ -1014,6 +1327,13 @@ export function useHelmetAgent() {
       socket.addEventListener("close", (event) => {
         // Ignore a socket already superseded by a newer one (e.g. a restart).
         if (socketRef.current !== socket) return;
+        if (isText) {
+          closedTextChat(event.code);
+          return;
+        }
+        // A typed turn waiting on a voice session that is gone is not answered by the next one.
+        if (turnWaiting(chatTurnRef.current)) failChatTurn();
+        setSessionCaps(null);
         // Speech still buffered would play on with nobody able to interrupt it: no `hearing` can come any more.
         // After a goodbye, and the close the relay follows it with, it is heard out.
         if (!intentionalCloseRef.current && event.code !== IDLE_CLOSE_CODE) dropReplyAudio();
@@ -1072,7 +1392,7 @@ export function useHelmetAgent() {
       socket.addEventListener("error", () => {
         // Ignore a socket already superseded by a newer one (e.g. a restart);
         // its abort error would otherwise flip the fresh session to "degraded".
-        if (socketRef.current !== socket) return;
+        if (socketRef.current !== socket || isText) return;
         setConnectionState("degraded");
       });
     },
@@ -1092,7 +1412,14 @@ export function useHelmetAgent() {
       speakWarning,
       stopAgentSpeech,
       dropReplyAudio,
-      stopMic
+      stopMic,
+      clearTextTimers,
+      evaluateChatIdle,
+      failChatTurn,
+      restoreChatDraft,
+      setChatTurn,
+      setChatFailed,
+      setSessionCaps
     ]
   );
 
@@ -1112,10 +1439,16 @@ export function useHelmetAgent() {
   const restartSession = useCallback(() => {
     // Any restart carries the latest equaliser too; a pending one is moot.
     cancelEqualizerRestart();
+    // A text chat has no voice settings to pick up: it ends, and the next message starts a new one.
+    if (textModeRef.current && socketRef.current) {
+      closeTextChat(false);
+      return;
+    }
     if (!socketRef.current) {
       // A reconnect may be waiting out its backoff with no socket open. A live session would start a new
-      // conversation on this change, so the reconnect must not carry the old one on under new settings.
-      if (reconnectTimerRef.current) resumeIdRef.current = null;
+      // conversation on this change, so the reconnect must not carry the old one on under new settings; nor may
+      // the next text chat carry on one that ran on the old backend.
+      resumeIdRef.current = null;
       return;
     }
     // The old socket's close event is ignored once connect() replaces it.
@@ -1124,7 +1457,7 @@ export function useHelmetAgent() {
     setNavState({ phase: "idle" });
     socketRef.current.close();
     connect();
-  }, [cancelEqualizerRestart, connect, navController]);
+  }, [cancelEqualizerRestart, closeTextChat, connect, navController]);
 
   // Switching the app's language mid-session restarts it, like a new voice,
   // so the assistant changes language too.
@@ -1438,10 +1771,131 @@ export function useHelmetAgent() {
     }
   }, [connect]);
 
+  /** Ends a voice socket that is still warm after hands-free stopped: a typed message must not be answered aloud. */
+  const dropWarmVoiceSocket = useCallback(() => {
+    const socket = socketRef.current;
+    if (!socket || textModeRef.current) return;
+    intentionalCloseRef.current = true;
+    if (reconnectTimerRef.current) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    reconnectAttemptsRef.current = 0;
+    navController.reset();
+    setNavState({ phase: "idle" });
+    socketRef.current = null;
+    socket.close();
+    resumeIdRef.current = null;
+    providerReadyRef.current = false;
+    setSessionCaps(null);
+    setConnected(false);
+    setConnectionState("offline");
+  }, [navController, setSessionCaps]);
+
+  /**
+   * Sends a typed message. While hands-free runs it is a typed turn in that session; otherwise it goes to a silent
+   * text chat, which is connected first if need be, and the turn goes out once the relay has started it.
+   * @returns false when nothing was taken (empty, another turn still waiting, or the session cannot take it).
+   */
+  const sendChat = useCallback(
+    (raw: string): boolean => {
+      const text = raw.trim().slice(0, CHAT_MAX_CHARS);
+      if (!text) return false;
+      if (turnWaiting(chatTurnRef.current)) return false;
+      // A reply that was cut off is let go with the next message: under the newest answer its line would read as
+      // that answer's. A message that was never sent stays, being nowhere else.
+      const moveOn = () => {
+        setChatNotice(null);
+        const unsent = chatFailedRef.current.filter((turn) => turn.failure !== "interrupted");
+        if (unsent.length < chatFailedRef.current.length) setChatFailed(unsent);
+      };
+      const voiceRunning = startingRef.current || transmittingRef.current;
+      if (voiceRunning) {
+        const socket = socketRef.current;
+        if (
+          !socket ||
+          socket.readyState !== WebSocket.OPEN ||
+          textModeRef.current ||
+          !providerReadyRef.current ||
+          sessionCapabilitiesRef.current?.textInput !== true
+        ) {
+          return false;
+        }
+        moveOn();
+        setChatTurn({ key: ++chatKeyRef.current, text, phase: "sent" });
+        socket.send(JSON.stringify({ type: "text.input", text }));
+        return true;
+      }
+      moveOn();
+      const turn: ChatTurn = { key: ++chatKeyRef.current, text, phase: "connecting" };
+      replyTextRef.current = false;
+      dropWarmVoiceSocket();
+      const socket = socketRef.current;
+      if (socket && textModeRef.current) {
+        // The chat is already open: straight out when it has started, or with the start still under way.
+        if (textReadyRef.current && socket.readyState === WebSocket.OPEN) {
+          setChatTurn({ ...turn, phase: "sent" });
+          socket.send(JSON.stringify({ type: "text.input", text }));
+        } else {
+          setChatTurn(turn);
+        }
+        return true;
+      }
+      setChatTurn(turn);
+      connect(true, true);
+      return true;
+    },
+    [connect, dropWarmVoiceSocket, setChatFailed, setChatTurn]
+  );
+
+  /** Sends a failed turn's words again, as a new turn the rider asked for. The others stay as they are. */
+  const retryChat = useCallback(
+    (key: number) => {
+      const turn = chatFailedRef.current.find((failed) => failed.key === key);
+      if (!turn || !sendChat(turn.text)) return false;
+      setChatFailed(chatFailedRef.current.filter((failed) => failed.key !== key));
+      return true;
+    },
+    [sendChat, setChatFailed]
+  );
+
+  /** "Clear chat": the history on this device goes, and so does the conversation the assistant would answer from. */
+  const clearChat = useCallback(() => {
+    endChat();
+    sessionMemoryRef.current = DEFAULT_MEMORY;
+    setSessionMemory(DEFAULT_MEMORY);
+    clearTranscript();
+  }, [clearTranscript, endChat]);
+
+  /** Reads one message aloud with the browser's own voice; the same call again stops it. Never automatic. */
+  const toggleReadAloud = useCallback(
+    (id: number, text: string) => {
+      if (speakingRef.current === id) {
+        speakingRef.current = null;
+        setSpeakingId(null);
+        stopAgentSpeech(false);
+        return;
+      }
+      speakingRef.current = id;
+      setSpeakingId(id);
+      readAloud(text, () => {
+        if (speakingRef.current !== id) return;
+        speakingRef.current = null;
+        setSpeakingId(null);
+      });
+    },
+    [readAloud, stopAgentSpeech]
+  );
+
   // Start the hands-free session: grab geolocation (for live weather), open the
   // relay, and stream the mic continuously — Doubao's VAD handles turn-taking.
   const startMic = useCallback(async () => {
     if (startingRef.current) return; // a start is already in flight
+    // One /agent socket at a time: a text chat ends before the voice session opens.
+    closeTextChat(false);
+    if (speakingRef.current !== null) stopAgentSpeech(false);
+    speakingRef.current = null;
+    setSpeakingId(null);
     startingRef.current = true;
     setStarting(true);
     setNotice(null);
@@ -1518,6 +1972,7 @@ export function useHelmetAgent() {
       socketRef.current = null;
       providerReadyRef.current = false;
       failedSocket?.close();
+      setSessionCaps(null);
       // Over WebRTC it was opened first. Nothing is listening, so the browser should not say that something is.
       releaseMic();
       resetFrameWindow();
@@ -1553,7 +2008,9 @@ export function useHelmetAgent() {
     setPacketStats,
     setTrackEnabled,
     stopAgentSpeech,
-    waitForSocket
+    waitForSocket,
+    closeTextChat,
+    setSessionCaps
   ]);
 
   const disconnect = useCallback(() => {
@@ -1589,11 +2046,35 @@ export function useHelmetAgent() {
     socketRef.current = null;
     resumeIdRef.current = null;
     providerReadyRef.current = false;
+    clearTextTimers();
+    textModeRef.current = false;
+    textReadyRef.current = false;
+    setTextConnected(false);
+    setChatTurn(null);
+    setChatFailed([]);
+    unsentRef.current = [];
+    readyFailedKeyRef.current = null;
+    setChatNotice(null);
+    setSessionCaps(null);
+    speakingRef.current = null;
+    setSpeakingId(null);
     setConnected(false);
     setConnectionState("offline");
     setTurnState("idle");
     setNotice(null);
-  }, [cancelEqualizerRestart, closePlayback, navController, releaseMic, stopAgentSpeech, stopMic, stopNavDemo]);
+  }, [
+    cancelEqualizerRestart,
+    clearTextTimers,
+    closePlayback,
+    navController,
+    releaseMic,
+    setChatFailed,
+    setChatTurn,
+    setSessionCaps,
+    stopAgentSpeech,
+    stopMic,
+    stopNavDemo
+  ]);
 
   useEffect(() => () => disconnect(), [disconnect]);
 
@@ -1751,6 +2232,22 @@ export function useHelmetAgent() {
     setGuidedDemo,
     selectTranscriptOwner,
     clearTranscript,
+    /** A silent text chat is connected (never a voice session). */
+    textConnected,
+    /** The one typed turn waiting for its answer, or failed. */
+    chatTurn,
+    chatFailed,
+    chatNotice,
+    unsentSeq,
+    takeUnsentDraft,
+    /** What the running voice session can do (null with none); `capabilities` is the default backend's `/health`. */
+    sessionCapabilities: connected ? sessionCapabilities : null,
+    clearChat,
+    speakingId,
+    sendChat,
+    retryChat,
+    setChatOpen,
+    toggleReadAloud,
     sendTurnFeedback,
     canFlagTurn,
     refreshHealth,

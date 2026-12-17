@@ -55,6 +55,9 @@ enum HudMetrics {
 struct HudLayoutInputs: Equatable {
     let captionsRequested: Bool
     let handsFreeActive: Bool
+    /// The keyboard is up over the chat: the card must stay (it holds the field being typed in), so the
+    /// helmet gives way to its minimum and the card takes the room.
+    var typing = false
 
     /// The mute utility is distinct from the session Button and only exists
     /// for a real active session. It alters the minimum utility space because
@@ -110,13 +113,15 @@ func hudDeterministicAllocation(
 
     switch layout {
     case .portrait:
-        let helmet = min(
-            HudMetrics.helmetMaxDiameter,
-            max(HudMetrics.helmetMinDiameter, height - HudMetrics.portraitStackGap - utilityMinimum)
-        )
+        let helmet = inputs.typing && inputs.captionsRequested
+            ? HudMetrics.helmetMinDiameter
+            : min(
+                HudMetrics.helmetMaxDiameter,
+                max(HudMetrics.helmetMinDiameter, height - HudMetrics.portraitStackGap - utilityMinimum)
+            )
         let utility = max(0, height - helmet - HudMetrics.portraitStackGap)
         let captionsVisible = inputs.captionsRequested
-            && utility >= utilityMinimum + HudMetrics.captionsMinimumRoom
+            && (inputs.typing || utility >= utilityMinimum + HudMetrics.captionsMinimumRoom)
 
         return HudDeterministicAllocation(
             helmetDiameter: helmet,
@@ -134,7 +139,7 @@ func hudDeterministicAllocation(
             max(HudMetrics.helmetMinDiameter, min(height, horizontalHelmetCap))
         )
         let captionsVisible = inputs.captionsRequested
-            && height >= utilityMinimum + HudMetrics.captionsMinimumRoom
+            && (inputs.typing || height >= utilityMinimum + HudMetrics.captionsMinimumRoom)
 
         return HudDeterministicAllocation(
             helmetDiameter: helmet,

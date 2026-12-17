@@ -33,7 +33,7 @@ import {
 import { NavigationPanel } from "./components/NavigationPanel";
 import { ProfileMenu } from "./components/ProfileMenu";
 import { VoiceNotice } from "./components/VoiceNotice";
-import { VoiceTranscript } from "./components/VoiceTranscript";
+import { VoiceTranscript, type ChatProps } from "./components/VoiceTranscript";
 import { TestingSheet } from "./components/TestingSheet";
 import { WebSettingsSheet } from "./components/WebSettingsSheet";
 import { LanguageProvider, useLanguage } from "./components/LanguageToggle";
@@ -53,6 +53,7 @@ import { resolveVisualizer } from "./lib/visualizer";
 import { applyAppearance, resolveAppearance } from "./lib/templates";
 import { deviceAssistantCopy, localized } from "./lib/i18n";
 import { voiceFaceClassName } from "./lib/voice-shell";
+import { CHAT_MOVING_KMH, composerState, isPhoneLike } from "./lib/text-chat";
 
 const OperationsWorkspace = lazy(() =>
   import("./components/admin/OperationsWorkspace").then((module) => ({ default: module.OperationsWorkspace }))
@@ -71,6 +72,8 @@ function AppContent() {
   const locationQuery = location.params.toString();
   const [surface, setSurface] = useState<AppSurface>(() => location.workspace ?? "voice");
   const [captionsOpen, setCaptionsOpen] = useState(false);
+  // What was typed and not sent. It lives here, above the sign-in screen, so a sign-in prompt does not lose it.
+  const [draft, setDraft] = useState("");
   // Settings and Testing have their own buttons on the voice screen; Administration opens from the profile menu in
   // the top-right corner. Leaving a workspace gives focus back to what opened it.
   const testingButtonRef = useRef<HTMLButtonElement>(null);
@@ -200,6 +203,24 @@ function AppContent() {
     // Only a new rejection asks for a check, not a change of user.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authRejections]);
+
+  // Chat keeps its text socket only while it is showing.
+  const { setChatOpen, unsentSeq, takeUnsentDraft } = agent;
+  useEffect(() => {
+    setChatOpen(captionsOpen && surface === "voice" && Boolean(authUser));
+  }, [captionsOpen, surface, authUser, setChatOpen]);
+  // A message the relay never took comes back to the composer.
+  useEffect(() => {
+    const handedBack = takeUnsentDraft();
+    if (handedBack) setDraft((current) => (current.trim() ? `${handedBack}\n${current}` : handedBack));
+  }, [unsentSeq, takeUnsentDraft]);
+  // Typed text is not carried over to someone else who signs in on this page.
+  const draftOwnerRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!authUser) return;
+    if (draftOwnerRef.current && draftOwnerRef.current !== authUser.id) setDraft("");
+    draftOwnerRef.current = authUser.id;
+  }, [authUser]);
 
   const [healthTimedOut, setHealthTimedOut] = useState(false);
   useEffect(() => {
@@ -389,6 +410,32 @@ function AppContent() {
 
   const sessionPhase = settingUp ? "starting" : sessionInactive ? "inactive" : undefined;
   const micLive = listening || starting;
+  // Typing is locked on a phone that is moving, as hands-free is how it is meant to be used then. Speed is only
+  // known while a voice session runs.
+  const moving = listening && agent.rideContext.speedKmh >= CHAT_MOVING_KMH && isPhoneLike();
+  const chat: ChatProps = {
+    composer: composerState({
+      voiceRunning: micLive,
+      voiceTextInput: agent.sessionCapabilities?.textInput === true,
+      relayTextChat: agent.health?.textChat === true,
+      moving
+    }),
+    draft,
+    onDraftChange: setDraft,
+    onSend: () => {
+      if (!agent.sendChat(draft)) return false;
+      setDraft("");
+      return true;
+    },
+    turn: agent.chatTurn,
+    failed: agent.chatFailed,
+    notice: agent.chatNotice,
+    onRetry: (key) => void agent.retryChat(key),
+    canSpeak: !micLive,
+    speakingId: agent.speakingId,
+    onSpeak: agent.toggleReadAloud,
+    onClear: agent.clearChat
+  };
 
   return branded(
     <main className="voiceShell">
@@ -482,7 +529,7 @@ function AppContent() {
             ) : null}
 
             {agent.musicState.visible ? <MusicPlaybackCard agent={agent} /> : null}
-            {captionsOpen ? <VoiceTranscript agent={agent} /> : null}
+            {captionsOpen ? <VoiceTranscript agent={agent} chat={chat} /> : null}
           </div>
         ) : null}
 

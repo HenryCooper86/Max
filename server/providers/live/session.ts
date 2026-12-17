@@ -114,6 +114,7 @@ import {
   type ReplyAnswers,
   type VoiceEngine
 } from "./engine";
+import { createTypedTurnLimiter } from "./text-chat";
 
 /** What a live backend contributes besides its engine. */
 export type LiveBackend = {
@@ -143,6 +144,10 @@ export type LiveSessionOptions = {
   /** The model that judges guardrail rules, and how it is reached. */
   guardrailModel?: AnalysisModel;
   guardrailRequest?: typeof fetch;
+  /** A text chat: typed turns answered in writing. No audio either way. */
+  textChat?: boolean;
+  /** Whether a text chat's user may send another turn now; without it, the session counts only its own. */
+  allowTypedTurn?: (at: number) => boolean;
 };
 
 // 20 ms of 24 kHz mono PCM16. The embedded board paces playback per WebSocket
@@ -265,6 +270,12 @@ const visionProvider = selectVisionProvider(
 );
 
 type ReplyGate = "open" | "closed" | "held";
+
+/** A text chat's lines are read, not heard: none of them asks the client to speak it. */
+function unspoken<T>(payload: T): T {
+  const event = payload as { type?: unknown; useBrowserSpeech?: unknown };
+  return event.type === "transcript" && event.useBrowserSpeech ? { ...payload, useBrowserSpeech: false } : payload;
+}
 
 /**
  * Builds the system instructions every live backend runs under. The order
@@ -493,7 +504,13 @@ export function createLiveProvider(
   const fetchWeather = options.fetchWeather ?? fetchRiderWeather;
   // Decided again in start(): a device that spots the wake word itself turns
   // the relay's own name check off for its session (see audio-contract.ts).
-  let wakeWordEnabled = options.wakeWord ?? wakeWordActive(appConfig.wakeWord, me());
+  const textChat = Boolean(options.textChat);
+  let wakeWordEnabled = !textChat && (options.wakeWord ?? wakeWordActive(appConfig.wakeWord, me()));
+  /** When the latest typed turns of a text chat came. */
+  /** The reply in hand has been reported as failed. */
+  let replyFailed = false;
+  const ownTurns = createTypedTurnLimiter();
+  const allowTypedTurn = options.allowTypedTurn ?? ((at: number) => ownTurns.allow("", at));
   /** A software assistant: no ride context, device actions or weather. */
   const general = Boolean(me().preset.general);
 
@@ -780,7 +797,8 @@ export function createLiveProvider(
 
   function send(original: unknown): void {
     if (client.readyState !== client.OPEN) return;
-    const payload = localizeOutgoing(original, speechLanguage);
+    const localized = localizeOutgoing(original, speechLanguage);
+    const payload = textChat ? unspoken(localized) : localized;
     const encoded = JSON.stringify(payload);
     telemetry?.serverEvent(payload, Buffer.byteLength(encoded));
     client.send(encoded);
@@ -913,9 +931,9 @@ export function createLiveProvider(
   function remember(speaker: HistoryTurn["speaker"], text: string): void {
     const clean = text.trim();
     if (!clean) return;
-    // A wearable's turns are not kept (see start()), but each one keeps its resume entry fresh: the agent, the
+    // A wearable's spoken turns are not kept (see start()), but each one keeps its resume entry fresh: the agent, the
     // values and the start are still there for a connection that drops ten minutes after the last turn.
-    if (!general) {
+    if (!general && !textChat) {
       saveResume();
       return;
     }
@@ -1016,8 +1034,16 @@ export function createLiveProvider(
       : `\n\n[Ending] When the user says goodbye or says they are finished, call ${END_SESSION_TOOL} to end the conversation and say one short goodbye. Never call it while the user still wants something.`;
   }
 
+  /** What a text chat changes about the rules above, which are written for speech. */
+  function writtenSection(): string {
+    if (!textChat) return "";
+    return promptsInChinese(me())
+      ? "\n\n[文字聊天] 现在是打字聊天，不是语音：用户在打字，你的回复会显示在屏幕上，不会被读出来。像发消息一样自然地写，先给答案；需要时可以比说话写得更完整，可以分行。只用纯文本，不要用 Markdown 标记。不要说“听到”“请说”，也不要让用户说话或叫你的名字。"
+      : "\n\n[Text chat] This is a typed chat, not a voice call: the user types, and your reply is shown on a screen and never read aloud. Write naturally, as in a message, answer first. You may be more complete than in speech when it helps, and use line breaks. Plain text only, no Markdown. Do not say you heard something, and do not ask the user to speak or to say your name.";
+  }
+
   function sessionSections(): string {
-    return agentSection() + phoneSection() + endingSection() + startNote + restoredHistory;
+    return agentSection() + phoneSection() + endingSection() + writtenSection() + startNote + restoredHistory;
   }
 
   // ---- Checking in, and ending ---------------------------------------------------
@@ -2618,6 +2644,29 @@ export function createLiveProvider(
     return t("[用户给你看了一张图片]", "[the user showed a picture]");
   }
 
+  function sendNoReply(): void {
+    send({
+      type: "error",
+      message: t("回复没有成功，请再发一次。", "That reply didn't come through. Please send it again.")
+    });
+  }
+
+  /** Whether a text chat takes another turn now; the user is told when it does not. A voice session always does. */
+  function mayTypeNow(): boolean {
+    if (!textChat) return true;
+    if (!allowTypedTurn(now())) {
+      send({
+        type: "error",
+        message: t(
+          "消息发送太快，请稍等一下再发。",
+          "You are sending messages too quickly. Wait a moment and try again."
+        )
+      });
+      return false;
+    }
+    return true;
+  }
+
   /** A turn the user typed: always addressed, shown as their words, answered
    *  aloud. With `image` the picture goes to the model along with the words. */
   function acceptTypedTurn(text: string, image?: EngineImage): void {
@@ -3110,6 +3159,8 @@ export function createLiveProvider(
       guardTail = "";
       const audible = replyGate === "open" && !replyInterrupted;
       const text = replyText.trim();
+      const failed = replyFailed;
+      replyFailed = false;
       responseActive = false;
       // An engine that answers a tool's result inside the same reply has given that answer by now.
       // Its mark is for a new reply, and none is coming: left set, it would let the next reply
@@ -3130,13 +3181,15 @@ export function createLiveProvider(
         // No audio arrived for a reply that has text: let the client speak it
         // rather than leaving the wearer in silence.
         const fallback = replyAudioBytes === 0;
-        if (fallback) telemetry?.ttsFallback();
+        if (fallback && !textChat) telemetry?.ttsFallback();
         send(transcriptEvent(agentDelivery, "agent", text, { final: true, useBrowserSpeech: fallback }));
         remember("agent", text);
       }
       flushPictureNotes(true);
       // A reply that ended by asking for tools is not the end of the turn.
       if (toolsRunning > 0) return;
+      // Silence is an answer of a kind when speaking; on a screen it looks like a chat that hangs.
+      if (textChat && audible && !text && !failed && !pendingEnd) sendNoReply();
       if (audible && !replyForced && !(toolFollowUp && engine?.answersToolsInNewReply)) {
         sessionContext?.onTurnAnswer?.(text);
       }
@@ -3165,6 +3218,12 @@ export function createLiveProvider(
     onError(message) {
       if (closed) return;
       log.warn("upstream error", { message });
+      if (textChat) {
+        // In a chat the message that got no answer says so; the vendor's own words are for the log.
+        replyFailed = true;
+        sendNoReply();
+        return;
+      }
       status("degraded", `${backend.label}: ${message}`.slice(0, 200));
     },
     holdsSpeech() {
@@ -3464,7 +3523,7 @@ export function createLiveProvider(
       if (context?.resume && !startOwed) {
         // The turns are a software assistant's only (see remember()): a wearable keeps its own session memory,
         // which its client sends back with session.start, and its resume carries no turns, nor live video.
-        if (general) {
+        if (general || textChat) {
           history = context.resume.history.slice(-MAX_HISTORY_TURNS);
           // The video was on when the connection went. If this one brings no frames, it is over.
           if (historySaysVideoOn()) watchForFrames();
@@ -3504,7 +3563,13 @@ export function createLiveProvider(
         memory = { ...memory, language: "en" };
       }
 
-      send({ type: "session.started", provider: backend.id, mode: "live", capabilities: backend.capabilities });
+      send({
+        type: "session.started",
+        provider: backend.id,
+        mode: "live",
+        capabilities: backend.capabilities,
+        ...(textChat ? { modality: "text" } : {})
+      });
       if (!general) emitRideContext();
       emitMemory();
       status("connecting", t(`正在连接 ${backend.label}…`, `Connecting to ${backend.label}…`));
@@ -3542,6 +3607,7 @@ export function createLiveProvider(
       }
     },
     async startAudio() {
+      if (textChat) throw new Error("This session is a text chat and takes no audio.");
       audioActive = true;
       if (!general) emitRideContext();
       status("listening", listeningDetail());
@@ -3578,6 +3644,7 @@ export function createLiveProvider(
         });
         return;
       }
+      if (!mayTypeNow()) return;
       showStartLines();
       acceptTypedTurn(text);
     },
@@ -3608,6 +3675,7 @@ export function createLiveProvider(
         });
         return;
       }
+      if (text && !mayTypeNow()) return;
       imagesAccepted += 1;
       lastImageAt = at;
       if (text) showStartLines();

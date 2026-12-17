@@ -173,6 +173,7 @@ class AgentSession(
 
     companion object {
         private const val TAG = "AgentSession"
+        private const val MESSAGE_UTTERANCE_PREFIX = "msg-"
 
         /** Mirrors MAX_RECONNECT_ATTEMPTS in src/main.tsx. */
         const val MAX_RECONNECT_ATTEMPTS = 6
@@ -401,6 +402,76 @@ class AgentSession(
             hush = ::hushCrashLines,
             offHook = ::phoneOffHook)
     }
+    // ---- text chat ---------------------------------------------------------
+
+    /**
+     * The silent text chat (no microphone, audio, service or crash monitoring), which keeps its own socket
+     * and writes into this session's transcript. Voice and text never hold a socket together: [start] ends it.
+     */
+    val textChat: TextChatSession =
+        TextChatSession(scope, object : TextChatSession.Host {
+            override fun pushTranscript(speaker: Speaker, text: String, final: Boolean, turnId: String, deliveryId: String) =
+                this@AgentSession.pushTranscript(speaker, text, final, turnId, deliveryId)
+            override fun voiceActive() = _state.value.handsFree || lifecycle.current() != null
+            override fun typingLocked() = crash.controller.active || (currentSpeedKmh() ?: 0.0) >= io.github.henrycooper86.max.actions.WALKING_PACE_KMH
+            override fun memory() = _state.value.sessionMemory
+            override fun voiceProvider() = _state.value.voiceProvider
+            override fun credentialRefused(route: io.github.henrycooper86.max.crash.CrashRoute) {
+                deviceScope.launch {
+                    crash.controller.refusedBy(route)
+                    val signIn = if (crash.controller.asksForSignIn(route)) SignInRequest(route, endedHandsFree = false) else null
+                    _state.update { it.copy(signIn = signIn) }
+                }
+            }
+            override fun deviceCommand(event: AgentEvent.DeviceCommand, isCurrent: () -> Boolean, send: (String) -> Boolean) =
+                runTextChatDeviceCommand(event, isCurrent, send)
+        }, clientInfo = { TextChatSession.ClientInfo(nativeAppVersion(), BuildConfig.GIT_COMMIT, nativeDeviceLabel()) })
+
+    /** A device.command of a text chat: carried out as in voice, except navigation, which needs a voice session. */
+    private fun runTextChatDeviceCommand(event: AgentEvent.DeviceCommand, isCurrent: () -> Boolean, send: (String) -> Boolean) {
+        deviceScope.launch {
+            if (!isCurrent() || !textChatCommandIds.add(event.commandId)) return@launch
+            if (textChatCommandIds.size > 512) textChatCommandIds.remove(textChatCommandIds.first())
+            if (incidentHandling(event.action, event.args, crash.controller.state.phase) == IncidentHandling.REFUSE) {
+                send(DeviceResult.denied(CRASH_INCIDENT).json(event.commandId)); return@launch
+            }
+            if (event.action.startsWith("navigation.") || event.action == "destination.show") {
+                send(textChatUnsupportedCommand(event.commandId)); return@launch
+            }
+            val result = deviceActions.execute(event, isCurrent = isCurrent, send = send)
+            if (isCurrent()) send(result.json(event.commandId))
+        }
+    }
+    private val textChatCommandIds = linkedSetOf<String>()
+
+    private val _speakingMessage = MutableStateFlow<Int?>(null)
+    /** The transcript item the phone's voice is reading aloud on request, or null. */
+    val speakingMessage: StateFlow<Int?> = _speakingMessage.asStateFlow()
+
+    /**
+     * Reads one chat message aloud with the phone's own voice, on request only. Not during hands-free or a crash
+     * incident (which have the voice). Tapping the message again, or any other, ends it. True when it began.
+     */
+    fun speakMessage(item: TranscriptItem): Boolean {
+        if (_speakingMessage.value == item.id) { stopMessageSpeech(); return false }
+        stopMessageSpeech()
+        if (_state.value.handsFree || crash.controller.active) return false
+        val begun = ttsSpeak(item.text, flush = true, utteranceId = "$MESSAGE_UTTERANCE_PREFIX${item.id}")
+        if (begun) _speakingMessage.value = item.id
+        return begun
+    }
+
+    fun stopMessageSpeech() {
+        if (_speakingMessage.value == null) return
+        _speakingMessage.value = null
+        synchronized(speechGate) { if (!crashLineSpeaking()) tts?.stop() }
+    }
+
+    private fun messageSpeechEnded(utteranceId: String?) {
+        val id = utteranceId?.takeIf { it.startsWith(MESSAGE_UTTERANCE_PREFIX) }?.removePrefix(MESSAGE_UTTERANCE_PREFIX)?.toIntOrNull() ?: return
+        _speakingMessage.update { if (it == id) null else it }
+    }
+
     /**
      * The relay address and credential the app presents now, which can differ from the ones the
      * running session was started with. The view model supplies it; a new crash alert takes it.
@@ -410,11 +481,13 @@ class AgentSession(
     internal fun shutDownForTest() {
         crash.controller.cancel()
         crash.sessionEnded()
+        textChat.stop()
         stop(force = true)
         scope.cancel()
     }
     /** The relay refused [pair]: crash events bound to it stop (a cancel owed for an alert it took waits for another credential), and hands-free ends. */
     fun detachCrashAccount(pair: io.github.henrycooper86.max.crash.CrashRoute) {
+        textChat.stop()
         deviceScope.launch { crash.controller.refusedBy(pair); stop(force = true) }
     }
     /** The relay accepted the credential in use (a sign-in there): a crash cancel owed on that relay goes out with it. */
@@ -432,6 +505,7 @@ class AgentSession(
     /** The rider signed out of the credential in use: hands-free ends; what is owed for a crash alert the relay took still goes. */
     fun riderSignedOut() {
         val pair = credential().crashRoute
+        textChat.forget()
         deviceScope.launch { crash.controller.riderSignedOut(pair); stop(force = true) }
     }
     val music = MusicController(context, deviceScope)
@@ -598,11 +672,11 @@ class AgentSession(
     /** The utterance callbacks: a crash line is no longer being said once it is done, stopped or failed. */
     private val utteranceListener = object : android.speech.tts.UtteranceProgressListener() {
         override fun onStart(utteranceId: String?) { synchronized(speechGate) { if (utteranceId != null && utteranceId in crashLines) crashLineBegun = utteranceId } }
-        override fun onDone(utteranceId: String?) { crashLineEnded(utteranceId) }
+        override fun onDone(utteranceId: String?) { messageSpeechEnded(utteranceId); crashLineEnded(utteranceId) }
         @Deprecated("Deprecated in Java")
-        override fun onError(utteranceId: String?) { crashLineEnded(utteranceId) }
-        override fun onError(utteranceId: String?, errorCode: Int) { crashLineEnded(utteranceId) }
-        override fun onStop(utteranceId: String?, interrupted: Boolean) { crashLineEnded(utteranceId) }
+        override fun onError(utteranceId: String?) { messageSpeechEnded(utteranceId); crashLineEnded(utteranceId) }
+        override fun onError(utteranceId: String?, errorCode: Int) { messageSpeechEnded(utteranceId); crashLineEnded(utteranceId) }
+        override fun onStop(utteranceId: String?, interrupted: Boolean) { messageSpeechEnded(utteranceId); crashLineEnded(utteranceId) }
     }
 
     init {
@@ -633,6 +707,9 @@ class AgentSession(
         preferWebRtc: Boolean = false
     ) {
         val generation = lifecycle.begin() ?: return
+        // One /agent socket at a time: a text chat ends before a voice session opens its own, and its voice is ours.
+        textChat.stop()
+        stopMessageSpeech()
         val endpoint = relayEndpoint(url, authToken)
         if (endpoint.url != relay.url) webRtcUnavailable = null
         relay = endpoint
@@ -953,6 +1030,7 @@ class AgentSession(
     fun setVoiceProvider(id: String?) {
         if (_state.value.voiceProvider == id) return
         _state.update { it.copy(voiceProvider = id) }
+        textChat.voiceProviderChanged()
         restartIfConnected()
     }
 
@@ -1026,6 +1104,8 @@ class AgentSession(
             it.matches(Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"))
         }
         if (transcriptOwnerId == owner) return
+        // Another account (or none) is another chat: the relay's resume id of this one is of no use to it.
+        textChat.ownerChanged(owner)
         transcriptOwnerId = owner
         prefs.edit().remove(LEGACY_KEY_TRANSCRIPT_LOG).apply()
         val restored = owner

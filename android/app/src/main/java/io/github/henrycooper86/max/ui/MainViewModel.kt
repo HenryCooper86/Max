@@ -21,6 +21,9 @@ import io.github.henrycooper86.max.BuildConfig
 import io.github.henrycooper86.max.agent.AgentSession
 import io.github.henrycooper86.max.agent.AgentSessionHolder
 import io.github.henrycooper86.max.agent.AuthClient
+import io.github.henrycooper86.max.agent.ComposerMode
+import io.github.henrycooper86.max.agent.TextChatSession
+import io.github.henrycooper86.max.agent.composerMode
 import io.github.henrycooper86.max.agent.crashRoute
 import io.github.henrycooper86.max.agent.relayEndpoint
 import io.github.henrycooper86.max.agent.HealthClient
@@ -102,6 +105,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun confirmNavigation(id: String, accepted: Boolean) { session.confirmNavigation(id, accepted) }
 
     val sessionState: StateFlow<AgentSession.State> = session.state
+    /** The silent text chat (see [io.github.henrycooper86.max.agent.TextChatSession]). */
+    val textChatState: StateFlow<TextChatSession.State> = session.textChat.state
+    /** The message the phone's voice is reading aloud on request (a transcript item id), or null. */
+    val speakingMessage: StateFlow<Int?> = session.speakingMessage
     val crash = session.crash
     val companion = CompanionHolder.get(application)
     val helmetDiscovery = HelmetDiscovery(application)
@@ -174,6 +181,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var authToken by mutableStateOf(secureTokens.read(KEY_AUTH_TOKEN))
         private set
 
+    /** The relay's /health said it takes text chats. False until it says so, and again when the address changes. */
+    var textChatAvailable by mutableStateOf(false)
+        private set
+
     /** Trust device-installed CAs for test relays in debug builds. */
     var allowSelfSigned by mutableStateOf(BuildConfig.DEBUG && prefs.getBoolean(KEY_ALLOW_SELF_SIGNED, false))
         private set
@@ -198,6 +209,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (url != relayUrl) {
             loginGeneration++; loginBusy = false; companion.disconnect(); helmetDiscovery.stop()
             session.stop(force = true); session.acknowledgeAuthRequired()
+            session.textChat.forget(); textChatAvailable = false
         }
         relayUrl = url
         prefs.edit().putString(KEY_RELAY_URL, url).apply()
@@ -504,6 +516,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }.apply()
         }
         voiceBackends = info.voice
+        textChatAvailable = info.textChat
     }
 
     /** Shows the owner's PNG logo for [path] (cached in memory), or the bundled mark the relay's answer calls for. */
@@ -736,9 +749,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         get() = if (authUsername.isNotEmpty() && sessionToken.isNotEmpty() && !AuthClient.sameRelay(sessionRelay, relayUrl))
             relayHostLabel(sessionRelay) else null
 
+    /** Opens or closes the Chat card. Opening does not connect; it only asks /health whether text chat is offered. */
     fun toggleCaptions() {
         showCaptions = !showCaptions
+        if (showCaptions) refreshHealth()
     }
+
+    /** What the Chat composer does now (see [composerMode]). */
+    fun composerMode(state: AgentSession.State, crashActive: Boolean): ComposerMode =
+        composerMode(state, textChatAvailable && !relaySetupRequired(relayUrl), crashActive)
+
+    /** The Chat card is open and the app in front: the text socket is kept only while that holds. */
+    fun chatPresent(present: Boolean) {
+        session.textChat.setPresent(present)
+        if (!present) session.stopMessageSpeech()
+    }
+
+    private fun chatRelay() = relayEndpoint(relayUrl.trim(), effectiveToken)
+
+    /** Sends a failed chat message again. */
+    fun retryChatMessage(id: Long) = session.textChat.retry(id, chatRelay(), allowSelfSigned)
+
+    /** Asks again for a turn the relay took but never answered. */
+    fun retryUnansweredChat() { session.textChat.retryUnanswered(chatRelay(), allowSelfSigned) }
+
+    /** Reads one chat message aloud (or stops it); only on request. */
+    fun speakMessage(item: TranscriptItem) { session.speakMessage(item) }
 
     /** One toggle, like the web HUD's 开启免提 / 结束免提 button. */
     fun toggleHandsFree() {
@@ -771,8 +807,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Sends a typed turn; true when it went out (the field then clears). */
-    fun sendText(text: String): Boolean = session.sendTextInput(text)
+    /**
+     * Sends a typed turn; true when it was taken (the field then clears). Into the running voice session when
+     * it accepts typed turns, else as a silent text chat when the relay offers one.
+     */
+    fun sendText(text: String): Boolean = when (composerMode(session.state.value, crash.controller.active)) {
+        ComposerMode.VOICE_TYPED -> session.sendTextInput(text)
+        ComposerMode.TEXT_CHAT -> session.textChat.send(text, chatRelay(), allowSelfSigned)
+        else -> false
+    }
 
     /**
      * Shows the assistant a picture the user chose, with what they had typed
@@ -866,6 +909,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 清空对话记录: drops the live and the persisted conversation log, and every export of it. */
     fun clearTranscript() {
+        session.stopMessageSpeech()
+        session.textChat.forget()
         session.clearTranscript()
         removeExports(olderThanMs = null)
     }

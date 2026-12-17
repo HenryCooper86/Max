@@ -136,8 +136,14 @@ struct AgentScreen: View {
     /// Compact vertical space means the phone is sideways. Info.plist has always
     /// permitted that; the layout never accounted for it.
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
 
     private var state: AgentSession.State { session.state }
+
+    /// The software keyboard is up: while it is, the chat card gets the room and the greeting steps aside.
+    @State private var keyboardUp = false
+
+    private var chatInView: Bool { viewModel.showCaptions && scenePhase == .active }
 
     /// A new value each time a crash check-in starts, so the utility region
     /// scrolls back up to its banner.
@@ -161,7 +167,8 @@ struct AgentScreen: View {
                     layout: layout,
                     inputs: HudLayoutInputs(
                         captionsRequested: viewModel.showCaptions,
-                        handsFreeActive: state.handsFree
+                        handsFreeActive: state.handsFree,
+                        typing: keyboardUp && viewModel.showCaptions
                     ),
                     topBar: {
                         TopBar(state: state)
@@ -216,7 +223,20 @@ struct AgentScreen: View {
         .mascotFollowsTouches()
         .visorAnimation(viewModel.showCaptions)
         .visorAnimation(state.micMuted)
-        .onAppear { viewModel.refreshRelayHealth() }
+        .onAppear {
+            viewModel.refreshRelayHealth()
+            session.setTextChatVisible(chatInView)
+        }
+        // A text chat stays connected only while Chat is open and the app is in front.
+        .onChange(of: chatInView) { _, inView in
+            session.setTextChatVisible(inView)
+            if inView { viewModel.refreshRelayHealth() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
+        .onChange(of: viewModel.showPreferences) { _, showing in
+            if !showing { viewModel.refreshRelayHealth() }
+        }
         // The relay requires a login (HTTP 401): open the settings sheet on the
         // 账号 section so the rider can sign in right where the fix is.
         .onChange(of: state.authRequired) { _, required in
@@ -287,23 +307,42 @@ struct AgentScreen: View {
     }
 
     @ViewBuilder private func captionsCard() -> some View {
+        let mode = composerMode(
+            handsFree: state.handsFree, connection: state.connection,
+            capabilities: state.capabilities, relayHasTextChat: viewModel.relayHasTextChat
+        )
         CaptionsOverlay(
             items: state.transcript,
             assistantName: Visor.assistantName,
             canFlag: { state.canFlagTurn($0) },
             onFlag: { item, reason in viewModel.flagTurn(item, reason: reason) },
-            typingEnabled: typedInputVisible(capabilities: state.capabilities, connection: state.connection),
+            composer: mode,
             typingLocked: typedInputLockedForSpeed(state.speedKmh),
             onSendText: { text in
-                if case .success = session.sendTextInput(text) { return true }
-                return false
+                switch mode {
+                case .voiceSession:
+                    if case .success = session.sendTextInput(text) { return true }
+                    return false
+                case .textChat:
+                    return viewModel.sendTextChat(text)
+                case .disabled:
+                    return false
+                }
             },
-            picturesEnabled: imageInputVisible(capabilities: state.capabilities, connection: state.connection),
+            outbox: state.textOutbox,
+            awaitingReply: state.awaitingReply,
+            notice: state.textNotice,
+            handsFree: state.handsFree,
+            readingAloudId: state.readingAloudId,
+            onToggleReadAloud: { session.toggleReadAloud($0) },
+            onRetry: { viewModel.retryTextChat($0) },
+            onClear: { viewModel.clearTranscript() },
+            picturesEnabled: mode == .voiceSession && imageInputVisible(capabilities: state.capabilities, connection: state.connection),
             onSendPicture: { jpegBase64, text in
                 if case let .failure(reason) = session.sendImageInput(jpegBase64: jpegBase64, text: text) { return reason }
                 return nil
             },
-            videoEnabled: liveVideoVisible(capabilities: state.capabilities, connection: state.connection),
+            videoEnabled: mode == .voiceSession && liveVideoVisible(capabilities: state.capabilities, connection: state.connection),
             videoOn: state.liveVideo,
             videoBack: state.liveVideoBackCamera,
             videoCamera: session.videoCamera,
@@ -325,10 +364,12 @@ struct AgentScreen: View {
             if case let .checkIn(sinceT) = state.crashPhase {
                 CrashCheckInBanner(sinceT: sinceT, onCancel: { session.crashController.riderTapCancelled() })
             }
-            StateReadout(
-                headline: readoutHeadline(state, name: Visor.assistantName),
-                hint: readoutHint(state, wakePhrase: Visor.wakePhrase)
-            )
+            if !(keyboardUp && captionsVisible) {
+                StateReadout(
+                    headline: readoutHeadline(state, name: Visor.assistantName),
+                    hint: readoutHint(state, wakePhrase: Visor.wakePhrase)
+                )
+            }
             SecondaryControls(state: state, viewModel: viewModel)
             transientAlerts()
             navigationCard(layout: layout)
@@ -615,12 +656,23 @@ private struct CaptionsOverlay: View {
     let assistantName: String
     let canFlag: (TranscriptItem) -> Bool
     let onFlag: (TranscriptItem, String) -> Void
-    /// The backend takes typed turns: for noise, or riders who cannot speak.
-    var typingEnabled = false
+    /// What the composer does: types into a voice session, starts a text chat, or says why it cannot.
+    var composer: ComposerMode = .disabled(.noTextChat)
     /// The bike is known to be moving: the field stays visible but locked.
     var typingLocked = false
     /// Returns whether the turn went out, so the field keeps unsent text.
     var onSendText: (String) -> Bool = { _ in false }
+    /// Messages typed in a text chat that the relay has not echoed back yet (sending, or failed).
+    var outbox: [TextOutboxItem] = []
+    /// The assistant has not finished answering: it shows as typing.
+    var awaitingReply = false
+    var notice: String?
+    /// Hands-free is on: nothing is read aloud by button then.
+    var handsFree = false
+    var readingAloudId: Int?
+    var onToggleReadAloud: (TranscriptItem) -> Void = { _ in }
+    var onRetry: (UUID) -> Void = { _ in }
+    var onClear: () -> Void = {}
     var picturesEnabled = false
     /// Sends a picture with the words typed so far; nil when it went, else why not.
     var onSendPicture: (String, String) -> ImageInputRejection? = { _, _ in .notReady }
@@ -631,30 +683,31 @@ private struct CaptionsOverlay: View {
     var onStartVideo: () async -> VideoStartResult = { .notReady }
     var onStopVideo: () -> Void = {}
     var onSwitchVideoCamera: () async -> Void = {}
+    @State private var confirmingClear = false
 
     /// The transcript scrolls inside its own card and follows the newest turn.
     /// It must never scroll the screen: that would carry the readout and the
-    /// pill row (including the 字幕 pill that closes it) out of reach.
+    /// pill row (including the Chat pill that closes it) out of reach.
     var body: some View {
         VStack(spacing: 0) {
+            if !items.isEmpty { header }
             transcript
-            if typingEnabled {
-                Rectangle().fill(Visor.line).frame(height: Visor.hairline)
-                TypedInputBar(
-                    assistantName: assistantName,
-                    locked: typingLocked,
-                    onSend: onSendText,
-                    pictures: picturesEnabled,
-                    onSendPicture: onSendPicture,
-                    video: videoEnabled,
-                    videoOn: videoOn,
-                    videoBack: videoBack,
-                    videoCamera: videoCamera,
-                    onStartVideo: onStartVideo,
-                    onStopVideo: onStopVideo,
-                    onSwitchVideoCamera: onSwitchVideoCamera
-                )
-            }
+            Rectangle().fill(Visor.line).frame(height: Visor.hairline)
+            TypedInputBar(
+                assistantName: assistantName,
+                locked: typingLocked,
+                disabledReason: disabledReason,
+                onSend: onSendText,
+                pictures: picturesEnabled,
+                onSendPicture: onSendPicture,
+                video: videoEnabled,
+                videoOn: videoOn,
+                videoBack: videoBack,
+                videoCamera: videoCamera,
+                onStartVideo: onStartVideo,
+                onStopVideo: onStopVideo,
+                onSwitchVideoCamera: onSwitchVideoCamera
+            )
         }
         .frame(maxWidth: .infinity)
         // Fills whatever the region has left under the pills and any banner,
@@ -665,10 +718,43 @@ private struct CaptionsOverlay: View {
         .clipShape(RoundedRectangle(cornerRadius: Visor.Radius.card, style: .continuous))
     }
 
+    private var disabledReason: String? {
+        if case let .disabled(reason) = composer { return L(reason.textKey) }
+        return nil
+    }
+
+    /// The one place to delete this device's history.
+    private var header: some View {
+        HStack {
+            Spacer(minLength: 0)
+            Button { confirmingClear = true } label: {
+                Label(L("chat.clear"), systemImage: "trash")
+                    .labelStyle(.titleAndIcon)
+                    .visorFont(.caption, .medium)
+                    .foregroundStyle(Visor.textSecondary)
+                    .padding(.horizontal, Visor.Space.s2)
+                    .frame(minHeight: Visor.hit)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .gatedConfirmationDialog(L("chat.clear.title"), isPresented: $confirmingClear) {
+                Button(L("chat.clear.confirm"), role: .destructive, action: onClear)
+            }
+        }
+        .padding(.horizontal, Visor.Space.s2)
+    }
+
+    private var showsTyping: Bool {
+        // The reply's own text, once it streams in, shows that the assistant is busy.
+        guard awaitingReply else { return false }
+        if let last = items.last, last.speaker == .agent, !last.final { return false }
+        return true
+    }
+
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
-                if items.isEmpty {
+                if items.isEmpty && outbox.isEmpty && !showsTyping {
                     Text(L("captions.empty"))
                         .visorFont(.footnote)
                         .foregroundStyle(Visor.textTertiary)
@@ -682,32 +768,91 @@ private struct CaptionsOverlay: View {
                                 assistantName: assistantName,
                                 time: captionTime(item.at),
                                 flaggable: canFlag(item),
-                                onFlag: { reason in onFlag(item, reason) }
+                                onFlag: { reason in onFlag(item, reason) },
+                                canReadAloud: !handsFree && item.speaker == .agent && item.final,
+                                reading: readingAloudId == item.id,
+                                onToggleReadAloud: { onToggleReadAloud(item) }
                             )
                             .id(item.id)
                         }
+                        ForEach(outbox) { entry in
+                            OutboxBubble(entry: entry, assistantName: assistantName, onRetry: { onRetry(entry.id) })
+                                .id(entry.id)
+                        }
+                        if showsTyping {
+                            TypingBubble(assistantName: assistantName).id("typing")
+                        }
+                        if let notice {
+                            Text(notice)
+                                .visorFont(.caption)
+                                .foregroundStyle(Visor.danger)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .id("notice")
+                        }
+                        // Where the end of the list is: seen inside the card again, new messages pull it along once more.
+                        Color.clear.frame(height: 1).id(Self.endId)
+                            .background(GeometryReader { end in
+                                Color.clear.preference(key: ChatEndKey.self, value: end.frame(in: .named(Self.spaceName)).maxY)
+                            })
                     }
                     .frame(maxWidth: .infinity)
                     .padding(Visor.Space.s4)
                 }
             }
+            .coordinateSpace(name: Self.spaceName)
+            .background(GeometryReader { card in
+                Color.clear
+                    .onAppear { viewportHeight = card.size.height }
+                    .onChange(of: card.size.height) { old, height in
+                        viewportHeight = height
+                        // The keyboard or a taller draft took room: the newest message stays in view.
+                        guard height < old else { return }
+                        DispatchQueue.main.async { follow(proxy, animated: false) }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { follow(proxy, animated: false) }
+                    }
+            })
+            .onPreferenceChange(ChatEndKey.self) { endY in
+                if endY <= viewportHeight + 24 { followsNewest = true }
+            }
             .scrollIndicators(.hidden)
             .defaultScrollAnchor(.bottom)
-            .onChange(of: items.last?.id) { _, latest in
-                if let latest { withAnimation { proxy.scrollTo(latest, anchor: .bottom) } }
+            .scrollDismissesKeyboard(.interactively)
+            // Pulling the list down (to read earlier messages) stops it following the newest until the end is seen again.
+            .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { drag in
+                if drag.translation.height > 12 { followsNewest = false }
+            })
+            .onChange(of: items.last?.id) { _, _ in follow(proxy) }
+            .onChange(of: items.last?.text) { _, _ in follow(proxy, animated: false) }
+            .onChange(of: showsTyping) { _, _ in follow(proxy) }
+            .onChange(of: notice) { _, _ in follow(proxy) }
+            // What the rider has just sent is always shown, even from further up the list.
+            .onChange(of: outbox.last?.id) { _, newest in
+                guard newest != nil else { return }
+                followsNewest = true
+                follow(proxy)
             }
-            .onChange(of: items.last?.text) { _, _ in
-                if let latest = items.last?.id { proxy.scrollTo(latest, anchor: .bottom) }
-            }
-            .onAppear {
-                if let latest = items.last?.id { proxy.scrollTo(latest, anchor: .bottom) }
-            }
+            .onAppear { proxy.scrollTo(Self.endId, anchor: .bottom) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private static let endId = "chat.end"
+    private static let spaceName = "chat.scroll"
+    @State private var followsNewest = true
+    @State private var viewportHeight: CGFloat = 0
+
+    private func follow(_ proxy: ScrollViewProxy, animated: Bool = true) {
+        guard followsNewest else { return }
+        if animated { withAnimation { proxy.scrollTo(Self.endId, anchor: .bottom) } } else { proxy.scrollTo(Self.endId, anchor: .bottom) }
+    }
+
     static let minimumHeight: CGFloat = 140
     static let heightBesideRoute: CGFloat = 220
+}
+
+private struct ChatEndKey: PreferenceKey {
+    static var defaultValue: CGFloat = .infinity
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 /// One line to type a turn. The relay shows the typed text back as the
@@ -715,6 +860,8 @@ private struct CaptionsOverlay: View {
 private struct TypedInputBar: View {
     let assistantName: String
     let locked: Bool
+    /// Why the field cannot be used (hands-free without typed turns, a relay without text chat); nil when it can.
+    var disabledReason: String?
     let onSend: (String) -> Bool
     var pictures = false
     var onSendPicture: (String, String) -> ImageInputRejection? = { _, _ in .notReady }
@@ -738,7 +885,8 @@ private struct TypedInputBar: View {
     /// What became of the last picture, said under the field until the next one.
     @State private var pictureNote: String?
 
-    private var sendable: Bool { !locked && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var unusable: Bool { locked || disabledReason != nil }
+    private var sendable: Bool { !unusable && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Visor.Space.s1) {
@@ -769,10 +917,11 @@ private struct TypedInputBar: View {
     }
 
     private var bar: some View {
-        HStack(spacing: Visor.Space.s2) {
-            TextField(locked ? L("typed.locked") : L("typed.placeholder", ("name", assistantName)), text: $text, axis: .vertical)
-                .disabled(locked || gate.isClosed)
-                .lineLimit(1...3)
+        // Bottom-aligned, so the buttons stay by the last line of a long draft.
+        HStack(alignment: .bottom, spacing: Visor.Space.s2) {
+            TextField(placeholder, text: $text, axis: .vertical)
+                .disabled(unusable || gate.isClosed)
+                .lineLimit(1...5)
                 .visorFont(.subhead)
                 .foregroundStyle(Visor.text)
                 .focused($focused)
@@ -782,8 +931,10 @@ private struct TypedInputBar: View {
                     let clamped = clampToTextInputLimit(newValue)
                     if clamped != newValue { text = clamped }
                 }
+                .padding(.vertical, Visor.Space.s2)
                 .frame(minHeight: Visor.hit)
                 .accessibilityLabel(typedInputAccessibility.fieldLabel)
+                .accessibilityValue(disabledReason ?? (locked ? L("typed.locked") : ""))
             if pictures {
                 Button { pickingPicture = true } label: {
                     Image(systemName: "photo")
@@ -821,6 +972,11 @@ private struct TypedInputBar: View {
             .accessibilityLabel(typedInputAccessibility.sendLabel)
         }
         .padding(.horizontal, Visor.Space.s3)
+    }
+
+    private var placeholder: String {
+        if let disabledReason { return disabledReason }
+        return locked ? L("typed.locked") : L("typed.placeholder", ("name", assistantName))
     }
 
     private func send() {
@@ -1010,6 +1166,10 @@ private struct ChatBubble: View {
     let time: String
     var flaggable = false
     var onFlag: (String) -> Void = { _ in }
+    /// A small speaker reads this one message aloud (never automatically, never during hands-free).
+    var canReadAloud = false
+    var reading = false
+    var onToggleReadAloud: () -> Void = {}
     @State private var choosingFlag = false
 
     private var isRider: Bool { item.speaker == .rider }
@@ -1018,9 +1178,11 @@ private struct ChatBubble: View {
         HStack {
             if isRider { Spacer(minLength: 40) }
             VStack(alignment: isRider ? .trailing : .leading, spacing: 4) {
-                Text(item.text)
+                Text(linkedMessage(item.text))
                     .visorFont(.subhead)
                     .foregroundStyle(Visor.text)
+                    .tint(Visor.accent)
+                    .textSelection(.enabled)
                     .padding(.horizontal, Visor.Space.s3)
                     .padding(.vertical, Visor.Space.s2 + 1)
                     .background(
@@ -1034,6 +1196,17 @@ private struct ChatBubble: View {
                     Text(time).visorFont(.caption, mono: true).foregroundStyle(Visor.textTertiary)
                     if !item.final {
                         Text("…").visorFont(.caption).foregroundStyle(Visor.textTertiary)
+                    }
+                    if canReadAloud {
+                        Button(action: onToggleReadAloud) {
+                            Image(systemName: reading ? "stop.circle.fill" : "speaker.wave.2")
+                                .hudIcon(15, .medium, relativeTo: .caption, maximum: 24)
+                                .foregroundStyle(reading ? Visor.accent : Visor.textSecondary)
+                                .frame(minWidth: Visor.hit, minHeight: Visor.hit)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(reading ? L("chat.speak.stop") : L("chat.speak"))
                     }
                     if let feedback = item.feedback {
                         Text(L("caption.flagged", ("reason", turnFlagReasonLabel(feedback))))
@@ -1064,6 +1237,101 @@ private struct ChatBubble: View {
             }
             if !isRider { Spacer(minLength: 40) }
         }
+    }
+}
+
+/// Message text with bare http(s) links made tappable. Replies are plain text: nothing else is interpreted.
+func linkedMessage(_ text: String) -> AttributedString {
+    var result = AttributedString(text)
+    guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return result }
+    let whole = NSRange(text.startIndex..., in: text)
+    for match in detector.matches(in: text, options: [], range: whole) {
+        guard let url = match.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let range = Range(match.range, in: text),
+              let lower = AttributedString.Index(range.lowerBound, within: result),
+              let upper = AttributedString.Index(range.upperBound, within: result) else { continue }
+        result[lower..<upper].link = url
+    }
+    return result
+}
+
+/// A message typed in a text chat that the relay has not echoed back: sending, or not sent (tap to retry).
+private struct OutboxBubble: View {
+    let entry: TextOutboxItem
+    let assistantName: String
+    let onRetry: () -> Void
+
+    var body: some View {
+        if entry.echoed {
+            // The words are already in the chat; what is missing is the answer.
+            Button(action: onRetry) {
+                Label(L("chat.replyLost", ("name", assistantName)), systemImage: "arrow.clockwise")
+                    .visorFont(.caption, .semibold)
+                    .foregroundStyle(Visor.danger)
+                    .frame(maxWidth: .infinity, minHeight: Visor.hit, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else {
+            HStack {
+                Spacer(minLength: 40)
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(linkedMessage(entry.text))
+                        .visorFont(.subhead)
+                        .foregroundStyle(Visor.text)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, Visor.Space.s3)
+                        .padding(.vertical, Visor.Space.s2 + 1)
+                        .background(
+                            RoundedRectangle(cornerRadius: Visor.Radius.card, style: .continuous)
+                                .fill(Visor.userSoft)
+                                .opacity(entry.status == .failed ? 1 : 0.6)
+                        )
+                    if entry.status == .failed {
+                        Button(action: onRetry) {
+                            Label(L("chat.failed"), systemImage: "exclamationmark.circle")
+                                .visorFont(.caption, .semibold)
+                                .foregroundStyle(Visor.danger)
+                                .frame(minHeight: Visor.hit)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Text(L("chat.sending"))
+                            .visorFont(.caption)
+                            .foregroundStyle(Visor.textTertiary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The assistant is answering: three dots in its bubble, "Max is thinking" to screen readers.
+private struct TypingBubble: View {
+    let assistantName: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var phase = 0
+    private let tick = Timer.publish(every: 0.4, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        HStack {
+            HStack(spacing: 5) {
+                ForEach(0..<3, id: \.self) { index in
+                    Circle()
+                        .fill(Visor.textSecondary)
+                        .frame(width: 6, height: 6)
+                        .opacity(reduceMotion || phase == index ? 1 : 0.35)
+                }
+            }
+            .padding(.horizontal, Visor.Space.s3)
+            .padding(.vertical, Visor.Space.s3)
+            .background(RoundedRectangle(cornerRadius: Visor.Radius.card, style: .continuous).fill(Visor.surface2))
+            Spacer(minLength: 40)
+        }
+        .onReceive(tick) { _ in if !reduceMotion { phase = (phase + 1) % 3 } }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L("chat.thinking", ("name", assistantName)))
     }
 }
 

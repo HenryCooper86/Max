@@ -386,7 +386,8 @@ enum AgentEvent {
     /// `resume` is the relay's id for the conversation, to send back on a reconnect; nil on
     /// relays older than resumption. `relayProtocol` is the relay's wire protocol version; nil
     /// on relays older than the version handshake.
-    case sessionStarted(provider: String, mode: String, capabilities: ProviderCapabilities, resume: String?, relayProtocol: Int?)
+    /// `modality` is "text" when the relay honored a text chat; nil for a voice session and from relays older than text chats.
+    case sessionStarted(provider: String, mode: String, capabilities: ProviderCapabilities, resume: String?, relayProtocol: Int?, modality: String?)
     case connection(state: String, detail: String)
     case status(state: String, detail: String)
     case transcript(turnId: String, deliveryId: String, speaker: Speaker, text: String, final: Bool, useBrowserSpeech: Bool?)
@@ -463,7 +464,8 @@ func parseAgentEvent(_ text: String) -> AgentEvent {
                 videoInput: caps["videoInput"] as? Bool ?? false
             ),
             resume: resume?.isEmpty == false ? resume : nil,
-            relayProtocol: jsonInteger(json["protocol"])
+            relayProtocol: jsonInteger(json["protocol"]),
+            modality: json["modality"] as? String
         )
 
     case ServerEventTypes.connection:
@@ -711,7 +713,9 @@ func buildSessionStart(
     language: String? = nil,
     /// The relay's `session.started.resume` of the conversation being reconnected to
     /// (docs/protocol.md, Resuming); omitted when nil, so a new conversation starts fresh.
-    resume: String? = nil
+    resume: String? = nil,
+    /// "text" asks for a text chat (no audio either way); nil is a voice session.
+    modality: String? = nil
 ) -> String {
     var payload: [String: Any] = [
         "type": "session.start",
@@ -740,6 +744,7 @@ func buildSessionStart(
     // Only a reconnect carries the conversation on; the relay drops an id it cannot use.
     if let resume, !resume.isEmpty { payload["resume"] = resume }
     payload["platform"] = "ios"
+    if let modality, !modality.isEmpty { payload["modality"] = modality }
     if let lat, let lon {
         payload["lat"] = lat
         payload["lon"] = lon

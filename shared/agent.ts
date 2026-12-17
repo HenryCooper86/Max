@@ -307,7 +307,15 @@ export type SessionStartEvent = {
    *  so the conversation carries on where it stopped. Unknown or expired ids
    *  are ignored and the session starts fresh. */
   resume?: string;
+  /** "text" asks for a text chat: typed turns answered in writing, with no
+   *  audio either way and no voice backend. Honored when
+   *  {@link AgentHealth.textChat} is true; `session.started.modality` says
+   *  whether it was. Absent: a voice session. */
+  modality?: SessionModality;
 };
+
+/** How a session talks: by voice, or as a text chat. */
+export type SessionModality = "voice" | "text";
 
 /** A tool the client declares in `session.start` and executes itself. */
 type ClientToolSpec = {
@@ -634,6 +642,9 @@ export type AgentEvent =
       /** The relay takes WebRTC offers. Absent when it has WebRTC off, and
        *  from relays older than WebRTC. */
       webrtc?: boolean;
+      /** "text" when this is the text chat the client asked for. Absent for a
+       *  voice session, and from relays older than text chats. */
+      modality?: "text";
     }
   | { type: "connection"; state: ConnectionState; detail: string }
   | {
@@ -890,6 +901,8 @@ export type AgentHealth = {
   contact?: string;
   /** Whether the relay takes sessions over WebRTC too (docs/webrtc.md); absent on old relays. */
   webrtc?: boolean;
+  /** Whether the relay takes text chats (`session.start.modality: "text"`); absent on old relays. */
+  textChat?: boolean;
   /** The homepage may offer a conversation without an account (PUBLIC_DEMO=on), this many seconds long; absent
    *  when it may not. */
   demo?: { seconds: number };

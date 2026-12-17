@@ -200,6 +200,9 @@ final class MainViewModel: ObservableObject {
 
     /// `/health.voice` from the relay, when it advertises selectable backends.
     @Published var voiceHealth: VoiceHealth?
+    /// `/health.textChat`: this relay takes text chats. False until it says so (and for any relay
+    /// that has not been reached), which keeps the Chat composer disabled.
+    @Published var relayHasTextChat = false
     private let healthClient = RelayHealthClient()
     private var healthRequestGeneration = 0
 
@@ -213,6 +216,7 @@ final class MainViewModel: ObservableObject {
             guard let self, generation == self.healthRequestGeneration else { return }
             VisorTheme.shared.apply(health.branding)
             self.voiceHealth = health.voice
+            self.relayHasTextChat = health.textChat
             self.refreshLogo(path: health.branding.logoUrl, relayURL: url)
         }
     }
@@ -277,6 +281,8 @@ final class MainViewModel: ObservableObject {
     @Published var relayURL: String {
         didSet {
             defaults.set(relayURL, forKey: Keys.relayURL)
+            // Another address, another relay: what the last one offered is not known of this one.
+            if relayURL != oldValue { relayHasTextChat = false }
             if relaySetupRequired, relaySetupProblem(relayURL: relayURL) == nil { relaySetupRequired = false }
         }
     }
@@ -1776,6 +1782,33 @@ final class MainViewModel: ObservableObject {
                           testingAssignmentId: testingAssignmentId,
                           preferWebRTC: preferWebRTC)
         }
+    }
+
+    /// Sends a message typed in Chat when no voice session runs: the first one connects a text chat.
+    /// Returns whether it was taken (the field clears); a refusal leaves the words in the field.
+    func sendTextChat(_ text: String) -> Bool {
+        if relaySetupProblem(relayURL: relayURL) == .notConfigured {
+            relaySetupRequired = true
+            return false
+        }
+        let sent = session.sendTextChatMessage(
+            text,
+            url: relayURL.trimmingCharacters(in: .whitespacesAndNewlines),
+            authToken: effectiveToken,
+            allowSelfSignedTls: allowSelfSigned
+        )
+        if case .success = sent { return true }
+        return false
+    }
+
+    /// Tap to retry on a message that did not go.
+    func retryTextChat(_ id: UUID) {
+        _ = session.retryTextChatMessage(
+            id: id,
+            url: relayURL.trimmingCharacters(in: .whitespacesAndNewlines),
+            authToken: effectiveToken,
+            allowSelfSignedTls: allowSelfSigned
+        )
     }
 
     /// Mutes/unmutes the mic mid-session (bottom mute control).

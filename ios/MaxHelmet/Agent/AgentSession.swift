@@ -109,12 +109,27 @@ final class AgentSession: NSObject, ObservableObject {
         /// incident is announced again.
         var crashCancelNoticeSerial = 0
 
+        // MARK: text chat (typing to the assistant with no voice session)
+
+        /// A text chat's socket is open or opening. Never the same as `handsFree`: a text
+        /// chat has no microphone, no audio session and no spoken reply.
+        var textChatActive = false
+        /// Typed messages not yet echoed back by the relay, oldest first.
+        var textOutbox: [TextOutboxItem] = []
+        /// A text message went out and its answer has not finished: the assistant is thinking.
+        var awaitingReply = false
+        /// The last problem with the text chat (the relay's `error`, a refusal), shown in the chat.
+        var textNotice: String? = nil
+        /// The transcript item being read aloud, if any.
+        var readingAloudId: Int? = nil
+
         /// Whether the flag control should show for a transcript item at all
         /// (mirrors canFlagTurn in useHelmetAgent.ts). The connection check
         /// covers every disconnect path without each one resetting the floor.
         func canFlagTurn(_ item: TranscriptItem) -> Bool {
             let live = connection == .relay || connection == .provider || connection == .ready
-            return live && item.final && item.turnId != nil && item.feedback == nil && item.id > feedbackFloorId
+            // The tester's flag belongs to a voice ride; a text chat has none.
+            return live && !textChatActive && item.final && item.turnId != nil && item.feedback == nil && item.id > feedbackFloorId
         }
 
         /// 态势摘要 fusion: ride hazard + weather risk (fusedHazard in src/main.tsx).
@@ -275,6 +290,24 @@ final class AgentSession: NSObject, ObservableObject {
     private var lifecycle = SessionLifecycle()
 
     private var intentionalClose = false
+    /// The socket in use (or being opened) belongs to a text chat, not to hands-free.
+    private var textMode = false
+    /// The relay's `resume` of the text conversation; kept apart from hands-free's, which ends with it.
+    private var textResumeId: String?
+    /// The one reconnect a text message gets when the socket drops before the relay echoed it.
+    private var textReconnectUsed = false
+    private var textCloseWork: DispatchWorkItem?
+    /// The words of the last rider turn the relay echoed, for a reply that never finished.
+    private var lastEchoedText = ""
+    /// The relay echoed a message and no reply text has come since.
+    private var replyPending = false
+    /// The last signed-in account the text chat belonged to (nil: none yet).
+    private var textChatOwnerId: String?
+    /// Relay address, credential, certificate rule and voice choice the open (or last) text chat used.
+    private var textChatKey: String?
+    private var readingUtterance: AVSpeechUtterance?
+    /// How long a text chat stays open after Chat is left or the app leaves the front.
+    var textChatCloseGrace: TimeInterval = 30
     private var transmitting = false
     /// True only after session.started confirms the upstream provider is ready.
     /// A transport-level open is not enough: streaming earlier builds a burst
@@ -803,6 +836,9 @@ final class AgentSession: NSObject, ObservableObject {
         testingAssignmentId: String = "",
         preferWebRTC: Bool = false
     ) {
+        // One /agent socket at a time: a text chat ends before hands-free begins.
+        closeTextChat()
+        stopReadingAloud()
         guard let generation = lifecycle.begin() else { return }
         self.preferWebRTC = preferWebRTC
         if url != relayURL { webRTCUnavailable = nil }
@@ -1221,6 +1257,15 @@ final class AgentSession: NSObject, ObservableObject {
             options: .regularExpression
         ) == nil ? nil : candidate
         guard transcriptOwnerId != owner else { return }
+        // Another account does not carry on the text conversation of the last one.
+        closeTextChat()
+        textResumeId = nil
+        // Words never move from one known account to another: only the same account signing back in (or the
+        // first sign-in after typing while signed out) keeps what was not sent.
+        if let owner {
+            if let known = textChatOwnerId, known != owner { discardTextChatWords() }
+            textChatOwnerId = owner
+        }
         transcriptOwnerId = owner
         UserDefaults.standard.removeObject(forKey: Self.legacyTranscriptStoreKey)
         let restored = owner.map { loadStoredTranscript(for: $0) } ?? []
@@ -1234,6 +1279,11 @@ final class AgentSession: NSObject, ObservableObject {
 
     /// Empties the conversation log and its persisted copy (设置 → 诊断 → 清空).
     func clearTranscript() {
+        stopReadingAloud()
+        // The conversation ends with its messages: the assistant must not go on from words the rider deleted.
+        closeTextChat()
+        textResumeId = nil
+        discardTextChatWords()
         update { $0.transcript = [] }
         if let owner = transcriptOwnerId {
             UserDefaults.standard.removeObject(forKey: Self.transcriptStoreKeyPrefix + owner)
@@ -1406,8 +1456,9 @@ final class AgentSession: NSObject, ObservableObject {
             $0.feedbackFloorId = self.transcriptTurn
         }
         let current = state.value
-        let startLocation = ProcessInfo.processInfo.systemUptime - lastLocationFixAt <= 15 ? location : nil
-        locationOwedToRelay = startLocation == nil
+        // A text chat sends no position: it starts no location stream, and asks for no permission.
+        let startLocation = !textMode && ProcessInfo.processInfo.systemUptime - lastLocationFixAt <= 15 ? location : nil
+        locationOwedToRelay = !textMode && startLocation == nil
         task.send(.string(buildSessionStart(
             voiceGender: current.voiceGender,
             voicePersonality: current.voicePersonality,
@@ -1429,13 +1480,14 @@ final class AgentSession: NSObject, ObservableObject {
             memory: current.sessionMemory,
             voiceProvider: current.voiceProvider,
             language: VisorTheme.shared.language.rawValue,
-            resume: resumeId
+            resume: textMode ? textResumeId : resumeId,
+            modality: textMode ? "text" : nil
         ))) { _ in }
         // The guided tour lives in the provider instance, so a fresh session
         // must be told about it again (mirrors the web client's open handler).
-        if current.guidedDemo { task.send(.string(buildGuidedDemo(enabled: true))) { _ in } }
+        if current.guidedDemo, !textMode { task.send(.string(buildGuidedDemo(enabled: true))) { _ in } }
         // Muted, it is sent when the rider unmutes.
-        if transmitting && !micMuted {
+        if transmitting && !micMuted && !textMode {
             task.send(.string(audioStartEvent(cleaned: mic.cleansItsAudio))) { _ in }
         }
         handshakeSocket = task
@@ -1527,6 +1579,10 @@ final class AgentSession: NSObject, ObservableObject {
         withTransportLock {
             socketOpen = false
             webSocket = nil
+        }
+        if textMode {
+            handleTextSocketClosed(task)
+            return
         }
         if state.overWebRTC { update { $0.overWebRTC = false } }
         // WebRTC could not be used here (the relay has it off or is full, or
@@ -1710,6 +1766,9 @@ final class AgentSession: NSObject, ObservableObject {
     func riderSignedOut(relay: String, token: String) {
         let ended = CrashRelayEndpoint(relayURL: relay, authToken: token)
         onCrash { $0.riderSignedOut(ended) }
+        // Whoever has the phone next does not read what this rider typed and never sent.
+        closeTextChat()
+        discardTextChatWords()
         // A sign-in held back during an incident for this credential is not
         // asked for: the rider ended it.
         if signInDeferred?.endpoint == ended { signInDeferred = nil }
@@ -1763,7 +1822,11 @@ final class AgentSession: NSObject, ObservableObject {
 
     private func handleEvent(_ event: AgentEvent) {
         switch event {
-        case let .sessionStarted(provider, mode, capabilities, resume, relayProtocol):
+        case let .sessionStarted(provider, mode, capabilities, resume, relayProtocol, modality):
+            if textMode {
+                textChatStarted(provider: provider, capabilities: capabilities, resume: resume, modality: modality)
+                return
+            }
             withTransportLock { socketOpen = true }
             imageLimiter.reset()
             // A session that takes no video ends what is on; one that does starts its pacing afresh.
@@ -1793,10 +1856,22 @@ final class AgentSession: NSObject, ObservableObject {
                 $0.socketBecameReady()
             }
 
+        case .connection where textMode:
+            break
+
         case let .connection(connState, detail):
             update {
                 $0.connection = mapConnectionState(connState, previous: $0.connection)
                 $0.statusText = detail
+            }
+
+        case let .status(connState, _) where textMode:
+            // Only the typing indicator: a text chat has no listening, no barge-in and no connection to show.
+            if connState == "hearing" || connState == "thinking" { update { $0.awaitingReply = true } }
+            // The relay is ready again and no reply text came for a message it echoed: nothing is coming.
+            if connState == "ready", replyPending {
+                replyPending = false
+                update { $0.awaitingReply = $0.textOutbox.contains { $0.status != .failed && !$0.echoed } }
             }
 
         case let .status(connState, detail):
@@ -1820,6 +1895,9 @@ final class AgentSession: NSObject, ObservableObject {
                     $0.turnState = mapTurnState(connState, previous: $0.turnState)
                 }
             }
+
+        case let .transcript(turnId, deliveryId, speaker, text, final, _) where textMode:
+            handleTextChatTranscript(turnId: turnId, deliveryId: deliveryId, speaker: speaker, text: text, final: final)
 
         case let .transcript(turnId, deliveryId, speaker, text, final, useBrowserSpeech):
             if speaker == .rider {
@@ -1878,6 +1956,9 @@ final class AgentSession: NSObject, ObservableObject {
         case let .telemetryUpdate(telemetry):
             update { $0.telemetry = telemetry }
 
+        case .hazardAlert where textMode:
+            break
+
         case let .hazardAlert(alert):
             handleHazardAlert(alert)
 
@@ -1891,24 +1972,41 @@ final class AgentSession: NSObject, ObservableObject {
                 return
             }
             #endif
-            guard let source = webSocket, state.handsFree else { return }
+            guard let source = webSocket, state.handsFree || textMode else { return }
+            // Guidance needs a location stream, a route socket and speech: a text chat has none of them, so
+            // starting a route is refused at once (the relay tells the rider to turn on hands-free).
+            if textMode {
+                switch command.action {
+                case .navigationStart, .destinationShow:
+                    source.send(.string(buildDeviceResult(commandId: command.commandId, result: .unsupported("text.chat")))) { _ in }
+                    return
+                default:
+                    break
+                }
+            }
             MainActor.assumeIsolated {
                 deviceCommands.submit(command, perform: { [weak self] command in
-                    guard let self, source === self.webSocket, self.state.handsFree else {
+                    guard let self, source === self.webSocket, self.state.handsFree || self.textMode else {
                         return .failed("device.cancelled")
                     }
                     return await self.deviceRouter.handle(command)
                 }, send: { [weak self] json in
-                    guard let self, source === self.webSocket, self.state.handsFree else { return }
+                    guard let self, source === self.webSocket, self.state.handsFree || self.textMode else { return }
                     source.send(.string(json)) { _ in }
                 })
             }
+
+        case let .error(message) where textMode:
+            textChatError(message)
 
         case let .error(message):
             update { $0.statusText = message }
 
         case let .crashAck(incidentId, status, detail):
             onCrash { $0.handleAck(incidentId: incidentId, status: status, detail: detail) }
+
+        case .crashSimulate where textMode:
+            break
 
         case .crashSimulate:
             #if DEBUG
@@ -1942,6 +2040,11 @@ final class AgentSession: NSObject, ObservableObject {
         case let .unsupportedDeviceCommand(commandId, reason):
             // Answered at once: nothing is run, so nothing can be locked, hot or refused.
             webSocket?.send(.string(buildDeviceResult(commandId: commandId, result: .unsupported(reason)))) { _ in }
+
+        case .sessionEnded where textMode:
+            // The relay ended this conversation on purpose (4001 follows): the next chat starts fresh,
+            // while a bare 4001 (idle) keeps the resume id.
+            textResumeId = nil
 
         case let .sessionEnded(reason):
             // The relay ends the conversation itself (docs/protocol.md, session.ended) and
@@ -2403,6 +2506,7 @@ extension AgentSession: AVSpeechSynthesizerDelegate {
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        DispatchQueue.main.async { [weak self] in self?.readAloudEnded(utterance) }
         #if DEBUG
         DispatchQueue.main.async { [weak self] in self?.qaHazardUtterances.removeValue(forKey: ObjectIdentifier(utterance)) }
         #endif
@@ -2411,6 +2515,7 @@ extension AgentSession: AVSpeechSynthesizerDelegate {
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         DispatchQueue.main.async { [weak self] in
             self?.utteranceFinished(utterance)
+            self?.readAloudEnded(utterance)
             #if DEBUG
             self?.qaHazardUtterances.removeValue(forKey: ObjectIdentifier(utterance))
             #endif
@@ -3092,4 +3197,363 @@ extension AgentSession {
             self.update { $0.transientNotice = nil }
         }
     }
+}
+
+// MARK: - text chat
+
+/// Typing to the assistant with no voice session: no microphone, no audio session, no permission
+/// prompt and no spoken reply. It reuses the session's socket, credential, reconnect, transcript and
+/// device-command code in a "text mode" instead of a second protocol client: the one `/agent` socket
+/// is opened by the first message, asks for `modality: "text"` in `session.start`, and is closed when
+/// Chat is left, after an idle close from the relay, or before hands-free starts.
+extension AgentSession {
+    /// Sends one typed message in a text chat, connecting first when no text chat is open. The message
+    /// shows as sending at once and goes out when the relay has started the session. Returns why it
+    /// was refused (the field keeps its words), or success once it is queued.
+    @discardableResult
+    func sendTextChatMessage(_ raw: String, url: String, authToken: String, allowSelfSignedTls: Bool) -> Result<Void, TextChatRejection> {
+        guard !lifecycle.active else { return .failure(.handsFree) }
+        let text: String
+        switch validateTextChatMessage(raw, speedKmh: rideSpeed.currentSpeedKmh, incident: incidentShowing.value) {
+        case .failure(let reason): return .failure(reason)
+        case .success(let valid): text = valid
+        }
+        guard Self.relayEndpointRequest(relayURL: url, authToken: authToken) != nil else { return .failure(.badRelay) }
+        textReconnectUsed = false
+        queueTextChat(text, url: url, authToken: authToken, allowSelfSignedTls: allowSelfSignedTls)
+        return .success(())
+    }
+
+    /// Tap to retry: the failed message (or an answer that never finished) is sent again, on purpose.
+    @discardableResult
+    func retryTextChatMessage(id: UUID, url: String, authToken: String, allowSelfSignedTls: Bool) -> Result<Void, TextChatRejection> {
+        guard let item = state.textOutbox.first(where: { $0.id == id && $0.status == .failed }) else { return .success(()) }
+        let result = sendTextChatMessage(item.text, url: url, authToken: authToken, allowSelfSignedTls: allowSelfSignedTls)
+        if case .success = result { update { $0.textOutbox.removeAll { $0.id == id } } }
+        return result
+    }
+
+    /// Chat is open and the app is in front (or it is not): a text chat lives on only while it is, for a
+    /// short grace after that, and then closes. Nothing is kept alive in the background.
+    func setTextChatVisible(_ visible: Bool) {
+        textCloseWork?.cancel()
+        textCloseWork = nil
+        guard !visible else { return }
+        stopReadingAloud()
+        guard textMode else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.textCloseWork = nil
+            self?.closeTextChat()
+        }
+        textCloseWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + textChatCloseGrace, execute: work)
+    }
+
+    /// Closes the text chat's socket on purpose. What was not yet echoed stays, marked as not sent.
+    func closeTextChat() {
+        textCloseWork?.cancel()
+        textCloseWork = nil
+        guard textMode else { return }
+        textMode = false
+        intentionalClose = true
+        reconnectWorkItem?.cancel()
+        reconnectWorkItem = nil
+        invalidateDeviceCommands()
+        let socket = webSocket
+        withTransportLock {
+            socketOpen = false
+            webSocket = nil
+        }
+        socket?.cancel(with: .normalClosure, reason: nil)
+        relayNavigationSearch.failPending()
+        finishTextChatOffline(failing: true)
+    }
+
+    // MARK: connecting
+
+    private var textSocketReady: Bool {
+        textMode && socketOpen && state.connection == .ready && webSocket != nil
+    }
+
+    private func queueTextChat(_ text: String, url: String, authToken: String, allowSelfSignedTls: Bool) {
+        stopReadingAloud()
+        // A changed relay, credential, certificate rule or voice choice starts a new conversation on the new one.
+        let key = [url, authToken, allowSelfSignedTls ? "1" : "0", state.voiceProvider ?? ""].joined(separator: "\n")
+        if let old = textChatKey, old != key {
+            closeTextChat()
+            textResumeId = nil
+        }
+        textChatKey = key
+        update {
+            // An answer that was cut off is let go with the next message: below the newest answer its line
+            // would read as that answer's. Its words are in the transcript.
+            $0.textOutbox.removeAll { $0.status == .failed && $0.echoed }
+            $0.textOutbox.append(TextOutboxItem(id: UUID(), text: text, status: .queued))
+            $0.textNotice = nil
+            $0.awaitingReply = true
+        }
+        if textSocketReady {
+            flushTextOutbox()
+        } else if !textMode || webSocket == nil {
+            openTextChat(url: url, authToken: authToken, allowSelfSignedTls: allowSelfSignedTls)
+        }
+        // Otherwise the socket is still connecting: the message goes out when the session starts.
+    }
+
+    private func openTextChat(url: String, authToken: String, allowSelfSignedTls: Bool) {
+        relayURL = url
+        self.authToken = authToken
+        if allowSelfSignedTls != allowSelfSigned {
+            allowSelfSigned = allowSelfSignedTls
+            urlSession.finishTasksAndInvalidate()
+            urlSession = makeSession()
+        }
+        signInDeferred = nil
+        preferWebRTC = false
+        textMode = true
+        intentionalClose = false
+        reconnectWorkItem?.cancel()
+        reconnectWorkItem = nil
+        reconnectPolicy.reset()
+        update {
+            $0.textChatActive = true
+            $0.authRequired = false
+        }
+        if !connect() {
+            textMode = false
+            finishTextChatOffline(failing: true, notice: L("st.badRelayURL"))
+        }
+    }
+
+    /// session.started on a text chat's socket: it must say it is a text chat, or it is a voice session
+    /// that must not be left running.
+    fileprivate func textChatStarted(provider: String, capabilities: ProviderCapabilities, resume: String?, modality: String?) {
+        guard modality == "text" else {
+            failTextChat(L("chat.unavailableRelay"))
+            return
+        }
+        withTransportLock { socketOpen = true }
+        textResumeId = resume
+        update {
+            $0.provider = provider
+            $0.isLive = true
+            $0.capabilities = capabilities
+            $0.connection = .ready
+            $0.statusText = L("st.ready")
+        }
+        flushTextOutbox()
+    }
+
+    /// Writes every queued message to the socket, oldest first, once each.
+    private func flushTextOutbox() {
+        guard textSocketReady, let socket = webSocket else { return }
+        let waiting = state.textOutbox.filter { $0.status == .queued }
+        guard !waiting.isEmpty else { return }
+        for item in waiting { socket.send(.string(buildTextInputEvent(item.text))) { _ in } }
+        let ids = Set(waiting.map(\.id))
+        update {
+            for index in $0.textOutbox.indices where ids.contains($0.textOutbox[index].id) { $0.textOutbox[index].status = .sent }
+        }
+    }
+
+    // MARK: events
+
+    fileprivate func handleTextChatTranscript(turnId: String, deliveryId: String, speaker: Speaker, text: String, final: Bool) {
+        pushTranscript(speaker: speaker, text: text, final: final, turnId: turnId, deliveryId: deliveryId)
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch speaker {
+        case .rider where final:
+            // The echo is the message: it replaces the sending entry, so nothing shows twice.
+            lastEchoedText = clean
+            replyPending = true
+            update {
+                let index = $0.textOutbox.firstIndex { $0.status == .sent && $0.text == clean }
+                    ?? $0.textOutbox.firstIndex { $0.status == .failed && !$0.echoed && $0.text == clean }
+                    ?? $0.textOutbox.firstIndex { $0.status == .sent }
+                if let index { $0.textOutbox.remove(at: index) }
+            }
+        case .agent:
+            replyPending = false
+            guard final else { break }
+            update {
+                if !$0.textOutbox.contains(where: { $0.status != .failed && !$0.echoed }) { $0.awaitingReply = false }
+            }
+        default:
+            break
+        }
+    }
+
+    fileprivate func textChatError(_ message: String) {
+        // The rider's own message was echoed but never answered: it can be tapped to send again.
+        let lost = replyPending && !lastEchoedText.isEmpty ? lastEchoedText : nil
+        replyPending = false
+        update {
+            if let lost { $0.textOutbox.append(TextOutboxItem(id: UUID(), text: lost, status: .failed, echoed: true)) }
+            $0.textNotice = message
+            $0.awaitingReply = false
+            // The relay answered with an error where the echo should have come.
+            for index in $0.textOutbox.indices where $0.textOutbox[index].status == .sent { $0.textOutbox[index].status = .failed }
+        }
+    }
+
+    /// The text chat cannot go on (the relay did not honor it): the socket is closed, never left as a voice session.
+    private func failTextChat(_ notice: String) {
+        textMode = false
+        intentionalClose = true
+        reconnectWorkItem?.cancel()
+        reconnectWorkItem = nil
+        invalidateDeviceCommands()
+        let socket = webSocket
+        withTransportLock {
+            socketOpen = false
+            webSocket = nil
+        }
+        socket?.cancel(with: .normalClosure, reason: nil)
+        finishTextChatOffline(failing: true, notice: notice)
+    }
+
+    /// Forgets every word of the text chat that is not in the stored transcript.
+    private func discardTextChatWords() {
+        lastEchoedText = ""
+        replyPending = false
+        update {
+            $0.textOutbox.removeAll()
+            $0.textNotice = nil
+            $0.awaitingReply = false
+        }
+    }
+
+    /// Back to "not connected": nothing connects until the next send.
+    private func finishTextChatOffline(failing: Bool, notice: String? = nil, keepWaiting: Bool = false) {
+        replyPending = false
+        update {
+            $0.textChatActive = false
+            $0.connection = .offline
+            $0.statusText = L("conn.offline")
+            $0.capabilities = ProviderCapabilities()
+            $0.toolActivityBusy = false
+            $0.overWebRTC = false
+            if !keepWaiting { $0.awaitingReply = false }
+            if let notice { $0.textNotice = notice }
+            if failing {
+                for index in $0.textOutbox.indices where $0.textOutbox[index].status != .failed { $0.textOutbox[index].status = .failed }
+            }
+        }
+    }
+
+    // MARK: closing
+
+    fileprivate func handleTextSocketClosed(_ task: any RelaySocket) {
+        relayNavigationSearch.failPending()
+        let unechoed = state.textOutbox.contains { $0.status != .failed && !$0.echoed }
+        let answerLost = state.awaitingReply && !unechoed
+        let close = FinalRelayClose(task.closeCode.rawValue)
+        let status = (task.response as? HTTPURLResponse).map(\.statusCode)
+        textMode = false
+
+        func offline(notice: String? = nil) {
+            finishTextChatOffline(failing: true, notice: notice)
+            if answerLost, !lastEchoedText.isEmpty {
+                let text = lastEchoedText
+                update { $0.textOutbox.append(TextOutboxItem(id: UUID(), text: text, status: .failed, echoed: true)) }
+            }
+        }
+
+        // The relay refuses the credential: the sign-in the app already has goes ahead; the words stay as not sent.
+        if close == .credentialsRejected || status == 401 {
+            offline()
+            requestSignIn(for: crashEndpoint, restartsHandsFree: false)
+            return
+        }
+        if let status, status != 101, !Self.isRetryableUpgradeRefusal(status) {
+            offline(notice: L("chat.relayRefused", ("status", String(status))))
+            return
+        }
+        switch close {
+        case .idleEnded?, .conversationEnded?:
+            // The relay closes an idle text chat: normal, with no error. The next send reconnects and resumes.
+            if unechoed && !textReconnectUsed { reconnectTextChat() } else { offline() }
+        case .minutesUsedUp?:
+            offline(notice: close?.statusText)
+        case .credentialsRejected?:
+            offline()
+        case nil:
+            if unechoed && !textReconnectUsed {
+                reconnectTextChat()
+            } else {
+                offline()
+            }
+        }
+    }
+
+    /// The socket dropped before the relay echoed a message: one reconnect, and what was not echoed goes out
+    /// again. Anything the relay did echo is never sent a second time.
+    private func reconnectTextChat() {
+        textReconnectUsed = true
+        update {
+            for index in $0.textOutbox.indices where $0.textOutbox[index].status == .sent { $0.textOutbox[index].status = .queued }
+            $0.connection = .connecting
+        }
+        withTransportLock { webSocket = nil }
+        textMode = true
+        intentionalClose = false
+        if !connect() {
+            textMode = false
+            finishTextChatOffline(failing: true)
+        }
+    }
+
+    // MARK: reading a message aloud
+
+    /// Reads one assistant message with the platform's text-to-speech; tap again to stop. Never automatic,
+    /// and not during hands-free or a crash incident.
+    func toggleReadAloud(_ item: TranscriptItem) {
+        if state.readingAloudId == item.id {
+            stopReadingAloud()
+            return
+        }
+        guard !lifecycle.active, !incidentShowing.value, !crashLineSpeaking, item.speaker == .agent else { return }
+        let words = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return }
+        speechOutput.stopAll()
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .spokenAudio, options: [.interruptSpokenAudioAndMixWithOthers])
+        try? session.setActive(true)
+        let utterance = AVSpeechUtterance(string: words)
+        utterance.voice = AVSpeechSynthesisVoice(language: speechVoiceLanguage(for: words))
+        readingUtterance = utterance
+        update { $0.readingAloudId = item.id }
+        speechOutput.speak(utterance)
+    }
+
+    func stopReadingAloud() {
+        guard readingUtterance != nil || state.readingAloudId != nil else { return }
+        let reading = readingUtterance != nil
+        readingUtterance = nil
+        update { $0.readingAloudId = nil }
+        if reading, !crashLineSpeaking {
+            speechOutput.stopAll()
+            if !lifecycle.active { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        }
+    }
+
+    fileprivate func readAloudEnded(_ utterance: AVSpeechUtterance) {
+        guard utterance === readingUtterance else { return }
+        readingUtterance = nil
+        update { $0.readingAloudId = nil }
+        if !lifecycle.active { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+    }
+
+    #if DEBUG
+    /// Tests: what a text chat must never have: audio capture, a transmitting mic, a voice session.
+    var debugTextChatAudioIdle: Bool { !captureStarted && !transmitting && !lifecycle.active && !state.handsFree }
+    var debugTextMode: Bool { textMode }
+    var debugTextResumeId: String? { textResumeId }
+    /// Tests: the bike's speed, as a mock relay session reports it.
+    func debugSetRideSpeed(_ kmh: Double) {
+        rideSpeed.sessionStarted(mock: true)
+        rideSpeed.recordRelay(speedKmh: kmh)
+    }
+    func debugReadAloudEnded() { if let readingUtterance { readAloudEnded(readingUtterance) } }
+    #endif
 }

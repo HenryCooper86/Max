@@ -178,7 +178,7 @@ test("the web app talks over the connection chosen in its settings", async ({ pa
   await page.goto(`${RELAY}/app`);
   await chooseConnection(page, "WebRTC");
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Captions" }).click();
+  await page.getByRole("button", { name: "Chat" }).click();
 
   await page.locator(".voiceMicButton").click();
   await expect(page.locator(".voiceMicState")).toHaveText("Microphone on", { timeout: 15_000 });

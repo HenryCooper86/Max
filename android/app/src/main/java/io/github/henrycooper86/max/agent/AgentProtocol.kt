@@ -234,7 +234,10 @@ sealed interface AgentEvent {
         val mode: String,
         val capabilities: ProviderCapabilities,
         val resume: String?,
-        val relayProtocol: Int?
+        val relayProtocol: Int?,
+        /** "text" when the relay honored `session.start.modality: "text"`; null for a voice session
+         *  and for a relay too old to know the key. */
+        val modality: String? = null
     ) : AgentEvent
     data class Connection(val state: String, val detail: String) : AgentEvent
     data class Status(val state: String, val detail: String) : AgentEvent
@@ -370,7 +373,8 @@ fun parseAgentEvent(text: String): AgentEvent {
                     videoInput = caps?.optBoolean("videoInput", false) ?: false
                 ),
                 resume = resume?.takeIf { it.isNotEmpty() },
-                relayProtocol = (json.opt("protocol") as? Number)?.toInt()
+                relayProtocol = (json.opt("protocol") as? Number)?.toInt(),
+                modality = (json.opt("modality") as? String)?.takeIf { it.isNotEmpty() }
             )
         }
 
@@ -585,7 +589,9 @@ fun buildSessionStart(
     language: String? = null,
     /** The relay's `session.started.resume` of the conversation being reconnected to (docs/protocol.md,
      *  Resuming); omitted when null, so a new conversation starts fresh. */
-    resume: String? = null
+    resume: String? = null,
+    /** "text" asks for a silent text chat (no audio in either direction); omitted for voice. */
+    modality: String? = null
 ): String =
     JSONObject().apply {
         put("type", "session.start")
@@ -610,6 +616,7 @@ fun buildSessionStart(
         browserLanguage?.takeIf { it.isNotBlank() }?.let { put("browserLanguage", it) }
         networkType?.takeIf { it.isNotBlank() }?.let { put("networkType", it) }
         put("platform", "android")
+        modality?.takeIf { it.isNotBlank() }?.let { put("modality", it) }
         if (lat != null && lon != null) {
             put("lat", lat)
             put("lon", lon)
@@ -727,6 +734,12 @@ const val PROTOCOL_VERSION = 1
 
 /** Client → server text.input: a typed turn, answered aloud like a spoken one. Null when there is nothing to send. */
 fun buildTextInput(text: String): String? {
+    val clean = cleanTypedText(text) ?: return null
+    return JSONObject().put("type", ClientEventTypes.TEXT_INPUT).put("text", clean).toString()
+}
+
+/** The words of a typed turn as the relay takes them (trimmed, at most [MAX_TEXT_INPUT_CHARS]); null when empty. */
+fun cleanTypedText(text: String): String? {
     var clean = text.trim()
     if (clean.length > MAX_TEXT_INPUT_CHARS) {
         clean = clean.take(MAX_TEXT_INPUT_CHARS)
@@ -734,8 +747,7 @@ fun buildTextInput(text: String): String? {
         if (clean.last().isHighSurrogate()) clean = clean.dropLast(1)
         clean = clean.trimEnd()
     }
-    if (clean.isEmpty()) return null
-    return JSONObject().put("type", ClientEventTypes.TEXT_INPUT).put("text", clean).toString()
+    return clean.ifEmpty { null }
 }
 
 /**

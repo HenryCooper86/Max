@@ -81,7 +81,7 @@ describe("voice provider catalog", () => {
 
     const event: SessionStartEvent = { type: "session.start", sampleRate: 16000, channels: 1, voiceProvider: "grok" };
     await provider.start(event);
-    expect(create).toHaveBeenCalledWith("grok");
+    expect(create).toHaveBeenCalledWith(event);
     expect(inner.start).toHaveBeenCalledWith(event, undefined);
 
     await provider.startAudio();

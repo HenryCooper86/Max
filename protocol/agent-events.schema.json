@@ -58,6 +58,7 @@
               "type": "string",
               "maxLength": 64
             },
+            "modality": { "enum": ["voice", "text"] },
             "testerId": { "type": "string" },
             "testerRegion": { "type": "string" },
             "testingCampaignId": { "type": "string" },
@@ -513,6 +514,7 @@
             "resume": {
               "type": "string"
             },
+            "modality": { "enum": ["text"] },
             "webrtc": {
               "type": "boolean"
             },

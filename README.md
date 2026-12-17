@@ -28,7 +28,7 @@ few lines of JavaScript, and the agent can call your own code and APIs while it 
   each conversation a summary, an outcome and the fields you asked for, sent to your webhook. Signed-in users can be
   remembered between conversations; they can see what the assistant knows about them and delete any item.
 - **Production details handled.** Barge-in, echo cancellation, gapless playback, reconnects that keep the
-  conversation, typed input, live captions, noise handling, latency telemetry, short-lived session tokens so browsers
+  conversation, typed input, silent text chats, live captions, noise handling, latency telemetry, short-lived session tokens so browsers
   never see a secret, origin allowlists and rate limits. Web, iOS and Android clients can send audio over WebRTC
   instead of a WebSocket, which holds up better on poor networks (see [WebRTC](docs/webrtc.md)).
 - **Every platform.** A web SDK with a ready-made widget, native iOS and Android clients, a Python reference device

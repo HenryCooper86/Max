@@ -431,6 +431,15 @@ Kokoro text-to-speech, and custom voices by cloning or by description. It also s
 `/v1/audio/speech` and `/v1/audio/transcriptions`, which the `local` pipeline can use. See
 [deploying Max Speech](speech-server-deployment.md) and [running locally](local-models.md).
 
+**Text chats** (`session.start.modality: "text"`) open no voice backend. `createTextChatProvider` runs the same
+`createLiveProvider` session with the engine in [`providers/live/text-chat.ts`](../server/providers/live/text-chat.ts):
+the chat loop alone, with nothing to listen to and nothing to say. So tools, memory, guardrails and device actions are
+those of a voice session, and typing works on a relay whose voice backend is Doubao, which takes no typed turns. The
+chat model is `TEXT_LLM_*`, else the one that goes with the voice backend the user picked: Ark for Doubao, the local
+model for a local backend (typed words then stay on the owner's hardware too), else the pipeline's. Replies go out as transcripts that
+are never marked for the client to speak, at most 20 turns a minute are taken from one user, and no voice minutes are counted.
+[The protocol](protocol.md#text-chats) has the wire format.
+
 Adding a backend: [voice backends](backends.md#add-a-backend).
 
 ## Two transports
@@ -878,7 +887,9 @@ The phone apps ([`ios/`](../ios/), [`android/`](../android/)) have the same stru
 microphone at 16 kHz with the system's echo cancellation, gapless 24 kHz player, audio routing with Bluetooth,
 WebSocket or WebRTC socket, reconnection), an actions layer that carries out `device.command` and answers exactly once,
 navigation on the Amap SDK with a guidance engine that times each turn from GPS, crash detection, pairing with the
-helmet, and the Visor interface. WebRTC uses Google's library with the app's own audio device, so the app keeps its
+helmet, and the Visor interface. **Chat** shows the conversation, spoken and typed, which is kept on the phone; typing
+there with no voice session running opens a text chat over the same session class, without the microphone or the audio
+session, and not while the bike is moving. WebRTC uses Google's library with the app's own audio device, so the app keeps its
 echo cancellation. [Mobile parity](mobile-parity.md) tracks how the two match.
 
 ### The helmet board

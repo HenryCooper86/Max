@@ -1,0 +1,226 @@
+import { act } from "react";
+import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LanguageProvider } from "../src/components/LanguageToggle";
+import { VoiceTranscript, type ChatProps } from "../src/components/VoiceTranscript";
+import type { TranscriptItem } from "../src/types";
+
+Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+
+const item = (id: number, speaker: "rider" | "agent", text: string, final = true): TranscriptItem => ({
+  id,
+  turnId: `t${id}`,
+  deliveryId: `d${id}`,
+  at: 1_700_000_000_000 + id,
+  speaker,
+  text,
+  final,
+  language: "en"
+});
+const text = (node: ReactTestInstance): string =>
+  node.children.map((child) => (typeof child === "string" ? child : text(child))).join("");
+
+let renderer: ReactTestRenderer | undefined;
+let language = "en-US";
+beforeEach(() => {
+  language = "en-US";
+  vi.stubGlobal("window", {
+    localStorage: { getItem: (key: string) => (key === "max.ui.language.v1" ? language : null), setItem: () => {} },
+    setTimeout,
+    clearTimeout,
+    getComputedStyle: () => ({ lineHeight: "22px", paddingTop: "10px", paddingBottom: "10px" })
+  });
+});
+afterEach(() => {
+  act(() => renderer?.unmount());
+  renderer = undefined;
+  vi.unstubAllGlobals();
+});
+
+const chatProps = (patch: Partial<ChatProps> = {}): ChatProps => ({
+  composer: { kind: "ready" },
+  draft: "hello",
+  onDraftChange: vi.fn(),
+  onSend: vi.fn(() => true),
+  turn: null,
+  failed: [],
+  notice: null,
+  onRetry: vi.fn(),
+  canSpeak: true,
+  speakingId: null,
+  onSpeak: vi.fn(),
+  onClear: vi.fn(),
+  ...patch
+});
+
+function render(transcript: TranscriptItem[], chat?: ChatProps) {
+  act(() => {
+    renderer = create(
+      <LanguageProvider>
+        <VoiceTranscript
+          agent={{ transcript, canFlagTurn: () => false, sendTurnFeedback: () => true }}
+          {...(chat ? { chat } : {})}
+        />
+      </LanguageProvider>
+    );
+  });
+  return renderer!.root;
+}
+const area = (root: ReactTestInstance) => root.findByProps({ className: "chatComposerInput" });
+const sendButton = (root: ReactTestInstance) => root.findByProps({ className: "chatSend" });
+const key = (patch: Record<string, unknown>) => {
+  const preventDefault = vi.fn();
+  return {
+    event: {
+      key: "Enter",
+      shiftKey: false,
+      keyCode: 13,
+      nativeEvent: { isComposing: false },
+      preventDefault,
+      ...patch
+    },
+    preventDefault
+  };
+};
+
+describe("the chat card", () => {
+  it("has no composer without chat props (the read-only caption log)", () => {
+    const root = render([item(1, "agent", "Hi")]);
+    expect(root.findAllByProps({ className: "chatComposer" })).toHaveLength(0);
+  });
+
+  it("enabled: Enter sends, Shift+Enter does not, and Enter during IME composition does not", () => {
+    const chat = chatProps();
+    const root = render([], chat);
+    expect(area(root).props.disabled).toBe(false);
+    expect(area(root).props["aria-label"]).toBe("Message");
+    expect(area(root).props.maxLength).toBe(2000);
+
+    const shift = key({ shiftKey: true });
+    act(() => area(root).props.onKeyDown(shift.event));
+    expect(chat.onSend).not.toHaveBeenCalled();
+    expect(shift.preventDefault).not.toHaveBeenCalled();
+
+    const composing = key({ nativeEvent: { isComposing: true } });
+    act(() => area(root).props.onKeyDown(composing.event));
+    const candidate = key({ keyCode: 229 });
+    act(() => area(root).props.onKeyDown(candidate.event));
+    expect(chat.onSend).not.toHaveBeenCalled();
+    expect(composing.preventDefault).not.toHaveBeenCalled();
+
+    const plain = key({});
+    act(() => area(root).props.onKeyDown(plain.event));
+    expect(plain.preventDefault).toHaveBeenCalled();
+    expect(chat.onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables send when the draft is empty or a turn is waiting", () => {
+    expect(sendButton(render([], chatProps({ draft: "   " }))).props.disabled).toBe(true);
+    act(() => renderer?.unmount());
+    const waiting = render([], chatProps({ turn: { key: 1, text: "x", phase: "sent" } }));
+    expect(sendButton(waiting).props.disabled).toBe(true);
+    const chat = chatProps({ turn: { key: 1, text: "x", phase: "sent" } });
+    act(() => area(waiting).props.onKeyDown(key({}).event));
+    expect(chat.onSend).not.toHaveBeenCalled();
+  });
+
+  it("is visible but disabled, with the reason, while hands-free has no typed input", () => {
+    const root = render(
+      [],
+      chatProps({
+        composer: { kind: "disabled", reason: "handsFree", hint: "chat.disabled.handsFree" }
+      })
+    );
+    expect(area(root).props.disabled).toBe(true);
+    expect(sendButton(root).props.disabled).toBe(true);
+    expect(text(root.findByProps({ id: "chatComposerHint" }))).toBe("End hands-free to type");
+    expect(area(root).props["aria-describedby"]).toBe("chatComposerHint");
+  });
+
+  it("says the relay has no text chat, and in Chinese", () => {
+    const disabled: ChatProps["composer"] = {
+      kind: "disabled",
+      reason: "noRelaySupport",
+      hint: "chat.disabled.noRelay"
+    };
+    expect(text(render([], chatProps({ composer: disabled })).findByProps({ id: "chatComposerHint" }))).toBe(
+      "This relay has no text chat"
+    );
+    act(() => renderer?.unmount());
+    language = "zh-CN";
+    const zh = render([], chatProps({ composer: disabled }));
+    expect(text(zh.findByProps({ id: "chatComposerHint" }))).toBe("此中继不支持文字聊天");
+    expect(area(zh).props["aria-label"]).toBe("消息");
+  });
+
+  it("shows a typing indicator for screen readers while waiting, and a failed message with a retry", () => {
+    const waiting = render([item(1, "rider", "hi")], chatProps({ turn: { key: 1, text: "hi", phase: "echoed" } }));
+    const thinking = waiting.findByProps({ className: "voiceMessage agent thinking" });
+    expect(text(thinking)).toContain("is thinking");
+
+    act(() => renderer?.unmount());
+    const onRetry = vi.fn();
+    const failed = render(
+      [],
+      chatProps({
+        onRetry,
+        failed: [
+          { key: 2, text: "lost words", phase: "failed", failure: "notSent" },
+          { key: 3, text: "second", phase: "failed", failure: "notSent" },
+          { key: 4, text: "cut", phase: "failed", failure: "interrupted" }
+        ]
+      })
+    );
+    expect(failed.findAllByProps({ className: "voiceMessage agent thinking" })).toHaveLength(0);
+    const rows = failed.findAllByProps({ className: "voiceMessage rider pending failed" });
+    expect(rows.map((row) => text(row.findByType("p")))).toEqual(["lost words", "second"]);
+    // Each failed turn has its own retry.
+    act(() => rows[1]!.findByProps({ className: "chatRetry" }).props.onClick());
+    expect(onRetry).toHaveBeenLastCalledWith(3);
+    act(() => failed.findByProps({ className: "chatRetry interrupted" }).props.onClick());
+    expect(onRetry).toHaveBeenLastCalledWith(4);
+  });
+
+  it("offers a speaker button on assistant messages only, never during hands-free, and toggles one message", () => {
+    const onSpeak = vi.fn();
+    const transcript = [item(1, "rider", "hi"), item(2, "agent", "Hello"), item(3, "agent", "typing", false)];
+    const root = render(transcript, chatProps({ onSpeak }));
+    const buttons = root.findAllByProps({ className: "chatSpeakButton" });
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]!.props["aria-label"]).toBe("Read this message aloud");
+    act(() => buttons[0]!.props.onClick());
+    expect(onSpeak).toHaveBeenCalledWith(2, "Hello");
+
+    act(() => renderer?.unmount());
+    expect(
+      render(transcript, chatProps({ canSpeak: false })).findAllByProps({ className: "chatSpeakButton" })
+    ).toHaveLength(0);
+  });
+
+  it("makes links tappable in replies, as plain text otherwise", () => {
+    const root = render([item(1, "agent", "Open https://example.com/x now <b>no</b>")], chatProps());
+    const link = root.findByType("a");
+    expect(link.props.href).toBe("https://example.com/x");
+    expect(link.props.rel).toBe("noopener noreferrer");
+    expect(text(root.findByProps({ className: "voiceMessage agent" }).findByType("p"))).toContain("<b>no</b>");
+  });
+
+  it("asks before clearing the history, then clears it", () => {
+    const onClear = vi.fn();
+    const root = render([item(1, "agent", "Hi")], chatProps({ onClear }));
+    act(() => root.findByProps({ className: "chatClearButton" }).props.onClick());
+    expect(onClear).not.toHaveBeenCalled();
+    expect(text(root.findByProps({ className: "chatClearConfirm" }))).toContain(
+      "Delete the chat history stored on this device?"
+    );
+    act(() => root.findByProps({ className: "danger" }).props.onClick());
+    expect(onClear).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows relay errors in the chat", () => {
+    const root = render([], chatProps({ notice: { kind: "error", text: "The model is busy" } }));
+    const notice = root.findByProps({ className: "chatNotice" });
+    expect(notice.props.role).toBe("alert");
+    expect(text(notice)).toBe("The model is busy");
+  });
+});

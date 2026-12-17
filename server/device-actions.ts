@@ -915,6 +915,8 @@ const FAILURE_SPEECH: Record<string, string> = {
   // or a later stage supersedes it) reports this reason on its device.result
   // rather than the generic "导航操作没成功。".
   "navigation.cancelled": "已取消导航。",
+  // A phone app does not start this from a typed chat: guidance runs on the location and voice of hands-free.
+  "text.chat": "打字聊天时还不能做这个，请开启免提后再说一次。",
   "location.unavailable": "手机定位未连接，请打开 Max 并开始头盔骑行。"
 };
 

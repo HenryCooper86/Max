@@ -226,6 +226,41 @@ describe("a text chat on the web page", () => {
     expect(await chat()).toEqual([{ type: "location.update", lat: 39.9, lon: 116.4 }]);
   });
 
+  it("looks for the user again with the next message while it does not know where they are", async () => {
+    let position: { coords: { latitude: number; longitude: number } } | null = null;
+    const getCurrentPosition = vi.fn((found: (value: unknown) => void, failed: () => void) =>
+      position ? found(position) : failed()
+    );
+    vi.stubGlobal("navigator", {
+      language: "en-US",
+      geolocation: { getCurrentPosition },
+      permissions: { query: async () => ({ state: "granted", addEventListener() {}, removeEventListener() {} }) }
+    });
+    const ask = async (text: string, turn: number) => {
+      expect(send(text)).toBe(true);
+      await advance(10);
+      if (turn === 1) receive(last(), started());
+      await advance(10);
+      receive(last(), transcript("rider", text, true, `u${turn}`, `ud${turn}`));
+      receive(last(), transcript("agent", "OK", true, `a${turn}`, `ad${turn}`));
+    };
+    const updates = () => last().sent.filter((message) => message.type === "location.update");
+    await mount();
+    await ask("weather here?", 1);
+    expect(getCurrentPosition).toHaveBeenCalledTimes(1);
+    expect(updates()).toEqual([]);
+
+    // Location is switched on while the chat stays open.
+    position = { coords: { latitude: 39.9, longitude: 116.4 } };
+    await ask("and now?", 2);
+    expect(updates()).toEqual([{ type: "location.update", lat: 39.9, lon: 116.4 }]);
+
+    await ask("thanks", 3);
+    expect(getCurrentPosition).toHaveBeenCalledTimes(2);
+    expect(updates()).toHaveLength(1);
+    expect(Socket.all).toHaveLength(1);
+  });
+
   it("never starts audio: no mic, no audio.start, no playback context, no auto speech", async () => {
     await mount();
     send("hi");

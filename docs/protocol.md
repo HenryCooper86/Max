@@ -266,7 +266,8 @@ no voice backend is opened, so it works on a relay whose voice backend takes no 
 - The assistant looks the weather up when asked, in a city the user names or where they are. For the second, send `lat`
   and `lon` with `session.start`, or one `location.update` as soon as the position is known: a question about the weather
   waits up to 5 seconds for it, and then asks for a city. The position is used for nothing else, so a rough one will do.
-  The apps send it only where location is allowed already.
+  The apps send it only where location is allowed already, and while they do not know it they look again with each
+  message, so location turned on during a chat is found.
 - Answers are in the session's `language`, whatever language is typed, as in a voice session.
 - Tools, device commands, memory and guardrails work as in a voice session. The last 40 turns are kept for
   [resuming](#resuming) with every device preset, not only `app`.
@@ -416,14 +417,14 @@ more) and arrive only from a relay configured for such a device. A generic app c
 }
 ```
 
-| Field              | Meaning                                                                                          |
-| ------------------ | ------------------------------------------------------------------------------------------------ |
-| `turnId`           | Identity of one logical turn. Every partial and final update of that turn shares it.             |
-| `deliveryId`       | Identity of the matching speech delivery.                                                        |
-| `speaker`          | `rider` for the user (a historical name, it applies to every app) or `agent` for the assistant.  |
-| `text`             | The text so far for this turn. Partial updates are cumulative: each replaces the previous one.   |
-| `final`            | `true` on the last update of the turn. May be absent on partials.                                |
-| `useBrowserSpeech` | `true` when the relay sent text only and the client should speak it with its own text-to-speech. |
+| Field              | Meaning                                                                                                          |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `turnId`           | Identity of one logical turn. Every partial and final update of that turn shares it.                             |
+| `deliveryId`       | Identity of the matching speech delivery.                                                                        |
+| `speaker`          | `rider` for the user (a historical name, it applies to every app) or `agent` for the assistant.                  |
+| `text`             | The text so far for this turn. Partial updates are cumulative: each replaces the previous one.                   |
+| `final`            | `true` on the last update of the turn. May be absent on partials, so a turn that came without it can still grow. |
+| `useBrowserSpeech` | `true` when the relay sent text only and the client should speak it with its own text-to-speech.                 |
 
 To render a transcript, keep a map keyed by `turnId` and replace the entry's text on every event. Do not append.
 Use `deliveryId` to match a transcript with the audio of the same reply when you need to.

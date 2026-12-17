@@ -307,6 +307,8 @@ final class AgentSession: NSObject, ObservableObject {
     private var textStartSent = false
     private var textLocationInStart = false
     private var textLocationOwed = false
+    /// The lookup under way, if any: an answer to an older one is not its answer.
+    private var textLookup: UUID?
     /// The last signed-in account the text chat belonged to (nil: none yet).
     private var textChatOwnerId: String?
     /// Relay address, credential, certificate rule and voice choice the open (or last) text chat used.
@@ -3358,6 +3360,9 @@ extension AgentSession {
             $0.awaitingReply = true
         }
         if textSocketReady {
+            // Location may have been off, or not allowed, when the chat connected: each message looks again
+            // until it is known.
+            lookForTextLocation()
             flushTextOutbox()
         } else if !textMode || webSocket == nil {
             openTextChat(url: url, authToken: authToken, allowSelfSignedTls: allowSelfSignedTls)
@@ -3422,9 +3427,21 @@ extension AgentSession {
         textStartSent = false
         textLocationInStart = false
         textLocationOwed = false
-        guard textLocator.isAllowed else { return }
+        textLookup = nil
+        lookForTextLocation()
+    }
+
+    /// One lookup, unless the position is known or already being looked for.
+    private func lookForTextLocation() {
+        guard textLocation == nil, textLookup == nil, textLocator.isAllowed else { return }
+        let lookup = UUID()
+        textLookup = lookup
         textLocator.locate { [weak self] coordinate in
-            DispatchQueue.main.async { self?.textLocationArrived(coordinate) }
+            DispatchQueue.main.async {
+                guard let self, self.textLookup == lookup else { return }
+                self.textLookup = nil
+                self.textLocationArrived(coordinate)
+            }
         }
     }
 
@@ -3447,6 +3464,7 @@ extension AgentSession {
 
     private func stopTextLocation() {
         textLocator.cancel()
+        textLookup = nil
         textLocationOwed = false
         textStartSent = false
     }

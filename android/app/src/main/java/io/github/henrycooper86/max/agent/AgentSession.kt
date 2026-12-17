@@ -316,7 +316,8 @@ class AgentSession(
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     /** (count, last id) of the final turns last written, so partial updates skip the disk. */
-    private var persistedTranscriptSignature: Pair<Int, Int>? = null
+    /** The turns on disk: what [persistTranscript] compares with. */
+    private var persistedTranscript: List<TranscriptItem>? = null
 
     private val player = PcmPlayer()
     private val warningPlayer = PcmPlayer(verifyWarningRender = BuildConfig.DEBUG)
@@ -421,7 +422,7 @@ class AgentSession(
             override fun memory() = _state.value.sessionMemory
             override fun voiceProvider() = _state.value.voiceProvider
             override fun lastFix() = lastKnownFix(WEATHER_FIX_AGE_MS, WEATHER_FIX_ACCURACY_M)
-            override fun requestFix(onFix: (Pair<Double, Double>) -> Unit) = oneShotFix(onFix)
+            override fun requestFix(onFix: (Pair<Double, Double>?) -> Unit) = oneShotFix(onFix)
             override fun credentialRefused(route: io.github.henrycooper86.max.crash.CrashRoute) {
                 deviceScope.launch {
                     crash.controller.refusedBy(route)
@@ -1121,7 +1122,7 @@ class AgentSession(
             ?.let { decodeStoredTranscript(prefs.getString("$KEY_TRANSCRIPT_PREFIX$it", null)) }
             .orEmpty()
         transcriptTurn = restored.maxOfOrNull { it.id } ?: 0
-        persistedTranscriptSignature = restored.size to (restored.lastOrNull()?.id ?: 0)
+        persistedTranscript = restored
         _state.update {
             it.copy(transcript = restored, feedbackFloorId = Int.MAX_VALUE, sessionMemory = SessionMemory())
         }
@@ -1130,7 +1131,7 @@ class AgentSession(
     /** Clears both the live transcript and its persisted copy (清空对话记录). */
     fun clearTranscript() {
         _state.update { it.copy(transcript = emptyList()) }
-        persistedTranscriptSignature = null
+        persistedTranscript = null
         transcriptOwnerId?.let { prefs.edit().remove("$KEY_TRANSCRIPT_PREFIX$it").apply() }
     }
 
@@ -1743,16 +1744,16 @@ class AgentSession(
 
     /**
      * Persists the finished turns so the conversation survives restarts (the
-     * counterpart of saveStoredTranscript in src/lib/persistence.ts). Final
-     * entries never mutate, so a (count, last id) signature is enough to skip
-     * the disk write while a partial turn is still streaming in.
+     * counterpart of saveStoredTranscript in src/lib/persistence.ts). The relay
+     * may leave `final` out of a partial, which then counts as final here, so a
+     * finished turn can still grow: the turns themselves are compared, and only
+     * an update that changes none of them skips the disk write.
      */
     private fun persistTranscript() {
         val owner = transcriptOwnerId ?: return
         val finals = _state.value.transcript.filter { it.final }.takeLast(TRANSCRIPT_CAP)
-        val signature = finals.size to (finals.lastOrNull()?.id ?: 0)
-        if (signature == persistedTranscriptSignature) return
-        persistedTranscriptSignature = signature
+        if (finals == persistedTranscript) return
+        persistedTranscript = finals
         prefs.edit().putString("$KEY_TRANSCRIPT_PREFIX$owner", encodeStoredTranscript(finals)).apply()
     }
 
@@ -2372,20 +2373,23 @@ class AgentSession(
 
     /**
      * One current-location request for a text chat: coarse is fine, up to [ONE_SHOT_FIX_MS]. No stream, no service,
-     * no prompt (nothing happens without permission). The returned function cancels it.
+     * no prompt. Answers once, with null when there is no permission, no provider or no fix in time. The returned
+     * function cancels it, and then there is no answer.
      */
     @SuppressLint("MissingPermission")
-    private fun oneShotFix(onFix: (Pair<Double, Double>) -> Unit): () -> Unit {
-        if (!hasLocationPermission()) return {}
-        val manager = context.getSystemService(LocationManager::class.java) ?: return {}
-        val provider = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
-            .firstOrNull { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) } ?: return {}
-        val cancellation = android.os.CancellationSignal()
-        var done = false
-        val deliver = { location: android.location.Location? ->
-            if (!done && location != null && !cancellation.isCanceled) { done = true; onFix(location.latitude to location.longitude) }
+    private fun oneShotFix(onFix: (Pair<Double, Double>?) -> Unit): () -> Unit {
+        val manager = if (hasLocationPermission()) context.getSystemService(LocationManager::class.java) else null
+        val provider = manager?.let {
+            listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
+                .firstOrNull { name -> runCatching { it.isProviderEnabled(name) }.getOrDefault(false) }
         }
-        val timeout = scope.launch { delay(ONE_SHOT_FIX_MS); cancellation.cancel() }
+        if (manager == null || provider == null) { onFix(null); return {} }
+        val cancellation = android.os.CancellationSignal()
+        val done = java.util.concurrent.atomic.AtomicBoolean()
+        val deliver = { location: android.location.Location? ->
+            if (done.compareAndSet(false, true)) onFix(location?.let { it.latitude to it.longitude })
+        }
+        val timeout = scope.launch { delay(ONE_SHOT_FIX_MS); cancellation.cancel(); deliver(null) }
         runCatching {
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 manager.getCurrentLocation(provider, cancellation, context.mainExecutor) { location -> deliver(location) }
@@ -2394,8 +2398,8 @@ class AgentSession(
                 manager.requestSingleUpdate(provider, listener, android.os.Looper.getMainLooper())
                 cancellation.setOnCancelListener { runCatching { manager.removeUpdates(listener) } }
             }
-        }.onFailure { timeout.cancel() }
-        return { timeout.cancel(); cancellation.cancel() }
+        }.onFailure { timeout.cancel(); deliver(null) }
+        return { done.set(true); timeout.cancel(); cancellation.cancel() }
     }
 
     private suspend fun resolveLocation(): Pair<Double, Double>? = withContext(Dispatchers.IO) { lastKnownFix() }

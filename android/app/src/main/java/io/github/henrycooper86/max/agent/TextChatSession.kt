@@ -61,10 +61,11 @@ class TextChatSession(
          */
         fun lastFix(): Pair<Double, Double>?
         /**
-         * One current-location request (no stream, no service, no prompt), answered through [onFix] at most once and
-         * never when the permission is missing, location is off, or no fix comes in time. Returns what cancels it.
+         * One current-location request (no stream, no service, no prompt), answered through [onFix] once: with null
+         * when the permission is missing, location is off, or no fix comes in time. Returns what cancels it, after
+         * which there is no answer.
          */
-        fun requestFix(onFix: (Pair<Double, Double>) -> Unit): () -> Unit
+        fun requestFix(onFix: (Pair<Double, Double>?) -> Unit): () -> Unit
         /** The relay refused the credential this chat presented: the sign-in flow takes over. */
         fun credentialRefused(route: CrashRoute)
         /** A device.command; the host carries it out and answers through [send]. */
@@ -264,7 +265,13 @@ class TextChatSession(
     /** Puts every waiting message on the wire if the socket is ready, else opens one. Under [lock]. */
     private fun flushOrConnect() {
         val current = socket
-        if (current != null && _state.value.link == Link.READY) { transmitWaiting(current); return }
+        if (current != null && _state.value.link == Link.READY) {
+            // Location may have been off, or not allowed, when the chat connected: each message looks again until it is known.
+            lookForFix()
+            sendLateFix(current)
+            transmitWaiting(current)
+            return
+        }
         if (current == null) connect()
     }
 
@@ -278,13 +285,8 @@ class TextChatSession(
         }
         _state.update { it.copy(link = Link.CONNECTING) }
         dropFix()
-        fix = runCatching { host.lastFix() }.getOrNull(); fixSent = false; started = false
-        if (fix == null) {
-            // The answer may come on another thread before requestFix has returned.
-            val asked = Any()
-            fixRequest = asked
-            cancelFix = runCatching { host.requestFix { position -> onFix(position, asked) } }.getOrNull()
-        }
+        fix = null; fixSent = false; started = false
+        lookForFix()
         val created = clientFor(allowSelfSigned).newWebSocket(request, listener())
         socket = created
         latest = created
@@ -500,8 +502,21 @@ class TextChatSession(
         }
     }
 
-    /** A one-shot position arrived: held until the session has started, then sent once. Under no lock yet. */
-    private fun onFix(position: Pair<Double, Double>, asked: Any) {
+    /** Looks for this connection's position, unless it is known or already being looked for. Under [lock]. */
+    private fun lookForFix() {
+        if (fix != null || fixRequest != null) return
+        fix = runCatching { host.lastFix() }.getOrNull()
+        if (fix != null) return
+        // The answer may come before requestFix has returned.
+        val asked = Any()
+        fixRequest = asked
+        val cancel = runCatching { host.requestFix { position -> onFix(position, asked) } }
+        if (fixRequest !== asked) return
+        if (cancel.isFailure) fixRequest = null else cancelFix = cancel.getOrNull()
+    }
+
+    /** The one-shot answered: a position is held until the session has started, then sent once. Under no lock yet. */
+    private fun onFix(position: Pair<Double, Double>?, asked: Any) {
         synchronized(lock) {
             if (fixRequest !== asked) return
             fixRequest = null

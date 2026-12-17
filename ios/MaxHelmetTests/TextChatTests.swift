@@ -406,6 +406,42 @@ final class TextChatSessionTests: XCTestCase {
         XCTAssertEqual(socket.sent(type: "location.update").count, 1)
     }
 
+    /// Echoes the first message, so the next one can be sent into the same chat.
+    private func echo(_ socket: ChatSocket, _ text: String, turn: String) async throws {
+        socket.deliver(transcript("rider", text, final: true, turn: turn))
+        socket.deliver(transcript("agent", "OK", final: true, turn: turn + "a"))
+        try await waitUntil("echo of \(text)") { self.session.state.textOutbox.isEmpty }
+    }
+
+    func testLocationAllowedDuringAChatIsFoundWithTheNextMessageAndOnlyOnce() async throws {
+        locator.isAllowed = false
+        let socket = try await readyChat()
+        try await echo(socket, "hello", turn: "t1")
+        locator.isAllowed = true
+        XCTAssertNil(send("weather here?"))
+        XCTAssertEqual(locator.lookups, 1)
+        locator.deliver(place)
+        try await waitUntil("update") { !socket.sent(type: "location.update").isEmpty }
+        try await echo(socket, "weather here?", turn: "t2")
+        XCTAssertNil(send("thanks"))
+        XCTAssertEqual(locator.lookups, 1, "known: not looked for again")
+        XCTAssertEqual(socket.sent(type: "location.update").count, 1)
+        XCTAssertEqual(sockets.count, 1, "one connection throughout")
+    }
+
+    func testAMessageLooksAgainOnlyAfterALookupThatFoundNothing() async throws {
+        locator.isAllowed = true
+        let socket = try await readyChat()
+        try await echo(socket, "hello", turn: "t1")
+        XCTAssertNil(send("one"))
+        XCTAssertEqual(locator.lookups, 1, "still looking")
+        try await echo(socket, "one", turn: "t2")
+        locator.deliver(nil)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertNil(send("two"))
+        XCTAssertEqual(locator.lookups, 2)
+    }
+
     func testClosingTheChatBeforeTheFixSendsNothingAndStopsTheLookup() async throws {
         locator.isAllowed = true
         let socket = try await readyChat()

@@ -6,7 +6,7 @@
   silent text chat: no microphone, written replies, and a speaker button on each one to hear it. It works whatever the
   voice backend is, because a chat model answers, and it uses no voice minutes. The chat history is kept on the device.
   - Ask for the weather in any city, or where you are. The apps send a position for that only where location is allowed
-    already, and typing never asks for it.
+    already, and typing never asks for it. Turn location on during a chat, and the next message finds you.
   - Max answers in the language chosen in Settings or set by the system, whatever language you type. Changing it starts
     a new conversation.
   - Typing is locked while the phone knows it is moving at 5 km/h or more, and navigation still needs hands-free.

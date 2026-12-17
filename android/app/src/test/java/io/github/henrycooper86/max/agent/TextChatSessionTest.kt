@@ -44,10 +44,10 @@ class TextChatSessionTest {
         @Volatile var permitted = true
         val requests = java.util.concurrent.atomic.AtomicInteger()
         val cancelled = java.util.concurrent.atomic.AtomicInteger()
-        @Volatile var deliver: ((Pair<Double, Double>) -> Unit)? = null
+        @Volatile var deliver: ((Pair<Double, Double>?) -> Unit)? = null
         override fun lastFix() = if (permitted) cached else null
-        override fun requestFix(onFix: (Pair<Double, Double>) -> Unit): () -> Unit {
-            if (!permitted) return {}
+        override fun requestFix(onFix: (Pair<Double, Double>?) -> Unit): () -> Unit {
+            if (!permitted) { onFix(null); return {} }
             requests.incrementAndGet(); deliver = onFix
             return { cancelled.incrementAndGet(); deliver = null }
         }
@@ -496,6 +496,50 @@ class TextChatSessionTest {
         await("sent") { textInputs().isNotEmpty() }
         host.deliver!!.invoke(1.5 to 2.5)
         await("update") { relay.events("location.update").size == 1 }
+    }
+
+    @Test
+    fun `location turned on during a chat is found with the next message, and not looked for again`() {
+        host.permitted = false
+        send("weather?"); answerStart(1)
+        await("first") { textInputs().size == 1 }
+        host.permitted = true
+        send("and now?")
+        await("second") { textInputs().size == 2 }
+        assertEquals("one connection throughout", 1, relay.sessionStarts().size)
+        assertEquals(1, host.requests.get())
+        host.deliver!!.invoke(1.5 to 2.5)
+        await("update") { relay.events("location.update").size == 1 }
+        send("thanks")
+        await("third") { textInputs().size == 3 }
+        assertEquals(1, host.requests.get())
+        assertEquals(1, relay.events("location.update").size)
+    }
+
+    @Test
+    fun `a message does not start a second lookup over one under way, and does after one that found nothing`() {
+        send("weather?"); answerStart(1)
+        await("first") { textInputs().size == 1 }
+        send("hello?")
+        await("second") { textInputs().size == 2 }
+        assertEquals(1, host.requests.get()); assertEquals(0, host.cancelled.get())
+        host.deliver!!.invoke(null)
+        send("weather now?")
+        await("third") { textInputs().size == 3 }
+        assertEquals(2, host.requests.get())
+        assertTrue(relay.events("location.update").isEmpty())
+    }
+
+    @Test
+    fun `a recent position that appears during a chat goes out before the next message`() {
+        host.permitted = false
+        send("weather?"); answerStart(1)
+        await("first") { textInputs().size == 1 }
+        host.permitted = true; host.cached = 31.5 to 121.25
+        send("and now?")
+        await("second") { textInputs().size == 2 }
+        assertEquals(31.5, relay.events("location.update").single().getDouble("lat"), 0.0)
+        assertEquals(0, host.requests.get())
     }
 
     @Test

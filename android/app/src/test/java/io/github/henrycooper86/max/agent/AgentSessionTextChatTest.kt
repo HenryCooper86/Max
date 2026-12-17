@@ -89,4 +89,30 @@ class AgentSessionTextChatTest {
         assertFalse(session.textChat.send("again", endpoint, false))
         assertEquals(2, relay.connectionCount)
     }
+
+    @Test
+    fun `a streamed reply is kept whole on the device when the app ends right after it`() {
+        val owner = "0f0e0d0c-0b0a-4908-8706-050403020100"
+        session.selectTranscriptOwner(owner)
+        session.clearTranscript()
+        assertTrue(session.textChat.send("weather here?", relayEndpoint(relay.agentUrl, ""), false))
+        await("session.start") { relay.sessionStarts().isNotEmpty() }
+        relay.current!!.send(textStarted())
+        await("text.input") { relay.events("text.input").isNotEmpty() }
+        relay.current!!.send("""{"type":"transcript","turnId":"t1","deliveryId":"d1","speaker":"rider","text":"weather here?","final":true}""")
+        // The relay leaves `final` out of the partials (docs/protocol.md, Transcripts).
+        relay.current!!.send("""{"type":"transcript","turnId":"t2","deliveryId":"d2","speaker":"agent","text":"I"}""")
+        relay.current!!.send("""{"type":"transcript","turnId":"t2","deliveryId":"d2","speaker":"agent","text":"I don't have"}""")
+        relay.current!!.send("""{"type":"transcript","turnId":"t2","deliveryId":"d2","speaker":"agent","text":"I don't have your location.","final":true}""")
+        await("the reply") { session.state.value.transcript.lastOrNull()?.text == "I don't have your location." }
+
+        val reopened = AgentSession(ApplicationProvider.getApplicationContext<Context>(), scope, captureFactory = { _, _, _ -> NoCapture() }, crashWithInjectedCapture = true)
+        try {
+            reopened.selectTranscriptOwner(owner)
+            await("the kept reply") { reopened.state.value.transcript.lastOrNull()?.text == "I don't have your location." }
+            assertEquals(listOf("weather here?", "I don't have your location."), reopened.state.value.transcript.map { it.text })
+        } finally {
+            reopened.stop()
+        }
+    }
 }

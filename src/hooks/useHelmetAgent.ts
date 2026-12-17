@@ -352,6 +352,8 @@ export function useHelmetAgent() {
   const locationRef = useRef<RiderLocation | null>(null);
   /** What this relay session was told: a location found after session.start is still owed to it. */
   const relayLocationRef = useRef<RiderLocation | null>(null);
+  // The text chat connection that has the user's position, or that it is being looked up for.
+  const textLocationSocketRef = useRef<AgentSocket | null>(null);
   // Timestamp of the newest fix accepted into locationRef. Survives hands-free
   // restarts, so an older cached fix can never roll the position back.
   const lastLocationAtRef = useRef<number | null>(null);
@@ -852,13 +854,18 @@ export function useHelmetAgent() {
   }, [evaluateChatIdle]);
 
   /**
-   * Tells a text chat where the user is, for the weather: once, and only where location is allowed already.
-   * Typing a message is no moment for a permission prompt.
+   * Tells a text chat where the user is, for the weather: once a connection, and only where location is allowed
+   * already. Typing a message is no moment for a permission prompt. While the position is not known, each message looks
+   * again: location may have been off, or not allowed, when the chat connected.
    */
   const shareTextChatLocation = useCallback((socket: AgentSocket) => {
-    if (locationPermissionRef.current !== "granted") return;
+    if (locationPermissionRef.current !== "granted" || textLocationSocketRef.current === socket) return;
+    textLocationSocketRef.current = socket;
     void getRiderLocation().then((location) => {
-      if (!location) return;
+      if (!location) {
+        if (textLocationSocketRef.current === socket) textLocationSocketRef.current = null;
+        return;
+      }
       locationRef.current = location;
       if (socketRef.current !== socket || socket.readyState !== WebSocket.OPEN) return;
       relayLocationRef.current = location;
@@ -1852,6 +1859,7 @@ export function useHelmetAgent() {
         // The chat is already open: straight out when it has started, or with the start still under way.
         if (textReadyRef.current && socket.readyState === WebSocket.OPEN) {
           setChatTurn({ ...turn, phase: "sent" });
+          shareTextChatLocation(socket);
           socket.send(JSON.stringify({ type: "text.input", text }));
         } else {
           setChatTurn(turn);
@@ -1862,7 +1870,7 @@ export function useHelmetAgent() {
       connect(true, true);
       return true;
     },
-    [connect, dropWarmVoiceSocket, setChatFailed, setChatTurn]
+    [connect, dropWarmVoiceSocket, setChatFailed, setChatTurn, shareTextChatLocation]
   );
 
   /** Sends a failed turn's words again, as a new turn the rider asked for. The others stay as they are. */

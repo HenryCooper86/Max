@@ -13,6 +13,8 @@
  * pattern) passes through untouched.
  */
 
+import { formatAdasAlert, type AdasDirection, type AdasScenario } from "../shared/adas";
+
 const LINES: Record<string, string> = {
   // Device action failures (server/device-actions.ts FAILURE_SPEECH).
   "我没有通讯录权限，去设置里开启后我再帮你拨号。":
@@ -294,7 +296,8 @@ const HAZARD_TEXT: Record<string, string> = {
   "回正方向，保持车道居中。": "Straighten up and stay centred in your lane.",
   后车跟车过近: "Vehicle following too closely",
   "后车跟车过近，注意不要急刹。": "The vehicle behind is too close. Avoid braking hard.",
-  "平稳行驶，适当让出车距。": "Ride smoothly and open up some space."
+  "平稳行驶，适当让出车距。": "Ride smoothly and open up some space.",
+  "预警结束，继续免提": "Warning over, hands-free again"
 };
 
 function english(text: string): string {
@@ -316,6 +319,21 @@ function english(text: string): string {
  *  `sessionLanguage(…)`: "" keeps the relay's own wording. */
 export function relaySpeech(text: string, language: string): string {
   return language === "en" ? english(text) : text;
+}
+
+const DIRECTION_TEXT: Record<AdasDirection, string> = {
+  front: "Ahead",
+  rear: "Behind",
+  left: "Left",
+  right: "Right",
+  left_rear: "Left rear",
+  right_rear: "Right rear"
+};
+
+/** A hazard alert as one line of the conversation: where it is, the warning, what to do. */
+export function hazardLine(hazard: AdasScenario, language: string): string {
+  if (language !== "en") return formatAdasAlert(hazard);
+  return `[${DIRECTION_TEXT[hazard.direction]}] ${english(hazard.message)} ${english(hazard.advice)}`;
 }
 
 /**

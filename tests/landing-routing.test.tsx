@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../src/components/LanguageToggle";
 import { LandingPage } from "../src/landing/LandingPage";
 import { PricingPage } from "../src/landing/PricingPage";
@@ -128,19 +128,40 @@ describe("landing page", () => {
   it("shows the iOS and Android apps as simulator recordings and says they are built from source", () => {
     const html = render(false);
     expect(html).toContain('id="apps"');
-    expect(html).toContain("/video/phone-ios.mp4");
-    expect(html).toContain("/video/phone-android.mp4");
+    expect(html).toContain("/video/phone-ios-zh.mp4");
+    expect(html).toContain("/video/phone-android-zh.mp4");
     expect(html).toContain("在 iOS 模拟器中录制");
     expect(html).toContain("在 Android 模拟器中录制");
     // The third recording walks through the design templates and links to their list on the page.
-    expect(html).toContain("/video/phone-templates.mp4");
-    expect(html).toContain("/video/phone-templates.jpg");
+    expect(html).toContain("/video/phone-templates-zh.mp4");
+    expect(html).toContain("/video/phone-templates-zh.jpg");
     expect(html).toContain("逐个切换设计模板的录屏");
     expect(html).toContain('href="#look"');
     expect(html).toContain('id="look"');
     expect(html).toContain("尚未上架 App Store 或 Google Play");
     expect(html).toContain(`${REPOSITORY_URL}/tree/main/ios`);
     expect(html).toContain(`${REPOSITORY_URL}/tree/main/android`);
+  });
+
+  it("plays the phone recordings in the language of the page, each with its still", () => {
+    const recordings = (html: string) =>
+      [...html.matchAll(/\/video\/(phone-[\w-]+\.(?:mp4|jpg))/g)].map(([, file]) => file!);
+    const inEnglish = () => {
+      vi.stubGlobal("window", { localStorage: { getItem: () => "en-US" }, location: { search: "" } });
+      try {
+        return render(false);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+    for (const [files, language] of [
+      [recordings(render(false)), "zh"],
+      [recordings(inEnglish()), "en"]
+    ] as const) {
+      expect(files).toHaveLength(6);
+      expect(files.filter((file) => !file.includes(`-${language}.`))).toEqual([]);
+      for (const file of files) expect(readdirSync("public/video")).toContain(file);
+    }
   });
 
   it("presents Max Speech as self-hosted, with its consent and hardware limits", () => {

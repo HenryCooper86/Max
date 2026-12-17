@@ -2093,7 +2093,8 @@ export function createDoubaoProvider(
   const hazardInjector = createHazardInjector({
     send: sendWithHazardNote,
     emitRideContext,
-    platform: () => sessionPlatform
+    platform: () => sessionPlatform,
+    language: () => speechLanguage
   });
 
   // Per-session assembler for gallery.describe's multi-frame sets. Mirrors

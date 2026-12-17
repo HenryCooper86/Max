@@ -7,15 +7,19 @@ import { ScreenRecording } from "./ScreenRecording";
 export function PhoneAppsSection() {
   const { language } = useLanguage();
   const say = (zh: string, en: string) => localized(language, zh, en);
+  // Each recording was made in both languages: the page shows the one it is read in.
+  const recording = (name: string) => {
+    const file = `/video/phone-${name}-${localized(language, "zh", "en")}`;
+    return { src: `${file}.mp4`, poster: `${file}.jpg` };
+  };
   const phones = [
     {
       id: "ios",
       title: "iPhone",
-      src: "/video/phone-ios.mp4",
-      poster: "/video/phone-ios.jpg",
+      ...recording("ios"),
       label: say(
         "Max iOS 应用在 iOS 模拟器中运行巡游演示的录屏，语音后端为脚本演示",
-        "Screen recording of the Max iOS app running the guided demo ride in Chinese in the iOS Simulator, with the scripted demo backend"
+        "Screen recording of the Max iOS app running the guided demo ride in the iOS Simulator, with the scripted demo backend"
       ),
       caption: say("在 iOS 模拟器中录制。", "Recorded in the iOS Simulator."),
       link: `${REPOSITORY_URL}/tree/main/ios`,
@@ -24,11 +28,10 @@ export function PhoneAppsSection() {
     {
       id: "android",
       title: "Android",
-      src: "/video/phone-android.mp4",
-      poster: "/video/phone-android.jpg",
+      ...recording("android"),
       label: say(
         "Max Android 应用在 Android 模拟器中运行巡游演示的录屏，语音后端为脚本演示",
-        "Screen recording of the Max Android app running the guided demo ride in Chinese in the Android Emulator, with the scripted demo backend"
+        "Screen recording of the Max Android app running the guided demo ride in the Android Emulator, with the scripted demo backend"
       ),
       caption: say("在 Android 模拟器中录制。", "Recorded in the Android Emulator."),
       link: `${REPOSITORY_URL}/tree/main/android`,
@@ -37,11 +40,10 @@ export function PhoneAppsSection() {
     {
       id: "templates",
       title: say("设计模板", "Design templates"),
-      src: "/video/phone-templates.mp4",
-      poster: "/video/phone-templates.jpg",
+      ...recording("templates"),
       label: say(
         "在 Max iOS 应用的设置里逐个切换设计模板的录屏，在 iOS 模拟器中录制",
-        "Screen recording of switching through the design templates in the Max iOS app’s settings, in Chinese, in the iOS Simulator"
+        "Screen recording of switching through the design templates in the Max iOS app’s settings, in the iOS Simulator"
       ),
       caption: say(
         "在 iOS 应用的设置里切换，同样在 iOS 模拟器中录制。",
@@ -102,7 +104,7 @@ export function PhoneAppsSection() {
         <p>
           {say(
             "iOS 和 Android 应用与网页版连接同一个中继，使用同样的语音后端和助手配置。下面是两个应用在模拟器中运行巡游演示的录屏：骑手的话由脚本提供，不需要麦克风或模型密钥。第三段录屏是在 iOS 应用的设置里切换设计模板。",
-            "The iOS and Android apps connect to the same relay as the web app and use the same voice backends and assistant settings. Below, each app runs the guided demo ride in a simulator. The rider’s lines are scripted, so it needs no microphone or model key. The script is in Chinese, Max’s default language. The third recording switches through the design templates in the iOS app’s settings."
+            "The iOS and Android apps connect to the same relay as the web app and use the same voice backends and assistant settings. Below, each app runs the guided demo ride in a simulator. The rider’s lines are scripted, so it needs no microphone or model key. The third recording switches through the design templates in the iOS app’s settings."
           )}
         </p>
       </header>

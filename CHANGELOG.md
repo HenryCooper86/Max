@@ -12,6 +12,9 @@
   - Typing is locked while the phone knows it is moving at 5 km/h or more, and navigation still needs hands-free.
   - For your own clients: `session.start.modality: "text"` and `textChat` in `GET /health` (see
     [the protocol](docs/protocol.md#text-chats)); `TEXT_LLM_*` picks the model and `TEXT_CHAT=off` turns it off.
+- **The scripted demo speaks English too.** An app set to English now gets the demo ride, its hazard warnings and its
+  status lines in English, and the homepage shows the phone apps in the language of the page. Simulated hazard warnings
+  are also written in the session's language with the live voice backends.
 - **The apps update over the air.** The relay hosts the newest builds, and each app checks what it downloads before
   using it, so nobody has to carry packages around. See [app updates](docs/updates.md).
   - Android shows a new version and its notes under Settings → App updates. It accepts only a newer build signed with the

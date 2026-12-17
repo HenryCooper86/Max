@@ -1,4 +1,5 @@
-import { ADAS_SCENARIOS, formatAdasAlert, type AdasSeverity } from "../shared/adas";
+import { ADAS_SCENARIOS, type AdasSeverity } from "../shared/adas";
+import { hazardLine, relaySpeech } from "./relay-speech";
 import { createTranscriptDelivery, transcriptEvent } from "./transcript-events";
 
 // Simulated ADAS hazard source shared by the mock and Doubao providers. It cycles
@@ -28,9 +29,11 @@ type HazardInjectorOptions = {
    * files, and the fifth copy silently rejected the board.
    */
   platform?: () => string | undefined;
+  /** The session's language for the lines shown here, as `sessionLanguage` gives it; read late, like `platform`. */
+  language?: () => string;
 };
 
-export function createHazardInjector({ send, emitRideContext, platform }: HazardInjectorOptions) {
+export function createHazardInjector({ send, emitRideContext, platform, language = () => "" }: HazardInjectorOptions) {
   let index = 0;
   let timer: NodeJS.Timeout | undefined;
   let initialTimer: NodeJS.Timeout | undefined;
@@ -51,9 +54,9 @@ export function createHazardInjector({ send, emitRideContext, platform }: Hazard
       ttcSeconds: hazard.ttcSeconds,
       interrupt: true
     });
-    send({ type: "status", state: "speaking", detail: `⚠️ ${hazard.label}` });
+    send({ type: "status", state: "speaking", detail: `⚠️ ${relaySpeech(hazard.label, language())}` });
     send(
-      transcriptEvent(createTranscriptDelivery(), "agent", formatAdasAlert(hazard), {
+      transcriptEvent(createTranscriptDelivery(), "agent", hazardLine(hazard, language()), {
         final: true,
         useBrowserSpeech: false
       })
@@ -64,7 +67,7 @@ export function createHazardInjector({ send, emitRideContext, platform }: Hazard
       () => {
         restoreTimers.delete(restore);
         emitRideContext();
-        send({ type: "status", state: "listening", detail: "预警结束，继续免提" });
+        send({ type: "status", state: "listening", detail: relaySpeech("预警结束，继续免提", language()) });
       },
       (hazard.ttcSeconds + 1) * 1000
     );

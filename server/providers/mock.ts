@@ -36,6 +36,7 @@ import { createTranscriptDelivery, transcriptEvent } from "../transcript-events"
 import { createMockVisionProvider } from "../vision";
 import { createFrameAssembler } from "../vision-frames";
 import { createVisionGovernor } from "../vision-governor";
+import { MOCK_ENGLISH, MOCK_SCENARIO_ENGLISH } from "./mock-english";
 
 // Deliberately NOT selectVisionProvider: the mock voice provider is the
 // zero-credential demo surface and must never spend Ark quota (spec M1) —
@@ -309,18 +310,29 @@ export function createMockProvider(
       const delivery = createTranscriptDelivery();
       void (async () => {
         const description = await mockVisionProvider.describe(frames, finalQuestion);
-        send(transcriptEvent(delivery, "agent", description ?? "我看不清。", { final: true, useBrowserSpeech: true }));
+        send(
+          transcriptEvent(delivery, "agent", description ?? say("我看不清。"), { final: true, useBrowserSpeech: true })
+        );
       })().catch(() => {});
     },
     onIncomplete: (commandId) => {
       recentGalleryCommands.delete(commandId);
       const delivery = createTranscriptDelivery();
-      send(transcriptEvent(delivery, "agent", "我看不清。", { final: true, useBrowserSpeech: true }));
+      send(transcriptEvent(delivery, "agent", say("我看不清。"), { final: true, useBrowserSpeech: true }));
     }
   });
 
   /** "" keeps the relay's own wording; "en" when the wearer's app is in English. */
   let speechLanguage = "";
+
+  /** A scripted line in the language of the wearer's app. */
+  function say(text: string): string {
+    return speechLanguage === "en" ? (MOCK_ENGLISH[text] ?? text) : text;
+  }
+
+  function status(state: "ready" | "listening" | "hearing" | "thinking" | "speaking", detail: string) {
+    send({ type: "status", state, detail: say(detail) });
+  }
 
   function send(original: unknown) {
     if (client.readyState === client.OPEN) {
@@ -393,7 +405,7 @@ export function createMockProvider(
       scenario,
       scenarioLabel: scenarioLabel(scenario),
       speedKmh: rideContext.speedKmh,
-      routePhase: rideContext.routePhase,
+      routePhase: rideContext.routePhase && say(rideContext.routePhase),
       network: rideContext.network,
       batteryPct: rideContext.batteryPct,
       hazardLevel,
@@ -407,7 +419,12 @@ export function createMockProvider(
 
   function emitWeather() {
     const weather = SCENARIOS[scenario].weather;
-    send({ type: "weather", ...weather });
+    send({
+      type: "weather",
+      ...weather,
+      description: say(weather.description),
+      riderAdvice: say(weather.riderAdvice)
+    });
   }
 
   // The in-flight turn's staged timeouts, so stopAudio/close can cancel them —
@@ -429,6 +446,7 @@ export function createMockProvider(
     const profile = SCENARIOS[scenario];
     const turn = profile.turns[promptIndex % profile.turns.length] ?? profile.turns[0];
     promptIndex += 1;
+    const asked = say(turn.rider);
 
     const asrMs = 180 + Math.round(Math.random() * 80);
     const thinkMs = 260 + Math.round(Math.random() * 170);
@@ -437,22 +455,22 @@ export function createMockProvider(
     const agentDelivery = createTranscriptDelivery();
 
     replyPending = true;
-    send({ type: "status", state: "hearing", detail: "正在聆听骑手讲话" });
-    send(transcriptEvent(riderDelivery, "rider", turn.rider, { final: true }));
-    const dispatched = dispatchDeviceCommand(turn.rider);
+    status("hearing", "正在聆听骑手讲话");
+    send(transcriptEvent(riderDelivery, "rider", asked, { final: true }));
+    const dispatched = dispatchDeviceCommand(asked);
     // Asked for a place it does not know: that question is the reply, not the script's.
     const command =
       dispatched === ASKED ? { id: "", answered: true } : dispatched ? { id: dispatched, answered: false } : undefined;
     turnCommand = command;
-    memory = updateSessionMemory(memory, turn.rider, rideContext.mode);
+    memory = updateSessionMemory(memory, asked, rideContext.mode);
     emitMemory();
-    send({ type: "status", state: "thinking", detail: "Max 正在思考" });
+    status("thinking", "Max 正在思考");
 
     turnTimers.push(
       setTimeout(() => {
         replyPending = false;
-        send({ type: "status", state: "speaking", detail: "Max 正在回答" });
-        if (!command?.answered) send(transcriptEvent(agentDelivery, "agent", turn.agent, { final: true }));
+        status("speaking", "Max 正在回答");
+        if (!command?.answered) send(transcriptEvent(agentDelivery, "agent", say(turn.agent), { final: true }));
         send({ type: "metric", latencyMs: firstAudioMs });
         send({
           type: "telemetry",
@@ -463,9 +481,7 @@ export function createMockProvider(
           // which would grow without bound over a long hands-free session.
           totalMs: asrMs + thinkMs + firstAudioMs
         });
-        turnTimers.push(
-          setTimeout(() => send({ type: "status", state: "listening", detail: "免提待命，请讲话" }), 1500)
-        );
+        turnTimers.push(setTimeout(() => status("listening", "免提待命，请讲话"), 1500));
       }, 650)
     );
   }
@@ -510,7 +526,8 @@ export function createMockProvider(
   const hazardInjector = createHazardInjector({
     send: sendWithHazardNote,
     emitRideContext,
-    platform: () => sessionPlatform
+    platform: () => sessionPlatform,
+    language: () => speechLanguage
   });
   const crashSimulator = createCrashSimulator({ send, platform: () => sessionPlatform });
 
@@ -530,7 +547,12 @@ export function createMockProvider(
     emitRideContext();
     emitWeather();
     if (announce) {
-      send({ type: "status", state: "ready", detail: `巡游演示：进入「${scenarioLabel(next)}」场景` });
+      status(
+        "ready",
+        speechLanguage === "en"
+          ? `Guided tour: ${MOCK_SCENARIO_ENGLISH[next]}`
+          : `巡游演示：进入「${scenarioLabel(next)}」场景`
+      );
     }
     // The ADAS chapter fires its alerts fast so the tour shows them; the other
     // chapters keep the hazard channel quiet to leave room for conversation.
@@ -554,7 +576,7 @@ export function createMockProvider(
       guidedStep += 1;
       if (guidedStep >= GUIDED_TOUR.length) {
         guidedStep = 0;
-        send({ type: "status", state: "ready", detail: "巡游演示一轮结束，重新开始" });
+        status("ready", "巡游演示一轮结束，重新开始");
       }
       enterScenario(GUIDED_TOUR[guidedStep] ?? GUIDED_TOUR[0], true);
     }, GUIDED_CHAPTER_MS);
@@ -581,14 +603,15 @@ export function createMockProvider(
       send({ type: "session.started", provider: "mock", mode: "mock", capabilities: MOCK_CAPABILITIES });
       emitRideContext();
       emitMemory();
-      send({
-        type: "status",
-        state: "ready",
-        detail: `模拟代理已就绪，采样率 ${event.sampleRate} Hz，${buildRideContextSummary(rideContext)}`
-      });
+      status(
+        "ready",
+        speechLanguage === "en"
+          ? `Scripted demo ready, ${event.sampleRate} Hz`
+          : `模拟代理已就绪，采样率 ${event.sampleRate} Hz，${buildRideContextSummary(rideContext)}`
+      );
     },
     async startAudio() {
-      send({ type: "status", state: "listening", detail: "免提待命，请讲话" });
+      status("listening", "免提待命，请讲话");
       emitRideContext();
       emitWeather();
       // Guard against a second audio.start without an intervening audio.stop,
@@ -661,7 +684,9 @@ export function createMockProvider(
       // assuming that will always hold.
       void (async () => {
         const description = await mockVisionProvider.describe([event.image], issued.question);
-        send(transcriptEvent(delivery, "agent", description ?? "我看不清。", { final: true, useBrowserSpeech: true }));
+        send(
+          transcriptEvent(delivery, "agent", description ?? say("我看不清。"), { final: true, useBrowserSpeech: true })
+        );
       })().catch(() => {});
     },
     async visionFrames(event) {
@@ -695,7 +720,7 @@ export function createMockProvider(
       stopGuidedTour();
       hazardInjector.stop();
       crashSimulator.stop();
-      send({ type: "status", state: "ready", detail: "免提已暂停" });
+      status("ready", "免提已暂停");
     },
     async setGuidedDemo(enabled: boolean) {
       guided = enabled;
@@ -712,13 +737,13 @@ export function createMockProvider(
         // Mirrors the hazard-injector fallback above for the crash simulator.
         crashSimulator.stop();
         if (timer && scenario === "crash") crashSimulator.start(6000);
-        send({ type: "status", state: "ready", detail: "巡游演示已关闭" });
+        status("ready", "巡游演示已关闭");
         return;
       }
       // Audio already running → start touring immediately; otherwise the tour
       // begins on the next startAudio.
       if (timer) startGuidedTour();
-      else send({ type: "status", state: "ready", detail: "巡游演示已开启，开启免提后自动巡游场景" });
+      else status("ready", "巡游演示已开启，开启免提后自动巡游场景");
     },
     async close() {
       if (timer) clearInterval(timer);

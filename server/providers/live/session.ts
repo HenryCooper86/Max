@@ -2310,7 +2310,8 @@ export function createLiveProvider(
       send(payload);
     },
     emitRideContext,
-    platform: () => sessionPlatform
+    platform: () => sessionPlatform,
+    language: () => speechLanguage
   });
 
   // ---- Weather --------------------------------------------------------------

@@ -203,6 +203,8 @@ final class MainViewModel: ObservableObject {
     /// `/health.textChat`: this relay takes text chats. False until it says so (and for any relay
     /// that has not been reached), which keeps the Chat composer disabled.
     @Published var relayHasTextChat = false
+    /// `/health.readAloud`: this relay reads replies in Max's voice; the speaker button shows only then.
+    @Published var relayHasReadAloud = false
     private let healthClient = RelayHealthClient()
     private var healthRequestGeneration = 0
 
@@ -217,6 +219,7 @@ final class MainViewModel: ObservableObject {
             VisorTheme.shared.apply(health.branding)
             self.voiceHealth = health.voice
             self.relayHasTextChat = health.textChat
+            self.relayHasReadAloud = health.readAloud
             self.refreshLogo(path: health.branding.logoUrl, relayURL: url)
         }
     }
@@ -282,7 +285,10 @@ final class MainViewModel: ObservableObject {
         didSet {
             defaults.set(relayURL, forKey: Keys.relayURL)
             // Another address, another relay: what the last one offered is not known of this one.
-            if relayURL != oldValue { relayHasTextChat = false }
+            if relayURL != oldValue {
+                relayHasTextChat = false
+                relayHasReadAloud = false
+            }
             if relaySetupRequired, relaySetupProblem(relayURL: relayURL) == nil { relaySetupRequired = false }
         }
     }
@@ -1799,6 +1805,15 @@ final class MainViewModel: ObservableObject {
         )
         if case .success = sent { return true }
         return false
+    }
+
+    /// The speaker on a reply: it is read in Max's voice by the relay the app is signed in to.
+    func toggleReadAloud(_ item: TranscriptItem) {
+        session.toggleReadAloud(item, relay: ReadAloudRelay(
+            url: relayURL.trimmingCharacters(in: .whitespacesAndNewlines),
+            authToken: effectiveToken,
+            allowSelfSignedTls: allowSelfSigned
+        ))
     }
 
     /// Tap to retry on a message that did not go.

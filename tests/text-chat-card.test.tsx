@@ -48,6 +48,7 @@ const chatProps = (patch: Partial<ChatProps> = {}): ChatProps => ({
   onRetry: vi.fn(),
   canSpeak: true,
   speakingId: null,
+  speechLoadingId: null,
   onSpeak: vi.fn(),
   onClear: vi.fn(),
   ...patch
@@ -195,6 +196,24 @@ describe("the chat card", () => {
     expect(
       render(transcript, chatProps({ canSpeak: false })).findAllByProps({ className: "chatSpeakButton" })
     ).toHaveLength(0);
+  });
+
+  it("shows while Max's voice is fetched, then that it can be stopped", () => {
+    const transcript = [item(2, "agent", "Hello")];
+    const loading = render(transcript, chatProps({ speakingId: 2, speechLoadingId: 2 }));
+    const button = loading.findByProps({ className: "chatSpeakButton" });
+    expect(button.props["aria-busy"]).toBe(true);
+    expect(button.props["aria-label"]).toBe("Getting Max's voice");
+    act(() => renderer?.unmount());
+    const playing = render(transcript, chatProps({ speakingId: 2 })).findByProps({ className: "chatSpeakButton" });
+    expect(playing.props["aria-label"]).toBe("Stop reading aloud");
+  });
+
+  it("sends with Max's hummingbird, not a paper plane", () => {
+    const root = render([], chatProps());
+    const send = sendButton(root);
+    expect(send.props["aria-label"]).toBe("Send");
+    expect(send.findByType("img").props.className).toContain("chatSendLogo");
   });
 
   it("makes links tappable in replies, as plain text otherwise", () => {

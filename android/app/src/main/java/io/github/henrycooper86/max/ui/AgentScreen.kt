@@ -370,6 +370,8 @@ private fun AgentScreenContent(
                 MusicPlaybackCard(viewModel.music, assistantName = name)
                 if (viewModel.showCaptions) {
                     val speaking by viewModel.speakingMessage.collectAsStateWithLifecycle()
+                    val loadingRead by viewModel.loadingMessage.collectAsStateWithLifecycle()
+                    val readNote by viewModel.readAloudNote.collectAsStateWithLifecycle()
                     val composer = viewModel.composerMode(state, crashActive = crashCoversScreen(crashUi.phase))
                     val actions = remember(viewModel) {
                         ChatActions(
@@ -380,7 +382,8 @@ private fun AgentScreenContent(
                     }
                     ChatCard(
                         items = state.transcript, assistantName = name, composer = composer, chat = chatState,
-                        handsFree = state.handsFree, speaking = speaking, canFlag = state::canFlagTurn, actions = actions,
+                        handsFree = state.handsFree, speaking = speaking, loading = loadingRead,
+                        readAloud = viewModel.readAloudAvailable, readNote = readNote, canFlag = state::canFlagTurn, actions = actions,
                         pictures = imageInputReady(state),
                         video = if (state.capabilities.videoInput) VideoControls(
                             active = state.videoActive,

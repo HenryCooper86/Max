@@ -13,6 +13,8 @@ extension LocalizationTable {
         ("chat.thinking", "{name} 正在思考", "{name} is thinking"),
         ("chat.speak", "朗读这条消息", "Read this message aloud"),
         ("chat.speak.stop", "停止朗读", "Stop reading"),
+        ("chat.speak.failed", "无法播放 Max 的声音", "Couldn't play Max's voice"),
+        ("chat.speak.unavailable", "这个中继没有 Max 的声音", "Max's voice isn't available on this relay"),
         ("chat.clear", "清空聊天", "Clear chat"),
         ("chat.clear.title", "清空这台设备上的聊天记录？", "Clear the chat history on this device?"),
         ("chat.clear.confirm", "清空", "Clear"),

@@ -685,19 +685,179 @@ final class TextChatSessionTests: XCTestCase {
 
     // MARK: reading aloud
 
-    func testASpeakerReadsOneMessageAndTapAgainStops() async throws {
+    // The relay's speech and the player are faked: no network, no sound.
+
+    private final class FakeVoice {
+        private(set) var requests: [URLRequest] = []
+        private(set) var cancels = 0
+        private var pending: [(Result<Data, ReadAloudFailure>) -> Void] = []
+        func fetch(_ request: URLRequest, _ done: @escaping (Result<Data, ReadAloudFailure>) -> Void) -> () -> Void {
+            requests.append(request)
+            pending.append(done)
+            return { [unowned self] in self.cancels += 1 }
+        }
+        func answer(_ result: Result<Data, ReadAloudFailure>) { pending.removeFirst()(result) }
+    }
+
+    private final class FakePlayer: ReadAloudPlaying {
+        private(set) var played: [Data] = []
+        private(set) var stops = 0
+        var accepts = true
+        private var finished: (() -> Void)?
+        func play(_ data: Data, finished: @escaping () -> Void) -> Bool {
+            guard accepts else { return false }
+            played.append(data)
+            self.finished = finished
+            return true
+        }
+        func stop() { stops += 1; finished = nil }
+        func finish() { let done = finished; finished = nil; done?() }
+    }
+
+    private struct VoiceRig {
+        let voice = FakeVoice()
+        let player = FakePlayer()
         let speech = RecordingSpeech()
-        session.debugUseSpeechOutput(speech)
+    }
+
+    private func voiceRig(_ texts: [String] = ["Read me"]) async throws -> (VoiceRig, [TranscriptItem]) {
+        let rig = VoiceRig()
+        session.debugUseSpeechOutput(rig.speech)
+        session.debugUseReadAloud(fetch: { rig.voice.fetch($0, $1) }, player: rig.player)
         let socket = try await readyChat()
-        socket.deliver(transcript("agent", "Read me", final: true, turn: "t2", delivery: "a1"))
-        try await waitUntil("shown") { self.session.state.transcript.count == 1 }
-        let item = session.state.transcript[0]
-        session.toggleReadAloud(item)
-        XCTAssertEqual(speech.given.map(\.text), ["Read me"])
-        XCTAssertEqual(session.state.readingAloudId, item.id)
-        session.toggleReadAloud(item)
+        for (index, text) in texts.enumerated() {
+            socket.deliver(transcript("agent", text, final: true, turn: "t\(index + 2)", delivery: "a\(index)"))
+        }
+        try await waitUntil("shown") { self.session.state.transcript.count == texts.count }
+        return (rig, session.state.transcript)
+    }
+
+    private let relay = ReadAloudRelay(url: "wss://max.example.com/agent?x=1", authToken: "session-token", allowSelfSignedTls: false)
+    private func read(_ item: TranscriptItem) { session.toggleReadAloud(item, relay: relay) }
+    private let wav = Data("RIFFwave".utf8)
+
+    func testTheRequestIsBuiltForTheRelay() async throws {
+        let (rig, items) = try await voiceRig()
+        read(items[0])
+        let request = try XCTUnwrap(rig.voice.requests.first)
+        XCTAssertEqual(request.url?.absoluteString, "https://max.example.com/auth/speech")
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer session-token")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: String])
+        XCTAssertEqual(body, ["text": "Read me", "voiceGender": "female"])
+        session.setVoiceGender(.male)
+        session.stopReadingAloud()
+        read(items[0])
+        let second = try XCTUnwrap(rig.voice.requests.last)
+        let secondBody = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(second.httpBody)) as? [String: String])
+        XCTAssertEqual(secondBody["voiceGender"], "male")
+    }
+
+    func testLoadingThenPlayingThenIdle() async throws {
+        let (rig, items) = try await voiceRig()
+        read(items[0])
+        XCTAssertEqual(session.state.loadingAloudId, items[0].id)
         XCTAssertNil(session.state.readingAloudId)
-        XCTAssertEqual(speech.given.count, 1)
+        rig.voice.answer(.success(wav))
+        XCTAssertNil(session.state.loadingAloudId)
+        XCTAssertEqual(session.state.readingAloudId, items[0].id)
+        XCTAssertEqual(rig.player.played, [wav])
+        rig.player.finish()
+        XCTAssertNil(session.state.readingAloudId)
+        XCTAssertNil(session.state.loadingAloudId)
+        XCTAssertTrue(rig.speech.given.isEmpty, "the platform voice is never used for it")
+    }
+
+    func testASecondTapWhileLoadingCancelsTheFetch() async throws {
+        let (rig, items) = try await voiceRig()
+        read(items[0])
+        read(items[0])
+        XCTAssertEqual(rig.voice.cancels, 1)
+        XCTAssertNil(session.state.loadingAloudId)
+        rig.voice.answer(.success(wav))
+        XCTAssertTrue(rig.player.played.isEmpty, "an answer that comes after the cancel is not played")
+        XCTAssertNil(session.state.readingAloudId)
+    }
+
+    func testASecondTapWhilePlayingStops() async throws {
+        let (rig, items) = try await voiceRig()
+        read(items[0])
+        rig.voice.answer(.success(wav))
+        let stops = rig.player.stops
+        read(items[0])
+        XCTAssertGreaterThan(rig.player.stops, stops)
+        XCTAssertNil(session.state.readingAloudId)
+        XCTAssertEqual(rig.voice.requests.count, 1)
+    }
+
+    func testAnotherMessagesSpeakerStopsTheCurrentOne() async throws {
+        let (rig, items) = try await voiceRig(["One", "Two"])
+        read(items[0])
+        rig.voice.answer(.success(wav))
+        read(items[1])
+        XCTAssertNil(session.state.readingAloudId)
+        XCTAssertEqual(session.state.loadingAloudId, items[1].id)
+        XCTAssertGreaterThanOrEqual(rig.player.stops, 1)
+        // Switching while loading cancels that fetch.
+        read(items[0])
+        XCTAssertEqual(rig.voice.cancels, 1)
+        XCTAssertEqual(session.state.readingAloudId, items[0].id, "the first one is cached, so it plays at once")
+    }
+
+    func testAFailureEndsLoadingWithANoteAndNeverFallsBack() async throws {
+        let (rig, items) = try await voiceRig()
+        read(items[0])
+        rig.voice.answer(.failure(.failed))
+        XCTAssertNil(session.state.loadingAloudId)
+        XCTAssertNil(session.state.readingAloudId)
+        XCTAssertEqual(session.state.textNotice, L("chat.speak.failed"))
+        XCTAssertEqual(L("chat.speak.failed", in: .en), "Couldn't play Max's voice")
+        XCTAssertEqual(L("chat.speak.failed", in: .zh), "无法播放 Max 的声音")
+        read(items[0])
+        rig.voice.answer(.failure(.unavailable))
+        XCTAssertEqual(session.state.textNotice, L("chat.speak.unavailable"))
+        XCTAssertEqual(L("chat.speak.unavailable", in: .en), "Max's voice isn't available on this relay")
+        XCTAssertEqual(L("chat.speak.unavailable", in: .zh), "这个中继没有 Max 的声音")
+        XCTAssertTrue(rig.speech.given.isEmpty)
+        // Audio that does not play is a failure too.
+        rig.player.accepts = false
+        read(items[0])
+        rig.voice.answer(.success(wav))
+        XCTAssertNil(session.state.readingAloudId)
+        XCTAssertEqual(session.state.textNotice, L("chat.speak.failed"))
+        XCTAssertTrue(rig.speech.given.isEmpty)
+    }
+
+    func testNothingStartsDuringHandsFreeAndHandsFreeStopsIt() async throws {
+        let (rig, items) = try await voiceRig()
+        read(items[0])
+        rig.voice.answer(.success(wav))
+        XCTAssertNotNil(session.state.readingAloudId)
+        session.debugBeginHandsFree()
+        session.stopReadingAloud()
+        XCTAssertNil(session.state.readingAloudId)
+        read(items[0])
+        XCTAssertEqual(rig.voice.requests.count, 1, "no request while hands-free runs")
+        XCTAssertNil(session.state.loadingAloudId)
+    }
+
+    func testReplayComesFromTheCache() async throws {
+        let (rig, items) = try await voiceRig()
+        read(items[0])
+        rig.voice.answer(.success(wav))
+        rig.player.finish()
+        read(items[0])
+        XCTAssertEqual(rig.voice.requests.count, 1)
+        XCTAssertEqual(rig.player.played, [wav, wav])
+        XCTAssertEqual(session.state.readingAloudId, items[0].id)
+    }
+
+    func testHealthSaysWhetherTheRelayReadsAloud() {
+        XCTAssertTrue(RelayHealthClient.parse(data: Data(#"{"readAloud":true}"#.utf8))?.readAloud == true)
+        XCTAssertFalse(RelayHealthClient.parse(data: Data("{}".utf8))?.readAloud ?? true)
+        XCTAssertEqual(ReadAloudHTTP.result(data: Data(), response: HTTPURLResponse(url: URL(string: "https://a")!, statusCode: 503, httpVersion: nil, headerFields: nil)), .failure(.unavailable))
+        XCTAssertEqual(ReadAloudHTTP.result(data: Data(), response: HTTPURLResponse(url: URL(string: "https://a")!, statusCode: 429, httpVersion: nil, headerFields: nil)), .failure(.failed))
     }
 
     func testLinksAreTappableAndRepliesStayPlain() {

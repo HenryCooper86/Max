@@ -1,25 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { composerState, linkParts, turnWaiting } from "../src/lib/text-chat";
 
-const base = { voiceRunning: false, voiceTextInput: false, relayTextChat: true, moving: false };
+const base = { voiceRunning: false, relayTextChat: true };
 
 describe("composer state", () => {
   it("is enabled with no voice session when the relay takes text chats", () => {
     expect(composerState(base)).toEqual({ kind: "ready" });
   });
 
-  it("is enabled in a voice session that takes typed turns", () => {
-    expect(composerState({ ...base, voiceRunning: true, voiceTextInput: true, relayTextChat: false })).toEqual({
-      kind: "ready"
-    });
-  });
-
-  it("is shown but disabled in a voice session that does not take typed turns", () => {
-    expect(composerState({ ...base, voiceRunning: true })).toMatchObject({
-      kind: "disabled",
-      reason: "handsFree",
-      hint: "chat.disabled.handsFree"
-    });
+  it("waits while hands-free runs, as in the phone apps, whatever the session could take", () => {
+    for (const relayTextChat of [true, false]) {
+      expect(composerState({ voiceRunning: true, relayTextChat })).toEqual({
+        kind: "disabled",
+        reason: "handsFree",
+        hint: "chat.disabled.handsFree"
+      });
+    }
   });
 
   it("is disabled when the relay has no text chat and no voice session runs", () => {
@@ -27,14 +23,6 @@ describe("composer state", () => {
       kind: "disabled",
       reason: "noRelaySupport",
       hint: "chat.disabled.noRelay"
-    });
-  });
-
-  it("locks typing while a phone is moving, in either kind of session", () => {
-    expect(composerState({ ...base, moving: true })).toMatchObject({ kind: "disabled", reason: "moving" });
-    expect(composerState({ ...base, voiceRunning: true, voiceTextInput: true, moving: true })).toMatchObject({
-      kind: "disabled",
-      reason: "moving"
     });
   });
 });

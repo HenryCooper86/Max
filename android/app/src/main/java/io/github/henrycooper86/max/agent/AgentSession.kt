@@ -173,7 +173,6 @@ class AgentSession(
 
     companion object {
         private const val TAG = "AgentSession"
-        private const val MESSAGE_UTTERANCE_PREFIX = "msg-"
 
         /** Mirrors MAX_RECONNECT_ATTEMPTS in src/main.tsx. */
         const val MAX_RECONNECT_ATTEMPTS = 6
@@ -451,33 +450,43 @@ class AgentSession(
     }
     private val textChatCommandIds = linkedSetOf<String>()
 
-    private val _speakingMessage = MutableStateFlow<Int?>(null)
-    /** The transcript item the phone's voice is reading aloud on request, or null. */
-    val speakingMessage: StateFlow<Int?> = _speakingMessage.asStateFlow()
+    /**
+     * Reads one chat reply aloud in Max's live voice (the relay's, not the phone's), on request only. Nothing
+     * of the phone's TextToSpeech is used here. The gate, in the one step that starts sound, is the one every
+     * other sound of ours takes: never during hands-free, an incident or over a crash line.
+     */
+    internal var readAloud = ReadAloud(
+        scope = deviceScope,
+        fetcher = HttpSpeechFetcher { selfSigned -> readAloudClient(selfSigned) },
+        player = WavReplyPlayer(context),
+        mayRead = { !_state.value.handsFree && !crash.controller.active && !crashLineSpeaking() },
+        playGate = { start -> synchronized(speechGate) { if (!crash.controller.active && !crashLineSpeaking()) start() } }
+    )
+    private var readAloudHttp: OkHttpClient? = null
+    private var readAloudHttpSelfSigned = false
+    private fun readAloudClient(selfSigned: Boolean): OkHttpClient = synchronized(this) {
+        readAloudHttp?.takeIf { readAloudHttpSelfSigned == selfSigned }
+            ?: relayHttpClient(selfSigned) {
+            // The relay answers only once the whole reply is made in Max's voice, which can take longer than the usual read timeout.
+            callTimeout(30, java.util.concurrent.TimeUnit.SECONDS).readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+        }.also { readAloudHttp = it; readAloudHttpSelfSigned = selfSigned }
+    }
+
+    /** The transcript item being played in Max's voice, or null. */
+    val speakingMessage: StateFlow<Int?> get() = readAloud.playing
+    /** The transcript item whose audio is being fetched, or null. */
+    val loadingMessage: StateFlow<Int?> get() = readAloud.loading
+    /** A short note on why a read-aloud did not happen, or null. */
+    val readAloudNote: StateFlow<Str?> get() = readAloud.note
 
     /**
-     * Reads one chat message aloud with the phone's own voice, on request only. Not during hands-free or a crash
-     * incident (which have the voice). Tapping the message again, or any other, ends it. True when it began.
+     * Tap on a reply's speaker: starts reading it, or ends the read it is already in. Another reply ends the
+     * current one first. True when a read began.
      */
-    fun speakMessage(item: TranscriptItem): Boolean {
-        if (_speakingMessage.value == item.id) { stopMessageSpeech(); return false }
-        stopMessageSpeech()
-        if (_state.value.handsFree || crash.controller.active) return false
-        val begun = ttsSpeak(item.text, flush = true, utteranceId = "$MESSAGE_UTTERANCE_PREFIX${item.id}")
-        if (begun) _speakingMessage.value = item.id
-        return begun
-    }
+    fun speakMessage(item: TranscriptItem, relay: RelayEndpoint, allowSelfSigned: Boolean): Boolean =
+        readAloud.toggle(item.id, item.text, relay, allowSelfSigned, _state.value.voiceGender.wire)
 
-    fun stopMessageSpeech() {
-        if (_speakingMessage.value == null) return
-        _speakingMessage.value = null
-        synchronized(speechGate) { if (!crashLineSpeaking()) tts?.stop() }
-    }
-
-    private fun messageSpeechEnded(utteranceId: String?) {
-        val id = utteranceId?.takeIf { it.startsWith(MESSAGE_UTTERANCE_PREFIX) }?.removePrefix(MESSAGE_UTTERANCE_PREFIX)?.toIntOrNull() ?: return
-        _speakingMessage.update { if (it == id) null else it }
-    }
+    fun stopMessageSpeech() = readAloud.stop()
 
     /**
      * The relay address and credential the app presents now, which can differ from the ones the
@@ -489,6 +498,7 @@ class AgentSession(
         crash.controller.cancel()
         crash.sessionEnded()
         textChat.stop()
+        readAloud.release()
         stop(force = true)
         scope.cancel()
     }
@@ -513,6 +523,7 @@ class AgentSession(
     fun riderSignedOut() {
         val pair = credential().crashRoute
         textChat.forget()
+        readAloud.release()
         deviceScope.launch { crash.controller.riderSignedOut(pair); stop(force = true) }
     }
     val music = MusicController(context, deviceScope)
@@ -679,11 +690,11 @@ class AgentSession(
     /** The utterance callbacks: a crash line is no longer being said once it is done, stopped or failed. */
     private val utteranceListener = object : android.speech.tts.UtteranceProgressListener() {
         override fun onStart(utteranceId: String?) { synchronized(speechGate) { if (utteranceId != null && utteranceId in crashLines) crashLineBegun = utteranceId } }
-        override fun onDone(utteranceId: String?) { messageSpeechEnded(utteranceId); crashLineEnded(utteranceId) }
+        override fun onDone(utteranceId: String?) { crashLineEnded(utteranceId) }
         @Deprecated("Deprecated in Java")
-        override fun onError(utteranceId: String?) { messageSpeechEnded(utteranceId); crashLineEnded(utteranceId) }
-        override fun onError(utteranceId: String?, errorCode: Int) { messageSpeechEnded(utteranceId); crashLineEnded(utteranceId) }
-        override fun onStop(utteranceId: String?, interrupted: Boolean) { messageSpeechEnded(utteranceId); crashLineEnded(utteranceId) }
+        override fun onError(utteranceId: String?) { crashLineEnded(utteranceId) }
+        override fun onError(utteranceId: String?, errorCode: Int) { crashLineEnded(utteranceId) }
+        override fun onStop(utteranceId: String?, interrupted: Boolean) { crashLineEnded(utteranceId) }
     }
 
     init {
@@ -1116,6 +1127,7 @@ class AgentSession(
         if (transcriptOwnerId == owner) return
         // Another account (or none) is another chat: the relay's resume id of this one is of no use to it.
         textChat.ownerChanged(owner)
+        readAloud.release()
         transcriptOwnerId = owner
         prefs.edit().remove(LEGACY_KEY_TRANSCRIPT_LOG).apply()
         val restored = owner
@@ -2145,6 +2157,7 @@ class AgentSession(
     /** Under the speech gate, from the mark on: nothing of ours sounds over the line from the moment it is marked. */
     private fun giveCrashLineToVoice(line: CrashLine) {
         stopAgentSpeech(sparingCrashLines = true)
+        readAloud.stop()
         if (music.state.value.playing) music.stopPlayback()
         val id = "$CRASH_UTTERANCE_PREFIX${++crashLineCount}"
         crashLines += id; crashLineTexts[id] = line; crashLineBegun = null

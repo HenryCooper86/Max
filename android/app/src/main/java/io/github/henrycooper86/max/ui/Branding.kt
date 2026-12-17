@@ -83,7 +83,9 @@ data class HealthInfo(
     val assistant: HealthAssistant?,
     val voice: VoiceBackends?,
     /** The relay takes text chats (`session.start.modality: "text"`); absent on older relays. */
-    val textChat: Boolean = false
+    val textChat: Boolean = false,
+    /** The relay reads replies aloud in Max's voice (`POST /auth/speech`); absent on older relays. */
+    val readAloud: Boolean = false
 )
 
 /** Lenient parse of the relay /health JSON; unknown or malformed parts are dropped. */
@@ -128,7 +130,7 @@ fun parseHealth(body: String): HealthInfo? {
         }
         VoiceBackends(active = active, switching = v.optBoolean("switching", false), providers = providers)
     }
-    return HealthInfo(assistant, voice, textChat = root.optBoolean("textChat", false))
+    return HealthInfo(assistant, voice, textChat = root.optBoolean("textChat", false), readAloud = root.optBoolean("readAloud", false))
 }
 
 private fun parseThemeMap(obj: JSONObject?): Map<String, String> {

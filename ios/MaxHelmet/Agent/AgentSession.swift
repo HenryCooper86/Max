@@ -122,6 +122,8 @@ final class AgentSession: NSObject, ObservableObject {
         var textNotice: String? = nil
         /// The transcript item being read aloud, if any.
         var readingAloudId: Int? = nil
+        /// The reply whose speech is being fetched.
+        var loadingAloudId: Int? = nil
 
         /// Whether the flag control should show for a transcript item at all
         /// (mirrors canFlagTurn in useHelmetAgent.ts). The connection check
@@ -313,7 +315,14 @@ final class AgentSession: NSObject, ObservableObject {
     private var textChatOwnerId: String?
     /// Relay address, credential, certificate rule and voice choice the open (or last) text chat used.
     private var textChatKey: String?
-    private var readingUtterance: AVSpeechUtterance?
+    /// Reading a reply aloud: the fetch, the player, and the audio already fetched (newest last).
+    private lazy var readAloudFetch: ReadAloudFetch = ReadAloudHTTP.fetch(on: urlSession)
+    private lazy var readAloudPlayer: ReadAloudPlaying = AudioReadAloudPlayer()
+    private var readAloudCancel: (() -> Void)?
+    private var readAloudPlaying = false
+    private var readAloudGeneration = 0
+    private var readAloudCache: [(key: String, audio: Data)] = []
+    private static let readAloudCacheLimit = 8
     /// How long a text chat stays open after Chat is left or the app leaves the front.
     var textChatCloseGrace: TimeInterval = 30
     private var transmitting = false
@@ -2412,6 +2421,8 @@ final class AgentSession: NSObject, ObservableObject {
         if !queuedBehindCrashLine, speechOutputSpeaking { debugSpeechLog.append("stop") }
         debugSpeechLog.append((queuedBehindCrashLine ? "queue:" : "speak:") + text)
         #endif
+        // What is being said now cuts a reply being read aloud.
+        stopReadingAloud()
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = AVSpeechSynthesisVoice(language: speechVoiceLanguage(for: text))
         #if DEBUG
@@ -2526,7 +2537,6 @@ extension AgentSession: AVSpeechSynthesizerDelegate {
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        DispatchQueue.main.async { [weak self] in self?.readAloudEnded(utterance) }
         #if DEBUG
         DispatchQueue.main.async { [weak self] in self?.qaHazardUtterances.removeValue(forKey: ObjectIdentifier(utterance)) }
         #endif
@@ -2535,7 +2545,6 @@ extension AgentSession: AVSpeechSynthesizerDelegate {
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         DispatchQueue.main.async { [weak self] in
             self?.utteranceFinished(utterance)
-            self?.readAloudEnded(utterance)
             #if DEBUG
             self?.qaHazardUtterances.removeValue(forKey: ObjectIdentifier(utterance))
             #endif
@@ -3634,43 +3643,88 @@ extension AgentSession {
 
     // MARK: reading a message aloud
 
-    /// Reads one assistant message with the platform's text-to-speech; tap again to stop. Never automatic,
-    /// and not during hands-free or a crash incident.
-    func toggleReadAloud(_ item: TranscriptItem) {
-        if state.readingAloudId == item.id {
+    /// Reads one assistant message in Max's live voice, fetched from the relay; tap again, while it loads
+    /// or plays, to stop. Never automatic, and not during hands-free or a crash incident. Never the
+    /// platform's text-to-speech: when the voice cannot be had, the rider is told and nothing is said.
+    func toggleReadAloud(_ item: TranscriptItem, relay: ReadAloudRelay? = nil) {
+        if state.readingAloudId == item.id || state.loadingAloudId == item.id {
             stopReadingAloud()
             return
         }
         guard !lifecycle.active, !incidentShowing.value, !crashLineSpeaking, item.speaker == .agent else { return }
         let words = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return }
+        stopReadingAloud()
         speechOutput.stopAll()
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .spokenAudio, options: [.interruptSpokenAudioAndMixWithOthers])
-        try? session.setActive(true)
-        let utterance = AVSpeechUtterance(string: words)
-        utterance.voice = AVSpeechSynthesisVoice(language: speechVoiceLanguage(for: words))
-        readingUtterance = utterance
-        update { $0.readingAloudId = item.id }
-        speechOutput.speak(utterance)
-    }
-
-    func stopReadingAloud() {
-        guard readingUtterance != nil || state.readingAloudId != nil else { return }
-        let reading = readingUtterance != nil
-        readingUtterance = nil
-        update { $0.readingAloudId = nil }
-        if reading, !crashLineSpeaking {
-            speechOutput.stopAll()
-            if !lifecycle.active { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        let gender = state.voiceGender
+        let key = gender.wire + "\n" + words
+        if let hit = readAloudCache.first(where: { $0.key == key }) {
+            playReadAloud(hit.audio, id: item.id)
+            return
+        }
+        let relay = relay ?? ReadAloudRelay(url: relayURL, authToken: authToken, allowSelfSignedTls: allowSelfSigned)
+        guard let request = ReadAloudHTTP.request(relay: relay, text: words, voiceGender: gender) else {
+            update { $0.textNotice = L("chat.speak.failed") }
+            return
+        }
+        update { $0.loadingAloudId = item.id }
+        let generation = readAloudGeneration
+        readAloudCancel = readAloudFetch(request) { [weak self] result in
+            guard let self, generation == self.readAloudGeneration else { return }
+            self.readAloudCancel = nil
+            switch result {
+            case .success(let audio):
+                self.readAloudCache.removeAll { $0.key == key }
+                self.readAloudCache.append((key, audio))
+                if self.readAloudCache.count > Self.readAloudCacheLimit { self.readAloudCache.removeFirst() }
+                self.playReadAloud(audio, id: item.id)
+            case .failure(let failure):
+                self.readAloudFailed(failure)
+            }
         }
     }
 
-    fileprivate func readAloudEnded(_ utterance: AVSpeechUtterance) {
-        guard utterance === readingUtterance else { return }
-        readingUtterance = nil
-        update { $0.readingAloudId = nil }
-        if !lifecycle.active { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+    private func playReadAloud(_ audio: Data, id: Int) {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .spokenAudio, options: [.interruptSpokenAudioAndMixWithOthers])
+        try? session.setActive(true)
+        let generation = readAloudGeneration
+        let started = readAloudPlayer.play(audio) { [weak self] in
+            guard let self, generation == self.readAloudGeneration else { return }
+            self.stopReadingAloud()
+        }
+        guard started else {
+            readAloudFailed(.failed)
+            return
+        }
+        readAloudPlaying = true
+        update {
+            $0.loadingAloudId = nil
+            $0.readingAloudId = id
+        }
+    }
+
+    private func readAloudFailed(_ failure: ReadAloudFailure) {
+        stopReadingAloud()
+        update { $0.textNotice = L(failure == .unavailable ? "chat.speak.unavailable" : "chat.speak.failed") }
+    }
+
+    /// Stops the fetch or the playback, whichever is under way.
+    func stopReadingAloud() {
+        guard readAloudPlaying || readAloudCancel != nil || state.readingAloudId != nil || state.loadingAloudId != nil else { return }
+        readAloudGeneration += 1
+        readAloudCancel?()
+        readAloudCancel = nil
+        let wasPlaying = readAloudPlaying
+        readAloudPlaying = false
+        readAloudPlayer.stop()
+        update {
+            $0.readingAloudId = nil
+            $0.loadingAloudId = nil
+        }
+        if wasPlaying, !lifecycle.active {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     #if DEBUG
@@ -3685,6 +3739,10 @@ extension AgentSession {
         rideSpeed.sessionStarted(mock: true)
         rideSpeed.recordRelay(speedKmh: kmh)
     }
-    func debugReadAloudEnded() { if let readingUtterance { readAloudEnded(readingUtterance) } }
+    /// Tests: the voice fetch and the player, instead of the relay and the speaker.
+    func debugUseReadAloud(fetch: @escaping ReadAloudFetch, player: ReadAloudPlaying) {
+        readAloudFetch = fetch
+        readAloudPlayer = player
+    }
     #endif
 }

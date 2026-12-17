@@ -182,6 +182,9 @@ import {
 } from "./providers/factory";
 import { createTypedTurnLimiter, textChatStage } from "./providers/live/text-chat";
 import type { AgentProvider, ProviderTelemetry } from "./providers/types";
+import { voiceProvider } from "./providers/catalog";
+import { synthesizeInMaxVoice } from "./providers/doubao";
+import { createReadAloud } from "./read-aloud";
 import { AgentSessionController } from "./session-controller";
 import { markClientActivity, startWatchdog, trackClient } from "./watchdog";
 import type { Logger } from "./logger";
@@ -970,6 +973,7 @@ app.get("/health", (_req, res) => {
     ...health,
     webrtc: Boolean(webRtc),
     textChat: Boolean(textChatStage(config.voiceProvider)),
+    readAloud: readAloudAvailable(),
     ...(publicDemo?.available() && health.credentials !== "missing"
       ? { demo: { seconds: publicDemo.settings.seconds } }
       : {})
@@ -1222,6 +1226,19 @@ app.get("/auth/me", (req, res) => {
 // the UI to show whether memory exists without exposing transcripts again.
 // What the user said about themselves is returned item by item, with their own
 // words, so they can see what Max knows and where it came from.
+// A chat reply read aloud in Max's own voice, for the apps' speaker button.
+function readAloudAvailable(): boolean {
+  return voiceProvider("doubao").configured();
+}
+app.post(
+  "/auth/speech",
+  createReadAloud({
+    available: readAloudAvailable,
+    synthesize: synthesizeInMaxVoice,
+    user: (req) => requestUser(req)
+  })
+);
+
 app.get("/auth/memory", (req, res) => {
   const user = requestUser(req);
   if (!user) {

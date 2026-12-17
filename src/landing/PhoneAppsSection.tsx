@@ -64,8 +64,8 @@ export function PhoneAppsSection() {
     {
       title: say("不方便说话就打字", "Type when you can’t talk"),
       text: say(
-        "在聊天里打字，Max 用文字回复，不开麦克风，也不出声。想听时，点回复旁的喇叭。",
-        "Type in Chat and Max writes back, with no microphone and no sound. Tap the speaker on a reply to hear it."
+        "免提关着时，在聊天里打字，Max 用文字回复，不开麦克风，也不出声。想听时，点回复旁的喇叭，用的就是 Max 对话时的声音。",
+        "With hands-free off, type in Chat and Max writes back, with no microphone and no sound. Tap the speaker on a reply to hear it in the same voice Max talks with."
       )
     },
     {

@@ -504,6 +504,35 @@ function stringField(payload: Record<string, unknown>, key: string): string | un
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
+/**
+ * Says exact text in Max's live voice: the speaker, style and persona of a hands-free conversation, so a chat
+ * reply read aloud sounds like Max does when talking. For the apps' read-aloud button (server/read-aloud.ts).
+ * Null when it could not be made; never another voice.
+ */
+export function synthesizeInMaxVoice(
+  text: string,
+  voiceGender: VoiceGender,
+  signal: AbortSignal
+): Promise<Buffer | null> {
+  return synthesizeMaxSpeech({
+    text,
+    url: process.env.DOUBAO_AGENT_WS_URL ?? "wss://openspeech.bytedance.com/api/v3/realtime/dialogue",
+    headers: buildDoubaoHeaders(),
+    config: buildDoubaoSessionConfig({
+      sampleRate: 16_000,
+      channels: 1,
+      voiceGender,
+      systemRole: basePersonaPrompt(),
+      speakingStyle: buildPersonalityPrompt(assistant().voiceStyle ?? "concise"),
+      dialogContext: []
+    }),
+    pack: buildFullClientRequest,
+    parse: parseDoubaoFrame,
+    signal,
+    timeoutMs: 20_000
+  });
+}
+
 /** In-place upstream reconnect attempts before giving up and bouncing the client. */
 const MAX_UPSTREAM_RETRIES = 3;
 

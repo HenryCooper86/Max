@@ -125,23 +125,23 @@ its files and exits. Sockets still open after 5 s are terminated.
 
 ### Routes by area
 
-| Area             | Routes                                                                                                          | Who may call                                                     |
-| ---------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| Health           | `GET /health`, `GET /ready`, `GET /metrics`                                                                     | Open; `/metrics` needs `METRICS_TOKEN`                           |
-| App updates      | `GET /updates/:platform/:file` (`android`, `ios`, `rdk`)                                                        | Open, read-only                                                  |
-| Voice sessions   | WS `/agent`, `POST /agent/webrtc`                                                                               | A token, a login, or open when neither is set                    |
-| Tokens and usage | `POST /v1/session-tokens`, `POST /v1/public-session-tokens`, `POST /v1/demo-session`, `GET /v1/usage`           | Relay token or Cloud project key; see [access](#who-may-connect) |
-| Owner data       | `/v1/users/:userId/memory`, `/v1/recordings`, `/v1/variants`, `/v1/calls`, `/v1/campaigns`                      | Relay token only                                                 |
-| Accounts         | `/auth/register`, `/auth/login`, `/auth/password`, `/auth/reset`, `/auth/logout`, `/auth/me`, `/auth/memory`    | Open (rate limited) or a login                                   |
-| Administration   | `/auth/admin/*`: invitations, users, reset links, Studio settings, flow, history, voice backends, custom voices | An admin login                                                   |
-| QA evidence      | `/testing/*`                                                                                                    | Operator, admin, reviewer; testers see their own                 |
-| Phone            | `/telephony/twilio/*`, `/telephony/telnyx/*`, WS media streams, direct SIP on its own ports                     | The carrier's signature, then a single-use ticket                |
-| Helmet pairing   | WS `/companion`                                                                                                 | A login (the relay token is not enough)                          |
-| Crash alerts     | `POST /crash/alert`, `POST /crash/cancel`                                                                       | A token or login; works during shutdown                          |
-| Max Cloud        | `/cloud/api/*`, `/cloud/pay/*`                                                                                  | A Cloud customer login; providers' signatures                    |
-| Web SDK          | `GET /sdk/*`                                                                                                    | Open, any origin                                                 |
-| Maps             | `GET /nav/js-config`, `GET /_AMapService/*`                                                                     | Same-origin pages, rate limited                                  |
-| Website          | `/`, `/build`, `/pricing`, `/architecture`, `/app`, `/console`, `/robots.txt`, `/sitemap.xml`, `/brand/logo`    | Open                                                             |
+| Area             | Routes                                                                                                                       | Who may call                                                     |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Health           | `GET /health`, `GET /ready`, `GET /metrics`                                                                                  | Open; `/metrics` needs `METRICS_TOKEN`                           |
+| App updates      | `GET /updates/:platform/:file` (`android`, `ios`, `rdk`)                                                                     | Open, read-only                                                  |
+| Voice sessions   | WS `/agent`, `POST /agent/webrtc`                                                                                            | A token, a login, or open when neither is set                    |
+| Tokens and usage | `POST /v1/session-tokens`, `POST /v1/public-session-tokens`, `POST /v1/demo-session`, `GET /v1/usage`                        | Relay token or Cloud project key; see [access](#who-may-connect) |
+| Owner data       | `/v1/users/:userId/memory`, `/v1/recordings`, `/v1/variants`, `/v1/calls`, `/v1/campaigns`                                   | Relay token only                                                 |
+| Accounts         | `/auth/register`, `/auth/login`, `/auth/password`, `/auth/reset`, `/auth/logout`, `/auth/me`, `/auth/memory`, `/auth/speech` | Open (rate limited) or a login                                   |
+| Administration   | `/auth/admin/*`: invitations, users, reset links, Studio settings, flow, history, voice backends, custom voices              | An admin login                                                   |
+| QA evidence      | `/testing/*`                                                                                                                 | Operator, admin, reviewer; testers see their own                 |
+| Phone            | `/telephony/twilio/*`, `/telephony/telnyx/*`, WS media streams, direct SIP on its own ports                                  | The carrier's signature, then a single-use ticket                |
+| Helmet pairing   | WS `/companion`                                                                                                              | A login (the relay token is not enough)                          |
+| Crash alerts     | `POST /crash/alert`, `POST /crash/cancel`                                                                                    | A token or login; works during shutdown                          |
+| Max Cloud        | `/cloud/api/*`, `/cloud/pay/*`                                                                                               | A Cloud customer login; providers' signatures                    |
+| Web SDK          | `GET /sdk/*`                                                                                                                 | Open, any origin                                                 |
+| Maps             | `GET /nav/js-config`, `GET /_AMapService/*`                                                                                  | Same-origin pages, rate limited                                  |
+| Website          | `/`, `/build`, `/pricing`, `/architecture`, `/app`, `/console`, `/robots.txt`, `/sitemap.xml`, `/brand/logo`                 | Open                                                             |
 
 Each public page is served as the single-page app's HTML with its own title, description and link-preview tags written
 in ([`server/public-pages.ts`](../server/public-pages.ts)); an unknown address gets status 404 and the app's

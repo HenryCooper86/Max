@@ -903,6 +903,8 @@ export type AgentHealth = {
   webrtc?: boolean;
   /** Whether the relay takes text chats (`session.start.modality: "text"`); absent on old relays. */
   textChat?: boolean;
+  /** Whether a chat reply can be read aloud in the assistant's own voice (`POST /auth/speech`); absent on old relays. */
+  readAloud?: boolean;
   /** The homepage may offer a conversation without an account (PUBLIC_DEMO=on), this many seconds long; absent
    *  when it may not. */
   demo?: { seconds: number };

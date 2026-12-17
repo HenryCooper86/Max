@@ -33,7 +33,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Image
@@ -56,6 +55,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.res.painterResource
+import io.github.henrycooper86.max.R
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -128,6 +129,7 @@ private sealed interface ChatRow {
     data object Unanswered : ChatRow { override val key get() = "unanswered" }
     data object Typing : ChatRow { override val key get() = "typing" }
     data object Notice : ChatRow { override val key get() = "notice" }
+    data object ReadNote : ChatRow { override val key get() = "readnote" }
 }
 
 /**
@@ -142,6 +144,12 @@ internal fun ChatCard(
     chat: TextChatSession.State,
     handsFree: Boolean,
     speaking: Int?,
+    /** The reply whose audio is being fetched, the reply is not yet playing. */
+    loading: Int? = null,
+    /** Whether the relay reads replies aloud in Max's voice; without it there is no speaker button. */
+    readAloud: Boolean = false,
+    /** Why a read-aloud did not happen, said in the list for a few seconds. */
+    readNote: Str? = null,
     canFlag: (TranscriptItem) -> Boolean,
     actions: ChatActions,
     pictures: Boolean = false,
@@ -159,6 +167,7 @@ internal fun ChatCard(
         if (chat.unanswered != null && !handsFree) add(ChatRow.Unanswered)
         if (chat.waiting) add(ChatRow.Typing)
         if (chat.notice != null) add(ChatRow.Notice)
+        if (readNote != null) add(ChatRow.ReadNote)
     }
 
     // The list follows the newest message, unless the reader has scrolled up to read earlier ones: only the
@@ -212,8 +221,9 @@ internal fun ChatCard(
                             time = timeFormat.format(Date(row.item.at)),
                             flaggable = canFlag(row.item),
                             onFlag = { reason -> actions.onFlag(row.item, reason) },
-                            speakable = !handsFree,
+                            speakable = readAloud && !handsFree,
                             speaking = speaking == row.item.id,
+                            loading = loading == row.item.id,
                             onSpeak = { actions.onSpeak(row.item) }
                         )
                         is ChatRow.Pending -> PendingBubble(row.message, actions.onRetry)
@@ -222,6 +232,7 @@ internal fun ChatCard(
                         )
                         ChatRow.Typing -> TypingBubble(assistantName)
                         ChatRow.Notice -> StatusLine(relocalize(chat.notice.orEmpty()), c.textSecondary, live = true)
+                        ChatRow.ReadNote -> StatusLine(readNote?.let { tr(it, "name" to assistantName) }.orEmpty(), c.textSecondary, live = true)
                     }
                 }
             }
@@ -345,10 +356,11 @@ private fun ChatComposer(
                 }
             }
             IconButton(onClick = send, enabled = canSend, modifier = Modifier.padding(bottom = 4.dp)) {
-                Icon(
-                    Icons.AutoMirrored.Filled.Send,
+                // Max's hummingbird, the mark in the top bar, is the send button; dimmed when there is nothing to send.
+                androidx.compose.foundation.Image(
+                    painterResource(R.drawable.ic_hummingbird),
                     contentDescription = tr(Str.TYPE_SEND),
-                    tint = if (canSend) c.accent else c.textTertiary
+                    modifier = Modifier.size(28.dp).alpha(if (canSend) 1f else 0.35f)
                 )
             }
         }
@@ -506,6 +518,7 @@ private fun ChatBubble(
     onFlag: (String) -> Unit = {},
     speakable: Boolean = false,
     speaking: Boolean = false,
+    loading: Boolean = false,
     onSpeak: () -> Unit = {}
 ) {
     val c = Visor.colors
@@ -533,12 +546,20 @@ private fun ChatBubble(
                     SelectionContainer { Text(linkedText(item.text), color = c.text, style = VisorType.body) }
                 }
                 if (canSpeak) {
-                    // On request only, with the phone's own voice; tapping again stops it.
+                    // On request only, in Max's own voice from the relay; tapping again, while it loads or plays, ends it.
                     IconButton(onClick = onSpeak) {
+                        if (loading) {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = c.accent,
+                                // The button's own label says it; the spinner is not a second thing to read.
+                                trackColor = androidx.compose.ui.graphics.Color.Transparent
+                            )
+                        }
                         Icon(
                             if (speaking) Icons.Filled.Stop else Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = tr(if (speaking) Str.CHAT_STOP_READING else Str.CHAT_READ_ALOUD),
-                            tint = if (speaking) c.accent else c.textSecondary
+                            contentDescription = tr(if (speaking || loading) (if (loading) Str.CHAT_READ_LOADING else Str.CHAT_STOP_READING) else Str.CHAT_READ_ALOUD, "name" to assistantName),
+                            tint = if (speaking) c.accent else c.textSecondary,
+                            modifier = Modifier.alpha(if (loading) 0f else 1f)
                         )
                     }
                 }

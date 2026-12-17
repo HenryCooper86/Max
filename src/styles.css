@@ -1359,17 +1359,37 @@ time,
   opacity: var(--disabled-opacity);
 }
 
+/* Max's hummingbird sends the message. */
 .chatSend {
   display: grid;
   width: 44px;
   height: 44px;
   flex-shrink: 0;
   place-items: center;
-  border: 0;
+  border: 1px solid var(--line);
   border-radius: var(--radius-control);
-  background: var(--accent);
-  color: var(--on-accent);
+  background: transparent;
   cursor: pointer;
+}
+
+.chatSend:not(:disabled):hover {
+  background: var(--accent-soft);
+}
+
+.chatSendLogo {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+}
+
+.chatSpeakLoading {
+  animation: spin 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chatSpeakLoading {
+    animation: none;
+  }
 }
 
 .chatComposerHint {

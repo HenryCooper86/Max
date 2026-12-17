@@ -7,8 +7,6 @@ import type { TranslationKey } from "./i18n";
 export const CHAT_MAX_CHARS = 2000;
 /** How long a text chat stays connected after Chat is closed or the page leaves the front. */
 export const CHAT_IDLE_GRACE_MS = 30_000;
-/** On a phone, typing is locked at or above this speed. */
-export const CHAT_MOVING_KMH = 5;
 
 /** The one turn waiting for its answer. `echoed`: the relay has shown it back, so it must never be sent again. */
 export type ChatTurn = {
@@ -22,42 +20,26 @@ export type ChatTurn = {
 };
 
 export type ComposerState =
-  { kind: "ready" } | { kind: "disabled"; reason: "handsFree" | "noRelaySupport" | "moving"; hint: TranslationKey };
+  { kind: "ready" } | { kind: "disabled"; reason: "handsFree" | "noRelaySupport"; hint: TranslationKey };
 
 export type ComposerInput = {
   /** Hands-free is running or starting. */
   voiceRunning: boolean;
-  /** The running voice session takes typed turns. */
-  voiceTextInput: boolean;
   /** `/health` says the relay takes text chats. */
   relayTextChat: boolean;
-  /** A phone moving at walking speed or faster. */
-  moving: boolean;
 };
 
 /** Whether, and why not, the composer can send. It is always shown. */
-export function composerState({ voiceRunning, voiceTextInput, relayTextChat, moving }: ComposerInput): ComposerState {
-  if (voiceRunning) {
-    if (!voiceTextInput) return { kind: "disabled", reason: "handsFree", hint: "chat.disabled.handsFree" };
-  } else if (!relayTextChat) {
-    return { kind: "disabled", reason: "noRelaySupport", hint: "chat.disabled.noRelay" };
-  }
-  if (moving) return { kind: "disabled", reason: "moving", hint: "chat.disabled.moving" };
+// As in the phone apps, typing and talking never run at once: while hands-free runs, the chat waits for it to end.
+export function composerState({ voiceRunning, relayTextChat }: ComposerInput): ComposerState {
+  if (voiceRunning) return { kind: "disabled", reason: "handsFree", hint: "chat.disabled.handsFree" };
+  if (!relayTextChat) return { kind: "disabled", reason: "noRelaySupport", hint: "chat.disabled.noRelay" };
   return { kind: "ready" };
 }
 
 /** Whether a chat turn is still waiting for the assistant. */
 export function turnWaiting(turn: ChatTurn | null): boolean {
   return turn !== null && turn.phase !== "failed";
-}
-
-/** A phone: where typing while riding is locked. */
-export function isPhoneLike(): boolean {
-  try {
-    return /iPhone|Android.+Mobile|Mobile/i.test(navigator.userAgent);
-  } catch {
-    return false;
-  }
 }
 
 const BARE_LINK = /(https?:\/\/[^\s<>"'，。）)]+[^\s<>"'，。）).,;:!?])/g;

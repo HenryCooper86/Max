@@ -333,8 +333,10 @@ struct AgentScreen: View {
             awaitingReply: state.awaitingReply,
             notice: state.textNotice,
             handsFree: state.handsFree,
+            readAloudOffered: viewModel.relayHasReadAloud,
             readingAloudId: state.readingAloudId,
-            onToggleReadAloud: { session.toggleReadAloud($0) },
+            loadingAloudId: state.loadingAloudId,
+            onToggleReadAloud: { viewModel.toggleReadAloud($0) },
             onRetry: { viewModel.retryTextChat($0) },
             onClear: { viewModel.clearTranscript() },
             picturesEnabled: mode == .voiceSession && imageInputVisible(capabilities: state.capabilities, connection: state.connection),
@@ -669,7 +671,10 @@ private struct CaptionsOverlay: View {
     var notice: String?
     /// Hands-free is on: nothing is read aloud by button then.
     var handsFree = false
+    /// The relay reads replies in Max's voice (`/health.readAloud`); without it there is no speaker.
+    var readAloudOffered = false
     var readingAloudId: Int?
+    var loadingAloudId: Int?
     var onToggleReadAloud: (TranscriptItem) -> Void = { _ in }
     var onRetry: (UUID) -> Void = { _ in }
     var onClear: () -> Void = {}
@@ -769,8 +774,9 @@ private struct CaptionsOverlay: View {
                                 time: captionTime(item.at),
                                 flaggable: canFlag(item),
                                 onFlag: { reason in onFlag(item, reason) },
-                                canReadAloud: !handsFree && item.speaker == .agent && item.final,
+                                canReadAloud: readAloudOffered && !handsFree && item.speaker == .agent && item.final,
                                 reading: readingAloudId == item.id,
+                                loading: loadingAloudId == item.id,
                                 onToggleReadAloud: { onToggleReadAloud(item) }
                             )
                             .id(item.id)
@@ -961,9 +967,12 @@ private struct TypedInputBar: View {
                 .accessibilityLabel(videoOn ? L("video.off") : L("video.show", ("name", assistantName)))
             }
             Button(action: send) {
-                Image(systemName: "arrow.up.circle.fill")
-                    .hudIcon(24, .semibold, relativeTo: .title3, maximum: 36)
-                    .foregroundStyle(sendable ? Visor.accent : Visor.textTertiary)
+                // Max's hummingbird, the mark in the top bar.
+                Image("hummingbird")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 28, height: 28)
+                    .opacity(sendable ? 1 : 0.35)
                     .frame(minWidth: Visor.hit, minHeight: Visor.hit)
                     .contentShape(Rectangle())
             }
@@ -1169,6 +1178,8 @@ private struct ChatBubble: View {
     /// A small speaker reads this one message aloud (never automatically, never during hands-free).
     var canReadAloud = false
     var reading = false
+    /// The reply's voice is being fetched.
+    var loading = false
     var onToggleReadAloud: () -> Void = {}
     @State private var choosingFlag = false
 
@@ -1199,14 +1210,20 @@ private struct ChatBubble: View {
                     }
                     if canReadAloud {
                         Button(action: onToggleReadAloud) {
-                            Image(systemName: reading ? "stop.circle.fill" : "speaker.wave.2")
-                                .hudIcon(15, .medium, relativeTo: .caption, maximum: 24)
-                                .foregroundStyle(reading ? Visor.accent : Visor.textSecondary)
-                                .frame(minWidth: Visor.hit, minHeight: Visor.hit)
-                                .contentShape(Rectangle())
+                            Group {
+                                if loading {
+                                    ProgressView().controlSize(.small).tint(Visor.accent)
+                                } else {
+                                    Image(systemName: reading ? "stop.circle.fill" : "speaker.wave.2")
+                                        .hudIcon(15, .medium, relativeTo: .caption, maximum: 24)
+                                        .foregroundStyle(reading ? Visor.accent : Visor.textSecondary)
+                                }
+                            }
+                            .frame(minWidth: Visor.hit, minHeight: Visor.hit)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(reading ? L("chat.speak.stop") : L("chat.speak"))
+                        .accessibilityLabel(reading || loading ? L("chat.speak.stop") : L("chat.speak"))
                     }
                     if let feedback = item.feedback {
                         Text(L("caption.flagged", ("reason", turnFlagReasonLabel(feedback))))

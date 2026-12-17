@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Chat replies are read aloud in Max's own voice.** The speaker button on a reply (web, iOS and Android) now plays it
+  in the voice Max talks with in hands-free, made by the relay (`POST /auth/speech`), instead of the phone's or
+  browser's own voice. On Android the old button said nothing at all. Where the relay cannot make that voice,
+  `/health` says so (`readAloud`) and the app tells you, never using another voice. A reply heard once plays again at
+  once.
+- **Android says its navigation prompts, hazard warnings and crash lines again.** Since Android 11 an app sees only
+  what it declares, and the app did not declare the phone's speech engine, so those lines were silent on phones such as
+  a OnePlus.
+- **Max's hummingbird sends your chat messages**, in place of the paper plane, in all three apps.
+- **The website's chat waits for hands-free to end, as the apps do.** It could be used while a voice conversation was
+  running, which the apps never allow.
 - **Type to Max when you cannot talk.** With hands-free off, a message typed in Chat (web, iOS and Android) opens a
   silent text chat: no microphone, written replies, and a speaker button on each one to hear it. It works whatever the
   voice backend is, because a chat model answers, and it uses no voice minutes. The chat history is kept on the device.

@@ -109,6 +109,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val textChatState: StateFlow<TextChatSession.State> = session.textChat.state
     /** The message the phone's voice is reading aloud on request (a transcript item id), or null. */
     val speakingMessage: StateFlow<Int?> = session.speakingMessage
+    val loadingMessage: StateFlow<Int?> = session.loadingMessage
+    val readAloudNote: StateFlow<Str?> = session.readAloudNote
     val crash = session.crash
     val companion = CompanionHolder.get(application)
     val helmetDiscovery = HelmetDiscovery(application)
@@ -185,6 +187,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var textChatAvailable by mutableStateOf(false)
         private set
 
+    /** The relay's /health said it reads replies aloud in Max's voice. False until it says so, and again when the address changes. */
+    var readAloudAvailable by mutableStateOf(false)
+        private set
+
     /** Trust device-installed CAs for test relays in debug builds. */
     var allowSelfSigned by mutableStateOf(BuildConfig.DEBUG && prefs.getBoolean(KEY_ALLOW_SELF_SIGNED, false))
         private set
@@ -209,7 +215,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (url != relayUrl) {
             loginGeneration++; loginBusy = false; companion.disconnect(); helmetDiscovery.stop()
             session.stop(force = true); session.acknowledgeAuthRequired()
-            session.textChat.forget(); textChatAvailable = false
+            session.textChat.forget(); textChatAvailable = false; readAloudAvailable = false
         }
         relayUrl = url
         prefs.edit().putString(KEY_RELAY_URL, url).apply()
@@ -517,6 +523,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         voiceBackends = info.voice
         textChatAvailable = info.textChat
+        readAloudAvailable = info.readAloud
     }
 
     /** Shows the owner's PNG logo for [path] (cached in memory), or the bundled mark the relay's answer calls for. */
@@ -774,7 +781,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun retryUnansweredChat() { session.textChat.retryUnanswered(chatRelay(), allowSelfSigned) }
 
     /** Reads one chat message aloud (or stops it); only on request. */
-    fun speakMessage(item: TranscriptItem) { session.speakMessage(item) }
+    fun speakMessage(item: TranscriptItem) { session.speakMessage(item, chatRelay(), allowSelfSigned) }
 
     /** One toggle, like the web HUD's 开启免提 / 结束免提 button. */
     fun toggleHandsFree() {

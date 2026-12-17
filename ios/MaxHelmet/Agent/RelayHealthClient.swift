@@ -45,6 +45,8 @@ struct RelayHealth: Equatable {
     var voice: VoiceHealth?
     /// `/health.textChat`: the relay takes text chats. Absent on older relays, so false there.
     var textChat = false
+    /// `/health.readAloud`: the relay reads replies in Max's voice. Absent on older relays, so false there.
+    var readAloud = false
 }
 
 /// Best-effort `GET /health` against the relay base URL (same ws→http
@@ -175,6 +177,7 @@ final class RelayHealthClient: NSObject {
         guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
         var health = RelayHealth()
         health.textChat = root["textChat"] as? Bool ?? false
+        health.readAloud = root["readAloud"] as? Bool ?? false
         if let assistant = root["assistant"] as? [String: Any] {
             health.branding = AssistantBranding(
                 name: assistant["name"] as? String,

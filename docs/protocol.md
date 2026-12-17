@@ -271,6 +271,11 @@ no voice backend is opened, so it works on a relay whose voice backend takes no 
 - Answers are in the session's `language`, whatever language is typed, as in a voice session.
 - Tools, device commands, memory and guardrails work as in a voice session. The last 40 turns are kept for
   [resuming](#resuming) with every device preset, not only `app`.
+- A reply can be heard in the assistant's own voice, the one of a hands-free conversation: `POST /auth/speech` with
+  the signed-in user's token and `{ "text": "…", "voiceGender": "female" | "male" }` returns it as a WAV (24 kHz mono,
+  16-bit). `GET /health` says `"readAloud": true` where the relay can make that voice (Doubao's credentials are set); 503
+  where it cannot. The apps never fall back to the phone's own voice. At most 1,500 characters, and 20 new replies a
+  minute for each user (429); the same reply again comes from the relay's cache.
 - At most 20 typed turns a minute for one user (or one address, without sign-in), over all their connections; more are answered with an `error` event. A text chat uses no voice minutes, but a user
   whose minutes are used up is still refused at connect.
 - Phone calls, the public demo and Max Cloud projects do not have text chats.

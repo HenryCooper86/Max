@@ -14,7 +14,6 @@ const audio = vi.hoisted(() => ({
   stopAgentSpeech: vi.fn(),
   dropReplyAudio: vi.fn(),
   speak: vi.fn(),
-  readAloud: vi.fn(),
   speakWarning: vi.fn(),
   ensurePlaybackContext: vi.fn(async () => true),
   closePlayback: vi.fn()
@@ -621,24 +620,111 @@ describe("a text chat that goes wrong", () => {
     expect(agent.navState.phase).toBe("idle");
   });
 
-  it("stops reading aloud when hands-free starts and when Chat closes", async () => {
-    await mount();
-    act(() => agent.toggleReadAloud(7, "Hello"));
-    expect(agent.speakingId).toBe(7);
-    expect(audio.readAloud).toHaveBeenCalledWith("Hello", expect.any(Function));
-    audio.stopAgentSpeech.mockClear();
-    act(() => agent.setChatOpen(false));
-    expect(audio.stopAgentSpeech).toHaveBeenCalledWith(false);
-    expect(agent.speakingId).toBeNull();
-
-    act(() => agent.toggleReadAloud(8, "Again"));
-    audio.stopAgentSpeech.mockClear();
-    await act(async () => {
-      void agent.startMic();
-      await vi.advanceTimersByTimeAsync(1500);
+  describe("reading a reply aloud in Max's voice", () => {
+    type Player = {
+      src: string;
+      play: ReturnType<typeof vi.fn>;
+      pause: ReturnType<typeof vi.fn>;
+      onended: (() => void) | null;
+    };
+    let players: Player[];
+    let speech: Array<{ body: unknown; signal: AbortSignal | undefined }>;
+    let answer: () => Response | Promise<Response>;
+    beforeEach(() => {
+      players = [];
+      speech = [];
+      answer = () => new Response(new Blob(["RIFF"], { type: "audio/wav" }));
+      vi.stubGlobal(
+        "Audio",
+        class {
+          play = vi.fn(async () => undefined);
+          pause = vi.fn();
+          onended: (() => void) | null = null;
+          onerror: (() => void) | null = null;
+          constructor(public src: string) {
+            players.push(this as unknown as Player);
+          }
+        }
+      );
+      vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:voice", revokeObjectURL: vi.fn() }));
+      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+        if (url !== "/auth/speech") return new Response(JSON.stringify(health));
+        speech.push({ body: JSON.parse(String(init?.body)), signal: init?.signal ?? undefined });
+        return answer();
+      });
     });
-    expect(audio.stopAgentSpeech).toHaveBeenCalledWith(false);
-    expect(agent.speakingId).toBeNull();
+
+    it("fetches the reply in Max's voice and plays it, never the browser's voice", async () => {
+      await mount();
+      await act(async () => agent.toggleReadAloud(7, " Hello "));
+      await act(async () => undefined);
+      expect(speech.map(({ body }) => body)).toEqual([{ text: "Hello", voiceGender: "female" }]);
+      expect(players).toHaveLength(1);
+      expect(players[0]!.play).toHaveBeenCalled();
+      expect(agent.speakingId).toBe(7);
+      expect(agent.speechLoadingId).toBeNull();
+      expect(audio.speak).not.toHaveBeenCalled();
+      act(() => players[0]!.onended?.());
+      expect(agent.speakingId).toBeNull();
+    });
+
+    it("stops on a second tap, and plays a reply again without fetching it again", async () => {
+      await mount();
+      await act(async () => agent.toggleReadAloud(7, "Hello"));
+      await act(async () => undefined);
+      act(() => agent.toggleReadAloud(7, "Hello"));
+      expect(players[0]!.pause).toHaveBeenCalled();
+      expect(agent.speakingId).toBeNull();
+      await act(async () => agent.toggleReadAloud(7, "Hello"));
+      await act(async () => undefined);
+      expect(speech).toHaveLength(1);
+      expect(players).toHaveLength(2);
+    });
+
+    it("shows it is fetching, and a tap meanwhile stops the request", async () => {
+      let release!: (response: Response) => void;
+      answer = () => new Promise((resolve) => (release = resolve));
+      await mount();
+      await act(async () => agent.toggleReadAloud(7, "Hello"));
+      expect(agent.speechLoadingId).toBe(7);
+      act(() => agent.toggleReadAloud(7, "Hello"));
+      expect(speech[0]!.signal?.aborted).toBe(true);
+      expect(agent.speechLoadingId).toBeNull();
+      await act(async () => release(new Response(new Blob(["RIFF"]))));
+      expect(players).toHaveLength(0);
+    });
+
+    it("says so when Max's voice cannot be had", async () => {
+      answer = () => new Response(JSON.stringify({ ok: false }), { status: 503 });
+      await mount();
+      await act(async () => agent.toggleReadAloud(7, "Hello"));
+      await act(async () => undefined);
+      expect(agent.chatNotice).toEqual({ kind: "error", key: "chat.voice.unavailable" });
+      expect(agent.speakingId).toBeNull();
+      answer = () => new Response("", { status: 502 });
+      await act(async () => agent.toggleReadAloud(8, "Other"));
+      await act(async () => undefined);
+      expect(agent.chatNotice).toEqual({ kind: "error", key: "chat.voice.failed" });
+      expect(players).toHaveLength(0);
+    });
+
+    it("stops when Chat closes and when hands-free starts", async () => {
+      await mount();
+      await act(async () => agent.toggleReadAloud(7, "Hello"));
+      await act(async () => undefined);
+      act(() => agent.setChatOpen(false));
+      expect(players[0]!.pause).toHaveBeenCalled();
+      expect(agent.speakingId).toBeNull();
+
+      await act(async () => agent.toggleReadAloud(8, "Again"));
+      await act(async () => undefined);
+      await act(async () => {
+        void agent.startMic();
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      expect(players[1]!.pause).toHaveBeenCalled();
+      expect(agent.speakingId).toBeNull();
+    });
   });
 
   it("follows the running voice session's capabilities, not the /health of the default backend", async () => {

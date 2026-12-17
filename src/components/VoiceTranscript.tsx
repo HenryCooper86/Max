@@ -1,4 +1,4 @@
-import { Flag, PaperPlaneRight, SpeakerHigh, SpeakerSlash, Trash } from "@phosphor-icons/react";
+import { CircleNotch, Flag, SpeakerHigh, SpeakerSlash, Trash } from "@phosphor-icons/react";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { HelmetAgent } from "../hooks/useHelmetAgent";
 import { deviceCopyKey } from "../lib/i18n";
@@ -7,6 +7,7 @@ import { formatClockTime } from "../lib/utils";
 import type { TranscriptItem } from "../types";
 import { useAssistant } from "./AssistantContext";
 import { useLanguage } from "./LanguageToggle";
+import { BrandMark } from "./VisorVisual";
 import type { VoiceNotice } from "../hooks/useHelmetAgent";
 
 // The relay stores the reason as sent, and its reports group turns by it, so
@@ -40,6 +41,8 @@ export type ChatProps = {
   /** Reading a message aloud is offered (not during hands-free). */
   canSpeak: boolean;
   speakingId: number | null;
+  /** The message whose voice is still being fetched. */
+  speechLoadingId: number | null;
   onSpeak: (id: number, text: string) => void;
   onClear: () => void;
 };
@@ -116,7 +119,7 @@ function ChatComposer({ chat }: { chat: ChatProps }) {
           onFocus={() => window.setTimeout(() => areaRef.current?.scrollIntoView?.({ block: "nearest" }), 250)}
         />
         <button type="submit" className="chatSend" disabled={!canSend} aria-label={t("chat.send")}>
-          <PaperPlaneRight size={18} weight="fill" aria-hidden="true" />
+          <BrandMark className="chatSendLogo" />
         </button>
       </div>
       {chat.composer.kind === "disabled" ? (
@@ -242,10 +245,19 @@ export function VoiceTranscript({
                       type="button"
                       className="chatSpeakButton"
                       aria-pressed={chat.speakingId === item.id}
-                      aria-label={chat.speakingId === item.id ? t("chat.stopSpeaking") : t("chat.speak")}
+                      aria-busy={chat.speechLoadingId === item.id}
+                      aria-label={
+                        chat.speechLoadingId === item.id
+                          ? t("chat.voice.loading")
+                          : chat.speakingId === item.id
+                            ? t("chat.stopSpeaking")
+                            : t("chat.speak")
+                      }
                       onClick={() => chat.onSpeak(item.id, item.text)}
                     >
-                      {chat.speakingId === item.id ? (
+                      {chat.speechLoadingId === item.id ? (
+                        <CircleNotch size={14} className="chatSpeakLoading" aria-hidden="true" />
+                      ) : chat.speakingId === item.id ? (
                         <SpeakerSlash size={14} aria-hidden="true" />
                       ) : (
                         <SpeakerHigh size={14} aria-hidden="true" />

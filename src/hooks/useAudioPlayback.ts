@@ -135,9 +135,6 @@ export function useAudioPlayback({ voiceGenderRef, transmittingRef, onInterrupte
     [voiceGenderRef]
   );
 
-  /** Reads one message aloud when the rider taps its speaker button; `onEnd` runs when it ends or is cut. */
-  const readAloud = useCallback((text: string, onEnd: () => void) => speakNow(text, onEnd), [speakNow]);
-
   const speak = useCallback(
     (text: string) => {
       if (warningPlayer.isActive() || spokenWarningRef.current) {
@@ -335,7 +332,6 @@ export function useAudioPlayback({ voiceGenderRef, transmittingRef, onInterrupte
     stopAgentSpeech,
     dropReplyAudio,
     speak,
-    readAloud,
     speakWarning,
     ensurePlaybackContext,
     closePlayback,

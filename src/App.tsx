@@ -53,7 +53,7 @@ import { resolveVisualizer } from "./lib/visualizer";
 import { applyAppearance, resolveAppearance } from "./lib/templates";
 import { deviceAssistantCopy, localized } from "./lib/i18n";
 import { voiceFaceClassName } from "./lib/voice-shell";
-import { CHAT_MOVING_KMH, composerState, isPhoneLike } from "./lib/text-chat";
+import { composerState } from "./lib/text-chat";
 
 const OperationsWorkspace = lazy(() =>
   import("./components/admin/OperationsWorkspace").then((module) => ({ default: module.OperationsWorkspace }))
@@ -410,15 +410,10 @@ function AppContent() {
 
   const sessionPhase = settingUp ? "starting" : sessionInactive ? "inactive" : undefined;
   const micLive = listening || starting;
-  // Typing is locked on a phone that is moving, as hands-free is how it is meant to be used then. Speed is only
-  // known while a voice session runs.
-  const moving = listening && agent.rideContext.speedKmh >= CHAT_MOVING_KMH && isPhoneLike();
   const chat: ChatProps = {
     composer: composerState({
       voiceRunning: micLive,
-      voiceTextInput: agent.sessionCapabilities?.textInput === true,
-      relayTextChat: agent.health?.textChat === true,
-      moving
+      relayTextChat: agent.health?.textChat === true
     }),
     draft,
     onDraftChange: setDraft,
@@ -431,8 +426,10 @@ function AppContent() {
     failed: agent.chatFailed,
     notice: agent.chatNotice,
     onRetry: (key) => void agent.retryChat(key),
-    canSpeak: !micLive,
+    // Max's own voice reads a reply aloud, so the button is there only where the relay can make it.
+    canSpeak: !micLive && agent.health?.readAloud === true,
     speakingId: agent.speakingId,
+    speechLoadingId: agent.speechLoadingId,
     onSpeak: agent.toggleReadAloud,
     onClear: agent.clearChat
   };

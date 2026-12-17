@@ -68,6 +68,7 @@ import {
 } from "../lib/agent-socket";
 import { WEBRTC_RETRY_AFTER_MS } from "../../sdk/src/webrtc";
 import type { TranslationKey } from "../lib/i18n";
+import { fetchMaxVoice } from "../lib/read-aloud";
 import { equalizerForSession, normalizeEqualizer, usableEqualizerOptions } from "../lib/equalizer";
 import { createNavigationController, MAX_FIX_ACCURACY_M, FIX_MAX_AGE_MS, type NavPhase } from "../lib/navigation";
 import { createRideSimulator } from "../lib/nav-simulator";
@@ -298,6 +299,12 @@ export function useHelmetAgent() {
   const textOpenTimerRef = useRef<number | null>(null);
   const [speakingId, setSpeakingId] = useState<number | null>(null);
   const speakingRef = useRef<number | null>(null);
+  // The message whose voice is still being fetched, so its button can show that.
+  const [speechLoadingId, setSpeechLoadingId] = useState<number | null>(null);
+  // What reads a message aloud now: the request for Max's voice, then its player.
+  const readingRef = useRef<{ stop: AbortController; audio: HTMLAudioElement | null; url: string | null } | null>(null);
+  // Replies already fetched in Max's voice, so reading one again starts at once. A few, newest last.
+  const voiceCacheRef = useRef(new Map<string, Blob>());
   const setSessionCaps = useCallback((next: ProviderCapabilities | null) => {
     sessionCapabilitiesRef.current = next;
     setSessionCapabilities(next);
@@ -398,7 +405,6 @@ export function useHelmetAgent() {
     stopAgentSpeech,
     dropReplyAudio,
     speak,
-    readAloud,
     speakWarning,
     ensurePlaybackContext,
     closePlayback,
@@ -801,6 +807,20 @@ export function useHelmetAgent() {
   );
 
   /** Ends the conversation: the text chat, its resume id, every waiting or failed turn, the notice and the speech. */
+  /** Stops reading a message aloud: the voice still being fetched is not wanted, and playing stops. */
+  const stopReadAloud = useCallback(() => {
+    const reading = readingRef.current;
+    readingRef.current = null;
+    if (reading) {
+      reading.stop.abort();
+      reading.audio?.pause();
+      if (reading.url) URL.revokeObjectURL(reading.url);
+    }
+    speakingRef.current = null;
+    setSpeakingId(null);
+    setSpeechLoadingId(null);
+  }, []);
+
   const endChat = useCallback(() => {
     closeTextChat(false);
     // The conversation a text chat would carry on is over; a running voice session keeps its own.
@@ -810,10 +830,8 @@ export function useHelmetAgent() {
     unsentRef.current = [];
     readyFailedKeyRef.current = null;
     setChatNotice(null);
-    if (speakingRef.current !== null) stopAgentSpeech(false);
-    speakingRef.current = null;
-    setSpeakingId(null);
-  }, [closeTextChat, setChatFailed, setChatTurn, stopAgentSpeech]);
+    stopReadAloud();
+  }, [closeTextChat, setChatFailed, setChatTurn, stopReadAloud]);
   useEffect(() => {
     endChatRef.current = endChat;
   }, [endChat]);
@@ -838,14 +856,10 @@ export function useHelmetAgent() {
     (open: boolean) => {
       chatOpenRef.current = open;
       // Reading aloud belongs to the open Chat.
-      if (!open && speakingRef.current !== null) {
-        speakingRef.current = null;
-        setSpeakingId(null);
-        stopAgentSpeech(false);
-      }
+      if (!open) stopReadAloud();
       evaluateChatIdle();
     },
-    [evaluateChatIdle, stopAgentSpeech]
+    [evaluateChatIdle, stopReadAloud]
   );
 
   useEffect(() => {
@@ -1892,24 +1906,63 @@ export function useHelmetAgent() {
     clearTranscript();
   }, [clearTranscript, endChat]);
 
-  /** Reads one message aloud with the browser's own voice; the same call again stops it. Never automatic. */
+  /**
+   * Reads one message aloud in Max's own voice, made by the relay; the same call again stops it. Never automatic,
+   * and never in the browser's voice: when Max's voice cannot be had, the chat says so.
+   */
   const toggleReadAloud = useCallback(
     (id: number, text: string) => {
-      if (speakingRef.current === id) {
-        speakingRef.current = null;
-        setSpeakingId(null);
-        stopAgentSpeech(false);
-        return;
-      }
+      const again = speakingRef.current === id;
+      stopReadAloud();
+      if (again) return;
+      const reading = {
+        stop: new AbortController(),
+        audio: null as HTMLAudioElement | null,
+        url: null as string | null
+      };
+      readingRef.current = reading;
       speakingRef.current = id;
       setSpeakingId(id);
-      readAloud(text, () => {
-        if (speakingRef.current !== id) return;
-        speakingRef.current = null;
-        setSpeakingId(null);
-      });
+      const voiceGender = voiceGenderRef.current;
+      const key = `${voiceGender}\n${text.trim()}`;
+      const current = () => readingRef.current === reading;
+      const fail = (key: TranslationKey) => {
+        if (!current()) return;
+        stopReadAloud();
+        setChatNotice({ kind: "error", key });
+      };
+      void (async () => {
+        let audio = voiceCacheRef.current.get(key);
+        if (!audio) {
+          setSpeechLoadingId(id);
+          const result = await fetchMaxVoice(text.trim(), voiceGender, reading.stop.signal);
+          if (!current()) return;
+          setSpeechLoadingId(null);
+          if (!result.ok) {
+            if (result.reason !== "stopped")
+              fail(result.reason === "unavailable" ? "chat.voice.unavailable" : "chat.voice.failed");
+            return;
+          }
+          audio = result.audio;
+          const cache = voiceCacheRef.current;
+          cache.set(key, audio);
+          while (cache.size > 12) cache.delete(cache.keys().next().value!);
+        }
+        reading.url = URL.createObjectURL(audio);
+        const player = new Audio(reading.url);
+        reading.audio = player;
+        player.onended = () => {
+          if (current()) stopReadAloud();
+        };
+        player.onerror = () => fail("chat.voice.failed");
+        try {
+          await player.play();
+        } catch {
+          fail("chat.voice.failed");
+        }
+      })();
     },
-    [readAloud, stopAgentSpeech]
+    [stopReadAloud]
   );
 
   // Start the hands-free session: grab geolocation (for live weather), open the
@@ -1918,9 +1971,7 @@ export function useHelmetAgent() {
     if (startingRef.current) return; // a start is already in flight
     // One /agent socket at a time: a text chat ends before the voice session opens.
     closeTextChat(false);
-    if (speakingRef.current !== null) stopAgentSpeech(false);
-    speakingRef.current = null;
-    setSpeakingId(null);
+    stopReadAloud();
     startingRef.current = true;
     setStarting(true);
     setNotice(null);
@@ -2024,6 +2075,7 @@ export function useHelmetAgent() {
       }
     }
   }, [
+    stopReadAloud,
     attachMicrophone,
     sendAudioStart,
     ensureMic,
@@ -2081,13 +2133,13 @@ export function useHelmetAgent() {
     readyFailedKeyRef.current = null;
     setChatNotice(null);
     setSessionCaps(null);
-    speakingRef.current = null;
-    setSpeakingId(null);
+    stopReadAloud();
     setConnected(false);
     setConnectionState("offline");
     setTurnState("idle");
     setNotice(null);
   }, [
+    stopReadAloud,
     cancelEqualizerRestart,
     clearTextTimers,
     closePlayback,
@@ -2269,6 +2321,7 @@ export function useHelmetAgent() {
     sessionCapabilities: connected ? sessionCapabilities : null,
     clearChat,
     speakingId,
+    speechLoadingId,
     sendChat,
     retryChat,
     setChatOpen,

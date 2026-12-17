@@ -453,3 +453,7 @@ version everyone has to sign in again.
 
 `deploy-lightsail.command` automates this for the maintainers' own test server and rolls back when the health check
 fails. It is specific to that host, so treat it as an example.
+
+Updating the relay does not update the apps. After a deploy, `npm run publish:updates` publishes new Android, helmet
+board and iOS builds, and they update themselves from the relay's `/updates/` routes. See
+[App updates over the air](updates.md).

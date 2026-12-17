@@ -102,6 +102,27 @@ journalctl -u max-agent -f
 
 这套流程现在是受版本控制的脚本：`rdk/deploy.sh` 完成 staging、校验、切换、健康检查，并在失败时自动回滚到上一个版本（含其 unit 文件和 drop-in），退出码 2 表示回滚也未能证明，需要按[英文版附录](README.md#deploying)手动处理。`--dry-run` 会打印每条远程命令而不执行。请不要从上述说明临时拼接部署命令。
 
+## 空中升级（OTA）
+
+板卡一旦运行了包含 `max-update.timer` 的版本，就会自行保持最新，不必每次都用 `rdk/deploy.sh`（先从 Mac 部署一次该版本以安装定时器）。`max-update.timer` 在开机 15 分钟后以及此后每 6 小时（另加最多 30 分钟随机延迟）启动 `rdk/remote/self-update.sh`：
+
+1. 从中继主机取 `/updates/rdk/manifest.json` 及其 `.sig`（`MAX_UPDATES_URL`，否则由 `MAX_RELAY_URL` 推出；`MAX_RELAY_INSECURE_TLS=1` 与智能体一致）。
+2. 用**当前运行版本**的 `rdk/update-signing.pub.pem` 验证 Ed25519 签名；签名不对就拒绝，不下载。
+3. 已是当前版本、`sequence` 不高于当前版本，或该 SHA 曾激活失败（`/var/lib/max/update-failed`）时跳过。
+4. 下载压缩包，按已签名清单校验大小和 SHA-256，清理此前遗留的暂存目录，再在旁边构建（`stage.sh` 来自当前版本，`build.sh` 用新版本自带的，与 `deploy.sh` 一致），不影响运行中的服务。只有 Max 已经空闲时才会下载和构建，所以不会在骑行时拖慢设备。
+5. 等 Max 空闲 10 分钟后，用新版本自带的 `activate.sh` 激活（含健康检查和自动回滚），并放在独立的临时 systemd 单元（`max-activate-<sha>`）中运行，停止 `max-update.service` 不会打断切换；距离服务 7 小时上限不足 20 分钟时不会开始激活。失败的版本会被记录且不再重试；日志中退出码 2 表示回滚也失败，需要人工处理。
+
+**空闲规则：**Max 只会在连续 10 分钟没有对话、也没有移动（来自手机定位或摄像头）之后才切换到新版本。骑手说话、Max 说话或设备/危险指令执行时，智能体至少每 30 秒更新一次 `/var/lib/max/activity`（可用 `MAX_ACTIVITY_FILE` 改路径）；手机定位速度 ≥ 1 m/s，或 60 秒内两次定位相距超过 15 米时，更新 `/var/lib/max/motion`（`MAX_MOTION_FILE`），视觉进程在摄像头判断头盔在移动时也会更新同一个文件。激活会重启 `max-vision`，会在无声骑行中丢失危险提示，因此两个文件都不存在或都超过 `MAX_UPDATE_IDLE_AFTER_S`（默认 600 秒）才会激活；一直不满足则最多等 `MAX_UPDATE_IDLE_WAIT_S`（默认 6 小时），然后安静退出，下次复用已构建的版本。构建连续失败 3 次的版本会记入 `update-failed`，不再重试；激活在任何改动之前就被拒绝（退出码 64）连续 3 次也一样。`MAX_ACTIVITY_FILE` 和 `MAX_MOTION_FILE` 必须在 `/var/lib/max` 之下（智能体在 `ProtectSystem=strict` 下只能写那里），其他路径会被忽略并改用默认值。
+
+**关闭开关：**在 `/etc/max/agent.env` 设置 `MAX_AUTO_UPDATE=0`（也可写 `false`/`no`/`off`，不区分大小写，可带 `export `），这是长期有效的关闭方式。`systemctl disable --now max-update.timer` 不持久：下一次激活任何版本都会重新启用定时器。
+
+```bash
+journalctl -u max-update -e              # 查看日志（不会打印令牌）
+systemctl start max-update.service       # 立即检查一次
+```
+
+Mac 上的 `rdk/deploy.sh` 仍然可用，并会写入版本序号，使两种方式可以正确比较。详见[英文版](README.md#updates-over-the-air)。
+
 ## 板卡验收
 
 在同局域网启动中继后，逐项检查：

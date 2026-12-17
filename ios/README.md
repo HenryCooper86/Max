@@ -108,50 +108,37 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 The app is in `~/Library/Developer/Xcode/DerivedData/MaxHelmet-*/Build/Products/Release-iphonesimulator/MaxHelmet.app`.
 It is for the simulator only: unsigned, and without `MAX_RELAY_HOST` it would not compile for a device.
 
-A Release build for a device is what riders get, and TestFlight and the App Store take only one signed under an Apple
-Developer Program account, which the workflows have no credentials for. So the workflows stop at the simulator: they
-neither archive nor upload the iOS app, and a GitHub release carries no `.ipa`. Until then the manual route is Xcode's
-**Product ▸ Archive** and **Distribute App** on a Mac signed in to the owner's team, with `MAX_DEVELOPMENT_TEAM` and
-`MAX_RELAY_HOST` in `Config/Secrets.xcconfig`. A TestFlight upload in `.github/workflows/release.yml` would take:
+A Release build for a device is what riders get. It must be signed under an Apple Developer Program account, so it is
+not part of CI. `.github/workflows/ios-testflight.yml` builds it and uploads it to TestFlight instead; you start it by
+hand (**Actions › iOS TestFlight › Run workflow**) and it refuses to run anywhere but `main`. It archives with
+`xcodebuild archive`, then `-exportArchive` with `destination: upload`, using automatic signing authenticated by an App
+Store Connect API key, so no certificate or provisioning profile is stored anywhere. The build number is
+`git rev-list --count HEAD` (`CURRENT_PROJECT_VERSION`, which TestFlight needs to rise with every upload) and the
+version is `version` in `package.json` (`MARKETING_VERSION`); local builds keep `1.0.0` (build 1).
 
-1. An **Apple Distribution** certificate (developer.apple.com › Certificates), exported from Keychain Access as a
-   `.p12` file with a password. The workflow would import it into a temporary keychain on the runner and delete that
-   keychain after the run.
-2. An App Store Connect **provisioning profile** for `io.github.henrycooper86.max` (developer.apple.com › Profiles),
-   downloaded as a `.mobileprovision` file and installed on the runner.
-3. An **App Store Connect API key** (appstoreconnect.apple.com › Users and Access › Integrations) with its `.p8` file,
-   key ID and issuer ID, so that `xcodebuild` authenticates without an Apple ID password.
+Set these once (repository **Settings › Secrets and variables › Actions**). The first step of the workflow fails and
+names whatever is missing.
 
-| Secret                                  | Value                                       |
-| --------------------------------------- | ------------------------------------------- |
-| `IOS_DISTRIBUTION_CERTIFICATE_BASE64`   | The `.p12` file, base64-encoded             |
-| `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD` | The `.p12` export password                  |
-| `IOS_PROVISIONING_PROFILE_BASE64`       | The `.mobileprovision` file, base64-encoded |
-| `IOS_APP_STORE_CONNECT_KEY_ID`          | The API key's ID                            |
-| `IOS_APP_STORE_CONNECT_ISSUER_ID`       | The API key's issuer ID                     |
-| `IOS_APP_STORE_CONNECT_KEY_BASE64`      | The `.p8` file, base64-encoded              |
+| Name                          | Kind     | Value                                                                         |
+| ----------------------------- | -------- | ----------------------------------------------------------------------------- |
+| `MAX_RELAY_HOST`              | variable | The relay's host name, `max.bionicloud.net`                                   |
+| `APPLE_TEAM_ID`               | secret   | The 10-character Team ID (developer.apple.com › Membership details)           |
+| `APP_STORE_CONNECT_KEY_ID`    | secret   | The API key's Key ID                                                          |
+| `APP_STORE_CONNECT_ISSUER_ID` | secret   | The Issuer ID shown above the key list                                        |
+| `APP_STORE_CONNECT_KEY_P8`    | secret   | The downloaded `AuthKey_XXXX.p8`, base64-encoded: `base64 -i AuthKey_XXXX.p8` |
 
-The job would repeat the `ios` job's setup in `.github/workflows/ci.yml` (Ruby, CocoaPods) and then:
+Create the key in App Store Connect › **Users and Access › Integrations › App Store Connect API**, with the **Admin**
+or **App Manager** role (the `.p8` can be downloaded only once). The app record for `io.github.henrycooper86.max`
+must exist in App Store Connect (My Apps › New App) before the first upload, and a TestFlight group with a public link
+lets testers join. The workflow writes the key to the runner's temporary directory and deletes it at the end.
 
-```bash
-# Archive: a Release build for devices, signed with the certificate and the profile.
-xcodebuild -workspace ios/MaxHelmet.xcworkspace -scheme MaxHelmet -configuration Release \
-  -destination 'generic/platform=iOS' -archivePath MaxHelmet.xcarchive \
-  CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=<Team ID> CODE_SIGN_IDENTITY="Apple Distribution" \
-  PROVISIONING_PROFILE_SPECIFIER="<profile name or UUID>" \
-  MAX_RELAY_HOST=<relay host> MARKETING_VERSION=<version> MAX_BUILD_NUMBER=<run number> \
-  MAX_GIT_COMMIT=<commit> archive
-
-# Export and upload to TestFlight, authenticated by the API key.
-xcodebuild -exportArchive -archivePath MaxHelmet.xcarchive \
-  -exportOptionsPlist ExportOptions.plist -authenticationKeyPath AuthKey.p8 \
-  -authenticationKeyID <key ID> -authenticationKeyIssuerID <issuer ID>
-```
-
-`ExportOptions.plist` names the method (`app-store-connect`), `destination: upload`, `signingStyle: manual`, the team
-ID and the profile for `io.github.henrycooper86.max`. `MARKETING_VERSION` and `MAX_BUILD_NUMBER` become the version and
-build that App Store Connect shows, and every upload needs a higher build number than the last. Testing on TestFlight
-and submitting to the App Store stay manual steps in App Store Connect.
+After that, TestFlight updates testers' phones by itself. The app also tells the rider: it reads
+`/updates/ios/manifest.json` from the relay at launch and at most every six hours in the foreground, and when its
+`build` is higher than the installed one, **Settings › App updates** shows "Version X (build N) is on TestFlight" with
+the notes and an **Open TestFlight** button, and the settings button carries a small dot. It never interrupts a
+conversation, and only a `testflight.apple.com` link is opened. Publishing the manifest is
+`npm run publish:updates -- --ios` (needs `IOS_TESTFLIGHT_URL`), after the workflow's upload has finished processing.
+Testing on TestFlight and submitting to the App Store stay manual steps in App Store Connect.
 
 ## Run against the relay
 

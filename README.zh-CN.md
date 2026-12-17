@@ -268,6 +268,7 @@ Max 在 MIT 许可下免费开源，商业产品同样适用。付费方案增�
 | [协议](docs/protocol.md)                            | `/agent` WebSocket 协议，供任意语言的自定义客户端使用       |
 | [安全](docs/security.md)                            | 会话令牌、来源、webhook 签名、提示词注入防范建议            |
 | [部署](docs/deployment.md)                          | Docker、TLS 反向代理、扩容、健康检查                        |
+| [应用更新](docs/updates.md)                         | Android、iOS 应用和头盔主板如何自动更新                     |
 | [用量与计费](docs/usage-and-billing.md)             | 按用户统计分钟数、月度额度、计费 webhook、Stripe            |
 | [定价与许可](docs/pricing.md)                       | MIT 许可、Max Cloud 与 Enterprise                           |
 | [运营 Max Cloud](docs/cloud.md)                     | 账号、项目、预付费充值、微信支付与支付宝                    |

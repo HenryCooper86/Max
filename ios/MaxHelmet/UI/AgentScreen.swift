@@ -942,6 +942,13 @@ private struct SecondaryControls: View {
         PillToggle(icon: "gearshape", label: L("pill.settings"), on: false, accessibilityIdentifier: HudAccessibilityID.secondaryAction) {
             viewModel.showPreferences = true
         }
+        // A light hint that a newer build is on TestFlight; nothing interrupts the conversation.
+        .overlay(alignment: .topTrailing) {
+            if viewModel.updateAvailable {
+                Circle().fill(Visor.accent).frame(width: 9, height: 9)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     private var controlsRow: some View { controlsRow(spacing: Visor.Space.s2) }

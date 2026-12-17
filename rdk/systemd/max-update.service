@@ -1,0 +1,28 @@
+[Unit]
+Description=Max helmet over-the-air update (checks the relay, builds, activates when idle)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Runs from the ACTIVE release: its script, its signing key. Nothing here
+# redirects either (the script's test overrides come only from the environment
+# of a test run, never from a unit or agent.env).
+ExecStart=/bin/bash /opt/max/rdk/remote/self-update.sh
+# Building (npm ci) can take many minutes, then the script waits up to six hours
+# (MAX_UPDATE_IDLE_WAIT_S) for Max to go idle. self-update.sh keeps its own
+# wall-clock deadline against this value (25200 s) and never starts an activation
+# with less than 20 minutes left; the activation itself runs in its own transient
+# unit (max-activate-*), which this timeout cannot reach.
+TimeoutStartSec=7h
+# Never compete with the helmet for CPU or the disk while someone rides.
+Nice=19
+# Under memory pressure the build is the first thing the kernel gives up, never the
+# agent. MemoryHigh throttles (no hard memory cap: a squeezed build must not look like a
+# failed build). Ignored on kernels without cgroup v2 memory control.
+OOMScoreAdjust=1000
+MemoryHigh=40%
+IOSchedulingClass=idle
+CPUSchedulingPolicy=idle
+StandardOutput=journal
+StandardError=journal

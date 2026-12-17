@@ -236,6 +236,33 @@ final class MainViewModel: ObservableObject {
         }
     }
 
+    /// What the settings "App updates" row shows; only ever a hint, never a modal.
+    @Published var updateNotice: UpdateNoticeState = .unknown
+    private var updateSchedule = UpdateCheckSchedule()
+    private var updateCheckGeneration = 0
+
+    /// True when a newer build is on TestFlight (drives the badge on the settings pill).
+    var updateAvailable: Bool {
+        if case .available = updateNotice { return true }
+        return false
+    }
+
+    /// Checks the relay for a newer TestFlight build: at launch, then at most every
+    /// six hours while the app is in the foreground. Silent on failure.
+    func checkForAppUpdate(now: Date = Date()) {
+        guard !Loc.isRunningTests, updateSchedule.isDue(now: now) else { return }
+        let url = relayURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard AuthClient.authBaseURL(fromRelay: url) != nil else { return }
+        updateSchedule.record(now)
+        updateCheckGeneration += 1
+        let generation = updateCheckGeneration
+        let installed = Bundle.main.buildNumber
+        healthClient.fetchUpdateManifest(relayURL: url, allowSelfSignedTls: allowSelfSigned) { [weak self] manifest in
+            guard let self, generation == self.updateCheckGeneration else { return }
+            self.updateNotice = manifest.isNewer(thanBuild: installed) ? .available(manifest) : .upToDate
+        }
+    }
+
     func setVoiceProvider(_ id: String) { session.setVoiceProvider(id) }
 
     /// Presents the gallery sheet.

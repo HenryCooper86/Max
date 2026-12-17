@@ -192,46 +192,29 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 App 位于 `~/Library/Developer/Xcode/DerivedData/MaxHelmet-*/Build/Products/Release-iphonesimulator/MaxHelmet.app`，
 仅供模拟器使用：未签名，且没有 `MAX_RELAY_HOST` 就无法为真机编译。
 
-真机的 Release 构建才是骑手使用的版本；TestFlight 和 App Store 只接受由所有者的 Apple Developer Program 账号签名的
-构建，而工作流没有这些凭据，所以工作流止步于模拟器：既不归档也不上传 iOS App，GitHub 发布中不含 `.ipa`。在此之前，
-手动方式是 Xcode 的 **Product ▸ Archive** 和 **Distribute App**，在登录了所有者团队的 Mac 上进行，并在
-`Config/Secrets.xcconfig` 中设置 `MAX_DEVELOPMENT_TEAM` 和 `MAX_RELAY_HOST`。在 `.github/workflows/release.yml` 中
-添加 TestFlight 上传需要：
+真机的 Release 构建才是骑手使用的版本，必须由 Apple Developer Program 账号签名，所以不放在 CI 里。
+`.github/workflows/ios-testflight.yml` 负责构建并上传到 TestFlight：手动启动（**Actions › iOS TestFlight › Run
+workflow**），且只能在 `main` 上运行。它先 `xcodebuild archive`，再用 `-exportArchive`（`destination: upload`）上传，
+使用自动签名并通过 App Store Connect API 密钥认证，因此无需保存任何证书或描述文件。构建号是
+`git rev-list --count HEAD`（`CURRENT_PROJECT_VERSION`，TestFlight 要求每次上传递增），版本号取自 `package.json` 的
+`version`（`MARKETING_VERSION`）；本地构建仍是 `1.0.0`（build 1）。
 
-1. **Apple Distribution** 证书（developer.apple.com › Certificates），用 Keychain Access 导出为带密码的 `.p12`
-   文件；工作流把它导入运行器的临时钥匙串，运行结束后删除该钥匙串。
-2. App Store Connect 的**描述文件**（provisioning profile，developer.apple.com › Profiles），对应
-   `io.github.henrycooper86.max`，下载为 `.mobileprovision` 文件并安装到运行器。
-3. **App Store Connect API 密钥**（appstoreconnect.apple.com › Users and Access › Integrations）及其 `.p8` 文件、
-   密钥 ID 和签发者 ID，让 `xcodebuild` 无需 Apple ID 密码即可认证。
+一次性设置以下内容（仓库 **Settings › Secrets and variables › Actions**）。工作流的第一步会失败并指出缺少哪一项。
 
-| 密钥                                    | 值                                    |
-| --------------------------------------- | ------------------------------------- |
-| `IOS_DISTRIBUTION_CERTIFICATE_BASE64`   | `.p12` 文件的 base64 编码             |
-| `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD` | `.p12` 导出密码                       |
-| `IOS_PROVISIONING_PROFILE_BASE64`       | `.mobileprovision` 文件的 base64 编码 |
-| `IOS_APP_STORE_CONNECT_KEY_ID`          | API 密钥的 ID                         |
-| `IOS_APP_STORE_CONNECT_ISSUER_ID`       | API 密钥的签发者 ID                   |
-| `IOS_APP_STORE_CONNECT_KEY_BASE64`      | `.p8` 文件的 base64 编码              |
+| 名称                          | 类型     | 值                                                              |
+| ----------------------------- | -------- | --------------------------------------------------------------- |
+| `MAX_RELAY_HOST`              | variable | 中继的主机名，`max.bionicloud.net`                              |
+| `APPLE_TEAM_ID`               | secret   | 10 位团队 ID（developer.apple.com › Membership details）        |
+| `APP_STORE_CONNECT_KEY_ID`    | secret   | API 密钥的 Key ID                                               |
+| `APP_STORE_CONNECT_ISSUER_ID` | secret   | 密钥列表上方显示的 Issuer ID                                    |
+| `APP_STORE_CONNECT_KEY_P8`    | secret   | 下载的 `AuthKey_XXXX.p8` 的 base64：`base64 -i AuthKey_XXXX.p8` |
 
-该任务会重复 `.github/workflows/ci.yml` 中 `ios` 任务的准备步骤（Ruby、CocoaPods），然后：
+在 App Store Connect › **Users and Access › Integrations › App Store Connect API** 创建密钥，角色选 **Admin** 或
+**App Manager**（`.p8` 只能下载一次）。首次上传前，App Store Connect 中必须已有 `io.github.henrycooper86.max` 的 App
+记录（My Apps › New App），并建立带公开链接的 TestFlight 测试组供测试员加入。工作流把密钥写到运行器的临时目录，结束时删除。
 
-```bash
-# 归档：面向真机的 Release 构建，用证书和描述文件手动签名。
-xcodebuild -workspace ios/MaxHelmet.xcworkspace -scheme MaxHelmet -configuration Release \
-  -destination 'generic/platform=iOS' -archivePath MaxHelmet.xcarchive \
-  CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=<团队 ID> CODE_SIGN_IDENTITY="Apple Distribution" \
-  PROVISIONING_PROFILE_SPECIFIER="<描述文件名称或 UUID>" \
-  MAX_RELAY_HOST=<中继主机> MARKETING_VERSION=<版本> MAX_BUILD_NUMBER=<运行编号> \
-  MAX_GIT_COMMIT=<提交> archive
-
-# 导出并上传到 TestFlight，用 API 密钥认证。
-xcodebuild -exportArchive -archivePath MaxHelmet.xcarchive \
-  -exportOptionsPlist ExportOptions.plist -authenticationKeyPath AuthKey.p8 \
-  -authenticationKeyID <密钥 ID> -authenticationKeyIssuerID <签发者 ID>
-```
-
-`ExportOptions.plist` 指明方法（`app-store-connect`）、`destination: upload`、`signingStyle: manual`、团队 ID 以及
-`io.github.henrycooper86.max` 的描述文件。`MARKETING_VERSION` 和 `MAX_BUILD_NUMBER` 成为 App Store Connect 显示的
-版本和构建号，每次上传都需要比上一次更高的构建号。TestFlight 测试和提交 App Store 仍需在 App Store Connect 手动
-完成。
+之后 TestFlight 会自动更新测试员的手机。App 也会提示骑手：启动时以及前台运行期间每 6 小时最多一次，从中继读取
+`/updates/ios/manifest.json`；当其 `build` 高于已安装的版本时，**设置 › App 更新** 会显示“TestFlight 上有新版本 X
+（build N）”、更新说明和**打开 TestFlight**按钮，设置按钮上会出现一个小圆点。它不会打断对话，且只会打开
+`testflight.apple.com` 的链接。发布该清单用 `npm run publish:updates -- --ios`（需要 `IOS_TESTFLIGHT_URL`），应在工作流
+上传处理完成之后进行。在 TestFlight 中测试和提交 App Store 仍需在 App Store Connect 手动完成。

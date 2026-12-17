@@ -283,3 +283,19 @@ def test_closing_rate_uses_the_injected_tuning(tmp_path):
 
     assert default_rate is not None and tight_rate is not None
     assert default_rate != tight_rate
+
+
+def test_a_moving_ego_touches_the_motion_marker(tmp_path, monkeypatch):
+    from adas import motion_marker
+
+    motion_marker._reset_for_tests()
+    marker = tmp_path / "motion"
+    monkeypatch.setenv("MAX_MOTION_FILE", str(marker))
+    with ShadowLog(tmp_path / "shadow.jsonl") as log:
+        run_camera(
+            FakeSource(12),
+            RuntimeConfig(ride_id="r1", camera="front", detect=approaching),
+            log,
+            lambda _: None,
+        )
+    assert marker.exists()

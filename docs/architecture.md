@@ -128,6 +128,7 @@ its files and exits. Sockets still open after 5 s are terminated.
 | Area             | Routes                                                                                                          | Who may call                                                     |
 | ---------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
 | Health           | `GET /health`, `GET /ready`, `GET /metrics`                                                                     | Open; `/metrics` needs `METRICS_TOKEN`                           |
+| App updates      | `GET /updates/:platform/:file` (`android`, `ios`, `rdk`)                                                        | Open, read-only                                                  |
 | Voice sessions   | WS `/agent`, `POST /agent/webrtc`                                                                               | A token, a login, or open when neither is set                    |
 | Tokens and usage | `POST /v1/session-tokens`, `POST /v1/public-session-tokens`, `POST /v1/demo-session`, `GET /v1/usage`           | Relay token or Cloud project key; see [access](#who-may-connect) |
 | Owner data       | `/v1/users/:userId/memory`, `/v1/recordings`, `/v1/variants`, `/v1/calls`, `/v1/campaigns`                      | Relay token only                                                 |
@@ -913,6 +914,23 @@ over mDNS confirmed by voice). See [the helmet](max-helmet.md) and [the RDK READ
 - [`templates/`](../templates/): a receptionist, a store-support agent and a smart-home agent, each with tools and
   tests; `npm create max-agent` ([`packages/create-max-agent/`](../packages/create-max-agent/)) sets one up.
 
+### App updates
+
+The Android app and the helmet board update themselves from the relay; iOS updates through TestFlight and shows a
+notice. `server/app-updates.ts` serves each platform's `manifest.json` and the files it names from `UPDATES_DIR`
+(default `~/.max-relay/updates`), and `npm run publish:updates` puts them there from the maintainer's Mac.
+
+- **Android** downloads the APK and installs it once the rider taps Install, after it has checked the size, the
+  SHA-256, the package, the `versionCode` and that the signer is the installed app's own key. Release APKs are
+  built and signed only in GitHub Actions, where the release key lives.
+- **The board** accepts a release only when the manifest carries an Ed25519 signature made with the key whose public
+  half is in the running release (`rdk/update-signing.pub.pem`). It builds the release with the deploy scripts and
+  switches after 10 minutes with no conversation and no movement; `activate.sh` rolls back a release that does not
+  start.
+- Every build number is the commit count of the published `main` commit, and no app accepts a lower one.
+
+See [App updates over the air](updates.md).
+
 ## The protocol and generated code
 
 ```mermaid
@@ -959,6 +977,7 @@ keep them together. Files are written whole (a temporary file, then a rename) wi
 | `accounts.json`                            | `accounts.ts`                    | Users, roles, password hashes, hashed login sessions, invitations, hashed reset codes | Yes              |
 | `user-memory.json`                         | `user-memory.ts`                 | Each user's profile, recent turns and summary                                         | Yes              |
 | `companion-bindings.json`                  | `companion-store.ts`             | Which account is paired with which helmet                                             | Pseudonymous ids |
+| `updates/`                                 | `npm run publish:updates`        | The newest builds of each app and their manifests (`UPDATES_DIR`)                     | No               |
 | `usage.json`                               | `usage.ts`                       | Seconds, sessions and tool calls per user per month                                   | Pseudonymous ids |
 | `public-demo.json`                         | `public-demo.ts`                 | The demo's total for the day (visitor addresses stay in memory)                       | No               |
 | `assistant.config.json`, `config-history/` | `studio.ts`, `config-history.ts` | The assistant, and the last 50 versions                                               | No               |
@@ -1012,16 +1031,17 @@ See [deployment](deployment.md) and [security](security.md).
 
 ## Build, test and release
 
-| Command                | What it does                                                                                                          |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `npm run dev`          | The relay with reload, and the web app on Vite                                                                        |
-| `npm run build`        | Type-check, build the web app, build the SDK (ES modules, one-file script, types)                                     |
-| `npm run check`        | The main gate: protocol, architecture diagrams, format, lint, dead code, every type-check, tests, fault matrix, build |
-| `npm test`             | The Vitest suites in `tests/`                                                                                         |
-| `npm run test:browser` | Playwright in Chromium, Firefox and WebKit                                                                            |
-| `npm run eval`         | The model-free test sets in `evals/` (device actions, memory)                                                         |
-| `npm run agent:test`   | Scripted or simulated conversations against a running relay                                                           |
-| `npm run test:speech`  | Max Speech's Python tests                                                                                             |
+| Command                   | What it does                                                                                                          |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev`             | The relay with reload, and the web app on Vite                                                                        |
+| `npm run build`           | Type-check, build the web app, build the SDK (ES modules, one-file script, types)                                     |
+| `npm run check`           | The main gate: protocol, architecture diagrams, format, lint, dead code, every type-check, tests, fault matrix, build |
+| `npm test`                | The Vitest suites in `tests/`                                                                                         |
+| `npm run test:browser`    | Playwright in Chromium, Firefox and WebKit                                                                            |
+| `npm run eval`            | The model-free test sets in `evals/` (device actions, memory)                                                         |
+| `npm run agent:test`      | Scripted or simulated conversations against a running relay                                                           |
+| `npm run test:speech`     | Max Speech's Python tests                                                                                             |
+| `npm run publish:updates` | Publishes app updates (Android, board, iOS notice) to the relay; see [updates](updates.md)                            |
 
 CI on GitHub ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) runs `npm run check` and a dependency audit,
 the browser tests, SIP interoperability against real SIP software, every template, the helmet's vision tests, Max

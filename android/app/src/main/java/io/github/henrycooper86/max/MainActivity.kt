@@ -20,7 +20,11 @@ import io.github.henrycooper86.max.ui.theme.MaxHelmetTheme
 import io.github.henrycooper86.max.actions.DeviceActivityHost
 import io.github.henrycooper86.max.ui.crashCoversScreen
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+
+private const val UPDATE_POLL_MS = 30L * 60 * 1000
 
 class MainActivity : ComponentActivity(), DeviceActivityHost {
 
@@ -83,9 +87,41 @@ class MainActivity : ComponentActivity(), DeviceActivityHost {
         }
         viewModel.music.setAppForeground(true)
         viewModel.refreshPhoneLocation()
+        // On start, and then at most every six hours while this screen stays in the foreground.
+        updateChecks?.cancel()
+        updateChecks = lifecycleScope.launch {
+            while (true) {
+                viewModel.updates.checkIfDue()
+                kotlinx.coroutines.delay(UPDATE_POLL_MS)
+            }
+        }
+    }
+
+    private var updateChecks: kotlinx.coroutines.Job? = null
+    private var confirmationWatch: kotlinx.coroutines.Job? = null
+
+    override fun onResume() {
+        super.onResume()
+        // Android's install confirmation waits for the front screen and for hands-free to be off, never mid-conversation.
+        confirmationWatch?.cancel()
+        confirmationWatch = lifecycleScope.launch {
+            // Both a change of hands-free and a confirmation that turns up while this screen is already in front count.
+            kotlinx.coroutines.flow.combine(
+                viewModel.sessionState.map { it.handsFree }.distinctUntilChanged(),
+                androidx.compose.runtime.snapshotFlow { viewModel.updates.state }
+            ) { handsFree, _ -> handsFree }.collect { handsFree ->
+                viewModel.updates.showConfirmation(conversationActive = handsFree)
+            }
+        }
+    }
+
+    override fun onPause() {
+        confirmationWatch?.cancel()
+        super.onPause()
     }
 
     override fun onStop() {
+        updateChecks?.cancel()
         viewModel.helmetDiscovery.stop()
         if (viewModel.deviceActions.host === this) viewModel.deviceActions.host = null
         // The camera does not run behind the user's back: the video ends, here and on the relay.

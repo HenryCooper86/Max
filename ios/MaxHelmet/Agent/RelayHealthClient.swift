@@ -74,6 +74,29 @@ final class RelayHealthClient: NSObject {
         }.resume()
     }
 
+    /// GET /updates/ios/manifest.json. Public, no credential, like /health.
+    static func updateManifestRequest(relayURL: String) -> URLRequest? {
+        guard let base = AuthClient.authBaseURL(fromRelay: relayURL) else { return nil }
+        var request = URLRequest(url: base.appendingPathComponent("updates/ios/manifest.json"))
+        request.httpMethod = "GET"
+        request.timeoutInterval = 8
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        return request
+    }
+
+    /// Best-effort fetch of the iOS update manifest with the same base URL and TLS
+    /// handling as `fetch`. Completion on main, only when a valid manifest came back.
+    func fetchUpdateManifest(relayURL: String, allowSelfSignedTls: Bool, completion: @escaping (IOSUpdateManifest) -> Void) {
+        guard let request = Self.updateManifestRequest(relayURL: relayURL) else { return }
+        allowSelfSigned = allowSelfSignedTls
+        session.dataTask(with: request) { data, response, _ in
+            guard let data, data.count <= 64_000,
+                  (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false,
+                  let manifest = IOSUpdateManifest.parse(data: data) else { return }
+            DispatchQueue.main.async { completion(manifest) }
+        }.resume()
+    }
+
     /// What `/brand/logo` returned.
     enum LogoResult: Equatable {
         case png(Data)

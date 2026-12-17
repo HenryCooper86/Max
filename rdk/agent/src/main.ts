@@ -5,6 +5,7 @@ import { createCapture } from "./audio/capture";
 import { rms } from "./audio/dsp";
 import { applyCrosstalk } from "./audio/mixer";
 import { getAlsaVolume, setAlsaVolume } from "./audio/volume";
+import { createActivityMarker, createMotionDetector, motionFilePath } from "./activity";
 import { createPlayback } from "./audio/playback";
 import { createReferenceSink, type ReferenceSink } from "./audio/reference";
 import { createVoiceGate } from "./audio/voice-gate";
@@ -344,11 +345,15 @@ function start(): void {
 
   let activeNavigationGeneration = 0;
 
+  // Phone fixes that show the helmet moving hold back over-the-air updates.
+  const motion = createMotionDetector(createActivityMarker({ path: motionFilePath(process.env) }));
+
   function createNavigationSession(): NavigationSession {
     const generation = ++activeNavigationGeneration;
     const ownsCallbacks = (): boolean => generation === activeNavigationGeneration;
     const location = createPhoneLocationSource({
       onFix: (fix) => {
+        motion.observe(fix);
         if (!ownsCallbacks()) return;
         navigation.handleFix(fix);
       },
@@ -435,15 +440,23 @@ function start(): void {
     // event, never over the raw binary uplink that carries mic audio.
   };
 
+  // Tells the board's self-updater that someone is using Max (see activity.ts).
+  const activity = createActivityMarker();
+
   const relay = createRelayClient(config, deviceId, {
     onReady: () => {
+      activity.mark();
       if (!shuttingDown) ensureNavigationSession();
       attempt = 0;
       waitingForVoice = false;
       console.log("[relay] session ready");
     },
-    onVoice: (pcm) => playback.write(pcm),
+    onVoice: (pcm) => {
+      activity.mark();
+      playback.write(pcm);
+    },
     onEvent: (event) => {
+      if (event.type === "device.command" || event.type === "hazard.alert") activity.mark();
       publishHud(event);
       routeAgentNavigationEvent(event, navigationSession.location, navigationSession.navigation);
       if (event.type === "companion.discovery") {
@@ -540,6 +553,7 @@ function start(): void {
       lastFrameAt = Date.now();
       const speaking = gate(frame);
       gateOpen = speaking;
+      if (speaking) activity.mark();
       // Raw level, not the gate's verdict: the gate waits 400 ms for sustained
       // speech, which is far slower than the relay's barge-in event.
       bargeIn.observe(rms(frame));

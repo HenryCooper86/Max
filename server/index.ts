@@ -192,6 +192,7 @@ import {
   userMemorySummary
 } from "./user-memory";
 import { registerAmapRoutes } from "./amap-proxy";
+import { registerAppUpdateRoutes } from "./app-updates";
 import { createCampaigns } from "./telephony/campaigns";
 import { sipSettingsFromEnv } from "./telephony/sip/settings";
 import { startSipCalls, type SipCalls } from "./telephony/sip/sip-calls";
@@ -967,6 +968,9 @@ app.get("/health", (_req, res) => {
       : {})
   });
 });
+
+// The apps' and the helmet board's over-the-air updates: public, read-only files the maintainer publishes.
+registerAppUpdateRoutes(app);
 
 app.get("/ready", (_req, res) => {
   const companionIssue = companionStore.readinessIssue();

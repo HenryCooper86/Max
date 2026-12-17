@@ -20,6 +20,7 @@
 | [Protocol](protocol.md)                       | You are writing a client in another language, an app or a device                            |
 | [Security](security.md)                       | Before you put the relay on the internet                                                    |
 | [Deployment](deployment.md)                   | You are running it in production: Docker, TLS, scaling                                      |
+| [App updates](updates.md)                     | You are shipping a new Android, iOS or helmet board build to people who already have it     |
 | [Usage and billing](usage-and-billing.md)     | You want to cap or bill your users' voice minutes                                           |
 | [Pricing and licensing](pricing.md)           | You want to know what is free and what Max Cloud and Enterprise add                         |
 | [How Max compares](comparison.md)             | You are choosing between Max and a hosted agent platform or another framework               |

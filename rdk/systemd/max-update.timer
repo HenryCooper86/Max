@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the relay for a newer Max helmet release
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=6h
+# Boards that boot together must not all ask (and build) at the same moment.
+RandomizedDelaySec=30min
+
+[Install]
+WantedBy=timers.target

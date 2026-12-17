@@ -19,6 +19,7 @@ from recorder.segmenter import SegmentClock
 
 from .catalog import CATALOG
 from .ego_motion import estimate
+from .motion_marker import mark_motion
 from .shadow import ShadowLog, ShadowRecord
 from .suppress import Suppressor
 from .threat import evaluate
@@ -106,6 +107,8 @@ def run_camera(
                 dt_ms=(frame.t_ms - previous_t_ms) if previous_t_ms is not None else None,
                 min_flow_px_per_s=config.tuning.min_flow_px_per_s,
             )
+        if ego.moving:
+            mark_motion()
         previous_nv12 = frame.nv12
         previous_t_ms = frame.t_ms
 

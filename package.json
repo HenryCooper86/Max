@@ -17,6 +17,7 @@
     "build": "tsc && vite build && npm run build:sdk",
     "build:sdk": "node -e \"require('node:fs').rmSync('dist/sdk',{recursive:true,force:true})\" && vite build -c vite.sdk.config.ts && vite build -c vite.sdk.config.ts --mode iife && tsc -p sdk/tsconfig.build.json",
     "pack:sdk": "npm run build:sdk && tsx scripts/pack-sdk.ts",
+    "publish:updates": "tsx scripts/publish-app-updates.ts",
     "cloud:backup": "tsx scripts/cloud-backup.ts",
     "cloud:credit": "tsx scripts/cloud-credit.ts",
     "cloud:reencrypt": "tsx scripts/cloud-reencrypt.ts",

@@ -95,6 +95,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val secureTokens = SecureTokenStore(prefs)
     private val authClient = AuthClient()
     private val healthClient = HealthClient()
+    /** Over-the-air updates of this app from the relay; see [UpdateController]. */
+    val updates = io.github.henrycooper86.max.updates.UpdateController(application, viewModelScope, relayUrl = { relayUrl }, conversationActive = { session.state.value.handsFree })
     private var loginGeneration = 0L
 
     fun confirmNavigation(id: String, accepted: Boolean) { session.confirmNavigation(id, accepted) }
@@ -850,7 +852,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Mutes/unmutes the mic mid-session (bottom mute control). */
     fun toggleMute() = session.toggleMute()
-    override fun onCleared() { helmetDiscovery.stop(); super.onCleared() }
+    override fun onCleared() { helmetDiscovery.stop(); updates.close(); super.onCleared() }
 
     fun setVoiceGender(gender: VoiceGender) = session.setVoiceGender(gender)
 

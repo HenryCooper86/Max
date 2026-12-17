@@ -151,6 +151,14 @@ fi
 # --- verify and build ----------------------------------------------------------
 run_remote_script "$HOST" "$SCRIPT_DIR/remote/build.sh" "$REMOTE_STAGE" "$REVIEWED_SHA"
 
+# The release's position in history, so the board's self-updater (rdk/remote/
+# self-update.sh) can tell this release from an over-the-air one and never
+# "updates" backwards to an older published build. Same number as the published
+# manifest's sequence: the commit count at the deployed SHA.
+SEQUENCE=$(git -C "$REPO" rev-list --count "$REVIEWED_SHA")
+[[ $SEQUENCE =~ ^[0-9]{1,9}$ ]] || die "could not count the commits of $REVIEWED_SHA"
+run_remote_script "$HOST" "$SCRIPT_DIR/remote/stamp-sequence.sh" "$REMOTE_STAGE" "$REVIEWED_SHA" "$SEQUENCE"
+
 # --- swap, health check, automatic rollback -------------------------------------
 # activate.sh writes everything to a log on the board and its outcome, last, to a
 # one-line status file, so the result does not depend on this ssh connection

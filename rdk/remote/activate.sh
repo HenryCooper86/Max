@@ -234,9 +234,16 @@ invocation() {
 # the release that is running.
 install_units() {
   local src=$1/rdk/systemd unit service dropin_dir
-  for unit in "$src"/*.service; do
+  for unit in "$src"/*.service "$src"/*.timer; do
+    [ -f "$unit" ] || continue
     install -o root -g root -m 0644 "$unit" "$UNIT_DIR"/
   done
+  # A release without the self-updater (the one rolled back to) must not leave
+  # the timer behind pointing at a script it does not have.
+  if [ ! -f "$src/max-update.timer" ]; then
+    systemctl disable --now max-update.timer >/dev/null 2>&1 || true
+    rm -f -- "$UNIT_DIR/max-update.timer" "$UNIT_DIR/max-update.service"
+  fi
   for service in max-agent max-vision; do
     dropin_dir=$UNIT_DIR/$service.service.d
     if [ "$HARDEN" = 1 ] && [ -f "$src/$service.service.d/hardening.conf" ]; then
@@ -267,6 +274,11 @@ restart_and_prove() {
   old_vision=$(invocation max-vision)
 
   systemctl daemon-reload
+  # The self-updater's timer (shipped since the release that introduced OTA).
+  # Best effort: the helmet working matters more than the next update check.
+  if [ -f "$UNIT_DIR/max-update.timer" ]; then
+    systemctl enable --now max-update.timer >/dev/null 2>&1 || say "warning: could not enable max-update.timer"
+  fi
   systemctl restart max-vision
   started=$(date +%s)
   systemctl restart max-agent

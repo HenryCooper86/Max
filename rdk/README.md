@@ -945,6 +945,76 @@ as well as `max-agent`. The old steps replaced `/opt/max` under a still-running
 sidecar, which kept executing the previous release's code (its working directory
 moves with the rename), and a drop-in only takes effect on restart.
 
+### Updates over the air
+
+Once a release that contains `max-update.timer` is on the board, the board keeps
+itself current, so nobody has to run `rdk/deploy.sh` for every change. (Deploy
+that release from the Mac once; a board provisioned earlier gets the timer on that
+first deploy.)
+
+How it works (`rdk/remote/self-update.sh`, started by `max-update.timer` 15
+minutes after boot and every 6 hours after, with up to 30 minutes of random delay):
+
+1. It fetches `/updates/rdk/manifest.json` and `manifest.json.sig` from the relay's
+   own host (`MAX_UPDATES_URL` if set, otherwise `MAX_RELAY_URL` with `wss`→`https`,
+   `ws`→`http` and no path; `MAX_RELAY_INSECURE_TLS=1` skips certificate checks
+   here exactly as it does for the agent).
+2. It checks the Ed25519 signature with `rdk/update-signing.pub.pem` of the release
+   that is running now (not the new one), then the schema, the 40-hex SHA and the
+   file name. A bad signature is refused and nothing is downloaded.
+3. It skips the release if it is the active one, if its `sequence` is not higher
+   than the active release's (`/opt/max/.rdk-release-sequence`, the commit count),
+   or if that SHA failed to activate here before (`/var/lib/max/update-failed`).
+4. It downloads the archive, checks its size and SHA-256 against the signed
+   manifest (the archive may not exceed the signed size, and the board needs free disk
+   space first), removes stages left by earlier attempts, then stages and builds it
+   next to the live release: `stage.sh` from the running release, and the new
+   release's own `build.sh`, exactly as `deploy.sh` does. Nothing running is touched.
+   Nothing is downloaded or built unless Max is already idle (step 5's rule), so a
+   ride is never slowed by a build; the unit runs at idle priority with
+   `OOMScoreAdjust=1000` and `MemoryHigh=40%`.
+5. It waits until Max has been idle for 10 minutes, then activates it with the new
+   release's own `activate.sh`, as `deploy.sh` does (health proof, automatic
+   rollback), inside its own transient unit (`max-activate-<sha>`)
+   so that stopping `max-update.service` cannot cut a swap in half. An activation
+   never starts with less than 20 minutes left before the service's 7 hour limit. A release that
+   fails is recorded in `update-failed` and not retried. Exit status 2 in the journal
+   means the rollback failed too and a human must follow the manual rollback.
+
+**Idle rule.** Max switches to the new release only after 10 minutes with no
+conversation and no movement (from the phone's location or the camera). The agent
+touches `/var/lib/max/activity` (at most every 30 s; `MAX_ACTIVITY_FILE` changes
+the path) while the rider speaks, Max speaks, or a device or hazard command runs,
+and `/var/lib/max/motion` (`MAX_MOTION_FILE`) when an accepted phone fix reports
+at least 1 m/s or two fixes within 60 s are more than 15 m apart. The vision
+sidecar touches the same motion file whenever its camera ego-motion check says the
+helmet is moving. Activation restarts `max-vision`, which would drop hazard alerts
+on a silent ride, so the updater waits until BOTH files are missing or older than
+`MAX_UPDATE_IDLE_AFTER_S` (default 600). If that never happens it waits up to
+`MAX_UPDATE_IDLE_WAIT_S` (default 21600, six hours), then gives up quietly and the
+next run reuses the build. A release whose build fails three runs in a row is
+added to `update-failed` and not retried; so is one whose activation is refused
+before anything moved (exit 64) three runs in a row. `MAX_ACTIVITY_FILE` and
+`MAX_MOTION_FILE` must stay under `/var/lib/max` (the agent cannot write elsewhere
+under `ProtectSystem=strict`); the updater ignores any other path and uses the
+default.
+
+**Kill switch.** `MAX_AUTO_UPDATE=0` (also `false`, `no`, `off`, any case, with or
+without a leading `export `) in `/etc/max/agent.env` makes every run exit at once.
+This is the lasting off switch. `systemctl disable --now max-update.timer` is not:
+the next activation of any release re-enables the timer.
+
+```bash
+journalctl -u max-update -e              # what the last runs did (never prints tokens)
+systemctl start max-update.service       # check now instead of waiting for the timer
+systemctl list-timers max-update.timer   # when it runs next
+cat /var/lib/max/update-failed           # releases that were rolled back and are skipped
+```
+
+`rdk/deploy.sh` from the Mac still works (each refuses to start while the other's activation is
+running), and it records the release's sequence so the two paths compare correctly. Publishing
+is `npm run publish:updates -- --rdk` on the maintainer's Mac.
+
 #### Appendix: manual steps
 
 Each board-side step is a plain script, so it can be run by hand when the

@@ -38,6 +38,7 @@ struct MaxHelmetApp: App {
                             viewModel.crashCredential(forRelay: relay)
                         })
                     }
+                    viewModel.checkForAppUpdate()
                     updateIdleTimer()
                 }
                 .onChange(of: scenePhase) { _, phase in
@@ -47,7 +48,10 @@ struct MaxHelmetApp: App {
                         session.stopCameraForSession()
                         session.stopLiveVideo()
                     }
-                    else if phase == .active { session.music.setAppInBackground(false) }
+                    else if phase == .active {
+                        session.music.setAppInBackground(false)
+                        viewModel.checkForAppUpdate()
+                    }
                 }
                 .onChange(of: hudCast.active) { _, _ in updateIdleTimer() }
                 .onChange(of: session.state.handsFree) { _, _ in updateIdleTimer() }

@@ -151,6 +151,33 @@ Dependency versions are locked (`app/gradle.lockfile` for the app's debug/releas
 Dependabot is off. After upgrading any dependency, regenerate the locks with `./gradlew --write-locks` and commit the
 changed lockfiles; a lock mismatch fails the build by design.
 
+## Updates
+
+Release builds update themselves over the air from the relay, so nobody has to carry a new APK around.
+
+- **What it checks.** On start, and then at most every six hours while the app is in the foreground, the app reads
+  `https://<relay host>/updates/android/manifest.json` (the relay address you set, as `https://`). _Settings → App
+  updates_ shows the installed version, "Up to date" or "Version X is ready (build N)" with the release notes in the UI
+  language, a **Check now** button and an **Install** button. A small "Update ready" hint appears on the Settings pill.
+- **Only newer, only genuine.** An update is offered only when the manifest's `versionCode` is higher than the running
+  build. Before installing, the app checks the downloaded file's size and SHA-256 against the manifest, then asks Android
+  to read the archive: its package must be `io.github.henrycooper86.max`, its version code the manifest's, and its signing
+  certificate the same as the one on the installed app and the one the manifest pins (`signerSha256`). Any mismatch deletes the file
+  and shows an error. Downloads go to `cacheDir/updates` and older files are removed.
+- **Never mid-conversation.** Install is disabled, with a short reason, while hands-free is on. It is checked again just
+  before the install is handed to Android: if a conversation started during the download, the verified file is kept, the
+  row says to tap Install after the conversation, and nothing installs by itself. Android's confirmation screen is shown
+  only while the app is in front and hands-free is off (until then the row offers "Show confirmation"). If Android reports
+  nothing within 2 minutes, the row shows a failure with Try again.
+- **The system installer does the install** (`PackageInstaller`), and **every update shows Android's own confirmation**.
+  Max does not ask for silent installs (that permission would restart the app mid-ride).
+- **One-time permission.** Android requires "Install unknown apps" for Max. Tapping Install without it explains this and
+  opens the right Settings page; allow it once and tap Install again.
+- **Who does not self-update.** Debug builds (they are signed with the debug key, which the update APK is not) and installs
+  from Google Play (Play updates those) never show the section or request installs. Neither does a build whose signing
+  certificate differs from the manifest's. A phone that runs a debug-key build must be uninstalled once, then the
+  release-signed APK installed; after that it updates in place. (Uninstalling erases the app's data, including its sign-in.)
+
 ## Run against the relay
 
 1. Start the relay on the Mac: `npm run dev:server` (or `npm run dev`) from the repo root.

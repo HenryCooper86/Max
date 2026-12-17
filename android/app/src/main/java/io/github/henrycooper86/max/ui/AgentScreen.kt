@@ -608,7 +608,12 @@ private fun UtilityPills(state: AgentSession.State, viewModel: MainViewModel) {
             )
         }
         UtilityPill(Icons.Filled.PhotoLibrary, tr(Str.PILL_GALLERY), on = false, onClick = { viewModel.showGallery = true })
-        UtilityPill(Icons.Filled.Settings, tr(Str.SETTINGS), on = false, onClick = { viewModel.showPreferences = true })
+        UtilityPill(
+            Icons.Filled.Settings,
+            // A small hint, never a popup: a newer build is ready to install from Settings.
+            if (viewModel.updates.hasUpdate) "${tr(Str.SETTINGS)} · ${tr(Str.UPDATE_BADGE)}" else tr(Str.SETTINGS),
+            on = viewModel.updates.hasUpdate, onClick = { viewModel.showPreferences = true }
+        )
     }
 }
 

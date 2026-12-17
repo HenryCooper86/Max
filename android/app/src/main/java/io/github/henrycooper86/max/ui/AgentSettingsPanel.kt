@@ -144,6 +144,8 @@ internal fun SettingsPanel(
 
     LanguageSection(viewModel)
 
+    UpdatesSection(conversationActive = state.handsFree, viewModel = viewModel)
+
     RideSafetySettings(viewModel)
 
     // Voice preferences.

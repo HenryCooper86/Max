@@ -325,6 +325,7 @@ minutes per user, can cap them, and can send each session to your billing system
 | [Protocol](docs/protocol.md)                             | The `/agent` WebSocket protocol, for custom clients in any language              |
 | [Security](docs/security.md)                             | Session tokens, origins, webhook signing, prompt-injection advice                |
 | [Deployment](docs/deployment.md)                         | Docker, TLS reverse proxies, scaling, health checks                              |
+| [App updates](docs/updates.md)                           | How the Android app, iOS app and helmet board update themselves                  |
 | [Usage and billing](docs/usage-and-billing.md)           | Minutes per user, monthly allowances, billing webhooks, Stripe                   |
 | [Pricing and licensing](docs/pricing.md)                 | The MIT license, Max Cloud and Enterprise                                        |
 | [Running Max Cloud](docs/cloud.md)                       | Accounts, projects, prepaid top-ups, WeChat Pay and Alipay                       |

@@ -1,0 +1,118 @@
+name: Android update
+
+# Builds the signed Android APK that the relay serves as an over-the-air update. The real release key exists only in
+# this repository's secrets, so the maintainer's `npm run publish:updates -- --android` triggers this workflow, downloads
+# its "android-update" artifact, checks it again and uploads it. Nothing is published from here.
+#
+# Needs the repository variable MAX_RELAY_HOST (the relay the app talks to, e.g. max.bionicloud.net) and all four
+# signing secrets (android/README.md). AMAP_ANDROID_KEY is optional.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    # Only what is on main is ever offered to the apps.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      # The signer every update must carry: the apps refuse an update signed by anything else.
+      PINNED_SIGNER_SHA256: a2ff2f7723d79d54ad7566f65cc6f9026201f49427d42e4f1e8d78d7e6114508
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The whole history: the version code is the commit count, the same number the iOS build and the board use.
+          fetch-depth: 0
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-37.2 build-tools;36.0.0"
+      - name: Read the version
+        id: version
+        run: |
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "build=$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
+
+      # An unsigned update is useless (the phone refuses it), so unlike the release job, all four are required.
+      - name: Check the signing secrets and the relay host
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          MAX_RELAY_HOST: ${{ vars.MAX_RELAY_HOST }}
+        run: |
+          missing=()
+          for secret in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!secret}" ]]; then missing+=("$secret"); fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            echo "An over-the-air update must be signed with the release key; missing secrets: ${missing[*]}" >&2
+            exit 1
+          fi
+          if [[ -z "$MAX_RELAY_HOST" ]]; then
+            echo "Set the repository variable MAX_RELAY_HOST (Settings, Secrets and variables, Variables) to the relay host." >&2
+            exit 1
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+          echo "keystore=$RUNNER_TEMP/release.keystore" >> "$GITHUB_OUTPUT"
+
+      - name: Build the signed release APK
+        env:
+          MAX_GIT_COMMIT: ${{ github.sha }}
+          MAX_RELAY_HOST: ${{ vars.MAX_RELAY_HOST }}
+          AMAP_ANDROID_KEY: ${{ secrets.AMAP_ANDROID_KEY }}
+          # What android/app/build.gradle.kts signs with.
+          MAX_RELEASE_STORE_FILE: ${{ steps.signing.outputs.keystore }}
+          MAX_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          MAX_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          MAX_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x android/gradlew
+          android/gradlew -p android assembleRelease \
+            -PversionCode="${{ steps.version.outputs.build }}" \
+            -PversionName="${{ steps.version.outputs.version }}"
+
+      # Read back from the file rather than trust the inputs: the right app, the right numbers, the pinned signer.
+      - name: Check the package, version and signer of what was built
+        run: |
+          build_tools="$ANDROID_HOME/build-tools/36.0.0"
+          apk="android/app/build/outputs/apk/release/app-release.apk"
+          badging=$("$build_tools/aapt2" dump badging "$apk")
+          for expected in "name='io.github.henrycooper86.max'" "versionCode='${{ steps.version.outputs.build }}'" "versionName='${{ steps.version.outputs.version }}'"; do
+            if ! grep -q -F "$expected" <<< "$badging"; then
+              echo "Expected $expected in $apk:" >&2
+              head -1 <<< "$badging" >&2
+              exit 1
+            fi
+          done
+          certs=$("$build_tools/apksigner" verify --print-certs "$apk")
+          signers=$(grep -oE 'certificate SHA-256 digest: [0-9a-f]{64}' <<< "$certs" | awk '{print $4}' | sort -u)
+          if [[ "$signers" != "$PINNED_SIGNER_SHA256" ]]; then
+            echo "The APK is not signed by the pinned release key (found: ${signers:-none})." >&2
+            exit 1
+          fi
+
+      - name: Name the file for the update
+        run: |
+          mkdir "$RUNNER_TEMP/android-update"
+          cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/android-update/max-android-${{ steps.version.outputs.build }}.apk"
+
+      - name: Keep the APK for the publisher
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-update
+          path: ${{ runner.temp }}/android-update
+          if-no-files-found: error
+          retention-days: 7

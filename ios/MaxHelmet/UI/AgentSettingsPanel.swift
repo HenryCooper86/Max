@@ -213,10 +213,41 @@ struct SettingsPanel: View {
             emergencyGroup
             rideGroup
             demoGroup
+            updatesGroup
             qaGroup
             diagnosticsGroup
         }
-        .onAppear { viewModel.refreshRelayHealth() }
+        .onAppear {
+            viewModel.refreshRelayHealth()
+            viewModel.checkForAppUpdate()
+        }
+    }
+
+    // MARK: app updates (TestFlight notice)
+
+    private var updatesGroup: some View {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        let installed = L("set.update.installed", ("version", version), ("build", build))
+        return VisorGroup(title: L("set.update")) {
+            switch viewModel.updateNotice {
+            case .available(let manifest):
+                VisorRow(
+                    title: L("set.update.available", ("version", manifest.version), ("build", String(manifest.build))),
+                    subtitle: [installed, manifest.notes(in: VisorTheme.shared.language)].compactMap { $0 }.joined(separator: "\n"),
+                    divider: false
+                ) {
+                    Button(L("set.update.open")) { UIApplication.shared.open(manifest.url) }
+                        .buttonStyle(.visor(.primary, fullWidth: false))
+                        .accessibilityIdentifier("openTestFlight")
+                }
+            case .upToDate:
+                VisorRow(title: L("set.update.upToDate"), subtitle: installed, divider: false) { EmptyView() }
+            case .unknown:
+                VisorRow(title: installed, divider: false) { EmptyView() }
+            }
+        }
     }
 
     // MARK: account

@@ -16,6 +16,8 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Lets the in-app updater hand a downloaded, verified Max update to the system installer. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <queries><package android:name="com.tencent.qqmusic" /></queries>
@@ -55,6 +57,8 @@
             android:exported="false"
             android:foregroundServiceType="microphone|location" />
         <service android:name=".companion.HelmetRideService" android:exported="false" android:foregroundServiceType="location" />
+        <!-- Receives the system installer's status for an in-app update; only our own PendingIntent reaches it. -->
+        <receiver android:name=".updates.InstallStatusReceiver" android:exported="false" />
         <!-- Shares exported conversation logs (JSON) with other apps. -->
         <provider
             android:name="androidx.core.content.FileProvider"

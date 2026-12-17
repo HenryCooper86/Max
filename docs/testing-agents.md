@@ -401,6 +401,9 @@ some backends only. The run's summary has a row per backend, and the JSON report
 - It cannot test a backend that does not accept typed turns (Doubao and the original helmet demo), and it does not
   exercise [session resume](conversations.md#carrying-a-conversation-across-a-dropped-connection), telephony or the SDK.
 - `toolArgs` only checks client tools.
+- It needs a model for anything it judges, and its answers change from run to run. What the relay decides from words
+  alone, such as device commands and what it remembers about a user, is measured without a model by the
+  [test sets](evals.md).
 - What the model says changes from run to run. The judge and the simulated user are models too, so a verdict is evidence,
   not proof.
 - It uses the relay's `/agent` as any client does, so rate limits, [usage limits](usage-and-billing.md) and the

@@ -119,7 +119,7 @@ What it does and does not come back from, mirroring `max_device.py`:
   WebSocket pause, which is harmless on a half-duplex device.
 - **Speaker.** Set `DEVICE_SPEAKER` (`sealed`, `open`, `bone` or `loudspeaker`) to say what the board speaks through. It
   is sent as `audio.speaker` in `session.start` and, with `DEVICE_AEC`, decides how the relay treats interruptions.
-- **No noise suppression, gain control or wake word.** Set `NOISE_SUPPRESSION=on` on your relay for noisy places. The
+- **No noise suppression, gain control or wake word.** Set `NOISE_SUPPRESSION=on` on your relay for noisy places (not with the `pipeline`, `local` or `max-speech` backends: it can make recognition worse, see [configuration](../../docs/configuration.md#noise-suppression)). The
   microphone is amplified by a fixed shift (`MIC_SHIFT`, 14 by default, +12 dB over taking the top 16 bits).
 - **TLS.** With `MAX_RELAY_TLS 1` the sketch connects over `wss://` but, unless you define `MAX_TLS_CA_CERT`, **does not
   check the server's certificate** (the library's `setInsecure`). That is fine on a bench and is not secure: someone on

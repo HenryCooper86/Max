@@ -598,6 +598,12 @@ to remember go first, then tastes, people and other places; never the name, the 
   about themselves. These have `source: "learned"`, and never replace something the user said more recently. The text
   of the conversation goes to that model's endpoint, as with the [summary](#a-summary-of-older-turns). Turn it off
   with `{ "conversation": { "learnAboutUsers": false } }`: the clear statements above go on working.
+  The relay checks every item against the user's own words: it needs a quote from one of the user's turns, and a name
+  or a place needs a plain first-person statement ("my name is…", "I live…", "我叫…", "我家在…"). A question, a
+  condition, a wish, a denial, the past or the future, or a sentence about somebody else ("my wife's name is Anna")
+  saves nothing. A person is the user's own relation and a name, never a place or a time.
+  What a user clears is not learned again: after "forget everything about me", a deleted item or a cleared memory,
+  nothing said before that is saved from the conversation, also when the model was still reading it.
 - **What the assistant sees.** A block of data lines `{"kind","label","value"}` before the turns, marked as untrusted.
   The assistant is told to call the user by their name now and then (not in every sentence), to answer "what do you
   know about me" from this block only, completely and accurately, not to read an address aloud unless asked or
@@ -606,6 +612,11 @@ to remember go first, then tastes, people and other places; never the name, the 
 - **What the user sees and can forget.** Signed-in users: `GET /auth/memory` returns the usual counts and `items`
   (with `said`); `DELETE /auth/memory/items/:id` forgets one; `DELETE /auth/memory` forgets everything. Both need the
   user's session token. Your backend has the same for its users, with the relay token, under `/v1/users/:userId/memory`.
+- **Going home or to work.** "Take me home" and "navigate to work" go to the address saved as `home` or `work`, and
+  Max says "navigating home", not the address. With none saved, Max asks for it ("tell me, and I'll remember it")
+  instead of searching for the word 家 or "work". For a session with no remembered user, such as the homepage demo,
+  Max asks the user to say the address and does not offer to remember it. A named place ("妈妈家") is looked up the
+  same way, and goes as spoken when there is no such place.
 - **Older files.** What an earlier version kept as `facts` is read as `fact` items, and the file is written back
   without `facts` when the relay loads it. An earlier version of the relay reads none of the profile: going back to
   one loses it.

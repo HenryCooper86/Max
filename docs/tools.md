@@ -16,6 +16,23 @@ a [knowledge base](#knowledge-base), add tools to the same list from your config
 Backends with tool support: OpenAI Realtime, Gemini Live, Grok Voice, the pipeline backends and the keyless demo for
 `"device": "app"` assistants. Doubao has no function calling, so its sessions run without tools.
 
+### Device actions are not tools
+
+A wearable assistant (anything but `"device": "app"`) also controls the phone or board: the torch, the camera, music,
+volume, calls, messages and navigation. These are not tools and need no definition. The relay reads them from the
+user's own words, in Chinese and English (`server/device-actions.ts`), and sends a `device.command` to the client. The
+model never chooses one, so a reply cannot start one:
+
+- A refusal ("别开灯"), something said not to have happened ("I didn't turn on the flashlight"), a question ("怎么关手电筒")
+  and a request to someone else ("text mom turn off the lights") do nothing. A request after a complaint ("灯关了，帮我开")
+  is carried out.
+- When a reply says an action is being done or is done and the user's words sent none, the relay cuts the sentence off
+  and says it did not do it (`server/device-claims.ts`).
+- "Take me home" and "go to work" use the address the user saved, never the word as a place to search for. See
+  [what the assistant knows about a user](conversations.md#what-the-assistant-knows-about-a-user).
+
+[Test sets](evals.md) measure how the words are read.
+
 ## Defining a tool
 
 Every tool has three parts the model reads:

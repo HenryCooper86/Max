@@ -115,6 +115,10 @@ xcrun devicectl device process launch --device "$UDID" io.github.henrycooper86.m
 ## 已实现能力
 
 - 点头盔开关免手会话；会话中可单独静音。界面提供状态、可选字幕、ADAS 横幅、天气、风险摘要、场景和设置。
+- 设置 › 语音 提供十二种说话风格（`VoicePersonality`）。听者没选之前，App 不发送风格，中继使用主人的 `voice.style`，界面也把它显示为当前选择。
+- 外观：设置 › 外观 提供 App 语言、十种设计模板（`UI/VisorTemplate.swift`：Visor、Daylight、Beacon、Ember、Holo、Paper、Blossom、Forest、Ocean、Mono）和十种语音显示（`UI/VoiceVisualizer.swift`）。中继的 `assistant.template` 设定默认值；主人固定模板后，选择项隐藏并有说明。中继的 `/brand/logo` 是默认标志时，App 显示 Max 的蜂鸟；主人有自己的 PNG 时显示它。
+- 语音传输方式：设置 › 连接 › **语音传输方式** 可选 `WebSocket`（默认）或 `WebRTC`（`Agent/WebRTCRelaySocket.swift`）。选 WebRTC 时，App 每次开始都向中继请求；中继关闭了它或没有 UDP 通路时，改用 WebSocket，设置里显示当前在用哪一种。采集和播放仍由 App 自己的音频引擎负责，WebRTC 只承载音频。见 [docs/webrtc.md](../docs/webrtc.md#in-the-ios-and-android-apps)。WebRTC 测试用 `ios/scripts/test-webrtc-relay.sh` 在模拟器上对两个本地中继运行（一个开启 WebRTC，一个关闭）。
+- Max 了解你的什么：登录后，设置里列出中继为该账号记住的内容（姓名、地点、人物、偏好、其他），附上用户的原话，以及“从对话中学到”的标记。每一条都可删除（需确认），**全部忘记**会清空。它用账号会话调用 `GET /auth/memory`、`DELETE /auth/memory/items/:id` 和 `DELETE /auth/memory`（`Agent/UserMemory.swift`、`UI/UserMemorySection.swift`），只在登录后显示。
 - 上行 `AVAudioEngine` 发送 16 kHz PCM16、20 ms 帧；下行 `AVAudioPlayerNode` 播放 24 kHz PCM16。采集和播放共享一套语音处理引擎以提供回声消除；骑手说话时可打断播放。真实扬声器与蓝牙表现需真机确认。
 - WebSocket 断线重连、实时字幕去重、JSON 日志导出、`AVSpeechSynthesizer` 文字兜底；Keychain 保存令牌并迁移旧偏好设置。连接中继的每个套接字（`/agent`、`/companion`）和事故接口都用 `Authorization: Bearer …` 请求头携带凭据，重连时同样如此，凭据不会出现在 URL 中。中继地址里粘贴的 `?token=` 会被去掉，仅在 App 自身没有凭据时用作凭据。
 - 登录会话属于签发它的中继（协议、主机和端口相同；默认端口与显式写出视为相同），只出示给该中继：语音与伴侣套接字、事故接口和 `/auth/*`。输入另一个中继的地址会显示该中继的登录；改回原地址即恢复会话。填写其他中继地址时，设置 → 账号 显示“已在 <主机> 登录”（国际化域名以 xn-- 形式显示，无法冒充其他主机）及其单独的退出登录：让本机退出该会话，不影响当前中继的任何内容（免提、事故发送、对话记录）。退出登录在签发会话的中继上结束会话；在另一个中继登录会在原中继结束之前的会话。在中继上结束会话是尽力而为：连不上该中继时，本机照样退出登录，设置中说明 <主机> 上的会话将在过期时结束（每个中继一条提示，在该中继上的重试成功后清除），App 运行期间会在 30 秒、2 分钟和 10 分钟后再尝试（为此令牌只保存在内存中，不会写回）。骑手主动退出登录，绝不会因此弹出登录提示。用户名只随 `session.start` 发给签发会话的中继。令牌与其中继一起保存在同一条钥匙串记录中。旧版本保存的会话在首次启动时迁入该记录，只决定一次：使用旧版本一并保存的中继，没有保存时使用当时 App 使用的中继；没有可绑定的中继，或该中继不是有效的中继地址，则退出登录并清除令牌。旧版本的中继条目只在记录写入成功后才删除。内容不一致的记录（没有令牌，或中继不是有效的中继地址）会退出登录、被清除，且不出示给任何中继；更新版本写入的记录保持不动，本版本按未登录处理。设置中手动填写的运营令牌不绑定中继。`/health` 和标志图片不携带凭据。

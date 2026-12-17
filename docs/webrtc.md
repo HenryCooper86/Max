@@ -288,7 +288,8 @@ are native examples.
    ```
 
    The answer is `201` with `{ "ok": true, "sdp": "<the answer>" }`, candidates included. `401` and `403` mean what
-   they mean for the WebSocket, `404` means WebRTC is off, `503` means no room. `400` means the offer was not
+   they mean for the WebSocket (`403` also for a token from the [public demo](security.md#the-public-demo), which runs
+   over the WebSocket only), `404` means WebRTC is off, `503` means no room. `400` means the offer was not
    acceptable.
 
 3. When the data channel opens, send `session.start` on it. From here the JSON events are exactly those of the

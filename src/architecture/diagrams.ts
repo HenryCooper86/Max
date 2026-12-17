@@ -178,6 +178,207 @@ const overview: Diagram = {
   legend: [AUDIO_IN, VOICE_OUT, EVENTS]
 };
 
+/* --------------------------------------------------------------------- relay */
+
+const RELAY_WAYS_IN: [Text, Text][] = [
+  [
+    ["WebSocket /agent", "WebSocket /agent"],
+    ["PCM 和 JSON 事件", "PCM and JSON events"]
+  ],
+  [
+    ["WebRTC", "WebRTC"],
+    ["Opus 和数据通道", "Opus and data channel"]
+  ],
+  [
+    ["电话", "Phone calls"],
+    ["Twilio、Telnyx、SIP", "Twilio, Telnyx, SIP"]
+  ],
+  [
+    ["/companion", "/companion"],
+    ["手机和头盔配对", "Phone–helmet pairing"]
+  ],
+  [
+    ["HTTP API", "HTTP API"],
+    ["令牌、账号、Cloud", "Tokens, auth, Cloud"]
+  ]
+];
+
+const relay: Diagram = {
+  id: "relay",
+  width: 960,
+  height: 500,
+  title: ["中继内部", "Inside the relay"],
+  summary: [
+    "一个 Node.js 进程：每个语音会话都经过同样的准入检查、会话控制器和会话核心，再到你选的语音模型。",
+    "One Node.js process: every voice session passes the same access checks, session controller and session core on its way to the voice model you chose."
+  ],
+  groups: [
+    { x: 20, y: 16, w: 200, h: 420, title: ["入口", "Ways in"] },
+    { x: 240, y: 16, w: 480, h: 468, title: ["中继进程", "The relay process"], tone: "accent" },
+    { x: 740, y: 16, w: 200, h: 468, title: ["它连到的", "What it reaches"] }
+  ],
+  nodes: [
+    ...RELAY_WAYS_IN.map(([title, line], index): DiagramNode => ({
+      x: 36,
+      y: 48 + index * 76,
+      w: 168,
+      h: 64,
+      title,
+      lines: [line],
+      tone: index === 4 ? "warn" : "user"
+    })),
+    {
+      x: 256,
+      y: 48,
+      w: 448,
+      h: 64,
+      title: ["准入检查", "Access checks"],
+      lines: [["限速、来源、令牌；电话看运营商签名", "Rate limit, origin, token; calls: carrier signature"]],
+      tone: "warn"
+    },
+    {
+      x: 256,
+      y: 128,
+      w: 448,
+      h: 80,
+      title: ["会话控制器", "Session controller"],
+      lines: [
+        ["事件顺序、大小限制、关闭代码", "Event order, size limits, close codes"],
+        ["载入记忆和续接、降噪、录音", "Memory, resume, noise suppression, recording"]
+      ],
+      tone: "accent"
+    },
+    {
+      x: 256,
+      y: 224,
+      w: 448,
+      h: 96,
+      title: ["会话核心", "Session core"],
+      lines: [
+        ["轮次、唤醒词、打断、字幕", "Turns, wake word, barge-in, captions"],
+        ["多智能体交接、超时、护栏", "Handoff, timers, guardrails"],
+        ["均衡器、背压", "Equaliser, back-pressure"]
+      ],
+      tone: "accent"
+    },
+    {
+      x: 256,
+      y: 336,
+      w: 140,
+      h: 68,
+      title: ["工具代理", "Tool broker"],
+      lines: [["代码、MCP、页面", "Code, MCP, page"]],
+      tone: "ok",
+      small: true
+    },
+    {
+      x: 410,
+      y: 336,
+      w: 140,
+      h: 68,
+      title: ["设备动作", "Device actions"],
+      lines: [["只听用户的话", "User's words only"]],
+      tone: "plain",
+      small: true
+    },
+    {
+      x: 564,
+      y: 336,
+      w: 140,
+      h: 68,
+      title: ["用户记忆", "User memory"],
+      lines: [["学习与遗忘", "Learn and forget"]],
+      tone: "plain",
+      small: true
+    },
+    {
+      x: 256,
+      y: 420,
+      w: 448,
+      h: 52,
+      title: ["对话结束后", "After each conversation"],
+      lines: [["记录、分析、Webhook、追踪、计费", "Records, analysis, webhooks, traces, billing"]],
+      tone: "plain"
+    },
+    {
+      x: 752,
+      y: 48,
+      w: 176,
+      h: 136,
+      title: ["语音模型适配", "Voice backends"],
+      lines: [
+        ["OpenAI、Gemini", "OpenAI, Gemini"],
+        ["Grok、豆包", "Grok, Doubao"],
+        ["流水线、本地", "Pipeline, local"],
+        ["Max Speech", "Max Speech"]
+      ],
+      tone: "plain"
+    },
+    {
+      x: 752,
+      y: 200,
+      w: 176,
+      h: 80,
+      title: ["你的系统", "Your systems"],
+      lines: [
+        ["Webhook、MCP", "Webhooks, MCP"],
+        ["地图、天气", "Maps, weather"]
+      ],
+      tone: "ok"
+    },
+    {
+      x: 752,
+      y: 296,
+      w: 176,
+      h: 96,
+      title: ["数据目录", "Data folder"],
+      lines: [
+        ["账号、记忆", "Accounts, memory"],
+        ["用量、Cloud SQLite", "Usage, Cloud SQLite"],
+        ["~/.max-relay", "~/.max-relay"]
+      ],
+      tone: "plain"
+    },
+    {
+      x: 752,
+      y: 408,
+      w: 176,
+      h: 64,
+      title: ["监控", "Monitoring"],
+      lines: [["/metrics、OTLP 追踪", "/metrics, OTLP traces"]],
+      tone: "plain"
+    }
+  ],
+  flows: [
+    ...RELAY_WAYS_IN.map((_, index): DiagramFlow => ({
+      d: curve(204, 80 + index * 76, 256, 80),
+      tone: index === 4 ? "ok" : "user",
+      speed: 1.3 + index * 0.1
+    })),
+    { d: down(480, 112, 128), tone: "user", speed: 1 },
+    { d: down(480, 208, 224), tone: "user", speed: 1 },
+    { d: down(326, 320, 336), tone: "ok", speed: 1.2 },
+    { d: down(480, 320, 336), tone: "ok", speed: 1.2 },
+    { d: down(634, 320, 336), tone: "ok", speed: 1.2 },
+    { d: curve(704, 248, 752, 104), tone: "user", speed: 1.2 },
+    { d: curve(752, 136, 704, 272), tone: "accent", speed: 1.3 },
+    { d: curve(704, 300, 752, 240), tone: "ok", speed: 1.6 },
+    { d: curve(704, 370, 752, 330), tone: "plain", speed: 1.8 },
+    { d: curve(704, 446, 752, 360), tone: "plain", speed: 1.8 },
+    { d: across(704, 456, 752), tone: "plain", speed: 1.8 }
+  ],
+  notes: [
+    {
+      x: 120,
+      y: 462,
+      text: ["密钥只留在中继里", "Keys stay in the relay"],
+      tone: "muted",
+      anchor: "middle"
+    }
+  ],
+  legend: [AUDIO_IN, VOICE_OUT, EVENTS]
+};
+
 /* ---------------------------------------------------------------------- turn */
 
 const TURN_STEPS: { name: Text; client: [Text, Text[]]; relay: [Text, Text[]]; model: [Text, Text[]] }[] = [
@@ -347,6 +548,152 @@ const turn: Diagram = {
   })),
   legend: [AUDIO_IN, VOICE_OUT, EVENTS],
   steps: { count: TURN_STEPS.length, seconds: 2.2 }
+};
+
+/* --------------------------------------------------------------------- audio */
+
+const AUDIO_COLUMN = (index: number) => 20 + index * 188;
+
+const AUDIO_IN_STEPS: [Text, Text[]][] = [
+  [
+    ["客户端麦克风", "Client mic"],
+    [
+      ["16 kHz PCM16", "16 kHz PCM16"],
+      ["每帧 20 毫秒", "20 ms frames"],
+      ["WebRTC 时是 Opus", "Opus over WebRTC"]
+    ]
+  ],
+  [
+    ["解码", "Decode"],
+    [
+      ["WebRTC：Opus → PCM", "WebRTC: Opus → PCM"],
+      ["电话：G.711 或 Opus", "Phone: G.711 or Opus"],
+      ["迟到的包重新排序", "Reorders late packets"]
+    ]
+  ],
+  [
+    ["降噪（可选）", "Noise suppression"],
+    [
+      ["RNNoise（WASM）", "RNNoise (WASM)"],
+      ["每帧 10 毫秒", "10 ms frames"],
+      ["电话或全部开启", "For calls, or all"]
+    ]
+  ],
+  [
+    ["判断说完", "Turn detection"],
+    [
+      ["模型自带的检测", "The model's own"],
+      ["或中继里的 Silero", "or Silero in the relay"],
+      ["或 Max Speech", "or Max Speech"]
+    ]
+  ],
+  [
+    ["语音模型", "Voice model"],
+    [
+      ["OpenAI 协议：24 kHz", "OpenAI-style: 24 kHz"],
+      ["其他：16 kHz", "Others: 16 kHz"]
+    ]
+  ]
+];
+
+const AUDIO_OUT_STEPS: [Text, Text[]][] = [
+  [
+    ["客户端播放", "Client playback"],
+    [
+      ["无缝衔接", "Gapless"],
+      ["收到 hearing 清空", "Flushed on hearing"]
+    ]
+  ],
+  [
+    ["切片与限流", "Pacing"],
+    [
+      ["20 毫秒一片", "20 ms pieces"],
+      ["积压 512 KiB 就丢弃", "Drops past 512 KiB"],
+      ["WebRTC：编成 Opus", "WebRTC: to Opus"]
+    ]
+  ],
+  [
+    ["均衡器", "Equaliser"],
+    [
+      ["十段，60 Hz–9 kHz", "10 bands, 60 Hz–9 kHz"],
+      ["软限幅，±12 dB", "Soft limiter, ±12 dB"]
+    ]
+  ],
+  [
+    ["回复闸门", "Reply gate"],
+    [
+      ["等唤醒词判定", "Held for the wake word"],
+      ["没叫到就丢弃", "Not called: dropped"],
+      ["被打断就截断", "Cut on barge-in"]
+    ]
+  ],
+  [
+    ["语音模型", "Voice model"],
+    [
+      ["24 kHz PCM16", "24 kHz PCM16"],
+      ["其他采样率会被转换", "Other rates resampled"]
+    ]
+  ]
+];
+
+const audio: Diagram = {
+  id: "audio",
+  width: 960,
+  height: 424,
+  title: ["声音在中继里怎么走", "The audio path"],
+  summary: [
+    "用户的声音和助手的声音在中继里各走一条固定的路：每一步做什么、在哪里做。",
+    "The user's voice and the agent's voice each take a fixed path through the relay: what each step does, and where."
+  ],
+  groups: [
+    { x: 10, y: 16, w: 940, h: 176, title: ["麦克风 → 模型", "Microphone → model"] },
+    { x: 10, y: 208, w: 940, h: 176, title: ["模型 → 扬声器", "Model → speaker"], tone: "accent" }
+  ],
+  nodes: [
+    ...AUDIO_IN_STEPS.map(([title, lines], index): DiagramNode => ({
+      x: AUDIO_COLUMN(index),
+      y: 52,
+      w: 168,
+      h: 124,
+      title,
+      lines,
+      tone: index === 0 ? "user" : index === 4 ? "plain" : "accent"
+    })),
+    ...AUDIO_OUT_STEPS.map(([title, lines], index): DiagramNode => ({
+      x: AUDIO_COLUMN(index),
+      y: 244,
+      w: 168,
+      h: 124,
+      title,
+      lines,
+      tone: index === 0 ? "user" : index === 4 ? "plain" : "accent"
+    }))
+  ],
+  flows: [
+    ...[0, 1, 2, 3].map((index): DiagramFlow => ({
+      d: across(AUDIO_COLUMN(index) + 168, 114, AUDIO_COLUMN(index + 1)),
+      tone: "user",
+      speed: 1.1
+    })),
+    ...[0, 1, 2, 3].map((index): DiagramFlow => ({
+      d: across(AUDIO_COLUMN(index + 1), 306, AUDIO_COLUMN(index) + 168),
+      tone: "accent",
+      speed: 1.1
+    }))
+  ],
+  notes: [
+    {
+      x: 480,
+      y: 408,
+      text: [
+        "可选录音：降噪后的用户声音在左声道，助手的声音在右声道，存成一个 WAV。",
+        "Optional recording: the cleaned user audio on the left, the agent's on the right, in one WAV."
+      ],
+      tone: "muted",
+      anchor: "middle"
+    }
+  ],
+  legend: [AUDIO_IN, VOICE_OUT]
 };
 
 /* ---------------------------------------------------------------- transports */
@@ -813,6 +1160,268 @@ const navigation: Diagram = {
   steps: { count: NAVIGATION_STEPS.length, seconds: 2.4 }
 };
 
+/* -------------------------------------------------------------------- memory */
+
+const memory: Diagram = {
+  id: "memory",
+  width: 960,
+  height: 420,
+  title: ["Max 记得什么", "What Max remembers"],
+  summary: [
+    "只记用户明白说出的关于自己的事；下次对话当作数据放进提示词，用户可以逐条查看和删除。",
+    "Only what users plainly say about themselves; it goes into the next conversation as data, and users see and delete each item."
+  ],
+  nodes: [
+    {
+      x: 20,
+      y: 150,
+      w: 190,
+      h: 104,
+      title: ["用户", "The user"],
+      lines: [
+        ["“我叫小明”", "“Call me Mike”"],
+        ["“我家在长安街”", "“My home is on…”"]
+      ],
+      tone: "user"
+    },
+    {
+      x: 270,
+      y: 32,
+      w: 240,
+      h: 112,
+      title: ["对话中：规则", "During: rules"],
+      lines: [
+        ["不用模型，中英文都认", "No model, zh and en"],
+        ["只认第一人称陈述", "First-person statements"],
+        ["问句、否定、别人：不记", "Skips questions, denials"]
+      ],
+      tone: "accent",
+      step: 0
+    },
+    {
+      x: 270,
+      y: 176,
+      w: 240,
+      h: 112,
+      title: ["对话后：模型", "After: a model"],
+      lines: [
+        ["读完整段对话", "Reads the conversation"],
+        ["每条必须引用用户原话", "Must quote the user"],
+        ["对不上原话就丢弃", "No matching quote: dropped"]
+      ],
+      tone: "plain",
+      step: 1
+    },
+    {
+      x: 568,
+      y: 100,
+      w: 176,
+      h: 136,
+      title: ["用户记忆", "User memory"],
+      lines: [
+        ["名字、地点、人、喜好", "Name, places, people"],
+        ["最多 40 条", "Up to 40 items"],
+        ["最近 24 轮原话", "Last 24 turns"],
+        ["每个用户一份", "One per user"]
+      ],
+      tone: "accent"
+    },
+    {
+      x: 790,
+      y: 32,
+      w: 150,
+      h: 112,
+      title: ["下次对话", "Next session"],
+      lines: [
+        ["放进提示词", "In the prompt"],
+        ["当作数据", "As data, never"],
+        ["不当指令", "as orders"]
+      ],
+      tone: "plain",
+      step: 2
+    },
+    {
+      x: 790,
+      y: 176,
+      w: 150,
+      h: 112,
+      title: ["用户自己看", "The user sees it"],
+      lines: [
+        ["网页、iOS、Android", "Web, iOS, Android"],
+        ["逐条删除", "Deletes any item"],
+        ["或全部清空", "or all of them"]
+      ],
+      tone: "user",
+      step: 3
+    }
+  ],
+  flows: [
+    { d: curve(210, 182, 270, 88), tone: "user", step: 0 },
+    { d: curve(510, 88, 568, 140), tone: "ok", step: 0 },
+    { d: curve(210, 226, 270, 232), tone: "user", step: 1 },
+    { d: curve(510, 232, 568, 196), tone: "ok", step: 1 },
+    { d: curve(744, 140, 790, 88), tone: "accent", step: 2 },
+    { d: curve(790, 218, 744, 196), tone: "warn", step: 3 },
+    { d: curve(744, 216, 790, 246), tone: "accent", step: 3 }
+  ],
+  notes: [
+    {
+      x: 480,
+      y: 340,
+      text: [
+        "“忘掉我的名字”：这一条和说出它的原话一起删除；清空之后，之前说过的话不会再被学进来。",
+        "“Forget my name” removes the item and the words that said it. After a clear, nothing said before it is learned."
+      ],
+      anchor: "middle"
+    },
+    {
+      x: 480,
+      y: 368,
+      text: [
+        "只有登录的用户、或开启 rememberUsers 的令牌用户才有记忆；首页演示没有记忆。",
+        "Only signed-in users, and token users when rememberUsers is on, have a memory. The homepage demo has none."
+      ],
+      tone: "muted",
+      anchor: "middle"
+    }
+  ],
+  legend: [
+    { tone: "user", text: ["用户说的话", "The user's words"] },
+    { tone: "ok", text: ["保存", "Saved"] },
+    { tone: "warn", text: ["删除", "Deleted"] }
+  ],
+  steps: { count: 4, seconds: 2.4 }
+};
+
+/* ------------------------------------------------------------ device actions */
+
+const actions: Diagram = {
+  id: "actions",
+  width: 960,
+  height: 420,
+  title: ["设备动作只听用户的", "Device actions follow the user"],
+  summary: [
+    "开灯、拍照、导航这类动作只从用户自己的话里认出来；模型说“已经做了”的话会被拦下，而且永远不会执行。",
+    "Torch, camera, navigation and other actions come only from the user's own words. A reply that claims one is cut off and never carried out."
+  ],
+  groups: [
+    { x: 20, y: 16, w: 920, h: 176, title: ["从用户的话", "From the user's words"], tone: "accent" },
+    { x: 20, y: 212, w: 920, h: 176, title: ["从模型的话", "From the model's words"] }
+  ],
+  nodes: [
+    {
+      x: 36,
+      y: 56,
+      w: 180,
+      h: 112,
+      title: ["用户", "The user"],
+      lines: [
+        ["“打开手电筒”", "“Turn on the torch”"],
+        ["“不要拍照”", "“Don't take a photo”"]
+      ],
+      tone: "user",
+      step: 0
+    },
+    {
+      x: 280,
+      y: 48,
+      w: 270,
+      h: 128,
+      title: ["中继的语法（中英文）", "The relay's grammar"],
+      lines: [
+        ["认出请求和参数", "Finds the action and its values"],
+        ["否定、问句、转述：不动作", "Denials, questions: nothing"],
+        ["“关掉它”接上一个动作", "“Turn it off” follows the last"]
+      ],
+      tone: "accent",
+      step: 0
+    },
+    {
+      x: 640,
+      y: 56,
+      w: 284,
+      h: 112,
+      title: ["手机、头盔或网页", "Phone, helmet or page"],
+      lines: [
+        ["执行，回报结果", "Acts, then reports the result"],
+        ["没回音算失败（8 秒，导航 105 秒）", "No answer: failed (8 s, nav 105 s)"],
+        ["中继按结果说出来", "The relay speaks the outcome"]
+      ],
+      tone: "user",
+      step: 1
+    },
+    {
+      x: 36,
+      y: 252,
+      w: 180,
+      h: 112,
+      title: ["语音模型", "Voice model"],
+      lines: [
+        ["“好的，已经打开了”", "“Done, it's on now”"],
+        ["其实什么也没做", "Nothing was done"]
+      ],
+      tone: "plain",
+      step: 3
+    },
+    {
+      x: 280,
+      y: 244,
+      w: 270,
+      h: 128,
+      title: ["回复检查", "Reply guard"],
+      lines: [
+        ["逐句检查已说完的话", "Checks each finished sentence"],
+        ["声称做了的动作：截断", "A claimed action: cut off"],
+        ["编造的路线：截断", "Made-up directions: cut off"]
+      ],
+      tone: "danger",
+      step: 3
+    },
+    {
+      x: 640,
+      y: 252,
+      w: 284,
+      h: 112,
+      title: ["用户听到的", "What the user hears"],
+      lines: [
+        ["“我刚才没有真的执行这个操作，", "“I didn't actually do that."],
+        ["请再说一遍。”", "Please ask me again.”"],
+        ["动作不会执行", "The action is never run"]
+      ],
+      tone: "warn",
+      step: 4
+    }
+  ],
+  flows: [
+    { d: across(216, 100, 280), tone: "user", step: 0 },
+    { d: across(550, 96, 640), tone: "ok", step: 1 },
+    { d: across(640, 136, 550), tone: "ok", step: 2 },
+    { d: across(216, 300, 280), tone: "accent", step: 3 },
+    { d: across(550, 308, 640), tone: "warn", step: 4 }
+  ],
+  notes: [
+    { x: 595, y: 88, text: ["device.command", "device.command"], anchor: "middle", mono: true, size: 10, step: 1 },
+    { x: 595, y: 152, text: ["device.result", "device.result"], anchor: "middle", mono: true, size: 10, step: 2 },
+    { x: 595, y: 300, text: ["✕", "✕"], tone: "danger", anchor: "middle", size: 16, step: 4 },
+    {
+      x: 480,
+      y: 408,
+      text: [
+        "225 条测试话语衡量这套语法：做错一个动作比漏掉一个更糟。",
+        "A set of 225 test sentences measures the grammar: a wrong action counts as worse than a missed one."
+      ],
+      tone: "muted",
+      anchor: "middle"
+    }
+  ],
+  legend: [
+    { tone: "user", text: ["用户的话", "The user's words"] },
+    { tone: "ok", text: ["设备命令与结果", "Device command and result"] },
+    { tone: "accent", text: ["模型的回复", "The model's reply"] }
+  ],
+  steps: { count: 5, seconds: 2.2 }
+};
+
 /* -------------------------------------------------------------------- deploy */
 
 const deploy: Diagram = {
@@ -859,7 +1468,7 @@ const deploy: Diagram = {
         ["Node.js，8787 端口", "Node.js on port 8787"],
         ["/health、/ready", "/health, /ready"],
         ["/metrics（Prometheus）", "/metrics (Prometheus)"],
-        ["Docker 或 systemd", "Docker or systemd"]
+        ["Docker、pm2 或 systemd", "Docker, pm2 or systemd"]
       ],
       tone: "accent"
     },
@@ -921,4 +1530,17 @@ const deploy: Diagram = {
 };
 
 /** Every diagram, in the order the page and the docs show them. */
-export const DIAGRAMS: readonly Diagram[] = [overview, turn, transports, tools, access, calls, navigation, deploy];
+export const DIAGRAMS: readonly Diagram[] = [
+  overview,
+  relay,
+  turn,
+  audio,
+  transports,
+  tools,
+  memory,
+  actions,
+  navigation,
+  access,
+  calls,
+  deploy
+];

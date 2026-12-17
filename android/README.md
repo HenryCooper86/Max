@@ -21,7 +21,8 @@ Phone (this app)                        Mac / test server
 ## Requirements
 
 - Android Studio with its bundled JBR/JDK. Gradle requires JDK 17-21; avoid Homebrew Java 25+.
-- Android SDK with platform 37.2.
+- Android SDK with platform 37.2, NDK 29.0.14206865 and CMake 3.31.5 (install both from Android Studio's SDK Manager).
+  The NDK and CMake build the C++ audio device that WebRTC needs (`app/src/main/cpp`).
 - A device or emulator running Android 8.0+ (API 26+)
 - Gradle wrapper 9.9.2, Android Gradle Plugin 9.5.3, Kotlin 2.4.21, Compose BOM 2026.11.01.
 
@@ -30,7 +31,7 @@ Phone (this app)                        Mac / test server
 This project needs a gitignored `android/local.properties` pointing at your Android SDK:
 
 ```
-sdk.dir=/Users/admin/Library/Android/sdk
+sdk.dir=/Users/<you>/Library/Android/sdk
 ```
 
 Android Studio writes this automatically on first open; command-line Gradle (including
@@ -237,7 +238,21 @@ The emulator forwards the host Mac's microphone, so the full voice loop is testa
   read by the app it was shared with); clearing the transcript or signing out deletes every export.
 - Weather card with risk colour and rider advice
 - 女声 / 男声 toggle — restarts the realtime session like the web `restartSession`
-- 语气 (voice personality) selector: 极简 / 友好 / 技术 / 领航
+- 语气 (speaking style) selector with twelve styles (`VoicePersonality`), laid out in rows of three. Until the listener
+  picks one the app sends none, so the relay uses the owner's `voice.style`, which the screen shows as the current choice.
+- Look: Settings › Appearance has the ten design templates (`ui/theme/VisorTemplates.kt`: Visor, Daylight, Beacon,
+  Ember, Holo, Paper, Blossom, Forest, Ocean, Mono) and the ten voice displays (`ui/VoiceDisplay.kt`). The relay's
+  `assistant.template` sets the default, and an owner can pin it. The app shows Max's hummingbird
+  (`res/drawable/ic_hummingbird.xml`) while the relay's `/brand/logo` is the stock one.
+- Voice connection: Settings › Connection › **Voice connection** chooses `WebSocket` (the default) or `WebRTC`
+  (`agent/WebRtcRelaySocket.kt`). Where the relay has WebRTC off or no UDP gets through, the session goes on over the
+  WebSocket; the settings show which one is in use. See [docs/webrtc.md](../docs/webrtc.md#in-the-ios-and-android-apps).
+  `android/scripts/check-webrtc-abi.py` checks the C++ audio device against the WebRTC version in use (CI runs it), and
+  `android/scripts/test-webrtc-relay.sh` runs the WebRTC tests on a connected emulator against two local relays.
+- What Max knows about you: when signed in, Settings lists what the relay remembers about the account (name, places,
+  people, preferences, other things) with the user's own words, a delete for each item (with a confirmation) and
+  **Forget all**. It calls `GET /auth/memory`, `DELETE /auth/memory/items/:id` and `DELETE /auth/memory`
+  (`agent/AuthClient.kt`, `MemorySection` in `ui/AgentSettingsPanel.kt`) and says so when the relay has memory off.
 - 骑行模式 selector (骑行 / 导航 / 停车 / 紧急) and 演示场景 strip (通勤 / 横风 / 低油 / 小队 / 紧急)
 - 态势摘要 (ride pulse) card: fused ride + weather hazard, rider action, mode/scenario/network/battery
   grid, speed + route phase, session-memory chips

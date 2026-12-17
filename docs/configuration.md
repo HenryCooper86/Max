@@ -379,16 +379,17 @@ Set `WEBRTC=on` to let clients choose WebRTC instead of the WebSocket for their 
 
 ### Behaviour
 
-| Variable                                    | Default        | What it does                                                                                             |
-| ------------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------- |
-| `ASSISTANT_CONFIG`                          | none           | Path of the config file, or `off`.                                                                       |
-| `MAX_TEMPLATE`                              | none           | A starter template to run when there is no config file: `receptionist`, `store-support` or `smart-home`. |
-| `STUDIO_DIR`                                | `~/.max-relay` | Where Assistant settings keeps its config, its history, the logo and saved backend keys.                 |
-| `AGENT_WAKE_WORD`                           | `on`           | `off` turns the wake word off for every assistant.                                                       |
-| `NOISE_SUPPRESSION`                         | `off`          | `phone` cleans the audio of phone calls, `on` of every session. See below.                               |
-| `VOICE_EQUALIZER_ADJUSTABLE`                | `on`           | `off` stops users changing the voice equaliser.                                                          |
-| `RELAY_IDLE_TIMEOUT_MS`                     | `600000`       | Closes a session with no client traffic after this long (close code 4001).                               |
-| `RELAY_HEARTBEAT_MS`                        | `30000`        | How often the relay pings clients to find dead connections.                                              |
-| `PORT`                                      | `8787`         | The relay's port.                                                                                        |
-| `USAGE_MONTHLY_MINUTES`                     | off            | Voice minutes each user may use per month. See [usage and billing](usage-and-billing.md).                |
-| `USAGE_WEBHOOK_URL`, `USAGE_WEBHOOK_SECRET` | off            | Where each finished session's usage is POSTed, and its signing secret.                                   |
+| Variable                                    | Default                         | What it does                                                                                                                                                             |
+| ------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ASSISTANT_CONFIG`                          | none                            | Path of the config file, or `off`.                                                                                                                                       |
+| `MAX_TEMPLATE`                              | none                            | A starter template to run when there is no config file: `receptionist`, `store-support` or `smart-home`.                                                                 |
+| `STUDIO_DIR`                                | `~/.max-relay`                  | Where Assistant settings keeps its config, its history, the logo and saved backend keys.                                                                                 |
+| `USER_MEMORY_FILE`                          | `~/.max-relay/user-memory.json` | Where what the relay remembers about each user is kept. `off` turns all memory off. See [remembering a user](conversations.md#remembering-a-user-between-conversations). |
+| `AGENT_WAKE_WORD`                           | `on`                            | `off` turns the wake word off for every assistant.                                                                                                                       |
+| `NOISE_SUPPRESSION`                         | `off`                           | `phone` cleans the audio of phone calls, `on` of every session. See below.                                                                                               |
+| `VOICE_EQUALIZER_ADJUSTABLE`                | `on`                            | `off` stops users changing the voice equaliser.                                                                                                                          |
+| `RELAY_IDLE_TIMEOUT_MS`                     | `600000`                        | Closes a session with no client traffic after this long (close code 4001).                                                                                               |
+| `RELAY_HEARTBEAT_MS`                        | `30000`                         | How often the relay pings clients to find dead connections.                                                                                                              |
+| `PORT`                                      | `8787`                          | The relay's port.                                                                                                                                                        |
+| `USAGE_MONTHLY_MINUTES`                     | off                             | Voice minutes each user may use per month. See [usage and billing](usage-and-billing.md).                                                                                |
+| `USAGE_WEBHOOK_URL`, `USAGE_WEBHOOK_SECRET` | off                             | Where each finished session's usage is POSTed, and its signing secret.                                                                                                   |

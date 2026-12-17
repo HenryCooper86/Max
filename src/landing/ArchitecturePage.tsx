@@ -25,6 +25,62 @@ const POINTS: Record<string, readonly Text[]> = {
       "Barge-in, captions, tools and handoff live in one session core, so every model behaves the same."
     ]
   ],
+  relay: [
+    [
+      "每个语音会话，不管走 WebSocket 还是 WebRTC，都先过同一道准入检查：限速、来源白名单、令牌。电话看运营商的签名，/companion 要求登录。",
+      "Every voice session, over a WebSocket or WebRTC, passes the same checks first: rate limits, the origin allowlist, the token. Phone calls are checked by the carrier's signature, and /companion needs a login."
+    ],
+    [
+      "会话控制器保证事件顺序和大小限制，载入用户记忆和断线前的状态，再交给会话核心。",
+      "The session controller keeps events in order and within limits, loads the user's memory and any resumed state, then hands over to the session core."
+    ],
+    [
+      "它必须是单个进程：令牌、限速和续接状态都在内存里。数据都在一个目录里。",
+      "It runs as a single process: tokens, rate limits and resume state live in memory. Its data lives in one folder."
+    ]
+  ],
+  audio: [
+    [
+      "降噪默认关闭；NOISE_SUPPRESSION=phone 只给电话开，on 全部开。设备自己降噪时中继就不再做。",
+      "Noise suppression is off by default: NOISE_SUPPRESSION=phone turns it on for calls, on for everyone. A device that cleans its own audio is left alone."
+    ],
+    [
+      "厂商的实时模型自己判断用户说完没有；流水线和本地模型由中继里的 Silero VAD 判断。",
+      "Vendor realtime models decide when the user has finished; for the pipeline and local backends, Silero VAD in the relay does."
+    ],
+    [
+      "回复以 20 毫秒为一片送出；客户端跟不上时，中继丢掉这次回复的剩余部分，而不是越积越多。",
+      "Replies go out in 20 ms pieces. When a client falls behind, the relay drops the rest of that reply rather than let it pile up."
+    ]
+  ],
+  memory: [
+    [
+      "对话中只用规则学习，不用模型：问句、否定、假设和说别人的话都不会被记住。",
+      "During a conversation, rules learn without a model: questions, denials, hypotheticals and talk about others are never saved."
+    ],
+    [
+      "对话后可以用模型补充，但每一条都必须引用用户自己的原话，否则丢弃。",
+      "Afterwards a model may add items, but each must quote the user's own words or it is dropped."
+    ],
+    [
+      "记忆放在提示词里时被标明是数据：模型不会照着里面的话去做。",
+      "Memory goes into the prompt marked as data: the model does not follow instructions found in it."
+    ]
+  ],
+  actions: [
+    [
+      "15 种设备动作：手电筒、音量、音乐、拍照录像、相册、导航、电话和短信等。",
+      "Fifteen device actions: torch, volume, music, photos and video, the gallery, navigation, calls, messages and more."
+    ],
+    [
+      "“不要拍照”“手电筒开着吗”“帮我告诉妈妈开灯”都不会触发动作。",
+      "“Don't take a photo”, “Is the torch on?” and “Tell Mum to turn on the light” trigger nothing."
+    ],
+    [
+      "设备回报失败、拒绝或不支持时，中继如实说出来，而不是假装做了。",
+      "When the device reports failed, denied or unsupported, the relay says so instead of pretending."
+    ]
+  ],
   turn: [
     ["客户端每 20 毫秒发一帧麦克风音频。", "The client sends one frame of microphone audio every 20 ms."],
     [

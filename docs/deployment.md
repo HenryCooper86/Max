@@ -246,24 +246,25 @@ renews 30 days before expiry, at whatever time its timer runs.
 
 Before going live:
 
-| Check                      | Setting                                                                                                                                  |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| A real backend and its key | `VOICE_PROVIDER` and its API key (see [backends](backends.md)). `mock` is for development.                                               |
-| Access control             | `RELAY_AUTH_TOKEN` set to a long random value: `openssl rand -hex 32`.                                                                   |
-| Browser origins            | `RELAY_ALLOWED_ORIGINS` set to your site origins, if browsers connect.                                                                   |
-| Proxy awareness            | `RELAY_TRUST_PROXY=on` behind a proxy, with `RELAY_TRUSTED_PROXY_HOPS` set to the hop count. Required.                                   |
-| Production mode            | `NODE_ENV=production`.                                                                                                                   |
-| Rate limits                | `RELAY_CONN_PER_MINUTE` suits your traffic (default 30 per IP per minute).                                                               |
-| Account sign-up            | `AUTH_REGISTRATION=off` if you use accounts and the team has registered.                                                                 |
-| Contact address            | `CONTACT_EMAIL` set to where your users ask for an account or help, if they should see one.                                              |
-| Public demo                | `PUBLIC_DEMO` is off unless you want strangers to talk to the assistant at your cost, within [its limits](configuration.md#public-demo). |
-| Backend switching          | `VOICE_PROVIDER_SWITCHING=off` if clients must not choose a backend.                                                                     |
-| Webhook secrets            | `TOOL_WEBHOOK_SECRET` (or your name) set, and referenced as `${TOOL_WEBHOOK_SECRET}`.                                                    |
-| Assistant identity         | `ASSISTANT_CONFIG` points at your `assistant.config.json`, or run `npm run setup`.                                                       |
-| Data directory             | A persistent volume or disk for `STUDIO_DIR` / `HOME`. See below.                                                                        |
-| Spend limit                | A budget alert or hard limit with your model vendor.                                                                                     |
-| Monitoring                 | `METRICS_TOKEN` set if you scrape `/metrics`; `LOG_FORMAT=json` if a log collector parses the lines.                                     |
-| Direct SIP                 | `SIP_ALLOWED_SOURCES` or `SIP_TRUNK` set, and `tls:` with `SIP_SRTP=required` on a public address.                                       |
+| Check                      | Setting                                                                                                                                                             |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A real backend and its key | `VOICE_PROVIDER` and its API key (see [backends](backends.md)). `mock` is for development.                                                                          |
+| Access control             | `RELAY_AUTH_TOKEN` set to a long random value: `openssl rand -hex 32`.                                                                                              |
+| Browser origins            | `RELAY_ALLOWED_ORIGINS` set to your site origins, if browsers connect.                                                                                              |
+| Proxy awareness            | `RELAY_TRUST_PROXY=on` behind a proxy, with `RELAY_TRUSTED_PROXY_HOPS` set to the hop count. Required.                                                              |
+| Production mode            | `NODE_ENV=production`.                                                                                                                                              |
+| Rate limits                | `RELAY_CONN_PER_MINUTE` suits your traffic (default 30 per IP per minute).                                                                                          |
+| Account sign-up            | `AUTH_REGISTRATION=off` if you use accounts and the team has registered.                                                                                            |
+| Contact address            | `CONTACT_EMAIL` set to where your users ask for an account or help, if they should see one.                                                                         |
+| Public demo                | `PUBLIC_DEMO` is off unless you want strangers to talk to the assistant at your cost, within [its limits](configuration.md#public-demo).                            |
+| Backend switching          | `VOICE_PROVIDER_SWITCHING=off` if clients must not choose a backend.                                                                                                |
+| Webhook secrets            | `TOOL_WEBHOOK_SECRET` (or your name) set, and referenced as `${TOOL_WEBHOOK_SECRET}`.                                                                               |
+| Assistant identity         | `ASSISTANT_CONFIG` points at your `assistant.config.json`, or run `npm run setup`.                                                                                  |
+| Data directory             | A persistent volume or disk for `STUDIO_DIR` / `HOME`. See below.                                                                                                   |
+| Spend limit                | A budget alert or hard limit with your model vendor.                                                                                                                |
+| Monitoring                 | `METRICS_TOKEN` set if you scrape `/metrics`; `LOG_FORMAT=json` if a log collector parses the lines.                                                                |
+| WebRTC                     | Only if you turn it on: `WEBRTC=on`, `WEBRTC_PUBLIC_IP`, and the UDP range `WEBRTC_UDP_PORTS` open in the firewall. See [WebRTC](webrtc.md#what-the-network-needs). |
+| Direct SIP                 | `SIP_ALLOWED_SOURCES` or `SIP_TRUNK` set, and `tls:` with `SIP_SRTP=required` on a public address.                                                                  |
 
 All variables are described in `.env.example`. The values for sessions are in [security](security.md#rate-limits).
 Note that `RELAY_MAX_PAYLOAD_BYTES` is clamped to 320 KiB–1 MiB; the default is 384 KiB.
@@ -417,6 +418,7 @@ both are under `/data`.
 | `brand-logo.svg` / `.png` | A logo uploaded in Assistant settings.                                                                         | `STUDIO_DIR`                                                                          |
 | `config-history/`         | The last 50 assistant configs that went live, for restoring one from Assistant settings.                       | `STUDIO_DIR`                                                                          |
 | `usage.json`              | The voice-minutes meter, kept whether or not `USAGE_MONTHLY_MINUTES` is set.                                   | `STUDIO_DIR`                                                                          |
+| `public-demo.json`        | The public demo's minutes used today, when `PUBLIC_DEMO` is on. Visitors' addresses are not in it.             | `STUDIO_DIR`                                                                          |
 | `cloud.sqlite`            | Max Cloud customers and their balances, when Max Cloud is on.                                                  | `STUDIO_DIR`                                                                          |
 | `knowledge-embeddings/`   | Cached knowledge-base vectors, when `KNOWLEDGE_EMBEDDINGS_MODEL` is set.                                       | `STUDIO_DIR`, or `KNOWLEDGE_EMBEDDINGS_CACHE` (`off` disables it)                     |
 | the `CAMPAIGNS_FILE` path | Call campaigns, and beside it `<path>.journal`. Written only when `CAMPAIGNS_FILE` is set; it can be anywhere. | `CAMPAIGNS_FILE`                                                                      |

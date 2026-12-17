@@ -147,6 +147,28 @@ something. Frames are not kept or recorded by the relay. The `local` backend was
 with `gemma3:4b`, from a script and from the widget in Chrome with a camera; the OpenAI and Gemini paths were built to
 the vendors' documentation and have not been run against their servers.
 
+## How the relay hears the user
+
+The live backends listen to the microphone themselves. The speech-to-text pipelines (`pipeline` and `local`, and the
+mock app demo) have no upstream doing that, so the relay finds the user's turns itself, with
+[Silero VAD](https://github.com/snakers4/silero-vad), a small neural network that runs inside the relay (no download
+or native library). It tells a voice from engine, traffic or wind noise at the same loudness. A turn opens after three
+32 ms frames of speech, and only for a voice above a level of 450 (PCM16 RMS, measured after low rumble is filtered
+out), so a television next door or what an echo canceller left of the assistant does not open one. It ends after 700
+ms of quiet, and a turn with under 200 ms of speech is dropped as a blip. The audio from 300 ms before the turn opens
+is kept, so the first word is not lost. `max-speech` uses the Max Speech server's own detector instead.
+
+Two things apply to every backend:
+
+- `NOISE_SUPPRESSION=phone` or `on` cleans the microphone audio before any backend hears it. It can make recognition
+  worse, so leave `on` off with `pipeline`, `local` and `max-speech`. See
+  [noise suppression](configuration.md#noise-suppression).
+- The relay passes the reply audio through a ten-band equaliser. The default comes from the assistant config
+  (`voice.equalizer`) or the device preset, and a user can change it per session unless `VOICE_EQUALIZER_ADJUSTABLE=off`.
+
+Only the start of the user's speech, or a typed message, interrupts the assistant. The words of a question can arrive
+after its answer has begun, and they do not cut the answer off.
+
 ## The relay's own turn detector
 
 OpenAI Realtime, Gemini Live and Grok each decide by themselves when the user has finished speaking, mostly from how

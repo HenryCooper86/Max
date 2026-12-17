@@ -311,7 +311,24 @@ hide the toggle, use the hardened `Info.plist`, and require a trusted certificat
 - Helmet-only session toggle: tap the helmet once to start mic streaming and the relay session, then tap it again to stop. Mute is a separate, 44-point utility available only while the session is active.
 - Native AMap route card: the first route shows a one-time Chinese disclosure before any AMap API use. Choosing **暂不启用** preserves maneuver text, ETA, prompts, rerouting, and stop-navigation while showing **地图未启用**; **启用地图** lets the rider reconsider. After acceptance, a configured key and valid geometry show the native AMap iOS 3D Map SDK; a missing key, invalid geometry, map load failure, or simulator shows an honest unavailable state instead. The app does not use the AMap Location SDK and has no MapKit fallback.
 - SwiftUI turn-state HUD with the same captions, colors, controls, and ride cards as Android/web.
-- Voice gender, personality, ride mode, and demo scenario selectors.
+- Voice gender, speaking style, ride mode, and demo scenario selectors. Settings › Voice offers the twelve speaking
+  styles (`VoicePersonality`). Until the listener picks one the app sends none, so the relay uses the owner's
+  `voice.style` and the screen shows it as the current choice.
+- Look: Settings › Appearance has the app language, the ten design templates (`UI/VisorTemplate.swift`: Visor,
+  Daylight, Beacon, Ember, Holo, Paper, Blossom, Forest, Ocean, Mono) and the ten voice displays
+  (`UI/VoiceVisualizer.swift`). The relay's `assistant.template` sets the default; when the owner pins it the
+  choice is hidden and the screen says so. The app shows Max's hummingbird (`Assets.xcassets/hummingbird`) while
+  the relay's `/brand/logo` is the stock one, and the owner's own PNG when there is one.
+- Voice connection: Settings › Connection › **Voice connection** chooses `WebSocket` (the default) or `WebRTC`
+  (`Agent/WebRTCRelaySocket.swift`). With WebRTC the app asks the relay for it at each start and, where the relay has
+  it off or no UDP gets through, goes on over the WebSocket; the settings show which one is in use. The app's own
+  audio engine still captures and plays: WebRTC only carries the audio. See
+  [docs/webrtc.md](../docs/webrtc.md#in-the-ios-and-android-apps).
+- What Max knows about you: when signed in, Settings lists what the relay remembers about the account (name, places,
+  people, preferences, other things), with the user's own words and a mark on what Max picked up from a conversation.
+  Each item has a delete with a confirmation, and **Forget all** removes everything. It calls `GET /auth/memory`,
+  `DELETE /auth/memory/items/:id` and `DELETE /auth/memory` (`Agent/UserMemory.swift`, `UI/UserMemorySection.swift`)
+  with the account session; the section is shown only when signed in.
 - 16 kHz PCM16 mono microphone streaming through `AVAudioEngine`.
 - 24 kHz PCM16 gapless playback through `AVAudioPlayerNode`.
 - Acoustic echo cancellation: capture and playback share **one** `AVAudioEngine` with the
@@ -613,15 +630,6 @@ hide the toggle, use the hardened `Info.plist`, and require a trusted certificat
 
 ## Architecture
 
-Music changes require a physical-iPhone check with a populated Music library (cloud songs
-also require the appropriate account/subscription and network): start hands-free, ask to
-play music, verify Max stays foreground and the music card appears, then use both touch
-and voice for pause/resume/next/previous. Select songs and cancel the in-app picker; verify
-metadata also updates after a headset/lock-screen control. Repeat on speaker and Bluetooth,
-checking the mic level and an audible assistant reply while music plays. Check denied media
-permission, an empty library/queue, and unavailable cloud songs. Simulator tests cannot
-validate Apple Music playback or simultaneous hardware input/output.
-
 The app mirrors the Android client's two-layer split. The `Agent/` layer is pure protocol +
 audio + session logic; the `UI/` layer is the SwiftUI HUD.
 
@@ -632,10 +640,12 @@ audio + session logic; the `UI/` layer is the SwiftUI HUD.
 | `Agent/PcmPlayer.swift`         | Gapless 24 kHz PCM16 playback + barge-in; attaches its player node to the shared engine                                                                                                                                                                       | playback cursor in `src/hooks/useHelmetAgent.ts`, `PcmPlayer.kt`                          |
 | `Agent/AudioRouter.swift`       | `AVAudioSession` voice-chat config + Bluetooth (HFP) routing                                                                                                                                                                                                  | `AudioRouter.kt`                                                                          |
 | `Agent/WebRTCRelaySocket.swift` | The relay over WebRTC (the **Voice connection** setting): Google's WebRTC with the app's own audio device, so the engine above stays in charge of the audio. Falls back to the WebSocket. See [docs/webrtc.md](../docs/webrtc.md#in-the-ios-and-android-apps) | `sdk/src/webrtc.ts`                                                                       |
+| `Agent/UserMemory.swift`        | The "what Max knows about you" list: decoding the `GET /auth/memory` answer (screen: `UI/UserMemorySection.swift`)                                                                                                                                            | `src/lib/auth.ts` (memory calls), profile menu                                            |
 | `Agent/AgentSession.swift`      | Relay WebSocket, reconnect backoff, transcript dedup, barge-in, `AVSpeechSynthesizer` TTS fallback, location, self-signed TLS, published state                                                                                                                | `useHelmetAgent` in `src/hooks/useHelmetAgent.ts`, `AgentSession.kt`                      |
 | `UI/AgentScreen.swift`          | Voice-mode screen: animated Visor and mascot centerpiece (the Visor shows the turn state; words only for what must be read), ADAS banner, captions overlay, minimal controls, and the unified 设置 sheet                                                      | `src/components/VisorVisual.tsx`, `src/components/Mascot.tsx`, `AgentScreen.kt`           |
 | `UI/MainViewModel.swift`        | Relay/cert preferences, Keychain-backed tokens, hands-free toggle, transcript export share sheet                                                                                                                                                              | `MainViewModel.kt`                                                                        |
 | `UI/HudTheme.swift`             | Design tokens                                                                                                                                                                                                                                                 | `src/styles.css`, `theme/Theme.kt`                                                        |
+| `UI/VisorTemplate.swift`        | The ten design templates and how the relay's, the owner's and the wearer's choices combine                                                                                                                                                                    | `src/lib/templates.ts`, `ui/theme/VisorTemplates.kt`                                      |
 | `MaxHelmetApp.swift`            | App entry; keeps the screen awake, forces dark mode                                                                                                                                                                                                           | `MainActivity.kt`                                                                         |
 
 ### Platform notes vs. Android
@@ -679,10 +689,24 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
   MAX_GIT_COMMIT=$(git rev-parse --short=12 HEAD) build
 ```
 
+The WebRTC transport has its own test run against two local relays, one with WebRTC on and one with it off, on a
+simulator: `ios/scripts/test-webrtc-relay.sh` (see [docs/webrtc.md](../docs/webrtc.md#in-the-ios-and-android-apps)).
+
 For a release candidate, also record the full reviewed SHA, Xcode build configuration, app build
 number, physical device model, and iOS version in the acceptance template. Debug self-signed trust
 is for the controlled test relay only; a production build must connect through a hostname-matched,
 publicly trusted TLS certificate.
+
+### Checking music on a physical iPhone
+
+Music changes require a physical-iPhone check with a populated Music library (cloud songs
+also require the appropriate account/subscription and network): start hands-free, ask to
+play music, verify Max stays foreground and the music card appears, then use both touch
+and voice for pause/resume/next/previous. Select songs and cancel the in-app picker; verify
+metadata also updates after a headset/lock-screen control. Repeat on speaker and Bluetooth,
+checking the mic level and an audible assistant reply while music plays. Check denied media
+permission, an empty library/queue, and unavailable cloud songs. Simulator tests cannot
+validate Apple Music playback or simultaneous hardware input/output.
 
 ## Troubleshooting
 

@@ -163,7 +163,8 @@ An open relay lets anyone who finds its URL spend your model quota. Before you d
    ```
 
    `userId` reaches your tools, so they can check what this user may see. `context` reaches the assistant, and the
-   browser cannot change it.
+   browser cannot change it. With `"conversation": { "rememberUsers": true }` in the config, the relay also remembers each
+   `userId` between conversations; see [running a conversation](conversations.md).
 
 3. **Point the widget at your endpoint** with `token-url="/api/voice-token"`, or pass `token: async () => …` to
    `VoiceAgent`. A new token is fetched before every connect and reconnect.
@@ -177,5 +178,10 @@ An open relay lets anyone who finds its URL spend your model quota. Before you d
 
 - [The web shop example](../examples/web-embed/): a backend that mints tokens, a signed webhook tool, a code tool and a
   client tool, all working together.
+- [Templates](../templates/README.md): a working receptionist, store support or smart home agent to start from.
+- [Phone calls](telephony.md): let people phone the assistant, through Twilio, Telnyx or a SIP trunk.
+- [WebRTC transport](webrtc.md): send audio over UDP when your users are on phones.
+- [Troubleshooting](troubleshooting.md): the widget does not connect or the microphone stays silent.
+- [Architecture](architecture.md): how the relay, the clients and the voice backends fit together.
 - [Protocol](protocol.md): connect a native app, a game engine or a device in any language.
 - [Hardware and audio](audio/README.md): run the agent on your own microphone and speaker.

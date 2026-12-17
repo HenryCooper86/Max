@@ -25,10 +25,12 @@ few lines of JavaScript, and the agent can call your own code and APIs while it 
 - **Phone calls.** The same assistant answers and places calls through Twilio or Telnyx, or straight from a SIP trunk or
   phone system (beta, encrypted with TLS and SRTP), transfers to a person and hangs up when it is done.
 - **Whole conversations, not only turns.** Several agents with handoff, check-ins when the user goes quiet, and after
-  each conversation a summary, an outcome and the fields you asked for, sent to your webhook.
+  each conversation a summary, an outcome and the fields you asked for, sent to your webhook. Signed-in users can be
+  remembered between conversations; they can see what the assistant knows about them and delete any item.
 - **Production details handled.** Barge-in, echo cancellation, gapless playback, reconnects that keep the
-  conversation, typed input, live captions, latency telemetry, short-lived session tokens so browsers never see a
-  secret, origin allowlists and rate limits.
+  conversation, typed input, live captions, noise handling, latency telemetry, short-lived session tokens so browsers
+  never see a secret, origin allowlists and rate limits. Web, iOS and Android clients can send audio over WebRTC
+  instead of a WebSocket, which holds up better on poor networks (see [WebRTC](docs/webrtc.md)).
 - **Every platform.** A web SDK with a ready-made widget, native iOS and Android clients, a Python reference device
   client and an embedded Linux client, all speaking the same [documented protocol](docs/protocol.md).
 - **A look of its own.** Ten design templates and ten voice displays, or your own colours and logo. The apps, the
@@ -247,8 +249,10 @@ session core, so it behaves the same whichever model is plugged in.
 
 ![One spoken turn: listening, hearing, thinking, a tool call, speaking and barge-in, across the client, the relay and the model.](docs/architecture/turn.svg)
 
-[Architecture](docs/architecture.md) has the rest, animated: the two transports, tools, who may connect, phone calls,
-device actions and a production deployment, each with a sequence chart. The website shows them in Chinese or English
+[Architecture](docs/architecture.md) has the rest, animated: inside the relay, the audio path, the two transports, tools,
+what Max remembers, device actions and their guards, navigation, who may connect, phone calls and a production
+deployment, with sequence charts, every route, setting layer, data file and module, and where to change what. The
+website shows the diagrams in Chinese or English
 at [max.bionicloud.net/architecture](https://max.bionicloud.net/architecture).
 
 ## Make it yours
@@ -278,6 +282,10 @@ sweep while the session connects, the voice while the assistant listens and spea
 something up. The apps write words only for what a person has to read, such as a dropped connection or a muted
 microphone.
 
+`voice.style` sets how the assistant talks, one of twelve speaking styles (`concise`, `friendly`, `technical`, `rally`,
+`calm`, `cheerful`, `professional`, `teacher`, `storyteller`, `caring`, `playful` and `coach`); a listener can pick
+their own in the apps' Settings.
+
 With no config file the relay runs **Max**, the motorcycle-helmet assistant this kit grew out of, with its iOS,
 Android and embedded clients, navigation, camera and hazard alerts. That reference product is documented in
 [docs/max-helmet.md](docs/max-helmet.md).
@@ -300,27 +308,31 @@ minutes per user, can cap them, and can send each session to your billing system
 
 ## Documentation
 
-| Guide                                           | What it covers                                                                   |
-| ----------------------------------------------- | -------------------------------------------------------------------------------- |
-| [Getting started](docs/getting-started.md)      | From clone to a voice agent in your own app, then to production                  |
-| [Architecture](docs/architecture.md)            | Animated diagrams of every part, with sequence charts                            |
-| [Web SDK](sdk/README.md)                        | Widget, `VoiceAgent`, React hook, events, client tools                           |
-| [Tools](docs/tools.md)                          | Code, webhook, MCP and client tools; the knowledge base; signatures              |
-| [Running a conversation](docs/conversations.md) | Agents and handoff, ending, resuming, analysis, webhooks, traces                 |
-| [Phone calls](docs/telephony.md)                | Inbound and outbound calls (Twilio, Telnyx, direct SIP), transfers, keypad input |
-| [Testing your agent](docs/testing-agents.md)    | Scripted and simulated conversations, an LLM judge, CI reports                   |
-| [How Max compares](docs/comparison.md)          | What agent platforms do, where Max stands, and what is not built                 |
-| [Configuration](docs/configuration.md)          | Every `assistant.config.json` key and the main environment variables             |
-| [Voice backends](docs/backends.md)              | Each backend, its settings, and adding your own                                  |
-| [Protocol](docs/protocol.md)                    | The `/agent` WebSocket protocol, for custom clients in any language              |
-| [Security](docs/security.md)                    | Session tokens, origins, webhook signing, prompt-injection advice                |
-| [Deployment](docs/deployment.md)                | Docker, TLS reverse proxies, scaling, health checks                              |
-| [Usage and billing](docs/usage-and-billing.md)  | Minutes per user, monthly allowances, billing webhooks, Stripe                   |
-| [Pricing and licensing](docs/pricing.md)        | The MIT license, Max Cloud and Enterprise                                        |
-| [Running Max Cloud](docs/cloud.md)              | Accounts, projects, prepaid top-ups, WeChat Pay and Alipay                       |
-| [Hardware and audio](docs/audio/README.md)      | Putting the agent on your own device: audio contract and test bench              |
-| [Running locally](docs/local-models.md)         | Open-weight speech and chat models on your own machine                           |
-| [Examples](examples/README.md)                  | The web shop example and the Python device client                                |
+| Guide                                                    | What it covers                                                                   |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| [Getting started](docs/getting-started.md)               | From clone to a voice agent in your own app, then to production                  |
+| [Architecture](docs/architecture.md)                     | How every part fits together: components, data flows, storage and deployment     |
+| [Web SDK](sdk/README.md)                                 | Widget, `VoiceAgent`, React hook, events, client tools                           |
+| [Troubleshooting](docs/troubleshooting.md)               | The widget or SDK fails: HTTPS, microphone, blocked origins, close codes         |
+| [Tools](docs/tools.md)                                   | Code, webhook, MCP and client tools; the knowledge base; signatures              |
+| [Running a conversation](docs/conversations.md)          | Agents and handoff, ending, resuming, analysis, webhooks, traces                 |
+| [WebRTC transport](docs/webrtc.md)                       | Sending audio over UDP on phones and poor networks                               |
+| [Phone calls](docs/telephony.md)                         | Inbound and outbound calls (Twilio, Telnyx, direct SIP), transfers, keypad input |
+| [Testing your agent](docs/testing-agents.md)             | Scripted and simulated conversations, an LLM judge, CI reports                   |
+| [How Max compares](docs/comparison.md)                   | What agent platforms do, where Max stands, and what is not built                 |
+| [Configuration](docs/configuration.md)                   | Every `assistant.config.json` key and the main environment variables             |
+| [Voice backends](docs/backends.md)                       | Each backend, its settings, and adding your own                                  |
+| [Protocol](docs/protocol.md)                             | The `/agent` WebSocket protocol, for custom clients in any language              |
+| [Security](docs/security.md)                             | Session tokens, origins, webhook signing, prompt-injection advice                |
+| [Deployment](docs/deployment.md)                         | Docker, TLS reverse proxies, scaling, health checks                              |
+| [Usage and billing](docs/usage-and-billing.md)           | Minutes per user, monthly allowances, billing webhooks, Stripe                   |
+| [Pricing and licensing](docs/pricing.md)                 | The MIT license, Max Cloud and Enterprise                                        |
+| [Running Max Cloud](docs/cloud.md)                       | Accounts, projects, prepaid top-ups, WeChat Pay and Alipay                       |
+| [Hardware and audio](docs/audio/README.md)               | Putting the agent on your own device: audio contract and test bench              |
+| [Running locally](docs/local-models.md)                  | Open-weight speech and chat models on your own machine                           |
+| [Deploying Max Speech](docs/speech-server-deployment.md) | The local speech server on a Mac, in Docker or behind a proxy                    |
+| [Examples](examples/README.md)                           | The web shop, a Python and an ESP32 device client, a local text-to-speech server |
+| [Templates](templates/README.md)                         | Receptionist, store support and smart home starting points                       |
 
 ## Project layout
 
@@ -329,11 +341,15 @@ server/            The relay: auth, session core, voice engines, tools, Studio
   providers/       The voice backend catalog and factory, plus the Doubao, mock and app-demo engines
   providers/live/  The OpenAI Realtime, Gemini Live, pipeline and Max Speech engines, plus the shared session core
   tools/           Tool definitions, webhook runner, per-session broker
+speech-server/     Max Speech: the local Python speech server
 sdk/               Browser SDK: VoiceAgent, React hook, <voice-agent> widget
 shared/            Protocol types shared by the relay and the web clients
 protocol/          JSON Schema of the protocol; generates TS, Kotlin and Swift constants
 src/               The relay's own web app: landing page, Studio, admin, helmet HUD
 examples/          Runnable examples
+templates/         Starting points for `npm create max-agent`
+packages/          create-max-agent, the template generator
+docs/              Guides and the architecture diagrams
 ios/ android/ rdk/ Native and embedded clients of the reference helmet assistant
 ```
 
@@ -342,7 +358,7 @@ ios/ android/ rdk/ Native and embedded clients of the reference helmet assistant
 ```bash
 npm run dev     # relay on :8787 and the web app on :5173 with hot reload
 npm test        # unit and integration tests
-npm run check   # the main CI gate: protocol, format, lint, dead code, types, tests, build
+npm run check   # the main CI gate: protocol, architecture diagrams, format, lint, dead code, types, tests, build
 ```
 
 Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and report security issues privately as

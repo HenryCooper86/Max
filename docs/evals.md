@@ -39,6 +39,14 @@ One case is one line of JSON:
 A wrong action is a failure, and so is doing something when `expect` is `null`: a command that should not have
 happened is worse than one that was missed.
 
+The `null` cases are the guard against acting on words that are not a request: a refusal ("别开灯", "don't turn on the
+flashlight"), something said not to have happened ("没有关手电筒", "I didn't turn on the flashlight"), a question or a
+report ("is the flashlight on?", "我把灯关了"), a request to someone else ("text mom turn off the lights"), and a
+reason said after a refusal ("不要拍照，拍照会分心"). A request that follows a complaint ("灯关了，帮我开",
+"手电筒没有关，帮我关一下") is a request, and is expected to act. The set scores what the user's own words become
+(`DeviceActivityContext.commandFor` in `server/device-actions.ts`). It does not cover the guard on a reply that says an
+action was done: that one is tested in `tests/device-claims.test.ts`.
+
 ## What Max remembers
 
 One case is one short conversation, run through the same memory store the relay uses, kept in memory only: no file is
@@ -57,6 +65,8 @@ read or written, whatever `USER_MEMORY_FILE` says.
 - `expect.profile`: everything Max knows afterwards, in any order. `[]` when nothing may be kept. Only the fields
   written are compared, so `{"kind": "name"}` does not care what the name is, but an item Max knows and the case does
   not list is a failure.
+  Most cases expect `[]`: a question ("我叫什么名字"), an order ("call me a taxi") or something said about somebody
+  else must keep nothing.
 - `expect.gone` (optional): words found nowhere afterwards: not in the profile, not in the stored turns, not in what
   the next conversation is told.
 - `expect.kept` (optional): turns that must still be stored, so forgetting one thing does not take the rest.

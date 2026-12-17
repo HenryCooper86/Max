@@ -112,14 +112,15 @@ remains the control for them. Never treat the origin as authentication.
 
 ### Rate limits
 
-| Setting                    | Default | What it limits                                                                                                                    |
-| -------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `RELAY_CONN_PER_MINUTE`    | 30      | `/agent` upgrade attempts per client IP, in a sliding 60 s window. 429 beyond. `0` turns it off.                                  |
-| `AUTH_ATTEMPTS_PER_MINUTE` | 10      | Attempts per client IP per minute, counted separately for each route class (see below).                                           |
-| `AMAP_PROXY_PER_MINUTE`    | 600     | Requests per client IP per minute to the map proxy (`/_AMapService/`), which signs them with the relay's Amap secret. 429 beyond. |
-| `RELAY_IDLE_TIMEOUT_MS`    | 600000  | Closes sessions with no client traffic (code 4001).                                                                               |
-| `RELAY_HEARTBEAT_MS`       | 30000   | Drops dead connections.                                                                                                           |
-| `RELAY_MAX_PAYLOAD_BYTES`  | 393216  | Largest single WebSocket message.                                                                                                 |
+| Setting                       | Default | What it limits                                                                                                                                  |
+| ----------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RELAY_CONN_PER_MINUTE`       | 30      | `/agent` upgrade attempts per client IP, in a sliding 60 s window. 429 beyond. `0` turns it off.                                                |
+| `AUTH_ATTEMPTS_PER_MINUTE`    | 10      | Attempts per client IP per minute, counted separately for each route class (see below).                                                         |
+| `RELAY_RATE_LIMIT_PER_MINUTE` | 1200    | HTTP requests per client IP per minute across every route (1 to 100000), a backstop under the per-route limits. 429 beyond. `off` turns it off. |
+| `AMAP_PROXY_PER_MINUTE`       | 600     | Requests per client IP per minute to the map proxy (`/_AMapService/`), which signs them with the relay's Amap secret. 429 beyond.               |
+| `RELAY_IDLE_TIMEOUT_MS`       | 600000  | Closes sessions with no client traffic (code 4001).                                                                                             |
+| `RELAY_HEARTBEAT_MS`          | 30000   | Drops dead connections.                                                                                                                         |
+| `RELAY_MAX_PAYLOAD_BYTES`     | 393216  | Largest single WebSocket message.                                                                                                               |
 
 `AUTH_ATTEMPTS_PER_MINUTE` applies to each of these on its own, so using up one does not lock a visitor out of another:
 relay login and registration, relay password change, Max Cloud login, sign-up, password change and password reset
@@ -401,6 +402,25 @@ user. Use them for things only the client can do (navigating, filling a form), n
 
 The relay does store session transcripts and per-user memory for QA and continuity in its data directory (see
 [deployment](deployment.md#data-directory)). Tell your users, and set retention to match your policy.
+
+### Per-user memory
+
+With `conversation.rememberUsers` on, or for a signed-in account of the relay's own app, the relay keeps what a user said
+for their next conversation. See [remembering a user](conversations.md#remembering-a-user-between-conversations).
+
+- **What is stored.** The last 24 turns, a profile of up to 40 things the user said about themselves, and optionally a
+  short summary of older turns (`server/user-memory.ts`). Sessions with no `userId` and sessions on the operator's
+  relay token get none, because the relay cannot tell one person from another. The public demo and Max Cloud projects
+  get none either.
+- **Where.** `user-memory.json` (`USER_MEMORY_FILE`), written with file mode 600 and keyed by a digest of the user id.
+  `USER_MEMORY_FILE=off` turns it all off. Text is redacted by `privacy.redact` before it is stored.
+- **What leaves the relay.** Learning about a user (on by default, `conversation.learnAboutUsers`) and the summary of
+  older turns (off by default, `conversation.memorySummary`) each send conversation text to a chat model: the one in
+  the `ANALYSIS_LLM_*` settings, else the pipeline or local model. With none configured, neither runs
+  (`server/conversation-analysis.ts`).
+- **Control.** Your backend reads or deletes one user's memory, or one profile item, with the relay token
+  (`GET` and `DELETE /v1/users/:userId/memory`, `DELETE /v1/users/:userId/memory/items/:id`). A signed-in user does
+  the same for themselves with `GET /auth/memory`, `DELETE /auth/memory` and `DELETE /auth/memory/items/:id`.
 
 ## Dependencies
 

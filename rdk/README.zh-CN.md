@@ -87,7 +87,14 @@ journalctl -u max-agent -f
 ```
 
 两个服务以 root 运行；`rdk/systemd/*.service.d/hardening.conf` 提供只含已论证指令的沙箱加固。服务清单、板上验收清单和一条命令移除加固的方法见[英文版 Service hardening](README.md#service-hardening)。
+成功切换后，`/opt/max.previous-*` 只保留上一个版本，`/opt/max.failed-*` 只保留最新一次失败的版本，更早的会被清除，避免板卡存储被占满。
 两个服务使用 30 秒 watchdog；部署 unit 文件和会发送 heartbeat 的代码必须在同一次发布中完成，否则健康进程会每 30 秒被错误重启。Agent 不强制依赖视觉侧车：摄像头服务故障时，语音仍可运行，拍摄动作应报告真实失败。系统服务比 SSH 会话中的 `nohup` 更可靠。
+
+## 与中继的约定
+
+- **构建与网络信息：**每次 `session.start` 带上 `gitCommit`（`deploy.sh` 写入 `/opt/max/.rdk-release-sha` 的前 12 位）、`appVersion`（`max-rdk@<版本>`）和 `networkType`（`wifi`、`ethernet`、`cellular` 或 `unknown`，每次连接时读取默认路由），使板卡的测试数据能按构建和网络区分。需要时可在 `agent.env` 用 `MAX_TESTER_ID`、`MAX_TESTER_REGION`、`MAX_TESTING_CAMPAIGN_ID`、`MAX_TESTING_TEST_CASE_ID`、`MAX_TESTING_RUN_ID`、`MAX_TESTING_ASSIGNMENT_ID` 加上与手机相同的 QA 归因；不用就留空。
+- **两种关闭码是终局：**中继以 **4003**（语音分钟已用完）或 **1008**（拒绝本板凭据）关闭连接时，Agent 不再重连。它保持运行，HUD 仍可用，原因（含中继给出的关闭原因）写入日志和 HUD 错误行；处理完原因后重启 `max-agent`。其他关闭（1006、1011、1000）仍按退避重连。详见[英文版](README.md#running)。
+- **音量：**“大声一点”“小声一点”在七档之间调节 ALSA `Playback` 音量，最低档默认约为量程的 1/7，永远不会降到零；到头再调会报告失败。可用 `MAX_VOLUME_FLOOR`（1–90，百分比）按实际听感设定最低档。
 
 ## 受审发布与回滚
 

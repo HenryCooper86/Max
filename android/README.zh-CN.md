@@ -9,7 +9,7 @@ Android 客户端使用 Kotlin 和 Jetpack Compose，通过与网页、iOS 相�
 ## 环境要求
 
 - Android Studio 及其自带的 JBR/JDK。Gradle 需要 JDK 17–21，不要使用 Homebrew Java 25 或更新版本。
-- Android SDK Platform 37.2；Android 8.0（API 26）或更新版本的设备或模拟器。
+- Android SDK Platform 37.2、NDK 29.0.14206865 和 CMake 3.31.5（在 Android Studio 的 SDK Manager 中安装；NDK 与 CMake 用来编译 WebRTC 所需的 C++ 音频设备 `app/src/main/cpp`）；Android 8.0（API 26）或更新版本的设备或模拟器。
 - 仓库使用 Gradle Wrapper 9.9.2、Android Gradle Plugin 9.5.3、Kotlin 2.4.21 和 Compose BOM 2026.11.01。
 
 ## 构建与检查
@@ -134,6 +134,10 @@ JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" \
 ## 已实现能力
 
 - 点头盔开关会话；会话中可单独静音。界面提供状态提示、可选字幕、天气、风险摘要、时延、演示场景和日志 JSON 导出。新的导出会删除 App 缓存中至少 5 分钟前的导出（较新的可能仍在被分享到的应用读取）；清空对话记录或退出登录会删除全部导出。
+- 语气（说话风格）选择提供十二种风格（`VoicePersonality`），每行三个。听者没选之前，App 不发送风格，中继使用主人的 `voice.style`，界面也把它显示为当前选择。
+- 外观：设置 › 外观 提供十种设计模板（`ui/theme/VisorTemplates.kt`：Visor、Daylight、Beacon、Ember、Holo、Paper、Blossom、Forest、Ocean、Mono）和十种语音显示（`ui/VoiceDisplay.kt`）。中继的 `assistant.template` 设定默认值，主人可以固定模板。中继的 `/brand/logo` 是默认标志时，App 显示 Max 的蜂鸟（`res/drawable/ic_hummingbird.xml`）。
+- 语音传输方式：设置 › 连接 › **语音传输方式** 可选 `WebSocket`（默认）或 `WebRTC`（`agent/WebRtcRelaySocket.kt`）。中继关闭了 WebRTC 或没有 UDP 通路时，会话改用 WebSocket，设置里显示当前在用哪一种。见 [docs/webrtc.md](../docs/webrtc.md#in-the-ios-and-android-apps)。`android/scripts/check-webrtc-abi.py` 检查 C++ 音频设备与所用 WebRTC 版本是否一致（CI 会运行），`android/scripts/test-webrtc-relay.sh` 在已连接的模拟器上对两个本地中继运行 WebRTC 测试。
+- Max 了解你的什么：登录后，设置里列出中继为该账号记住的内容（姓名、地点、人物、偏好、其他），附上用户的原话；每一条可删除（需确认），**全部忘记**会清空；中继关闭记忆时会说明。它调用 `GET /auth/memory`、`DELETE /auth/memory/items/:id` 和 `DELETE /auth/memory`（`agent/AuthClient.kt`、`ui/AgentSettingsPanel.kt` 中的 `MemorySection`）。
 - 上行使用 `AudioRecord` 发送 16 kHz PCM16、20 ms 帧；下行使用 `AudioTrack` 播放 24 kHz PCM16。说话时可打断 Max 的声音。文字无音频时由系统 TTS 兜底。
 - 中继永久结束会话的关闭码会结束免提，而不是重连（见 docs/protocol.md 的关闭码一节）：空闲（4001）、语音时长用完（4003）和凭据被拒（1008）。待机界面随后说明会话结束的原因。1008 之后会打开账号设置，与 HTTP 401 相同（事故期间要等事故结束后才打开），前提是被拒的凭据仍在使用（之后输入的令牌不受影响），在该中继登录后免提重新开始，但仅限 App 在前台时（否则待机界面会请骑手打开 App）。未登录就关闭账号设置、开启免提或退出登录都会取消这次重新开始，在别处登录也绝不会打开麦克风。因事故 POST 被拒而要求的登录不会重新开始任何会话，1008 之后又有事故 POST 被拒也不会撤回这次重新开始。App 不会静默刷新令牌，失效的凭据不会被重试。
 - WebSocket 指数退避重连：无网络时不消耗重试次数，网络恢复或 Wi-Fi/移动网络切换时恢复重试次数，没有连接时立即重连，已打开的连接保持不动（若已失效，系统通常会立即关闭它，否则 20 秒心跳在 20–40 秒内发现并重连）；会话期间持有音频焦点，来电时暂停收听和播报（正在播报的事故语句会继续，直到电话接通）、挂断后恢复；其他应用反复抢占焦点时（例如播客），Max 不再争抢，继续收听，只在说话时临时借用焦点，音频焦点永远不会结束免提或关闭摔车检测；蓝牙耳机连接或断开时自动切换路由并重启麦克风，不断开中继，通话期间不改动路由，蜂窝通话期间开始或结束会话也不改动通话的音频模式，通话结束后再结束会话也不会把手机恢复成通话模式；麦克风失效（例如头盔耳机没电）只关闭语音，免提、前台服务和摔车检测保持运行，语音提示一次，并在每次音频设备变化时及每 15 秒重试；通过音频模式识别来电，即使焦点在其他应用也会暂停，通话结束后恢复收听并重新路由；网络切换后若正在回复的连接 5 秒内无数据则更换连接；麦克风与定位前台服务（各类型仅在对应权限已授予时启用）；Keystore 支持的 AES-GCM 令牌存储；Debug 构建可显式信任设备已安装的测试 CA，Release 构建要求可信 TLS 并拒绝明文。

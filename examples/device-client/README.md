@@ -60,6 +60,9 @@ If your token endpoint is protected with a device key (the console's Studio gene
 only with `--token-url`. `--device-id ID` (or `MAX_DEVICE_ID`, default the machine's hostname) is sent as `x-device-id`
 so usage is counted per device. Anyone holding the board can read the key, so give each device its own in production.
 
+`--label TEXT` sets how the device shows up in the relay's logs (default "Reference device"), and `--seconds N` stops the
+client after that long.
+
 On a Raspberry Pi, `sounddevice` needs PortAudio: `sudo apt install libportaudio2`.
 List sound devices with `python3 -m sounddevice`, and pick one with
 `--input-device` and `--output-device`.

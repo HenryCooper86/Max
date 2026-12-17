@@ -1,6 +1,6 @@
 # iOS / Android core feature parity
 
-Audit and implementation pass: 2026-09-16; resilience pass: 2026-11-22 (see [that section](#resilience-pass-2026-11-22)); final relay closes: 2026-11-25 (see [that section](#final-relay-closes-2026-11-25)); conversation resume and relay lifecycle events: 2026-11-26 (see [that section](#conversation-resume-and-relay-lifecycle-events-2026-11-26)); crash delivery parity: 2026-12-05 (see [the last section](#crash-delivery-parity-2026-12-05)). This records functional behavior, not a claim that hardware-dependent features have been certified on both platforms. The iOS implementation in this checkout is the reference, including the new in-app music controls.
+Audit and implementation pass: 2026-09-16; resilience pass: 2026-11-22 (see [that section](#resilience-pass-2026-11-22)); final relay closes: 2026-11-25 (see [that section](#final-relay-closes-2026-11-25)); conversation resume and relay lifecycle events: 2026-11-26 (see [that section](#conversation-resume-and-relay-lifecycle-events-2026-11-26)); crash delivery parity: 2026-12-05 (see [that section](#crash-delivery-parity-2026-12-05)); WebRTC, speaking styles, templates, memory and the hummingbird: 2026-12-17 (see [the last section](#settings-and-connection-features-2026-12-17)). This records functional behavior, not a claim that hardware-dependent features have been certified on both platforms. The iOS implementation in this checkout is the reference, including the new in-app music controls.
 
 ## Architecture direction
 
@@ -93,7 +93,7 @@ After destination approval, both apps open a detailed navigation view. It includ
 
 ## Latest Android alignment
 
-- Music now belongs entirely to Max. External-player notification access and the background music service were removed. Close, background and session end stop playback, including pending preparation; stale callbacks cannot restart it. Voice results wait for actual playback. A ticketed activity-level picker works above the full-screen map, including results delivered before activity start.
+- Max's own music is an app-owned queue with no background music service. (Controlling QQ Music's media session through notification access is still there, as [the QQ Music guide](qq-music.md) says.) Close, background and session end stop playback, including pending preparation; stale callbacks cannot restart it. Voice results wait for actual playback. A ticketed activity-level picker works above the full-screen map, including results delivered before activity start.
 - Portrait expanded navigation steps reserve a bounded visible height; large text or short portrait screens use a scrollable layout. The map-first layout retains the next-turn banner and compact music controls in both orientations.
 - Hands-free phone location retries when the app returns or a device permission request completes, using only fresh accurate fixes. This is independent of optional RDK forwarding.
 - Debug build, all 143 JVM regression tests, protocol generation check and Android lint pass for this pass. No Android device or emulator is currently connected, so the older emulator results above do not certify these new lifecycle/layout changes. Live map tiles still require a registered Android AMap key.
@@ -431,3 +431,25 @@ and the same 20,000 sequences of each generator.
 **None of it has run on a physical phone.** No test has notified a real emergency contact, and the siren's
 loudness, its route to a Bluetooth helmet and delivery through the production notification provider can only be
 confirmed there.
+
+## Settings and connection features, 2026-12-17
+
+Both apps gained these in step. Each row is read from the code of both apps; none has been checked on a physical phone.
+
+| Feature                  | iOS                                                                                                                       | Android                                                                                                           |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Voice connection         | Settings › Connection. `WebSocket` (default) or `WebRTC`; `Agent/WebRTCRelaySocket.swift`                                 | Same setting; `agent/WebRtcRelaySocket.kt`, `RelayAudioDevice.kt` and C++ in `src/main/cpp`                       |
+| Fallback                 | Where the relay has WebRTC off or no UDP gets through, the session goes on over the WebSocket and WebRTC is retried later | Same                                                                                                              |
+| Speaking styles          | Twelve in Settings › Voice; until the listener picks one, none is sent and the owner's `voice.style` applies              | The same twelve, in rows of three; the same rule for the owner's style                                            |
+| Design templates         | Ten (`UI/VisorTemplate.swift`); the owner's `assistant.template` can pin one                                              | Ten (`ui/theme/VisorTemplates.kt`); the same pinning                                                              |
+| Voice displays           | Ten (`UI/VoiceVisualizer.swift`)                                                                                          | Ten (`ui/VoiceDisplay.kt`)                                                                                        |
+| What Max knows about you | Settings, when signed in (`UI/UserMemorySection.swift`): items by kind, delete one, forget all                            | Settings, when signed in (`MemorySection` in `ui/AgentSettingsPanel.kt`): the same groups, delete one, forget all |
+| Hummingbird              | `DeviceMark` draws the bird when the relay's `/brand/logo` is the hummingbird; the owner's own logo still wins            | Same, with `ic_hummingbird`                                                                                       |
+
+The memory screens call `GET /auth/memory`, `DELETE /auth/memory/items/:id` and `DELETE /auth/memory` with the signed-in
+session (`server/index.ts`) and show only when signed in. Navigation to saved places ("take me home",
+`planNavigation` in `server/device-actions.ts`, places from `server/user-memory.ts`), the wider navigation phrasings
+and the device-action guards (`server/device-actions.ts`) live in the relay, so both apps get them with no app change.
+
+WebRTC is covered in [the WebRTC guide](webrtc.md#in-the-ios-and-android-apps); its tests run on a simulator and an
+emulator through `ios/scripts/test-webrtc-relay.sh` and `android/scripts/test-webrtc-relay.sh`.

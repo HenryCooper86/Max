@@ -141,6 +141,7 @@ Subscribe with `agent.on(name, listener)`; it returns an unsubscribe function. `
 | `open`         | a session is established (again after each reconnect)                                               |
 | `ended`        | `{ reason }`: the relay ended the conversation (`agent`, `idle` or `max_duration`); `close` follows |
 | `agentchange`  | `{ agent }`: the conversation moved to another of the assistant's agents                            |
+| `video`        | `{ active, source? }`: live video went on or off (see [Live video](#live-video))                    |
 | `close`        | `{ code, reason, willReconnect }`                                                                   |
 
 The warning codes: `audio_blocked` (the browser is holding audio back; call `resumeAudio()` from a click),
@@ -632,7 +633,8 @@ browser without it uses the WebSocket. Capture uses an AudioWorklet loaded from 
 falls back to `ScriptProcessorNode` where a worklet cannot load, including under a Content
 Security Policy without `blob:` in `script-src`. You do not need to allow `blob:`. To keep capture
 off the main thread under such a policy, serve `max-voice-agent/pcm-worklet.js` from your own
-origin and pass its URL as `workletUrl`. Current Chrome, Edge,
+origin and pass its URL as `workletUrl`. Capture asks the browser for echo cancellation, noise suppression and automatic gain, and
+low-passes the microphone below 8 kHz before it downsamples to 16 kHz, at any context rate. Current Chrome, Edge,
 Firefox and Safari (iOS 14.5+) are supported. Browser speech fallback needs
 `speechSynthesis`; without it, those replies stay text-only.
 

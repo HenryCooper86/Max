@@ -26,7 +26,8 @@ Only the `main` branch is supported. Fixes land on `main`. If you run a fork or 
 ## Scope
 
 In scope: the relay (`server/`), the browser SDK (`sdk/`), the protocol, the reference clients in `examples/`, the
-Dockerfile and the deployment documentation.
+Dockerfile and the deployment documentation. The relay's accounts (sign-in, password reset, invitations), its phone and
+SIP bridges and the local speech server (`speech-server/`) are in scope too.
 
 Out of scope: problems in the third-party voice services the relay connects to, and findings that need a leaked secret
 you were not given. Reports about a deployment you run yourself, such as an exposed relay without `RELAY_AUTH_TOKEN`, are

@@ -33,7 +33,7 @@ The apps read all of this from the relay's `/health`.
 
 **Language.** Each app sends the language it is set to. When the assistant speaks that language it answers only in it for the session, and the relay's own lines (device confirmations, failures, route summaries) are spoken in it too. An English app makes the stock Max, who is Chinese-first, answer in English. Spoken to in another language, the assistant doesn't answer the request: it says, in the chosen language, to change the language in the app's Settings. A name or a few words from another language inside a sentence don't count, and an emergency still comes first. An app that sends no language (an older build) keeps the assistant's own rule, which follows the language the wearer speaks.
 
-**Asking for directions.** The relay starts guidance itself when it hears a request for a place, in either language: "导航去/到X", "导航X", "带我去X", "我想去X", "去X怎么走", "X怎么走", "怎么去X", "规划去X的路线", "navigate (me) to X", "take me to X", "directions to X", "start navigation to X", "show me the way to X", "how do I get to X", "I want to go to X". "停止导航", "关闭导航", "不导航了", "stop navigating" and "cancel navigation" end it. A request in other words reaches the model, which is not allowed to give directions itself.
+**Asking for directions.** The relay starts guidance itself when it hears a request for a place, in either language: "导航去/到X", "导航X", "带我去X", "我想去X", "去X怎么走", "X怎么走", "怎么去X", "规划去X的路线", "navigate (me) to X", "take me to X", "directions to X", "start navigation to X", "show me the way to X", "how do I get to X", "I want to go to X". "带我回家", "去公司", "take me home" and "navigate to work" go to the home or work address the signed-in user has told Max (see the memory notes under `POST /auth/register` below): Max names the place, not the address, and with none saved it asks for it instead of searching for the word 家 or "home". "停止导航", "关闭导航", "不导航了", "stop navigating" and "cancel navigation" end it. A request in other words reaches the model, which is not allowed to give directions itself.
 
 **Voice equaliser.** A ten-band graphic equaliser with a preamp. The relay shapes the assistant's speech itself (`server/audio-eq.ts`), so it sounds the same on every client and on a board that plays raw audio. Wearers can tune it per session in Settings unless `VOICE_EQUALIZER_ADJUSTABLE=off`.
 
@@ -95,6 +95,9 @@ The embedded RDK X5 client runs the helmet audio, camera, local HUD, and ADAS de
 - Native iOS and Android clients that reuse the same `/agent` relay protocol as the web HUD, with a width-capped, centered HUD that reads the same on phones and tablets/iPad.
 - Mobile main screen — helmet session control, optional captions, and a settings sheet for rider preferences (声音 / 语气 / 模式).
 - Mobile settings sheet — tap the gear to reach account, relay connection, demo scenarios, diagnostics, and log export. Self-signed trust is available only in Debug builds.
+- Voice connection (iOS and Android) — Settings › Connection chooses `WebSocket` (the default) or `WebRTC`; where WebRTC cannot be used the session goes on over the WebSocket. See [WebRTC](webrtc.md#in-the-ios-and-android-apps).
+- Look and voice (iOS and Android) — ten design templates and ten voice displays, and the twelve speaking styles, which follow the owner's choice until the listener picks one. The apps show Max's hummingbird when the relay's logo is the stock one.
+- What Max knows about you (web, iOS and Android) — a signed-in user sees what Max remembered (name, places, people, preferences, other things), with their own words, and can forget one item or everything. The relay's `GET /auth/memory` and `DELETE /auth/memory…` routes serve all three.
 - Turn-state HUD — the Visor shows when Max is connecting, listening, hearing the rider, thinking or replying. It draws each state and does not write it; words are kept for what the rider must read (a dropped connection, a muted microphone, hazards).
 - Ride intelligence modes — switch between 骑行 / 导航 / 停车 / 紧急 so Max changes response length and safety behavior.
 - Scenario-driven mock demos — 通勤、横风、低油、小队、紧急、ADAS scenes exercise realistic rider context without Doubao credentials.
@@ -106,7 +109,7 @@ The embedded RDK X5 client runs the helmet audio, camera, local HUD, and ADAS de
 - Mock live voice relay over WebSocket for testing the hands-free HUD without production credentials.
 - AudioWorklet mic capture that runs off the main thread for glitch-free streaming.
 - Browser text-to-speech fallback when Doubao returns reply text but no audio.
-- `女声 / 男声` voice toggle that picks the live Doubao speaker, plus a 语气 personality selector (极简 / 友好 / 技术 / 领航).
+- `女声 / 男声` voice toggle that picks the live Doubao speaker, plus a 语气 selector of twelve speaking styles (极简, 友好, 技术, 领航, and eight more such as calm, storyteller and coach). The iOS and Android apps send a style only once the listener has picked one, and otherwise follow the owner's `voice.style`.
 - Boosted, soft-limited playback so the agent is loud enough at the helmet speaker without the harsh clipping of a hard gain (web compressor; iOS/Android per-sample soft limiter).
 - Barge-in: agent speech stops as soon as the rider talks. Where the relay's audio plan says `bargeIn: "confirm"` (no echo cancellation), the web app, the board and the reference client first check that their own microphone heard the rider, so the assistant's own voice from the speaker cannot cut it off; a cut the relay makes itself (`cause: "relay"`) stops speech at once.
 - Server-issued turn and delivery IDs keep partial/final transcript updates together and make TTS fallback exactly-once across reconnects and repeated text.
@@ -138,21 +141,28 @@ The embedded RDK X5 client runs the helmet audio, camera, local HUD, and ADAS de
 │   ├── hooks/useHelmetAgent.ts # Voice session and relay lifecycle
 │   ├── ErrorBoundary.tsx     # Recoverable screen for render-time crashes
 │   ├── components/           # HUD presentational components
+│   ├── lib/                  # Templates, equaliser, i18n, navigation and API helpers
 │   └── styles.css            # App styling
 ├── public/
 │   └── pcm-worklet.js        # AudioWorklet: mic downsample + PCM16 framing
 ├── server/
-│   ├── index.ts              # Express /health and WebSocket relay
+│   ├── index.ts              # Express HTTP routes and the WebSocket relay (/agent, /companion)
 │   ├── config.ts             # Env config resolution and startup validation
-│   ├── weather.ts            # Live weather lookup (Open-Meteo, no API key)
-│   └── providers/
-│       ├── doubao.ts         # Doubao realtime voice provider
-│       ├── mock.ts           # Mock live voice provider
-│       └── types.ts
+│   ├── session-controller.ts # The per-connection session: device actions, navigation, memory, wake word
+│   ├── device-actions.ts     # Spoken request -> device command, and the guards on what is carried out
+│   ├── routing.ts            # Amap route search for navigation
+│   ├── user-memory.ts        # What Max remembers about each signed-in user
+│   ├── providers/            # Voice backends: doubao.ts, mock.ts, live/ (OpenAI, Gemini, pipeline, Max Speech)
+│   ├── webrtc/               # The WebRTC gateway (docs/webrtc.md)
+│   └── cloud/                # Max Cloud: keys, billing, conversations
+├── sdk/                      # The browser SDK (max-voice-agent on npm)
+├── speech-server/            # Max Speech, the local speech server
 ├── shared/                   # Shared language, ride, session, audio, and event helpers
 ├── protocol/                 # Canonical JSON Schema for client/server agent events
 ├── scripts/generate-agent-protocol.ts # Generates TypeScript, Kotlin, and Swift contracts
-├── tests/                    # Vitest unit tests for the pure functions
+├── tests/                    # Vitest tests
+├── evals/                    # Eval sets run by `npm run eval`
+├── docs/                     # This documentation
 ├── android/                  # Native Kotlin + Jetpack Compose client
 ├── ios/                      # Native Swift + SwiftUI client
 ├── rdk/                      # Embedded helmet client for the RDK X5 board — see rdk/README.md
@@ -237,6 +247,10 @@ Every `/agent` WebSocket connection gets its own `AgentProvider`, chosen by `sel
 | ---------------- | ---------------------------- | ---------------------------------------------------------------------------------------------- |
 | `mock` (default) | `server/providers/mock.ts`   | Scripted rider/agent transcripts and metrics. Exercises the full streaming path with no creds. |
 | `doubao`         | `server/providers/doubao.ts` | Real speech-to-speech against the Volcengine Doubao realtime dialogue WebSocket.               |
+
+The other backends in the table under _Voice backends_ (`openai`, `grok`, `gemini`, `pipeline`, `local`, `local-realtime`,
+`max-speech`) sit behind the same selection, built on the shared session core in `server/providers/live/`; see
+[backends](backends.md).
 
 Both implement the `AgentProvider` interface in `server/providers/types.ts`:
 
@@ -571,7 +585,11 @@ Amap transport, response, credential, quota, and IP errors produce `route.unavai
 only a successful empty place search produces `destination.notFound`. Relay logs
 retain sanitized `api.<infocode>` diagnostics without keys or query URLs. For
 `api.10005` (`INVALID_USER_IP`), verify the deployed server's outbound IP in the
-Amap Web Service key's IP whitelist; use the outbound IP of the server your relay runs on.
+Amap Web Service key's IP whitelist; use the outbound IP of the server your relay runs on. While Amap refuses the key
+(`server/navigation-health.ts`), a failed route is told to the rider as "this server's navigation is not set up yet,
+tell the administrator", and as "today's navigation allowance is used up" when the daily quota is gone. Either clears
+by itself at the next route Amap accepts, and `/ready` carries a `navigation-key-rejected` or
+`navigation-quota-exhausted` warning until then ([the warnings table](deployment.md)).
 
 `/health` includes cumulative and trailing-window `maxSpeechRequested`,
 `maxSpeechDelivered`, `maxSpeechFailed`, `maxSpeechCancelled`, `maxSpeechExpired`,

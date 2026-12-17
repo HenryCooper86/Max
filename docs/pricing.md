@@ -10,7 +10,8 @@ plans are on the website at `/pricing`.
 | **Enterprise**  | Custom, annual agreement                                                               | Priority support with an SLA, help deploying on your own infrastructure, custom tools and integrations, security review, onboarding.                                                               |
 
 Max Cloud is by invitation during early access. To ask for an invitation, add balance or talk about Enterprise, email
-[henry.cooper86@gmail.com](mailto:henry.cooper86@gmail.com).
+[henry.cooper86@gmail.com](mailto:henry.cooper86@gmail.com). On a relay you run yourself, the pricing page's buttons
+mail the address in `CONTACT_EMAIL`, and link to the project's GitHub issues when none is set.
 
 ## The license
 

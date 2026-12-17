@@ -15,7 +15,8 @@ not exist on it; see [Limits](#limits).)
   function calling, cannot do them.
 
 The relay talks to Twilio over Media Streams: Twilio answers the call and streams the audio to the relay over a
-WebSocket. There is no SIP trunk (see [limits](#limits)).
+WebSocket. A relay can also take calls straight from a SIP trunk or PBX, with no carrier account: see
+[direct SIP](#direct-sip-beta).
 
 ## Set it up
 

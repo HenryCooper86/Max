@@ -23,14 +23,16 @@ npm run dev
 
 Other useful commands:
 
-| Command              | What it does                                     |
-| -------------------- | ------------------------------------------------ |
-| `npm run dev:server` | Only the relay, restarting on change.            |
-| `npm test`           | The unit and integration tests (`vitest run`).   |
-| `npm run test:watch` | Tests in watch mode.                             |
-| `npm run build`      | Type check, build the web app and build the SDK. |
-| `npm run build:sdk`  | Only the browser SDK, into `dist/sdk/`.          |
-| `npm run format`     | Format everything with Prettier.                 |
+| Command                     | What it does                                                          |
+| --------------------------- | --------------------------------------------------------------------- |
+| `npm run dev:server`        | Only the relay, restarting on change.                                 |
+| `npm test`                  | The unit and integration tests (`vitest run`).                        |
+| `npm run test:watch`        | Tests in watch mode.                                                  |
+| `npm run build`             | Type check, build the web app and build the SDK.                      |
+| `npm run build:sdk`         | Only the browser SDK, into `dist/sdk/`.                               |
+| `npm run format`            | Format everything with Prettier.                                      |
+| `npm run docs:architecture` | Redraw `docs/architecture/*.svg` from `src/architecture/diagrams.ts`. |
+| `npm run test:speech`       | The Python tests of the speech server (needs `uv`).                   |
 
 ## Before you open a pull request
 
@@ -42,21 +44,22 @@ npm run check
 
 It runs these steps in order and stops at the first failure:
 
-| Step                | What it checks                                                                                                                       |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `check:protocol`    | The generated protocol files match `protocol/agent-events.schema.json`, and the schema matches the event types in `shared/agent.ts`. |
-| `format:check`      | Prettier formatting.                                                                                                                 |
-| `lint`              | ESLint.                                                                                                                              |
-| `check:dead-code`   | `knip` finds unused files, exports and dependencies.                                                                                 |
-| `check:rdk`         | Type check of the embedded board agent in `rdk/agent`.                                                                               |
-| `check:sdk`         | Type check of the browser SDK in `sdk/`.                                                                                             |
-| `check:scripts`     | Type check of the operational scripts in `scripts/` (setup, packing, release gate, agent tests, browser QA harness).                 |
-| `check:tests`       | Type check of the tests in `tests/`, under the relay's strict flags and with the lib of Node 22, where they run.                     |
-| `test`              | The vitest suite.                                                                                                                    |
-| `test:fault-matrix` | The testing evaluator's verdicts on altered golden sessions (latency, relay errors, unsafe replies). It starts no relay.             |
-| `build`             | `tsc`, the web app build and the SDK build.                                                                                          |
+| Step                 | What it checks                                                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `check:protocol`     | The generated protocol files match `protocol/agent-events.schema.json`, and the schema matches the event types in `shared/agent.ts`. |
+| `check:architecture` | The SVG files in `docs/architecture/` match `src/architecture/diagrams.ts`. Run `npm run docs:architecture` to fix.                  |
+| `format:check`       | Prettier formatting.                                                                                                                 |
+| `lint`               | ESLint.                                                                                                                              |
+| `check:dead-code`    | `knip` finds unused files, exports and dependencies.                                                                                 |
+| `check:rdk`          | Type check of the embedded board agent in `rdk/agent`.                                                                               |
+| `check:sdk`          | Type check of the browser SDK in `sdk/`.                                                                                             |
+| `check:scripts`      | Type check of the operational scripts in `scripts/` (setup, packing, release gate, agent tests, browser QA harness).                 |
+| `check:tests`        | Type check of the tests in `tests/`, under the relay's strict flags and with the lib of Node 22, where they run.                     |
+| `test`               | The vitest suite.                                                                                                                    |
+| `test:fault-matrix`  | The testing evaluator's verdicts on altered golden sessions (latency, relay errors, unsafe replies). It starts no relay.             |
+| `build`              | `tsc`, the web app build and the SDK build.                                                                                          |
 
-Some jobs in CI need other toolchains (Python for `rdk/vision`, Android and iOS builds). You only need them if you change
+Some jobs in CI need other toolchains (Python for `rdk/vision` and `speech-server/`, Android and iOS builds). You only need them if you change
 those areas. `npm run test:rdk-vision` runs the Python tests.
 
 `npm run test:browser` runs the web SDK in Chromium, Firefox and WebKit with Playwright: the relay on the demo backend,
@@ -131,7 +134,7 @@ Add a body when the reason is not obvious. Do not add tool or AI attribution lin
 
 - Keep each pull request to one idea. Small is easier to review.
 - Describe what changed and why, and how you tested it. The template asks for this.
-- Update the docs when behaviour changes.
+- Update the docs when behaviour changes. If you change a diagram, run `npm run docs:architecture` and commit the SVGs.
 - Make sure `npm run check` passes.
 
 ## License

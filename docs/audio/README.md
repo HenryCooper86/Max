@@ -29,16 +29,16 @@ of those jobs the device does, and whether it does them well enough.
 
 ## What you have to provide, and what you do not
 
-|                                    | Who does it                                         | Notes                                                                                         |
-| ---------------------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Speech recognition (ASR)           | The relay's voice backend                           | Any of the supported backends, including local Whisper. Nothing to build.                     |
-| Speech detection (VAD)             | The backend, or the relay for the pipeline backends | A device may also do it and send speech only: declare `voiceGate`.                            |
-| Wake word                          | The relay, from the transcript                      | A device may do it on the chip instead: declare `wakeWord`.                                   |
-| Echo cancellation (AEC)            | **The device**                                      | Only the device has the speaker signal. Phones and browsers supply it; a bare board does not. |
-| Microphone noise suppression (ENC) | **The device**, optionally                          | A DSP, a beamformer, or close microphone placement.                                           |
-| Gain control (AGC)                 | **The device**, optionally                          | The relay does not level the signal.                                                          |
-| Noise cancelling for the ear (ANC) | The headset's own chip                              | Acoustics and dedicated hardware. Nothing in the kit touches it.                              |
-| TURN, WebRTC                       | Not used                                            | Devices reach the relay over a WebSocket on the ordinary HTTPS port.                          |
+|                                    | Who does it                                         | Notes                                                                                                                                                                                |
+| ---------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Speech recognition (ASR)           | The relay's voice backend                           | Any of the supported backends, including local Whisper. Nothing to build.                                                                                                            |
+| Speech detection (VAD)             | The backend, or the relay for the pipeline backends | A device may also do it and send speech only: declare `voiceGate`.                                                                                                                   |
+| Wake word                          | The relay, from the transcript                      | A device may do it on the chip instead: declare `wakeWord`.                                                                                                                          |
+| Echo cancellation (AEC)            | **The device**                                      | Only the device has the speaker signal. Phones and browsers supply it; a bare board does not.                                                                                        |
+| Microphone noise suppression (ENC) | **The device**, optionally                          | A DSP, a beamformer, or close microphone placement.                                                                                                                                  |
+| Gain control (AGC)                 | **The device**, optionally                          | The relay does not level the signal.                                                                                                                                                 |
+| Noise cancelling for the ear (ANC) | The headset's own chip                              | Acoustics and dedicated hardware. Nothing in the kit touches it.                                                                                                                     |
+| TURN, WebRTC                       | Not used by devices                                 | Devices reach the relay over a WebSocket on the ordinary HTTPS port. Only the web SDK and the iOS and Android apps can opt in to WebRTC; boards and other devices use the WebSocket. |
 
 ## Quick start
 

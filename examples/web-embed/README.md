@@ -43,7 +43,7 @@ RELAY_AUTH_TOKEN=$RELAY_AUTH_TOKEN TOOL_WEBHOOK_SECRET=$TOOL_WEBHOOK_SECRET \
   node examples/web-embed/server.mjs
 ```
 
-Open <http://localhost:3000>.
+Open <http://localhost:3000>. `server.mjs` also reads `PORT` (default 3000) and `RELAY_URL` (default `http://localhost:8787`).
 
 The page never sees `RELAY_AUTH_TOKEN`. It asks `POST /api/voice-token` on the example backend, which calls the relay's
 `POST /v1/session-tokens` and returns a short-lived token.

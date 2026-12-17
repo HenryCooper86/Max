@@ -541,8 +541,9 @@ is truly lost, every customer must.
 
 ### Today: manual top-ups
 
-Until online payment is set up, the console's **Top up** button tells customers to email you (the address is
-`CONTACT_EMAIL` in `src/lib/pricing.ts`, also shown in the site's footer and on the login page).
+Until online payment is set up, the console's **Top up** button tells customers to email you at the relay's
+`CONTACT_EMAIL` (also shown on the sign-in page and the pricing page). With no `CONTACT_EMAIL` set, it tells them to
+ask whoever runs the service, so set it.
 When a customer has paid you some other way, add the balance:
 
 ```bash

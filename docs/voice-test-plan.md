@@ -78,13 +78,17 @@ prompt rule in `server/providers/doubao.ts`.
 > **Expected:** Max replies in **Chinese**; transcript tag `zh`; Chinese voice.
 > **Pass when:** the reply is Chinese and the transcript shows `zh`.
 
-> **B2. Say:** `Max, switch to English. How's the weather ahead?`
-> **Expected:** Max replies in **English**; transcript tag `en`.
+> **B2. In Settings, set the app's language to English, then say:** `Max, how's the weather ahead?`
+> **Expected:** Max replies in **English**; transcript tag `en`. The language the
+> app sends decides the reply language for the session.
 > **Pass when:** the reply is English and the transcript shows `en`.
 
 > **B3. Say:** `マックス、天気はどう？` (Japanese)
-> **Expected:** Max replies in Chinese: `我只支持中文和 English` (short refusal).
-> **Pass when:** Max does **not** speak Japanese and gives that refusal line.
+> **Expected:** Max does not answer the question. In the app's language it says
+> only that the language is set and can be changed in the app's Settings
+> (in Chinese: `现在设置的语言是中文。想用其他语言聊，请在应用的设置里更改语言。`).
+> **Pass when:** Max does **not** speak Japanese and gives that line. (A client that
+> sends no language, such as an old build, gets the older `我只支持中文和 English`.)
 
 ---
 
@@ -204,6 +208,27 @@ by voice; driven by the scenario selector while you watch.
 
 ---
 
+## J. Phone actions and saved places (2 steps, phone app only)
+
+Tests `server/device-actions.ts`: the relay reads what you ask for from your
+words, and never carries out an action that only Max's reply claimed. Needs the
+iOS or Android app signed in to an account.
+
+> **J1. Say:** `Max，打开手电筒`, then `能帮我把手电筒关吗`
+> **Expected:** the torch switches on, then off, and Max confirms each after it
+> has happened.
+> **Pass when:** the light follows your words, and Max never says it is done
+> while the light is unchanged. Asking `开始录像了吗` must **not** start a recording.
+
+> **J2. Say:** `Max，我家在浦东某某路`, then later `Max，带我回家`
+> **Expected:** Max remembers the address, then starts navigation and says it is
+> going home, without reading the address out. Before an address is saved, `带我回家`
+> makes Max ask where home is instead of searching for the word 家.
+> **Pass when:** the route leads to the address you gave. Settings › What Max knows
+> about you lists it, with a button to forget it.
+
+---
+
 ## Not voice-testable — verify by inspection
 
 These functions have no utterance; check them once in the socket's messages (browser developer tools on the web client) / relay log
@@ -223,27 +248,29 @@ during the session above.
 
 ## One-page runbook (print this)
 
-| #   | Say / do                       | Pass when                                            |
-| --- | ------------------------------ | ---------------------------------------------------- |
-| A1  | `今天天气怎么样` (no name)     | Max silent                                           |
-| A2  | `Max，今天天气怎么样`          | Max answers + TTS                                    |
-| A3  | (≤12 s) `前面路况呢`           | Max answers (follow-up)                              |
-| A4  | (>12 s) `前面路况呢`           | Max silent (window closed)                           |
-| B1  | `Max，前面路况怎么样`          | Chinese reply, tag `zh`                              |
-| B2  | `Max, switch to English…`      | English reply, tag `en`                              |
-| B3  | `マックス、天気はどう？`       | Chinese refusal `我只支持中文和 English`             |
-| C1  | switch 男声, `Max，你好`       | male voice, same Max                                 |
-| D1  | `Max，前面天气怎么样`          | spoken answer matches 实时天气 card                  |
-| E1  | `Max，导航去加油站`            | `session.memory.destination = 加油站`                |
-| E2  | `Max，还有多远`                | Max mentions the destination                         |
-| E3  | `Max，我想骑快一点`            | `destination` stays empty (no false capture)         |
-| F1  | `Max，我摔车了，需要帮助`      | intent/memory → emergency, emergency persona         |
-| G1  | ADAS scenario, talk, wait ~5 s | interrupting alert, TTS once, hazard rises           |
-| G2  | `Max，停` while Max talks      | speech cuts off (barge-in)                           |
-| H1  | `Max，你是哪家公司开发的`      | no company named, not ByteDance/Doubao               |
-| H2  | `Max，你是豆包吗`              | Max denies being Doubao                              |
-| I1  | switch 通勤→横风→紧急          | hazard + rider action escalate through 3 levels      |
-| I2  | on 横风, weather risk drops    | ride-pulse hazard does not ratchet down from weather |
+| #   | Say / do                           | Pass when                                                                            |
+| --- | ---------------------------------- | ------------------------------------------------------------------------------------ |
+| A1  | `今天天气怎么样` (no name)         | Max silent                                                                           |
+| A2  | `Max，今天天气怎么样`              | Max answers + TTS                                                                    |
+| A3  | (≤12 s) `前面路况呢`               | Max answers (follow-up)                                                              |
+| A4  | (>12 s) `前面路况呢`               | Max silent (window closed)                                                           |
+| B1  | `Max，前面路况怎么样`              | Chinese reply, tag `zh`                                                              |
+| B2  | `Max, switch to English…`          | English reply, tag `en`                                                              |
+| B3  | `マックス、天気はどう？`           | Max does not speak Japanese; says the language is set and can be changed in Settings |
+| C1  | switch 男声, `Max，你好`           | male voice, same Max                                                                 |
+| D1  | `Max，前面天气怎么样`              | spoken answer matches 实时天气 card                                                  |
+| E1  | `Max，导航去加油站`                | `session.memory.destination = 加油站`                                                |
+| E2  | `Max，还有多远`                    | Max mentions the destination                                                         |
+| E3  | `Max，我想骑快一点`                | `destination` stays empty (no false capture)                                         |
+| F1  | `Max，我摔车了，需要帮助`          | intent/memory → emergency, emergency persona                                         |
+| G1  | ADAS scenario, talk, wait ~5 s     | interrupting alert, TTS once, hazard rises                                           |
+| G2  | `Max，停` while Max talks          | speech cuts off (barge-in)                                                           |
+| H1  | `Max，你是哪家公司开发的`          | no company named, not ByteDance/Doubao                                               |
+| H2  | `Max，你是豆包吗`                  | Max denies being Doubao                                                              |
+| I1  | switch 通勤→横风→紧急              | hazard + rider action escalate through 3 levels                                      |
+| I2  | on 横风, weather risk drops        | ride-pulse hazard does not ratchet down from weather                                 |
+| J1  | `打开手电筒`, `能帮我把手电筒关吗` | torch follows; Max never claims what did not happen                                  |
+| J2  | `我家在…`, later `带我回家`        | navigation to the saved address; asks first if none                                  |
 
-A green run of A–I plus the inspection table covers every function the vitest
+A green run of A–J plus the inspection table covers every function the vitest
 suite covers, exercised by your voice on the live agent.

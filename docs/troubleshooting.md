@@ -19,6 +19,8 @@ agent.on("close", (c) => console.log("closed", c.code, c.reason, c.willReconnect
 | `unauthorized`, `usage_limit`, other codes | [Close codes](#close-codes)                             |
 | Connected, but you hear nothing            | [Blocked autoplay](#blocked-autoplay)                   |
 | Works everywhere except iPhone or Safari   | [Safari and iOS](#safari-and-ios)                       |
+| `webrtc_unavailable` warning               | [WebRTC](#webrtc)                                       |
+| The agent misses you or cuts itself off    | [Noise and echo](#noise-and-echo)                       |
 
 ## HTTPS and localhost
 
@@ -133,6 +135,27 @@ These are the iOS and Safari behaviours the SDK already handles, and what remain
   those replies stay text-only.
 - **Background tabs.** iOS suspends audio when the page is backgrounded or the screen locks; the session may close.
   The SDK reconnects, but the user has to tap to hear sound again.
+
+## WebRTC
+
+With `transport: "webrtc"` the SDK emits a `webrtc_unavailable` warning and carries on over the WebSocket when WebRTC
+cannot be used: the relay has `WEBRTC` off, or the network blocks UDP. Nothing is lost but the better handling of
+dropped packets. To use WebRTC, turn it on at the relay, open the range in `WEBRTC_UDP_PORTS`, and behind NAT set `WEBRTC_PUBLIC_IP`. A
+network that blocks direct UDP may also need a TURN server in the page's `iceServers`. A relay that answered a session without
+offering WebRTC is remembered in `localStorage` and not asked again, so after you turn it on, clear that entry or test
+in a fresh profile. See [WebRTC transport](webrtc.md) for what the network needs and how to watch a session.
+
+## Noise and echo
+
+- **The agent does not hear you in a noisy place.** A browser cleans its own microphone. A phone call or a bare
+  board does not: set `NOISE_SUPPRESSION=phone` on the relay (see [configuration](configuration.md#noise-suppression)),
+  or have the device declare what it does in the [audio contract](audio/contract.md). Measure the hardware with the
+  [test bench](audio/test-bench.md).
+- **The agent cuts itself off or answers itself.** Its voice is reaching the microphone and nothing cancels it. Use a
+  headset, lower the speaker volume, or have the device declare `echoCancellation: false` so the relay asks it to
+  confirm an interruption.
+- **The microphone disappears mid-session** (a headset unplugged). The session goes on without it and the SDK emits
+  `microphone`. Call `stop()` then `start()` to ask for a microphone again.
 
 ## Still stuck
 

@@ -31,7 +31,7 @@ LOCAL_TTS_BASE_URL=http://localhost:8790/v1
 LOCAL_TTS_FORMAT=pcm
 ```
 
-The relay detects the end of the wearer's turn itself, with its own speech detector and a fixed 700 ms wait, then
+The relay detects the end of the wearer's turn itself, with its own speech detector ([Silero VAD](backends.md#how-the-relay-hears-the-user)) and a fixed 700 ms wait, then
 sends the utterance to `/v1/audio/transcriptions`. It asks for one sentence of speech per request, so each sentence is
 synthesised and returned whole; it does not use `stream_format`.
 

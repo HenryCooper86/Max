@@ -20,6 +20,8 @@ You need Node.js 22.13 or newer, npm and `tar` (built into macOS, Linux and Wind
 | `--no-start`      | Install, but do not start the page.                               |
 | `--ref REF`       | The kit's branch, tag or commit to download (default `main`).     |
 | `--source PATH`   | A local checkout or `.tar.gz` of the kit instead of the download. |
+| `--here`          | Apply the template to the kit checkout you are in.                |
+| `--force`         | With `--here`, replace an existing config or tools file.          |
 
 The key for a live backend is asked for and not echoed, or read from its variable (such as `OPENAI_API_KEY`) in your
 environment. It is never an option, so it stays out of your shell history. It is written only to the project's `.env`,

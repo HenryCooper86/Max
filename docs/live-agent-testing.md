@@ -25,9 +25,10 @@ npm run dev:server          # relay only, for native clients
 ./start-relay.command
 ```
 
-The relay URL clients must use is exactly `ws://localhost:8787/agent` (any other
-path is rejected with HTTP 400). To test against a relay you have deployed,
-use `wss://<your-relay-host>/agent` instead.
+The relay URL for a voice client is exactly `ws://localhost:8787/agent`. The relay
+also takes WebSockets at `/companion` and for telephony streams; it drops any
+other path. To test against a relay you have deployed, use
+`wss://<your-relay-host>/agent` instead.
 
 For the iOS client end-to-end, build and run it on a simulator as described in
 the [iOS guide](../ios/README.md), grant microphone access, point it at the relay,
@@ -47,7 +48,7 @@ npm test -- -t "rejects frames that are too short"
 npm run test:watch                # watch mode, reruns on change
 ```
 
-The current Vitest suite is 247 tests across 26 files and runs in a few seconds.
+The Vitest suite is in `tests/` (more than 350 test files). The test sets under `evals/` score the relay's word-reading separately; see [evals](evals.md).
 
 ---
 
@@ -753,7 +754,7 @@ npm run dev:server
 
 # 3. Connect a client at ws://localhost:8787/agent
 #    - web:        http://localhost:5173  (npm run dev:client)
-#    - iOS:        run-ios-simulator skill (build + install + drive)
+#    - iOS:        build and run on a simulator (ios/README.md)
 #    - Android:    Android Studio run against the same relay
 ```
 
@@ -771,25 +772,29 @@ What to confirm in one pass:
 
 ## Test matrix (all functions, one table)
 
-| #   | Function                     | Code                                          | Unit test                                              | Live layer                      |
-| --- | ---------------------------- | --------------------------------------------- | ------------------------------------------------------ | ------------------------------- |
-| 1   | Wake word "Max"              | `shared/wake.ts`                              | `tests/wake.test.ts`                                   | Doubao                          |
-| 2   | Language detection           | `shared/language.ts`                          | `tests/language.test.ts`                               | any                             |
-| 3   | Provider capabilities        | `shared/agent.ts`                             | `tests/agent.test.ts`                                  | any (inspect `session.started`) |
-| 4   | Session memory & safety      | `shared/session.ts`                           | `tests/session.test.ts`                                | mock + Doubao                   |
-| 5   | Ride intelligence            | `shared/ride.ts`                              | `tests/ride.test.ts`                                   | mock                            |
-| 6   | Weather risk                 | `server/weather.ts`                           | `tests/weather.test.ts`                                | any (location)                  |
-| 7   | ADAS hazard alerts           | `shared/adas.ts`, `server/hazard-injector.ts` | `tests/adas.test.ts`                                   | mock (auto); Doubao (ADAS)      |
-| 8   | Doubao frame protocol        | `server/providers/doubao.ts`                  | `tests/doubao-frame.test.ts`                           | Doubao                          |
-| 9   | Doubao voice & prompts       | `server/providers/doubao.ts`                  | `tests/doubao-voice.test.ts`                           | Doubao                          |
-| 10  | Relay auth & rate limit      | `server/auth.ts`                              | `tests/auth.test.ts`                                   | any (reconnect)                 |
-| 11  | WebSocket relay lifecycle    | `server/session-controller.ts`                | `tests/websocket.test.ts`                              | any                             |
-| 12  | Client event validation      | `server/session-controller.ts`                | `tests/websocket.test.ts`                              | any (raw `ws`)                  |
-| 13  | Audio packet metrics         | `shared/audio.ts`                             | `tests/audio.test.ts`                                  | web                             |
-| 14  | Per-tester statistics        | `server/metrics.ts`, `src/App.tsx`            | `tests/metrics.test.ts`, `tests/websocket.test.ts`     | web + `/health`                 |
-| 15  | Mock scenario cycling        | `server/providers/mock.ts`                    | `tests/adas.test.ts`, `tests/websocket.test.ts`        | mock                            |
-| 16  | Per-user conversation memory | `server/user-memory.ts`                       | `tests/user-memory.test.ts`, `tests/websocket.test.ts` | authenticated mock + Doubao     |
-| 17  | Production process lifecycle | `server/index.ts`                             | `tests/server-integration.test.ts`                     | health/readiness/auth/logout    |
+| #   | Function                          | Code                                                                         | Unit test                                                                                                       | Live layer                                      |
+| --- | --------------------------------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| 1   | Wake word "Max"                   | `shared/wake.ts`                                                             | `tests/wake.test.ts`                                                                                            | Doubao                                          |
+| 2   | Language detection                | `shared/language.ts`                                                         | `tests/language.test.ts`                                                                                        | any                                             |
+| 3   | Provider capabilities             | `shared/agent.ts`                                                            | `tests/agent.test.ts`                                                                                           | any (inspect `session.started`)                 |
+| 4   | Session memory & safety           | `shared/session.ts`                                                          | `tests/session.test.ts`                                                                                         | mock + Doubao                                   |
+| 5   | Ride intelligence                 | `shared/ride.ts`                                                             | `tests/ride.test.ts`                                                                                            | mock                                            |
+| 6   | Weather risk                      | `server/weather.ts`                                                          | `tests/weather.test.ts`                                                                                         | any (location)                                  |
+| 7   | ADAS hazard alerts                | `shared/adas.ts`, `server/hazard-injector.ts`                                | `tests/adas.test.ts`                                                                                            | mock (auto); Doubao (ADAS)                      |
+| 8   | Doubao frame protocol             | `server/providers/doubao.ts`                                                 | `tests/doubao-frame.test.ts`                                                                                    | Doubao                                          |
+| 9   | Doubao voice & prompts            | `server/providers/doubao.ts`                                                 | `tests/doubao-voice.test.ts`                                                                                    | Doubao                                          |
+| 10  | Relay auth & rate limit           | `server/auth.ts`                                                             | `tests/auth.test.ts`                                                                                            | any (reconnect)                                 |
+| 11  | WebSocket relay lifecycle         | `server/session-controller.ts`                                               | `tests/websocket.test.ts`                                                                                       | any                                             |
+| 12  | Client event validation           | `server/session-controller.ts`                                               | `tests/websocket.test.ts`                                                                                       | any (raw `ws`)                                  |
+| 13  | Audio packet metrics              | `shared/audio.ts`                                                            | `tests/audio.test.ts`                                                                                           | web                                             |
+| 14  | Per-tester statistics             | `server/metrics.ts`, `src/App.tsx`                                           | `tests/metrics.test.ts`, `tests/websocket.test.ts`                                                              | web + `/health`                                 |
+| 15  | Mock scenario cycling             | `server/providers/mock.ts`                                                   | `tests/adas.test.ts`, `tests/websocket.test.ts`                                                                 | mock                                            |
+| 16  | Per-user conversation memory      | `server/user-memory.ts`                                                      | `tests/user-memory.test.ts`, `tests/websocket.test.ts`                                                          | authenticated mock + Doubao                     |
+| 17  | Production process lifecycle      | `server/index.ts`                                                            | `tests/server-integration.test.ts`                                                                              | health/readiness/auth/logout                    |
+| 18  | Device actions and guards         | `server/device-actions.ts`, `server/device-claims.ts`                        | `tests/device-actions.test.ts`, `tests/device-claims.test.ts`, `tests/device-phrasings.test.ts`; `npm run eval` | phone app (torch, recording, music, navigation) |
+| 19  | Navigation phrasing, saved places | `server/device-actions.ts` (`planNavigation`), `server/navigation-health.ts` | `tests/device-phrasings.test.ts`, `tests/navigation-readiness.test.ts`, `tests/nav-fabrication.test.ts`         | phone app, Amap key                             |
+| 20  | Noise handling (Silero VAD)       | `server/silero-vad.ts`, `server/noise-suppression.ts`                        | `tests/vad.test.ts`, `tests/noise-suppression.test.ts`                                                          | `pipeline`, `local`, app demo                   |
+| 21  | WebRTC transport                  | `server/webrtc/gateway.ts`                                                   | `tests/webrtc-gateway.test.ts`, `tests/webrtc-integration.test.ts`                                              | web, iOS, Android (Voice connection)            |
 
 Run the whole unit suite at any time:
 
@@ -806,6 +811,8 @@ For the native clients, compile-check before relying on a run:
 ```bash
 # Android (Kotlin, full type-check)
 cd android && ./gradlew :app:compileDebugKotlin
-# iOS (needs Xcode; parse/type-check what the macOS SDK allows)
-swiftc -typecheck ios/MaxHelmet/Agent/*.swift   # see run-ios-simulator skill for a full build
+# iOS (needs Xcode and the CocoaPods bootstrap): build for the simulator, as in ios/README.md
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
+  xcodebuild -workspace ios/MaxHelmet.xcworkspace -scheme MaxHelmet \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build
 ```

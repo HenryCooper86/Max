@@ -155,6 +155,14 @@ afterEach(async () => {
   rmSync(sandbox, { recursive: true, force: true });
 });
 
+function currentBootId(): string {
+  try {
+    return readFileSync("/proc/sys/kernel/random/boot_id", "utf8");
+  } catch {
+    return "";
+  }
+}
+
 describe("rdk self-update.sh", () => {
   it("builds and activates a newer signed release when Max is idle", async () => {
     const url = await serve(publish({}));
@@ -468,7 +476,8 @@ describe("rdk self-update.sh", () => {
     const { root } = board(`MAX_UPDATES_URL=${url}\n`);
     mkdirSync(`${root}.activate.lock`);
     writeFileSync(join(`${root}.activate.lock`, "pid"), `${process.pid}\n`);
-    writeFileSync(join(`${root}.activate.lock`, "boot"), "");
+    // The lock is live only for this boot: the real boot id on Linux, none on macOS (as self-update.sh reads it).
+    writeFileSync(join(`${root}.activate.lock`, "boot"), currentBootId());
     let result = await run();
     expect(result.out).toContain("an activation is running");
     expect(requests).toEqual([]);

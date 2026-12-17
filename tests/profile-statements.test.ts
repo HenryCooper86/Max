@@ -906,3 +906,28 @@ describe("what the user says about themselves", () => {
     });
   });
 });
+
+describe("hostile input cannot stall the relay (CodeQL js/redos)", () => {
+  // Each string repeats a piece two overlapping patterns could split many ways; a backtracking
+  // regular expression would take exponential time on it. Every case must finish at once.
+  it.each([
+    ["我叫小明就行" + "了就行".repeat(60) + "!"],
+    ["我叫小明就好" + "了就好".repeat(60) + "!"],
+    ["我叫小明就可以" + "了就可以".repeat(45) + "!"],
+    ["u can " + "just u can ".repeat(40) + "!"],
+    ["you can " + "just you can ".repeat(35) + "call"]
+  ])("%#", (text) => {
+    const started = performance.now();
+    extractProfileStatements(text);
+    expect(performance.now() - started).toBeLessThan(250);
+  });
+
+  it("still strips every polite ending after a name", () => {
+    expect(brief("我叫小明就行了")).toEqual(["name=小明"]);
+    expect(brief("叫我小红就可以了吧")).toEqual(["name=小红"]);
+    expect(brief("我叫阿强了就行啦")).toEqual(["name=阿强"]);
+    expect(brief("you can just call me Sam")).toEqual(["name=Sam"]);
+    expect(brief("please just call me Sam")).toEqual(["name=Sam"]);
+    expect(brief("u can call me Sam")).toEqual(["name=Sam"]);
+  });
+});

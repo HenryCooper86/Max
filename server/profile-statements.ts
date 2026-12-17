@@ -242,9 +242,47 @@ const NOT_A_NAME_WORDS = new Set(
   ).split(" ")
 );
 
+// Polite endings after a name ("就行了", "吧"…), stripped as a run from the end. A regular expression of these
+// alternatives under `+` overlaps ("就行了" or "就行" + "了") and backtracks exponentially on hostile input, so
+// stripTrailingRun finds the same longest run in linear time.
+const NAME_TAIL_ZH = [
+  "就行了",
+  "就行",
+  "就好了",
+  "就好",
+  "就可以了",
+  "就可以",
+  "可以了",
+  "都行",
+  "都可以",
+  "也行",
+  "就是了",
+  "就这样",
+  "吧",
+  "啊",
+  "呀",
+  "哦",
+  "哈",
+  "啦",
+  "了",
+  "呢"
+];
+
+/** Removes the longest suffix of `text` made only of `pieces`, the way `(?:a|b|…)+$` would. */
+function stripTrailingRun(text: string, pieces: readonly string[]): string {
+  // ends[i] is true when text.slice(i) splits into pieces; the smallest such i (below length) starts the run.
+  const ends = new Array<boolean>(text.length + 1).fill(false);
+  ends[text.length] = true;
+  let start = text.length;
+  for (let i = text.length - 1; i >= 0; i--) {
+    ends[i] = pieces.some((piece) => ends[i + piece.length] === true && text.startsWith(piece, i));
+    if (ends[i]) start = i;
+  }
+  return text.slice(0, start);
+}
+
 function trimNameTail(raw: string): string {
-  return raw
-    .replace(/(?:就行了?|就好了?|就可以了?|可以了|都行|都可以|也行|就是了|就这样|吧|啊|呀|哦|哈|啦|了|呢)+$/u, "")
+  return stripTrailingRun(raw, NAME_TAIL_ZH)
     .replace(/(?:\s+(?:for short|please|thanks|thank you|if you like|if you want|ok|okay|for now|then))+$/iu, "")
     .replace(/[\s.,!！。]+$/u, "")
     .trim();
@@ -547,7 +585,9 @@ const RULES: Rule[] = [
     }
   },
   {
-    pattern: /^(?:(?:you|u) (?:can|may|could) (?:just )?|(?:please|just|pls) )*call me (.+)$/iu,
+    // "just" is its own alternative: an optional "just" after "you can" as well would overlap it and backtrack
+    // exponentially on "u can just u can just …".
+    pattern: /^(?:(?:you|u) (?:can|may|could) |(?:please|just|pls) )*call me (.+)$/iu,
     read: (match, said) => {
       const name = nameOf(match[1]!, { needsCapital: true });
       return name ? upsert(said, "name", name) : undefined;

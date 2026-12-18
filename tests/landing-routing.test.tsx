@@ -143,6 +143,21 @@ describe("landing page", () => {
     expect(html).toContain(`${REPOSITORY_URL}/tree/main/android`);
   });
 
+  it("gives updates over the air a section of their own, with the diagram and the write-up", () => {
+    const html = render(false);
+    const apps = html.indexOf('id="apps"');
+    const updates = html.indexOf('id="updates"');
+    // Right after the phone apps, where a reader of that section looks next.
+    expect(updates).toBeGreaterThan(apps);
+    expect(html.indexOf('id="studio"')).toBeGreaterThan(updates);
+    expect(html).toContain(">在线更新</h2>");
+    expect(html).toContain('<title id="ad-updates-title">应用在线更新</title>');
+    expect(html).toContain("头盔主板");
+    expect(html).toContain("TestFlight");
+    expect(html).toContain(`${REPOSITORY_URL}/blob/main/docs/updates.md`);
+    expect(html).toContain('href="/architecture#arch-updates"');
+  });
+
   it("plays the phone recordings in the language of the page, each with its still", () => {
     const recordings = (html: string) =>
       [...html.matchAll(/\/video\/(phone-[\w-]+\.(?:mp4|jpg))/g)].map(([, file]) => file!);

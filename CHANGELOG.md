@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Updates over the air are easy to find.** The homepage has its own "Updates over the air" section (linked from the
+  footer) with an animated diagram of how the Android app, the helmet board and the iPhone app get new builds. The
+  same diagram is on the architecture page, in the README and in its own section of
+  [the architecture doc](docs/architecture.md#app-updates-over-the-air).
 - **Chat replies are read aloud in Max's own voice.** The speaker button on a reply (web, iOS and Android) now plays it
   in the voice Max talks with in hands-free, made by the relay (`POST /auth/speech`), instead of the phone's or
   browser's own voice. On Android the old button said nothing at all. Where the relay cannot make that voice,

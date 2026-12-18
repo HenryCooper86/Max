@@ -130,6 +130,7 @@ function SiteFooter({ developer }: { developer?: string }) {
         <a href={APP_PATH}>{say("打开应用", "Open the app")}</a>
         <a href={BUILD_PATH}>{say("配置器", "Build yours")}</a>
         <a href={ARCHITECTURE_PATH}>{say("架构", "Architecture")}</a>
+        <a href="/#updates">{say("在线更新", "Updates over the air")}</a>
         <a href={PRICING_PATH}>{say("价格", "Pricing")}</a>
         <a href={CONSOLE_PATH}>{say("控制台", "Console")}</a>
         {REPOSITORY_URL ? (

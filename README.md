@@ -255,9 +255,20 @@ session core, so it behaves the same whichever model is plugged in.
 
 ![One spoken turn: listening, hearing, thinking, a tool call, speaking and barge-in, across the client, the relay and the model.](docs/architecture/turn.svg)
 
+### Updates over the air
+
+![App updates over the air: the relay holds the newest build of each app; the apps ask for it, check it before installing, and never go back a version.](docs/architecture/updates.svg)
+
+Riders don't reinstall a package for every change. The Android app and the helmet board fetch new builds from your relay
+and check them before installing: Android checks the hash and that the signing key is the installed app's own, and
+the board checks an Ed25519 signature. Android installs when the rider taps Install, never during a hands-free
+conversation; the board switches only after 10 idle minutes and rolls back a release that does not start. Apple does
+not let an iPhone app replace its own code, so iOS updates come through TestFlight and the app shows a notice.
+[App updates](docs/updates.md) covers how each app checks an update and how to publish one.
+
 [Architecture](docs/architecture.md) has the rest, animated: inside the relay, the audio path, the two transports, tools,
-what Max remembers, device actions and their guards, navigation, who may connect, phone calls and a production
-deployment, with sequence charts, every route, setting layer, data file and module, and where to change what. The
+what Max remembers, device actions and their guards, navigation, who may connect, phone calls, app updates and a
+production deployment, with sequence charts, every route, setting layer, data file and module, and where to change what. The
 website shows the diagrams in Chinese or English
 at [max.bionicloud.net/architecture](https://max.bionicloud.net/architecture).
 

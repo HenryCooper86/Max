@@ -147,6 +147,20 @@ const POINTS: Record<string, readonly Text[]> = {
       "Photos, video, music, calls and messages use the same device.command."
     ]
   ],
+  updates: [
+    [
+      "骑手不用每次都重新装包：Android 应用和头盔主板从你自己的中继拿新版本，iPhone 走 TestFlight。",
+      "Riders don't reinstall a package for every change: the Android app and the helmet board get new builds from your own relay, and the iPhone through TestFlight."
+    ],
+    [
+      "安装前先核对：Android 核对哈希和签名密钥，主板核对 Ed25519 签名。版本号只升不降，没法借更新降级。",
+      "Everything is checked before it installs: Android checks the hash and the signing key, the board an Ed25519 signature. Build numbers only go up, so an update can't downgrade."
+    ],
+    [
+      "不打断骑行：免提对话中 Android 不安装，主板等头盔空闲 10 分钟才切换，新版本起不来就退回。",
+      "Never mid-ride: Android won't install during a hands-free conversation, and the board waits for 10 idle minutes and rolls back a release that doesn't start."
+    ]
+  ],
   deploy: [
     ["/health 和 /ready 给负载均衡器和监控用。", "/health and /ready are for load balancers and monitoring."],
     ["所有数据都在一个目录里：备份它就够了。", "All the data lives in one folder: back that up."],

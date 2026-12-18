@@ -33,13 +33,14 @@ are out of date. The sequence charts and flowcharts are Mermaid, which GitHub dr
 19. [Phone calls](#phone-calls)
 20. [Studio and Max Cloud](#studio-and-max-cloud)
 21. [The clients](#the-clients)
-22. [The protocol and generated code](#the-protocol-and-generated-code)
-23. [Data and storage](#data-and-storage)
-24. [Monitoring](#monitoring)
-25. [In production](#in-production)
-26. [Build, test and release](#build-test-and-release)
-27. [Where it lives in the repository](#where-it-lives-in-the-repository)
-28. [Where to change what](#where-to-change-what)
+22. [App updates over the air](#app-updates-over-the-air)
+23. [The protocol and generated code](#the-protocol-and-generated-code)
+24. [Data and storage](#data-and-storage)
+25. [Monitoring](#monitoring)
+26. [In production](#in-production)
+27. [Build, test and release](#build-test-and-release)
+28. [Where it lives in the repository](#where-it-lives-in-the-repository)
+29. [Where to change what](#where-to-change-what)
 
 ## The system at a glance
 
@@ -48,18 +49,19 @@ are out of date. The sequence charts and flowcharts are Mermaid, which GitHub dr
 Max has one server, the **relay**, and many clients. Every client speaks the same protocol to the relay; the relay holds
 every key and talks to the voice model, your tools and your data.
 
-| Part                   | What it is                                                                                    | Language                | Where                                                                                   |
-| ---------------------- | --------------------------------------------------------------------------------------------- | ----------------------- | --------------------------------------------------------------------------------------- |
-| Relay                  | One Node.js process: HTTP API, the `/agent` session socket, the session core, tools, Cloud    | TypeScript              | [`server/`](../server/)                                                                 |
-| Shared code            | Protocol types, wake-word rules, profile types, testing catalogue, used by relay and clients  | TypeScript              | [`shared/`](../shared/)                                                                 |
-| Protocol schema        | The one JSON Schema every client is checked against                                           | JSON Schema             | [`protocol/`](../protocol/)                                                             |
-| Website and web app    | Public site, the signed-in app (`/app`) and the Max Cloud console (`/console`)                | React                   | [`src/`](../src/)                                                                       |
-| Web SDK                | `max-voice-agent` on npm: `VoiceAgent`, the `<voice-agent>` widget, a React hook              | TypeScript              | [`sdk/`](../sdk/)                                                                       |
-| iOS app                | The helmet's phone app                                                                        | Swift, SwiftUI          | [`ios/`](../ios/)                                                                       |
-| Android app            | The same app for Android                                                                      | Kotlin, Compose         | [`android/`](../android/)                                                               |
-| Helmet board           | Voice client, echo canceller, cameras and hazard detection on an RDK X5                       | TypeScript, C++, Python | [`rdk/`](../rdk/)                                                                       |
-| Max Speech             | Optional local speech server: turn-taking, speech-to-text, text-to-speech, custom voices      | Python                  | [`speech-server/`](../speech-server/)                                                   |
-| Examples and templates | Python and ESP32 device clients, a web embed, three ready-made agents, `npm create max-agent` | Mixed                   | [`examples/`](../examples/), [`templates/`](../templates/), [`packages/`](../packages/) |
+| Part                   | What it is                                                                                                                 | Language                | Where                                                                                                                                             |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Relay                  | One Node.js process: HTTP API, the `/agent` session socket, the session core, tools, Cloud                                 | TypeScript              | [`server/`](../server/)                                                                                                                           |
+| Shared code            | Protocol types, wake-word rules, profile types, testing catalogue, used by relay and clients                               | TypeScript              | [`shared/`](../shared/)                                                                                                                           |
+| Protocol schema        | The one JSON Schema every client is checked against                                                                        | JSON Schema             | [`protocol/`](../protocol/)                                                                                                                       |
+| Website and web app    | Public site, the signed-in app (`/app`) and the Max Cloud console (`/console`)                                             | React                   | [`src/`](../src/)                                                                                                                                 |
+| Web SDK                | `max-voice-agent` on npm: `VoiceAgent`, the `<voice-agent>` widget, a React hook                                           | TypeScript              | [`sdk/`](../sdk/)                                                                                                                                 |
+| iOS app                | The helmet's phone app                                                                                                     | Swift, SwiftUI          | [`ios/`](../ios/)                                                                                                                                 |
+| Android app            | The same app for Android                                                                                                   | Kotlin, Compose         | [`android/`](../android/)                                                                                                                         |
+| Helmet board           | Voice client, echo canceller, cameras and hazard detection on an RDK X5                                                    | TypeScript, C++, Python | [`rdk/`](../rdk/)                                                                                                                                 |
+| Max Speech             | Optional local speech server: turn-taking, speech-to-text, text-to-speech, custom voices                                   | Python                  | [`speech-server/`](../speech-server/)                                                                                                             |
+| App updates            | New Android and helmet board builds that the apps fetch from the relay and check before installing; iOS through TestFlight | TypeScript, Bash        | [`server/app-updates.ts`](../server/app-updates.ts), [`scripts/publish-app-updates.ts`](../scripts/publish-app-updates.ts), [updates](updates.md) |
+| Examples and templates | Python and ESP32 device clients, a web embed, three ready-made agents, `npm create max-agent`                              | Mixed                   | [`examples/`](../examples/), [`templates/`](../templates/), [`packages/`](../packages/)                                                           |
 
 ## Design rules
 
@@ -926,10 +928,12 @@ over mDNS confirmed by voice). See [the helmet](max-helmet.md) and [the RDK READ
 - [`templates/`](../templates/): a receptionist, a store-support agent and a smart-home agent, each with tools and
   tests; `npm create max-agent` ([`packages/create-max-agent/`](../packages/create-max-agent/)) sets one up.
 
-### App updates
+## App updates over the air
 
-The Android app and the helmet board update themselves from the relay; iOS updates through TestFlight and shows a
-notice. `server/app-updates.ts` serves each platform's `manifest.json` and the files it names from `UPDATES_DIR`
+![The relay holds the newest build of each app; the apps ask for it, check it before installing, and never go back a version.](architecture/updates.svg)
+
+Riders do not reinstall a package for every change. The Android app and the helmet board update themselves from the
+relay; iOS updates through TestFlight and shows a notice. `server/app-updates.ts` serves each platform's `manifest.json` and the files it names from `UPDATES_DIR`
 (default `~/.max-relay/updates`), and `npm run publish:updates` puts them there from the maintainer's Mac.
 
 - **Android** downloads the APK and installs it once the rider taps Install, after it has checked the size, the

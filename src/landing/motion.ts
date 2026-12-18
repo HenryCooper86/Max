@@ -89,6 +89,7 @@ export function useOnScreen(target: RefObject<Element | null>, margin = "0px", i
 /** What the bird does beside each part of the page. */
 const SECTION_MOODS: Record<string, MascotMood> = {
   demo: "listening",
+  updates: "ready",
   devices: "ready",
   backends: "speaking",
   speech: "listening",

@@ -216,7 +216,13 @@ const agent = new VoiceAgent({
 
 ![一个说话轮次：聆听、听到、思考、工具调用、说话和打断，跨越客户端、中继和模型。](docs/architecture/turn.svg)
 
-[架构文档](docs/architecture.md)有其余部分，带动画：中继内部、声音的路径、两种传输方式、工具、Max 记得什么、设备动作和对回复的检查、导航、谁可以连接、电话和生产部署，配有时序图，并列出每个路由、配置层、数据文件和模块，以及改什么该从哪里入手。网站用中文或英文展示它们：[max.bionicloud.net/architecture](https://max.bionicloud.net/architecture)。
+### 在线更新
+
+![应用在线更新：中继保存每个应用的最新版本；应用自己来问，先核对再安装，版本号只升不降。](docs/architecture/updates.svg)
+
+骑手不用每次都重新装包。Android 应用和头盔主板从你的中继拿新版本，安装前先核对：Android 核对哈希，并确认签名密钥与已安装的应用相同；主板核对 Ed25519 签名。Android 在骑手点“安装”后才装，免提对话中不会安装；主板空闲 10 分钟后才切换，新版本起不来就退回。苹果不允许 iPhone 应用替换自己的代码，所以 iOS 通过 TestFlight 更新，应用会显示提示。[应用更新](docs/updates.md)说明每个应用怎么核对更新、怎么发布更新。
+
+[架构文档](docs/architecture.md)有其余部分，带动画：中继内部、声音的路径、两种传输方式、工具、Max 记得什么、设备动作和对回复的检查、导航、谁可以连接、电话、应用更新和生产部署，配有时序图，并列出每个路由、配置层、数据文件和模块，以及改什么该从哪里入手。网站用中文或英文展示它们：[max.bionicloud.net/architecture](https://max.bionicloud.net/architecture)。
 
 ## 打造你自己的助手
 

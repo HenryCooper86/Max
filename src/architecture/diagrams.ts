@@ -1529,6 +1529,142 @@ const deploy: Diagram = {
   ]
 };
 
+/* ------------------------------------------------------------------- updates */
+
+const UPDATE_STEPS: Text[] = [
+  [
+    "1  GitHub Actions 构建 Android 安装包，用只存在 GitHub 里的发布密钥签名",
+    "1  GitHub Actions builds the Android APK and signs it with the release key, which never leaves GitHub"
+  ],
+  [
+    "2  维护者的 Mac 核对它，给头盔主板的版本签名，再一起上传到中继",
+    "2  The maintainer's Mac checks it, signs the board release, and uploads both to the relay"
+  ],
+  [
+    "3  每个应用启动时和每六小时问一次中继：有没有更新的版本？",
+    "3  Each app asks the relay at start and every six hours: is there a newer build?"
+  ],
+  [
+    "4  Android 核对大小、SHA-256 和签名密钥，骑手点“安装”后才装",
+    "4  Android checks the size, SHA-256 and signing key, and installs when the rider taps Install"
+  ],
+  [
+    "5  头盔主板核对 Ed25519 签名，空闲 10 分钟后才切换，失败就退回",
+    "5  The board checks the Ed25519 signature, switches after 10 idle minutes, and rolls back a failure"
+  ],
+  [
+    "6  iPhone 不能替换自己的代码：它提示新版本已在 TestFlight 上",
+    "6  An iPhone app cannot replace its own code: it says the new build is on TestFlight"
+  ]
+];
+
+const updates: Diagram = {
+  id: "updates",
+  width: 960,
+  height: 560,
+  title: ["应用在线更新", "App updates over the air"],
+  summary: [
+    "中继保存每个应用的最新版本；应用自己来问，先核对再安装，版本号只升不降。",
+    "The relay holds the newest build of each app; the apps ask for it, check it before installing, and never go back a version."
+  ],
+  nodes: [
+    {
+      x: 20,
+      y: 40,
+      w: 220,
+      h: 120,
+      title: ["维护者的 Mac", "Maintainer's Mac"],
+      lines: [
+        ["npm run publish:updates", "npm run publish:updates"],
+        ["给主板版本签名", "Signs the board release"],
+        ["通过 SSH 上传", "Uploads over SSH"]
+      ],
+      tone: "plain"
+    },
+    {
+      x: 20,
+      y: 220,
+      w: 220,
+      h: 96,
+      title: ["GitHub Actions", "GitHub Actions"],
+      lines: [
+        ["构建 Android 安装包", "Builds the Android APK"],
+        ["用发布密钥签名", "Signs it with the release key"]
+      ],
+      tone: "plain"
+    },
+    {
+      x: 360,
+      y: 60,
+      w: 240,
+      h: 280,
+      title: ["中继", "Relay"],
+      lines: [
+        ["/updates/<平台>/", "/updates/<platform>/"],
+        ["每个应用一个 manifest.json", "A manifest.json per app"],
+        ["只读，公开", "Public and read-only"],
+        ["保留最新的三个版本", "Keeps the three newest"]
+      ],
+      tone: "accent"
+    },
+    {
+      x: 720,
+      y: 20,
+      w: 220,
+      h: 120,
+      title: ["Android 应用", "Android app"],
+      lines: [
+        ["核对大小和 SHA-256", "Checks size and SHA-256"],
+        ["签名密钥必须相同", "Same signing key only"],
+        ["骑手点“安装”", "The rider taps Install"]
+      ],
+      tone: "user"
+    },
+    {
+      x: 720,
+      y: 156,
+      w: 220,
+      h: 120,
+      title: ["头盔主板", "Helmet board"],
+      lines: [
+        ["清单带 Ed25519 签名", "Ed25519-signed manifest"],
+        ["空闲时才切换", "Switches only when idle"],
+        ["启动失败就退回", "Rolls back a failure"]
+      ],
+      tone: "user"
+    },
+    {
+      x: 720,
+      y: 292,
+      w: 220,
+      h: 96,
+      title: ["iPhone 应用", "iPhone app"],
+      lines: [
+        ["显示新版本提示", "Shows a notice"],
+        ["通过 TestFlight 更新", "Updates through TestFlight"]
+      ],
+      tone: "user"
+    }
+  ],
+  flows: [
+    { d: down(130, 220, 160), tone: "ok", step: 0 },
+    { d: across(240, 110, 360), tone: "ok", step: 1 },
+    { d: across(720, 92, 600), tone: "user", step: 2 },
+    { d: across(720, 200, 600), tone: "user", step: 2 },
+    { d: across(720, 312, 600), tone: "user", step: 2 },
+    { d: across(600, 120, 720), tone: "ok", step: 3 },
+    { d: across(600, 236, 720), tone: "ok", step: 4 },
+    { d: across(600, 334, 720), tone: "plain", step: 5 }
+  ],
+  notes: UPDATE_STEPS.map((text, index) => ({ x: 36, y: 424 + index * 22, text, step: index })),
+  legend: [
+    { tone: "ok", text: ["签好名的版本", "Signed builds"] },
+    { tone: "user", text: ["应用来问有没有新版本", "Apps asking for a newer build"] },
+    { tone: "plain", text: ["只是提示", "Only a notice"] }
+  ],
+  steps: { count: UPDATE_STEPS.length, seconds: 2.4 }
+};
+
 /** Every diagram, in the order the page and the docs show them. */
 export const DIAGRAMS: readonly Diagram[] = [
   overview,
@@ -1542,5 +1678,6 @@ export const DIAGRAMS: readonly Diagram[] = [
   navigation,
   access,
   calls,
+  updates,
   deploy
 ];

@@ -18,6 +18,7 @@ import { CopyButton } from "./CopyButton";
 import { demoOffer, DemoStage, type DemoOffer } from "./DemoStage";
 import { PhoneAppsSection } from "./PhoneAppsSection";
 import { StudioSection } from "./StudioSection";
+import { UpdatesSection } from "./UpdatesSection";
 import { VoiceStage } from "./VoiceStage";
 import { Mascot, mascotMoodFor } from "../components/Mascot";
 import { useScriptedDemo } from "../lib/scripted-demo";
@@ -468,6 +469,7 @@ export function LandingPage({ signedIn, health = null }: { signedIn: boolean; he
       )}
       <Demo offer={demoOffer(health)} />
       <PhoneAppsSection />
+      <UpdatesSection />
       <StudioSection />
       <Devices />
       <Backends />

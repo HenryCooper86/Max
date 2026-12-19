@@ -6,6 +6,12 @@
 
 iOS 客户端使用 Swift 和 SwiftUI，与网页及 Android 使用相同的 `/agent` 中继协议。App 实现原生音频路由、后台音频、定位、拍摄、音乐、导航和 RDK 头盔配对；豆包与高德 Web 服务凭据留在中继端。
 
+<p align="center">
+  <a href="https://max.bionicloud.net/video/phone-ios-zh.mp4"><img src="../public/video/phone-ios-zh.jpg" width="250" alt="免提骑行中的 iPhone 应用：语音显示，以及聊天里的一句提问和回答。" /></a>
+  <a href="https://max.bionicloud.net/video/phone-templates-zh.mp4"><img src="../public/video/phone-templates-zh.jpg" width="250" alt="iPhone 应用的设置页，列出十套设计模板。" /></a>
+  <br /><sub>引导演示骑行（聊天已打开），以及设置里的设计模板。点开图片可看录屏。</sub>
+</p>
+
 ## 环境要求
 
 - Xcode 16 或更新版本；iOS 17 或更新版本的模拟器或设备。

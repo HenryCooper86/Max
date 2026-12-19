@@ -7,6 +7,12 @@ same `/agent` relay protocol as the web HUD and the Android app, so the Node ser
 integration, weather, and ride intelligence all work unchanged — this app replaces only the
 client side.
 
+<p align="center">
+  <a href="https://max.bionicloud.net/video/phone-ios-en.mp4"><img src="../public/video/phone-ios-en.jpg" width="250" alt="The iPhone app during a hands-free ride: the voice display, and Chat with a spoken question and its answer." /></a>
+  <a href="https://max.bionicloud.net/video/phone-templates-en.mp4"><img src="../public/video/phone-templates-en.jpg" width="250" alt="The iPhone app's Settings with the list of ten design templates." /></a>
+  <br /><sub>The guided demo ride with Chat open, and the design templates in Settings. Each picture opens its recording.</sub>
+</p>
+
 ```text
 iPhone (this app)                       Mac / test server
 ┌─────────────────────────┐            ┌──────────────────────┐

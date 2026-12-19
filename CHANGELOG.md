@@ -27,6 +27,10 @@
   speaker and copy buttons appeared under the first words, and the website took the next message while the last was
   still being answered. A reply cut short (stopped, or typed or spoken over) now ends with its words as shown,
   marked final, so no caption is left waiting for more.
+- **The README on GitHub shows the product.** A new "See it" section has the iPhone and Android apps, the design
+  templates, the widget in the example shop, the web app and the Studio, in the English and the Chinese README; the
+  phone and Studio pictures open their recordings. The iOS and Android READMEs and the Chat guide show the phone apps
+  too, and the English README now links to the Chinese one.
 - **The phone recordings on the homepage show Chat as it is now.** The iPhone and Android recordings of the guided demo
   ride, in both languages, were made again with the current apps, so they show the copy button under each reply and
   the hummingbird on the send button. For this the iOS recording aid (`--debug-demo-ride`, Debug builds only) now

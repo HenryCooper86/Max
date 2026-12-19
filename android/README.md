@@ -7,6 +7,11 @@ It speaks the same `/agent` relay protocol as the web HUD, so the Node server, D
 integration, weather, and ride intelligence all work unchanged — this app replaces only the
 browser side.
 
+<p align="center">
+  <a href="https://max.bionicloud.net/video/phone-android-en.mp4"><img src="../public/video/phone-android-en.jpg" width="250" alt="The Android app during a hands-free ride: the voice display, and Chat with a spoken question and its answer." /></a>
+  <br /><sub>The guided demo ride with Chat open, in the Android Emulator. The picture opens the recording.</sub>
+</p>
+
 ```text
 Phone (this app)                        Mac / test server
 ┌─────────────────────────┐            ┌──────────────────────┐

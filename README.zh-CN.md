@@ -26,6 +26,56 @@ Max 是一套开源工具包，帮你把能说会听的 AI 智能体放进自己
 - **自己的外观。** 十套设计模板和十种语音显示，或者用你自己的颜色和标志。应用、组件和 Cloud 控制台的“测试”标签页用语音显示（Visor）展示正在连接、聆听、思考和说话，而不是写状态文字；屏幕阅读器仍会读出每个状态。
 - **无需密钥即可试用。** 免密钥的演示后端可以跑通完整流程（包括工具调用），不必先注册任何服务。
 
+## 看看效果
+
+每张图都是产品现在的样子。点开手机和 Studio 的图片，可以看它所出自的录屏。
+
+### 手机上
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="33%">
+      <a href="https://max.bionicloud.net/video/phone-ios-zh.mp4"><img src="public/video/phone-ios-zh.jpg" width="230" alt="免提骑行中的 iPhone 应用：语音显示，以及聊天里的一句提问和回答。" /></a>
+      <br /><b>iPhone</b><br /><sub>引导演示骑行，聊天已打开，录自 iOS 模拟器</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <a href="https://max.bionicloud.net/video/phone-android-zh.mp4"><img src="public/video/phone-android-zh.jpg" width="230" alt="同一段骑行中的 Android 应用，聊天已打开。" /></a>
+      <br /><b>Android</b><br /><sub>同一段骑行，录自 Android 模拟器</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <a href="https://max.bionicloud.net/video/phone-templates-zh.mp4"><img src="public/video/phone-templates-zh.jpg" width="230" alt="iPhone 应用的设置页，列出十套设计模板。" /></a>
+      <br /><b>设计模板</b><br /><sub>十套外观，在应用的设置里切换</sub>
+    </td>
+  </tr>
+</table>
+
+### 在你自己的页面里
+
+[![打开语音组件的示例商店：助手的问候、一次订单查询及其结果，以及被页面标出的夹克。](docs/screenshots/widget.jpg)](examples/web-embed/README.md)
+
+这是[快速开始](#手动用示例商店)里的示例商店，语音组件已打开，使用免密钥的演示后端（它接受打字输入的工具调用）。中继通过带签名的 webhook 向商店后端查询订单 A-1042，页面里的工具标出了那件夹克。
+
+### Web 应用
+
+[![Web 应用：带蜂鸟的语音显示、问候语，以及聊天、设置和免提按钮。](docs/screenshots/web-app-zh.jpg)](https://max.bionicloud.net/app)
+
+中继在 `/app` 提供自己的 Web 应用，这里是默认的头盔助手：语音显示（Visor）、聊天、设置和免提。它和手机应用使用同一套模板、语音显示和语言。
+
+### Studio
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="50%">
+      <a href="https://max.bionicloud.net/video/studio-test-zh.mp4"><img src="public/video/studio-test-zh.jpg" width="380" alt="Studio 测试页：语音显示、访客询问订单在哪里、工具调用和助手的回答。" /></a>
+      <br /><b>测试你的助手</b><br /><sub>一句提问、一次订单查询和回答。模型和查询为模拟</sub>
+    </td>
+    <td align="center" valign="top" width="50%">
+      <a href="https://max.bionicloud.net/video/studio-design-zh.mp4"><img src="public/video/studio-design-zh.jpg" width="380" alt="Studio 声音设计页：声音描述、示例文本和可试听的候选声音。" /></a>
+      <br /><b>设计声音</b><br /><sub>描述想要的声音，从三个候选里选一个，由 Max Speech 生成</sub>
+    </td>
+  </tr>
+</table>
+
 ## 快速开始
 
 需要 Node.js 22.13 或更新版本。

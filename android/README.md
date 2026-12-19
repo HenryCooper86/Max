@@ -254,6 +254,23 @@ JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" ./gradle
 
 The emulator forwards the host Mac's microphone, so the full voice loop is testable.
 
+To record the guided demo ride for the homepage (`public/video/phone-android-zh.mp4` and `phone-android-en.mp4`), run
+the relay with `VOICE_PROVIDER=mock` and no `AMAP_API_KEY`, so the ride uses the built-in demo route, and use a
+phone-sized emulator. The **Guided tour** switch is under **Settings › Demo scenarios**, and it appears only once the
+app knows the backend is the scripted one, so start hands-free once first. Then end hands-free, set the scenario back to
+**Commute**, clear the chat and close Chat. Start the recording, tap the visor and open Chat: the card is brought whole
+into view as it opens. The ride asks to navigate twice in its first seconds; tap **Cancel** on each "Confirm
+destination" card so that Chat stays in view.
+
+```bash
+adb shell settings put global sysui_demo_allowed 1
+adb shell am broadcast -a com.android.systemui.demo -e command clock -e hhmm 0941
+adb shell screenrecord --time-limit 86 /sdcard/ride.mp4
+```
+
+Each recording is made in both languages (**Settings › 语言 / Language**), cut to 71 seconds from the moment Chat is
+open, and scaled to 540 pixels wide at 24 frames a second, as the iOS ones are (see [the iOS README](../ios/README.md)).
+
 ## Core mobile features
 
 - Tap the helmet to start/stop the voice session, matching iOS. Mute remains a separate utility action.

@@ -222,9 +222,11 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer /usr/bin/xcrun simctl l
 
 The simulator can connect to the Mac relay at `ws://localhost:8787/agent`.
 
-To record the guided demo ride without tapping (Debug builds only, relay on `VOICE_PROVIDER=mock`),
-give the simulator a location and launch with `--debug-demo-ride`, which opens Chat and turns on the
-guided tour and starts hands-free. `--debug-language zh|en` picks the app language, and the scripted
+To record the guided demo ride without tapping (Debug builds only, relay on `VOICE_PROVIDER=mock`
+with no `AMAP_API_KEY`, so the route is the built-in demo one), give the simulator a location and
+launch with `--debug-demo-ride`, which opens Chat and turns on the guided tour and starts
+hands-free. It also declines each "Confirm destination" card after a moment, as nobody is there to
+answer it, so Chat stays in view. `--debug-language zh|en` picks the app language, and the scripted
 ride follows it. The homepage shows each recording in the language of the page, so make both:
 `public/video/phone-ios-zh.mp4` and `phone-ios-en.mp4` were made this way. `phone-templates-zh.mp4`
 and `phone-templates-en.mp4` are the same build launched with `--debug-language` alone, then taken

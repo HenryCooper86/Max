@@ -61,6 +61,17 @@ struct MaxHelmetApp: App {
                     }
                 }
                 .onChange(of: hudCast.active) { _, _ in updateIdleTimer() }
+                // Recording aid, with `--debug-demo-ride`: the scripted ride asks to navigate and nobody is there
+                // to answer, so a destination waiting to be confirmed is declined after a moment. The card goes,
+                // and Chat stays in view.
+                .onChange(of: session.state.guidance?.confirmationID) { _, id in
+                    #if DEBUG
+                    guard let id, ProcessInfo.processInfo.arguments.contains("--debug-demo-ride") else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        session.confirmNavigation(id: id, accepted: false)
+                    }
+                    #endif
+                }
                 .onChange(of: session.state.handsFree) { _, _ in updateIdleTimer() }
         }
     }

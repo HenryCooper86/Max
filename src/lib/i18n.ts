@@ -546,15 +546,36 @@ export function backendMissingKey(backend: { local?: boolean }): "settings.needs
   return backend.local ? "settings.needsSetup" : "settings.needsKey";
 }
 
+/** The languages the browser says its user reads, the first the most wanted; none where there is no browser. */
+function browserLanguages(): readonly string[] {
+  if (typeof navigator === "undefined") return [];
+  if (Array.isArray(navigator.languages) && navigator.languages.length > 0) return navigator.languages;
+  return typeof navigator.language === "string" && navigator.language ? [navigator.language] : [];
+}
+
+/**
+ * The language of someone who has not chosen one: their system's, as in the phone apps. Chinese when the
+ * language they want most is Chinese, English when it is any other, and the page's own default where the
+ * browser names none.
+ */
+export function systemLanguage(preferred: readonly string[] = browserLanguages()): Language {
+  const first = preferred[0]?.trim().toLowerCase();
+  if (!first) return DEFAULT_LANGUAGE;
+  return first === "zh" || first.startsWith("zh-") || first.startsWith("zh_") ? "zh-CN" : "en-US";
+}
+
+/** The language chosen with the toggle; the system's until one has been (see systemLanguage). */
 export function readStoredLanguage(
-  storage: Storage | undefined = typeof window === "undefined" ? undefined : window.localStorage
+  storage: Storage | undefined = typeof window === "undefined" ? undefined : window.localStorage,
+  preferred?: readonly string[]
 ): Language {
   try {
     const value = storage?.getItem(LANGUAGE_STORAGE_KEY);
-    return value === "en-US" || value === "zh-CN" ? value : DEFAULT_LANGUAGE;
+    if (value === "en-US" || value === "zh-CN") return value;
   } catch {
-    return DEFAULT_LANGUAGE;
+    // Storage that cannot be read holds no choice.
   }
+  return systemLanguage(preferred);
 }
 
 export function createTranslator(language: Language): Translator {

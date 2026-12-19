@@ -91,7 +91,8 @@ beforeEach(() => {
     clearInterval
   });
   vi.stubGlobal("document", { hidden: false, addEventListener: () => {}, removeEventListener: () => {} });
-  vi.stubGlobal("navigator", { language: "en-US" });
+  // Nobody has chosen a language here (the storage is empty): the browser's is used, and it is a Chinese one.
+  vi.stubGlobal("navigator", { language: "zh-CN" });
   vi.stubGlobal("WebSocket", Socket);
   vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ provider: "mock", capabilities: {} })));
 });
@@ -128,6 +129,29 @@ describe("the assistant answers in the app's language", () => {
     // Choosing the language it already has does not restart.
     await act(async () => setLanguage("en-US"));
     expect(Socket.instances).toHaveLength(2);
+  });
+
+  it("starts in the browser's language when none was chosen, in the voice session and in the text chat", async () => {
+    vi.stubGlobal("navigator", { languages: ["en-GB", "zh-CN"], language: "en-GB" });
+    await act(async () => {
+      renderer = create(
+        <LanguageProvider>
+          <Harness />
+        </LanguageProvider>
+      );
+    });
+    await act(async () => {
+      await agent.startMic();
+    });
+    expect(starts()[0]).toMatchObject({ language: "en" });
+    await act(async () => agent.stopMic());
+    await act(async () => agent.disconnect());
+    Socket.instances = [];
+    await act(async () => {
+      agent.sendChat("hello");
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(starts().at(-1)).toMatchObject({ modality: "text", language: "en" });
   });
 
   it("does not open a session just because the language changed", async () => {

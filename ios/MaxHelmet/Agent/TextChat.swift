@@ -91,3 +91,104 @@ func buildTextInputEvent(_ text: String) -> String {
     guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return "{}" }
     return String(data: data, encoding: .utf8) ?? "{}"
 }
+
+/// `reply.stop`: the relay cuts the reply in progress (or the tools it waits for), then sends the final
+/// transcript of what showed and `status` `ready`. Sent only to a relay whose session has `replyStop`.
+let replyStopEvent = #"{"type":"\#(ClientEventTypes.replyStop)"}"#
+
+// MARK: - the Return key
+
+/// What an edit of the composer's text does. A vertical text field takes the software keyboard's Return as a
+/// typed "\n" and never calls `onSubmit`, so one newline typed on its own, with nothing else changed, sends:
+/// `text` is the words without it. A newline that comes with other text (pasted), or one asked for with
+/// Shift+Return on a hardware keyboard (`newlineAsked`), stays. An input method that confirms a candidate
+/// with Return types the candidate, not "\n", so composing Chinese never sends.
+struct ComposerEdit: Equatable {
+    let send: Bool
+    let text: String
+}
+
+func composerEdit(old: String, new: String, newlineAsked: Bool) -> ComposerEdit {
+    let kept = ComposerEdit(send: false, text: new)
+    guard !newlineAsked, new.count == old.count + 1 else { return kept }
+    // The one character that is new: the first place the two differ.
+    let same = zip(old, new).prefix { $0 == $1 }.count
+    let index = new.index(new.startIndex, offsetBy: same)
+    guard new[index].isNewline else { return kept }
+    var without = new
+    without.remove(at: index)
+    return without == old ? ComposerEdit(send: true, text: old) : kept
+}
+
+// MARK: - day separators
+
+/// Which day a chat message belongs to, as the separator above it names it.
+enum ChatDay: Equatable {
+    case today, yesterday
+    /// Any other day (any moment of it).
+    case date(Date)
+}
+
+/// The separator each message gets, in order (nil: none). A message gets one when its calendar day
+/// differs from the previous message's; the first gets one only when it is not from today.
+func chatDaySeparators(_ times: [Date], now: Date, calendar: Calendar) -> [ChatDay?] {
+    func day(_ date: Date) -> ChatDay {
+        if calendar.isDate(date, inSameDayAs: now) { return .today }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return .yesterday }
+        return .date(date)
+    }
+    var result: [ChatDay?] = []
+    for (index, time) in times.enumerated() {
+        let shown = day(time)
+        if index == 0 {
+            result.append(shown == .today ? nil : shown)
+        } else {
+            result.append(calendar.isDate(time, inSameDayAs: times[index - 1]) ? nil : shown)
+        }
+    }
+    return result
+}
+
+/// "Today", "Yesterday", "Dec 17" / "12月17日", or with the year when it is not this one.
+func chatDayLabel(_ day: ChatDay, now: Date, calendar: Calendar, language: AppLanguage) -> String {
+    switch day {
+    case .today: return L("chat.day.today", in: language)
+    case .yesterday: return L("chat.day.yesterday", in: language)
+    case .date(let date):
+        let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        switch language {
+        case .zh: formatter.dateFormat = sameYear ? "M月d日" : "yyyy年M月d日"
+        case .en: formatter.dateFormat = sameYear ? "MMM d" : "MMM d, yyyy"
+        }
+        return formatter.string(from: date)
+    }
+}
+
+// MARK: - composer helpers
+
+/// The draft counter shows from 90% of the limit (same UTF-16 units the clamp counts).
+func textInputCounterVisible(units: Int) -> Bool {
+    units * 10 >= textInputMaxUTF16Units * 9
+}
+
+/// Localization keys of the empty Chat card's suggestions.
+func chatSuggestionKeys(helmet: Bool) -> [String] {
+    helmet
+        ? ["chat.suggest.what", "chat.suggest.weather", "chat.suggest.ride"]
+        : ["chat.suggest.what", "chat.suggest.about"]
+}
+
+/// Suggestions send a message, so they show only where the composer can.
+func chatSuggestionsAvailable(composer: ComposerMode, locked: Bool, gateClosed: Bool) -> Bool {
+    composer.isEnabled && !locked && !gateClosed
+}
+
+/// What the rider has typed and not sent. It lives on the view model, not in the composer, so closing
+/// the Chat card keeps it; a separate object so each keystroke redraws only the composer.
+final class ChatDraft: ObservableObject {
+    @Published var text = ""
+}

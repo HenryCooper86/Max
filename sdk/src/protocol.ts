@@ -64,6 +64,8 @@ export type AgentCapabilities = {
   tools?: boolean;
   /** The relay accepts typed input via `text.input`. */
   textInput?: boolean;
+  /** The relay stops the reply being made when sent `reply.stop`. Absent on relays older than that. */
+  replyStop?: boolean;
   /** The relay accepts pictures via `image.input` and the model can see them. */
   imageInput?: boolean;
   /** The relay takes live video (`video.frame`): the model sees what a camera or a shared screen shows. */
@@ -136,6 +138,7 @@ export type ClientMessage =
   | { type: "audio.start"; audio?: MicrophoneAudio }
   | { type: "audio.stop" }
   | { type: "text.input"; text: string }
+  | { type: "reply.stop" }
   | { type: "image.input"; image: string; mimeType: "image/jpeg"; text?: string }
   | { type: "video.frame"; image: string; mimeType: "image/jpeg" }
   | { type: "video.stop" }

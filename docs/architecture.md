@@ -969,7 +969,7 @@ ESP32 client follow [the protocol document](protocol.md).
 | Area               | Client → relay                                                              | Relay → client                                                                        |
 | ------------------ | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | Session            | `session.start`, `audio.start`, `audio.stop`                                | `connection`, `session.started`, `session.ended`, `status`, `error`, `agent.changed`  |
-| Conversation       | `text.input`, `turn.feedback`                                               | `transcript`, `metric`, `session.memory`                                              |
+| Conversation       | `text.input`, `reply.stop`, `turn.feedback`                                 | `transcript`, `metric`, `session.memory`                                              |
 | Pictures and video | `image.input`, `video.frame`, `video.stop`, `camera.frame`, `vision.frames` |                                                                                       |
 | Tools and devices  | `tool.result`, `device.result`                                              | `tool.call`, `tool.activity`, `device.command`                                        |
 | Ride               | `location.update`, `nav.request`, `nav.prompt`, `hazard.report`             | `nav.route`, `nav.error`, `weather`, `ride.context`, `telemetry`, `hazard.alert`      |

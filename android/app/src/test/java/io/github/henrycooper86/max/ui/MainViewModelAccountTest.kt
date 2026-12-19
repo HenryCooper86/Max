@@ -126,6 +126,21 @@ class MainViewModelAccountTest {
     }
 
     @Test
+    fun `the unsent chat draft is kept by the model and goes with the account`() {
+        val model = signedInAtIssuer()
+        model.updateChatDraft("on my way")
+        assertEquals("on my way", model.chatDraft)
+
+        model.logout()
+        assertEquals("the next account is not given the last one's words", "", model.chatDraft)
+
+        model.updateChatDraft("again")
+        model.login("rider", "secret")
+        await("the second login") { model.isLoggedIn }
+        assertEquals("", model.chatDraft)
+    }
+
+    @Test
     fun `signing out ends the session at the relay that issued it`() {
         val model = signedInAtIssuer()
         val exports = File(ApplicationProvider.getApplicationContext<Application>().cacheDir, "exports").apply { mkdirs() }

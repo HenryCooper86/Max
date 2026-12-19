@@ -667,6 +667,8 @@ export function createLiveProvider(
   let claimTurn = freshClaimTurn();
   let forcedReplies = 0;
   let replyText = "";
+  /** What the client has been shown of the reply under way and not yet been told is all of it (see settleShown). */
+  let agentShown = "";
   let replyAudioBytes = 0;
   let replyStartedAt = 0;
   let agentDelivery: TranscriptDelivery = createTranscriptDelivery();
@@ -1699,7 +1701,20 @@ export function createLiveProvider(
       sentThinking = true;
       status("thinking", t(`${me().name} 正在思考`, `${me().name} is thinking`));
     }
-    send(transcriptEvent(agentDelivery, "agent", replyText));
+    // Marked as not all of it: a client that took the first words for the whole reply would offer to
+    // read them aloud, and let the next message be sent, while the rest was still being written.
+    agentShown = replyText;
+    send(transcriptEvent(agentDelivery, "agent", replyText, { final: false }));
+  }
+
+  /**
+   * A reply that was cut short keeps the words it had shown: the client is told they are all there is,
+   * so the caption does not wait for more. It is not for the client to speak: what was to be heard of it has been.
+   */
+  function settleShown(): void {
+    const text = agentShown.trim();
+    agentShown = "";
+    if (text) send(transcriptEvent(agentDelivery, "agent", text, { final: true, useBrowserSpeech: false }));
   }
 
   /** A reply held until it was done, over, has had its time for words that came after it (see onResponseDone). */
@@ -1932,6 +1947,7 @@ export function createLiveProvider(
     if (!guardLine?.held) clearGateTimer();
     engine?.cancel();
     dropHeld();
+    settleShown();
     // "hearing" is the client's cue to stop playing buffered assistant audio.
     status("hearing", t(`${me().name} 正在播报操作结果`, `${me().name} is reporting the result`), "relay");
   }
@@ -2007,11 +2023,14 @@ export function createLiveProvider(
     abandonTools();
     // What the user said is not answered, also not when its answer was waiting behind the reply cut here.
     if (speaker === "user") engine?.forgetTurn?.();
+    // Words the line takes the place of are not kept as the reply: the line is what stays.
+    if (replacing && !heard) agentShown = "";
     if (responseActive && !replyForced) {
       replyInterrupted = true;
       clearGateTimer();
       engine?.cancel();
       dropHeld();
+      settleShown();
     }
     if (speaker === "user") guardSilenceUntil = now() + GUARD_SILENCE_MS;
     // A line of the relay's own that is being said is let finish.
@@ -2414,6 +2433,8 @@ export function createLiveProvider(
     downstreamAbandoned = false;
     audioCarry = undefined;
     sentThinking = false;
+    // An engine that never said a reply it was told to stop was over: its words are settled here.
+    settleShown();
     agentDelivery = createTranscriptDelivery();
     dropHeld();
     clearGateTimer();
@@ -2773,6 +2794,7 @@ export function createLiveProvider(
       clearGateTimer();
       engine?.cancel();
       dropHeld();
+      settleShown();
     }
     // Also when no reply is being made: one that is complete may still be playing at the client.
     status("hearing", t("收到文字消息", "Got your message"), "relay");
@@ -3027,6 +3049,7 @@ export function createLiveProvider(
         clearGateTimer();
         engine?.cancel();
         dropHeld();
+        settleShown();
       }
       status("hearing", t("检测到语音", "Hearing you"));
     },
@@ -3233,11 +3256,13 @@ export function createLiveProvider(
       if (toolsRunning === 0 && !engine?.answersToolsInNewReply) toolFollowUp = false;
       if (pendingFarewell) {
         // The reply the relay cut short has stopped: now the goodbye can be voiced.
+        settleShown();
         sayFarewell(pendingFarewell);
         return;
       }
       if (guardLine && !guardLine.held) {
         // And so can the line that stands in for what a guardrail stopped.
+        settleShown();
         voiceGuardLine();
         return;
       }
@@ -3247,8 +3272,12 @@ export function createLiveProvider(
         // rather than leaving the wearer in silence.
         const fallback = replyAudioBytes === 0;
         if (fallback && !textChat) telemetry?.ttsFallback();
+        agentShown = "";
         send(transcriptEvent(agentDelivery, "agent", text, { final: true, useBrowserSpeech: fallback }));
         remember("agent", text);
+      } else {
+        // One that was cut, or that an engine ended without saying it was.
+        settleShown();
       }
       flushPictureNotes(true);
       // A reply that ended by asking for tools is not the end of the turn.
@@ -3756,6 +3785,28 @@ export function createLiveProvider(
     },
     async videoStop() {
       if (!closed) endVideo();
+    },
+    async stopReply() {
+      // A goodbye under way is let finish: the conversation's end waits on it.
+      if (closed || ending || pendingEnd || pendingFarewell) return;
+      // So is a line of the relay's own, as a guardrail lets it.
+      if (responseActive && replyForced) return;
+      const replying = responseActive && !replyInterrupted;
+      // Nothing is being made: the answer was over before the request arrived.
+      if (!replying && toolsRunning === 0 && !toolFollowUp) return;
+      // "hearing" is the client's cue to drop the speech it has not played yet.
+      status("hearing", t("回答已停止", "The answer was stopped"), "relay");
+      abandonTools();
+      if (replying) {
+        replyInterrupted = true;
+        clearGateTimer();
+        engine?.cancel();
+        dropHeld();
+      }
+      settleShown();
+      // An engine that stops at once has said the reply is over, and the session that it is idle
+      // (onResponseDone), unless tools are still running: those end without a word, some time later.
+      if (!responseActive && (toolsRunning > 0 || !replying)) idleStatus();
     },
     async toolResult(event) {
       tools?.clientResult(event);

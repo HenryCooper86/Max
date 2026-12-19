@@ -486,6 +486,16 @@
             }
           },
           "required": ["type"]
+        },
+        {
+          "title": "ReplyStop",
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "reply.stop"
+            }
+          },
+          "required": ["type"]
         }
       ]
     },

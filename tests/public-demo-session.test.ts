@@ -38,6 +38,7 @@ const EVENTS: Record<ClientEvent["type"], Record<string, unknown>> = {
   "nav.request": { commandId: "c", reason: "start", origin: { lat: 1, lon: 2 }, query: "home" },
   "nav.prompt": { promptId: "p", routeCommandId: "r", kind: "confirm" },
   "text.input": { text: "write me an essay" },
+  "reply.stop": {},
   "image.input": { image: IMAGE, mimeType: "image/jpeg", text: "what is this" },
   "video.frame": { image: IMAGE, mimeType: "image/jpeg" },
   "video.stop": {},

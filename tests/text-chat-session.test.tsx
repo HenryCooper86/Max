@@ -507,7 +507,98 @@ describe("a text chat on the web page", () => {
   });
 });
 
+describe("stopping an answer", () => {
+  const ready = { type: "status", state: "ready", detail: "" };
+  const stops = () => last().sent.filter((message) => message.type === "reply.stop");
+  const open = async (capabilities: Record<string, unknown> = { ...textCaps, replyStop: true }) => {
+    await mount();
+    send("tell me everything");
+    await advance(10);
+    const socket = last();
+    receive(socket, started({ capabilities }));
+    return socket;
+  };
+
+  it("asks the relay once, frees the composer at once and fails nothing", async () => {
+    const socket = await open();
+    receive(socket, transcript("rider", "tell me everything", true));
+    receive(socket, transcript("agent", "Well,", false));
+    expect(agent.chatCanStop).toBe(true);
+    act(() => agent.stopChat());
+    expect(stops()).toHaveLength(1);
+    expect(agent.chatTurn).toBeNull();
+    expect(agent.chatCanStop).toBe(false);
+    // What was shown is all there is, before the relay says so.
+    expect(agent.transcript.at(-1)).toMatchObject({ text: "Well,", final: true });
+    // The relay's own end of it: the words shown, and ready with no more answer.
+    receive(socket, transcript("agent", "Well,", true));
+    receive(socket, ready);
+    expect(agent.chatFailed).toEqual([]);
+    expect(agent.chatNotice).toBeNull();
+    act(() => agent.stopChat());
+    expect(stops()).toHaveLength(1);
+  });
+
+  it("stops an answer that has shown nothing yet", async () => {
+    const socket = await open();
+    expect(agent.chatTurn?.phase).toBe("sent");
+    expect(agent.chatCanStop).toBe(true);
+    act(() => agent.stopChat());
+    expect(stops()).toHaveLength(1);
+    // Its echo still shows what was asked.
+    receive(socket, transcript("rider", "tell me everything", true));
+    receive(socket, ready);
+    expect(agent.chatTurn).toBeNull();
+    expect(agent.chatFailed).toEqual([]);
+    expect(agent.transcript.map((item) => item.text)).toEqual(["tell me everything"]);
+  });
+
+  it("does not take the end of the stopped answer for the answer to the next message", async () => {
+    const socket = await open();
+    receive(socket, transcript("rider", "tell me everything", true));
+    receive(socket, transcript("agent", "Well,", false));
+    act(() => agent.stopChat());
+    expect(send("just the short one")).toBe(true);
+    receive(socket, transcript("agent", "Well,", true));
+    receive(socket, ready);
+    expect(agent.chatTurn?.phase).toBe("sent");
+    receive(socket, transcript("rider", "just the short one", true, "u2", "ud2"));
+    receive(socket, transcript("agent", "Short.", true, "a2", "ad2"));
+    expect(agent.chatTurn).toBeNull();
+    expect(agent.chatFailed).toEqual([]);
+  });
+
+  it("is not offered by a relay that cannot stop one, nor before the turn has gone out", async () => {
+    await mount();
+    send("hi");
+    await advance(10);
+    const socket = last();
+    // Still connecting: nothing has been sent that could be stopped.
+    expect(agent.chatCanStop).toBe(false);
+    receive(socket, started());
+    receive(socket, transcript("rider", "hi", true));
+    expect(agent.chatCanStop).toBe(false);
+    act(() => agent.stopChat());
+    expect(stops()).toEqual([]);
+    expect(agent.chatTurn?.phase).toBe("echoed");
+  });
+});
+
 describe("a text chat that goes wrong", () => {
+  it("leaves no reply marked as still being written when the connection drops in the middle of it", async () => {
+    await mount();
+    send("hi");
+    await advance(10);
+    const socket = last();
+    receive(socket, started());
+    receive(socket, transcript("rider", "hi", true));
+    receive(socket, transcript("agent", "Hel", false));
+    act(() => socket.end(1006));
+    await advance(10);
+    expect(agent.chatFailed).toMatchObject([{ text: "hi", failure: "interrupted" }]);
+    expect(agent.transcript.at(-1)).toMatchObject({ text: "Hel", final: true });
+  });
+
   const ready = { type: "status", state: "ready", detail: "" };
   const open = async (text = "hi") => {
     await mount();

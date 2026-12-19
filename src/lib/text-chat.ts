@@ -42,7 +42,27 @@ export function turnWaiting(turn: ChatTurn | null): boolean {
   return turn !== null && turn.phase !== "failed";
 }
 
-const BARE_LINK = /(https?:\/\/[^\s<>"'，。）)]+[^\s<>"'，。）).,;:!?])/g;
+// A bare link ends at white space, at a quote or an angle bracket, and at Chinese text or full-width
+// punctuation: Chinese is written without a space after a link ("见 https://x.example/a，然后…").
+const BARE_LINK = /https?:\/\/[^\s<>"\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]+/gi;
+/** Punctuation that ends a sentence rather than a link ("see https://x.example/a."). */
+const LINK_TRAILING = ".,;:!?'”’)]}";
+const OPENERS: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
+
+const count = (text: string, char: string) => text.split(char).length - 1;
+
+/** The link without the punctuation after it. A closing bracket stays when the link opened one ("…/wiki/A_(b)"). */
+function trimLink(link: string): string {
+  let end = link.length;
+  while (end > 0 && LINK_TRAILING.includes(link[end - 1]!)) {
+    const closer = link[end - 1]!;
+    const opener = OPENERS[closer];
+    const before = link.slice(0, end - 1);
+    if (opener && count(before, opener) > count(before, closer)) break;
+    end -= 1;
+  }
+  return link.slice(0, end);
+}
 
 export type TextPart = { text: string; href?: string };
 
@@ -52,10 +72,46 @@ export function linkParts(text: string): TextPart[] {
   let last = 0;
   for (const match of text.matchAll(BARE_LINK)) {
     const start = match.index ?? 0;
+    const link = trimLink(match[0]);
+    // "https://" alone is not a link.
+    if (!link.slice(link.indexOf("://") + 3)) continue;
     if (start > last) parts.push({ text: text.slice(last, start) });
-    parts.push({ text: match[0], href: match[0] });
-    last = start + match[0].length;
+    parts.push({ text: link, href: link });
+    last = start + link.length;
   }
   if (last < text.length) parts.push({ text: text.slice(last) });
   return parts;
+}
+
+/** The line above the first message of a day: which day it is, or null when the message needs none. */
+export type DayBreak = "today" | "yesterday" | "sameYear" | "otherYear" | null;
+
+const dayStart = (at: number) => {
+  const day = new Date(at);
+  day.setHours(0, 0, 0, 0);
+  return day.getTime();
+};
+
+/**
+ * The chat is kept across days, and a message shows only its clock time: a line names the day where it changes.
+ * The first message has one unless it is from today, so a chat begun today has none.
+ * @param previousAt when the message before it was sent; null for the first one shown.
+ */
+export function dayBreak(at: number, previousAt: number | null, now: number): DayBreak {
+  const day = dayStart(at);
+  const today = dayStart(now);
+  if (previousAt === null ? day === today : dayStart(previousAt) === day) return null;
+  if (day === today) return "today";
+  // A calendar day back, whatever its length: the day the clocks change is not 24 hours long.
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (day === yesterday.getTime()) return "yesterday";
+  return new Date(at).getFullYear() === new Date(now).getFullYear() ? "sameYear" : "otherYear";
+}
+
+/** Questions offered in an empty chat, one tap each. The ride ones are for the helmet, which answers them. */
+export function chatSuggestions(device: string): TranslationKey[] {
+  return device === "helmet"
+    ? ["chat.suggest.abilities", "chat.suggest.weather", "chat.suggest.rideTips"]
+    : ["chat.suggest.abilities", "chat.suggest.about"];
 }

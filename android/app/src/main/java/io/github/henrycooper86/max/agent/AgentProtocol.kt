@@ -198,7 +198,9 @@ data class ProviderCapabilities(
     /** The backend takes pictures (`image.input`). Absent (false) on relays older than image input. */
     val imageInput: Boolean = false,
     /** The session takes live video (`video.frame`). Absent (false) on relays older than live video. */
-    val videoInput: Boolean = false
+    val videoInput: Boolean = false,
+    /** The relay cuts a reply on `reply.stop`. Absent (false) on older relays, which answer that event with an error. */
+    val replyStop: Boolean = false
 )
 
 /** Mirror of the ride.context event payload / DEFAULT_RIDE_CONTEXT in src/main.tsx. */
@@ -370,7 +372,8 @@ fun parseAgentEvent(text: String): AgentEvent {
                     tools = caps?.optBoolean("tools", false) ?: false,
                     textInput = caps?.optBoolean("textInput", false) ?: false,
                     imageInput = caps?.optBoolean("imageInput", false) ?: false,
-                    videoInput = caps?.optBoolean("videoInput", false) ?: false
+                    videoInput = caps?.optBoolean("videoInput", false) ?: false,
+                    replyStop = caps?.optBoolean("replyStop", false) ?: false
                 ),
                 resume = resume?.takeIf { it.isNotEmpty() },
                 relayProtocol = (json.opt("protocol") as? Number)?.toInt(),
@@ -737,6 +740,11 @@ fun buildTextInput(text: String): String? {
     val clean = cleanTypedText(text) ?: return null
     return JSONObject().put("type", ClientEventTypes.TEXT_INPUT).put("text", clean).toString()
 }
+
+/**
+ * Client → server reply.stop: cut the reply in progress. Only for a session whose capabilities say `replyStop`.
+ */
+fun buildReplyStop(): String = JSONObject().put("type", ClientEventTypes.REPLY_STOP).toString()
 
 /** The words of a typed turn as the relay takes them (trimmed, at most [MAX_TEXT_INPUT_CHARS]); null when empty. */
 fun cleanTypedText(text: String): String? {

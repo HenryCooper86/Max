@@ -339,6 +339,17 @@ private fun AgentScreenContent(
         }
     }
 
+    // Opened, the card is brought whole into view: it is the last thing on the page, and on a phone its
+    // composer would otherwise sit below the edge of the screen. Once: after that the page is the rider's to scroll.
+    LaunchedEffect(viewModel.showCaptions) {
+        if (viewModel.showCaptions) {
+            // The page has its new length a frame after the card is asked for.
+            repeat(2) { androidx.compose.runtime.withFrameNanos { } }
+            portraitScroll.animateScrollTo(portraitScroll.maxValue)
+            landscapeScroll.animateScrollTo(landscapeScroll.maxValue)
+        }
+    }
+
     Box(
         modifier = Modifier.fillMaxSize().background(c.bg).mascotFollowsTouches(),
         contentAlignment = Alignment.TopCenter
@@ -377,13 +388,17 @@ private fun AgentScreenContent(
                         ChatActions(
                             onSend = viewModel::sendText, onRetry = viewModel::retryChatMessage,
                             onRetryUnanswered = viewModel::retryUnansweredChat, onSpeak = viewModel::speakMessage,
-                            onClear = viewModel::clearTranscript, onFlag = viewModel::flagTurn, onPicture = viewModel::sendPicture
+                            onClear = viewModel::clearTranscript, onFlag = viewModel::flagTurn, onPicture = viewModel::sendPicture,
+                            onStop = viewModel::stopChatAnswer
                         )
                     }
                     ChatCard(
                         items = state.transcript, assistantName = name, composer = composer, chat = chatState,
                         handsFree = state.handsFree, speaking = speaking, loading = loadingRead,
                         readAloud = viewModel.readAloudAvailable, readNote = readNote, canFlag = state::canFlagTurn, actions = actions,
+                        draft = viewModel.chatDraft, onDraftChange = viewModel::updateChatDraft,
+                        // Any helmet, a bicycle's too, as on the web and iOS: the ride questions are theirs.
+                        helmet = viewModel.deviceKind == DeviceKind.HELMET,
                         pictures = imageInputReady(state),
                         video = if (state.capabilities.videoInput) VideoControls(
                             active = state.videoActive,

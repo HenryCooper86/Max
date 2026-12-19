@@ -118,6 +118,9 @@ export type ProviderCapabilities = {
   tools?: boolean;
   /** The session accepts typed turns (`text.input`). */
   textInput?: boolean;
+  /** The session stops the answer being made when asked to (`reply.stop`).
+   *  Absent on relays older than that. */
+  replyStop?: boolean;
   /** The session accepts pictures (`image.input`) and the model can see them.
    *  Chat-model backends turn this on with a setting, because the relay cannot
    *  tell whether a model is multimodal. */
@@ -344,6 +347,11 @@ export type ToolResultEvent = {
 /** Client → server: a turn the user typed instead of spoke. */
 type TextInputEvent = { type: "text.input"; text: string };
 
+/** Client → server: the user does not want the rest of the answer being made.
+ *  Sent only where `capabilities.replyStop` is true: an older relay answers it
+ *  with an error. */
+type ReplyStopEvent = { type: "reply.stop" };
+
 /** Client → server: a picture for the conversation's model, with optional words.
  *  `image` is base64 without a `data:` prefix, JPEG or PNG, at most
  *  `MAX_IMAGE_BASE64_CHARS` characters. Without `text` the picture waits for the
@@ -424,6 +432,7 @@ export type ClientEvent =
   | DeviceResultEvent
   | ToolResultEvent
   | TextInputEvent
+  | ReplyStopEvent
   | ImageInputEvent
   | VideoFrameEvent
   | VideoStopEvent
@@ -965,6 +974,7 @@ export const LIVE_CAPABILITIES: ProviderCapabilities = {
   emergencyMode: true,
   tools: true,
   textInput: true,
+  replyStop: true,
   // Backends turn this on where pictures reach a model that can see them
   // (server/providers/catalog.ts); none does by default.
   imageInput: false
@@ -980,8 +990,13 @@ export const APP_DEMO_CAPABILITIES: ProviderCapabilities = {
   textInput: true
 };
 
-/** Doubao's realtime dialogue has no function calling and no typed turns. */
-export const DOUBAO_CAPABILITIES: ProviderCapabilities = { ...LIVE_CAPABILITIES, tools: false, textInput: false };
+/** Doubao's realtime dialogue has no function calling and no typed turns, and is stopped by speaking over it. */
+export const DOUBAO_CAPABILITIES: ProviderCapabilities = {
+  ...LIVE_CAPABILITIES,
+  tools: false,
+  textInput: false,
+  replyStop: false
+};
 
 export function providerCapabilities(provider: string): ProviderCapabilities {
   if (provider === "mock") return MOCK_CAPABILITIES;

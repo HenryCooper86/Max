@@ -683,6 +683,8 @@ export function parseClientEvent(data: RawData): ClientEvent {
 
   if (value.type === "video.stop") return { type: "video.stop" };
 
+  if (value.type === "reply.stop") return { type: "reply.stop" };
+
   if (value.type === "tool.result") {
     if (typeof value.callId !== "string" || !value.callId || value.callId.length > MAX_TOOL_CALL_ID) {
       throw new Error("Invalid tool.result callId");
@@ -1215,6 +1217,8 @@ export class AgentSessionController {
           this.send({ type: "error", message: "This voice backend does not accept typed messages." });
         }
       }
+      // Asked of a backend that cannot stop a reply, it changes nothing: the reply comes as it would have.
+      if (event.type === "reply.stop") await this.provider.stopReply?.();
       if (event.type === "image.input") {
         const accepted = this.provider.imageInput
           ? await this.provider.imageInput({ data: event.image, mimeType: event.mimeType }, event.text)

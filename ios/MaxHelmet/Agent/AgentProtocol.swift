@@ -247,6 +247,9 @@ struct ProviderCapabilities: Equatable {
     /// The session takes live video (`video.frame`). Absent on relays older
     /// than live video, so it reads as false there.
     var videoInput: Bool = false
+    /// The relay takes `reply.stop` and cuts the reply in progress. Absent on older relays, which
+    /// answer the unknown event with an `error`, so it reads as false there and nothing is sent.
+    var replyStop: Bool = false
 }
 
 /// Mirror of the ride.context event payload / DEFAULT_RIDE_CONTEXT in src/main.tsx.
@@ -461,7 +464,8 @@ func parseAgentEvent(_ text: String) -> AgentEvent {
                 tools: caps["tools"] as? Bool ?? false,
                 textInput: caps["textInput"] as? Bool ?? false,
                 imageInput: caps["imageInput"] as? Bool ?? false,
-                videoInput: caps["videoInput"] as? Bool ?? false
+                videoInput: caps["videoInput"] as? Bool ?? false,
+                replyStop: caps["replyStop"] as? Bool ?? false
             ),
             resume: resume?.isEmpty == false ? resume : nil,
             relayProtocol: jsonInteger(json["protocol"]),

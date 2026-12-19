@@ -138,6 +138,8 @@ export type AgentProvider = {
   /** A turn the user typed. Resolves `false` when the backend cannot take
    *  typed turns. Providers without typed input omit this. */
   textInput?(text: string): Promise<boolean | void>;
+  /** The user wants no more of the answer being made. Providers that cannot stop one omit this. */
+  stopReply?(): Promise<void>;
   /** A picture the user showed, with or without words. Resolves `false` when
    *  the backend cannot take pictures. Providers without image input omit this. */
   imageInput?(image: { data: string; mimeType: string }, text?: string): Promise<boolean | void>;

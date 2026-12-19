@@ -41,8 +41,8 @@ private final class FakeLocator: TextChatLocating {
     func deliver(_ coordinate: CLLocationCoordinate2D?) { let handler = done; done = nil; handler?(coordinate) }
 }
 
-private func textStarted(resume: String? = "rsm_text", modality: String? = "text") -> String {
-    var event = #"{"type":"session.started","provider":"chat","mode":"live","capabilities":{"textInput":true,"synthesizedAudio":false}"#
+private func textStarted(resume: String? = "rsm_text", modality: String? = "text", replyStop: Bool = false) -> String {
+    var event = #"{"type":"session.started","provider":"chat","mode":"live","capabilities":{"textInput":true,"synthesizedAudio":false,"replyStop":\#(replyStop)}"#
     if let resume { event += #","resume":"\#(resume)""# }
     if let modality { event += #","modality":"\#(modality)""# }
     return event + #","protocol":1}"#
@@ -83,11 +83,11 @@ final class TextChatSessionTests: XCTestCase {
     }
 
     /// Opens, starts, and leaves a ready text chat on the first socket.
-    private func readyChat() async throws -> ChatSocket {
+    private func readyChat(replyStop: Bool = false) async throws -> ChatSocket {
         XCTAssertNil(send("hello"))
         let socket = try XCTUnwrap(sockets.last)
         session.debugSocketOpened(socket)
-        socket.deliver(textStarted())
+        socket.deliver(textStarted(replyStop: replyStop))
         try await waitUntil("ready") { self.session.state.connection == .ready }
         return socket
     }
@@ -681,6 +681,242 @@ final class TextChatSessionTests: XCTestCase {
         try await waitUntil("echo") { self.session.state.transcript.count == 1 }
         session.clearTranscript()
         XCTAssertTrue(session.state.transcript.isEmpty)
+    }
+
+    // MARK: partial replies (final: false), stopping, silence
+
+    /// Echoes "hello" and starts a reply that is still being written.
+    private func streamingReply(_ socket: ChatSocket) async throws {
+        socket.deliver(transcript("rider", "hello", final: true, turn: "t1", delivery: "r1"))
+        socket.deliver(transcript("agent", "Part of the", final: false, turn: "t2", delivery: "a1"))
+        try await waitUntil("streaming") { self.session.state.transcript.last?.text == "Part of the" }
+    }
+
+    func testAPartialReplyKeepsTheChatAnsweringUntilItsFinal() async throws {
+        let socket = try await readyChat()
+        try await streamingReply(socket)
+        XCTAssertTrue(session.state.awaitingReply, "still answering")
+        XCTAssertEqual(session.state.transcript.last?.final, false, "the card hides the dots for a non-final reply")
+        socket.deliver(transcript("agent", "Part of the answer", final: true, turn: "t2", delivery: "a1"))
+        try await waitUntil("final") { !self.session.state.awaitingReply }
+        XCTAssertEqual(session.state.transcript.last?.final, true)
+    }
+
+    func testAnOlderRelayWithoutFinalStillEndsTheWait() async throws {
+        let socket = try await readyChat()
+        socket.deliver(transcript("rider", "hello", final: true, turn: "t1", delivery: "r1"))
+        socket.deliver(#"{"type":"transcript","turnId":"t2","deliveryId":"a1","speaker":"agent","text":"Hi"}"#)
+        try await waitUntil("answered") { !self.session.state.awaitingReply }
+        XCTAssertEqual(session.state.transcript.last?.final, true, "a missing final reads as true")
+    }
+
+    func testReadyEndsAStreamingReplyAndKeepsWhatShowed() async throws {
+        let socket = try await readyChat()
+        try await streamingReply(socket)
+        socket.deliver(#"{"type":"status","state":"ready","detail":""}"#)
+        try await waitUntil("settled") { !self.session.state.awaitingReply }
+        XCTAssertEqual(session.state.transcript.last?.text, "Part of the")
+        XCTAssertEqual(session.state.transcript.last?.final, true, "no \"…\" for ever")
+        XCTAssertTrue(session.state.textOutbox.isEmpty, "a reply that ended is not a lost one")
+    }
+
+    func testADropSettlesAStreamingReplyAndStoresIt() async throws {
+        session.selectTranscriptOwner(accountA)
+        defer { session.clearTranscript() }
+        let socket = try await readyChat()
+        try await streamingReply(socket)
+        session.debugSocketClosed(socket)
+        XCTAssertEqual(session.state.transcript.last?.final, true)
+        XCTAssertEqual(session.state.textOutbox.map(\.echoed), [true], "the rest of the answer is offered again")
+        // Stored with the history: it comes back with the account.
+        session.selectTranscriptOwner(nil)
+        session.selectTranscriptOwner(accountA)
+        XCTAssertEqual(session.state.transcript.map(\.text), ["hello", "Part of the"])
+    }
+
+    func testAnErrorSettlesAStreamingReply() async throws {
+        let socket = try await readyChat()
+        try await streamingReply(socket)
+        socket.deliver(#"{"type":"error","message":"model failed"}"#)
+        try await waitUntil("error") { self.session.state.textNotice == "model failed" }
+        XCTAssertEqual(session.state.transcript.last?.final, true)
+        XCTAssertFalse(session.state.awaitingReply)
+    }
+
+    func testTheRelaySaysWhetherItTakesReplyStop() {
+        guard case let .sessionStarted(_, _, on, _, _, _) = parseAgentEvent(textStarted(replyStop: true)),
+              case let .sessionStarted(_, _, absent, _, _, _) = parseAgentEvent(#"{"type":"session.started","provider":"p","mode":"live","capabilities":{}}"#)
+        else { return XCTFail("session.started") }
+        XCTAssertTrue(on.replyStop)
+        XCTAssertFalse(absent.replyStop, "older relays do not say it: never sent to them")
+        XCTAssertEqual(replyStopEvent, #"{"type":"reply.stop"}"#)
+        XCTAssertEqual(L("chat.stop", in: .en), "Stop the answer")
+        XCTAssertEqual(L("chat.stop", in: .zh), "停止回答")
+    }
+
+    func testStopSendsOnceClearsTheDotsAndWhatFollowsIsNoLostAnswer() async throws {
+        let socket = try await readyChat(replyStop: true)
+        try await streamingReply(socket)
+        XCTAssertTrue(session.state.canStopReply)
+        XCTAssertTrue(session.stopTextChatReply())
+        XCTAssertEqual(socket.sent(type: "reply.stop").count, 1)
+        XCTAssertFalse(session.state.awaitingReply, "the dots go at once")
+        XCTAssertFalse(session.state.canStopReply)
+        XCTAssertFalse(session.stopTextChatReply(), "a second tap sends nothing")
+        XCTAssertEqual(socket.sent(type: "reply.stop").count, 1)
+        // The relay cuts the reply: its hearing, the final of what showed, then ready.
+        socket.deliver(#"{"type":"status","state":"hearing","detail":"","cause":"relay"}"#)
+        socket.deliver(transcript("agent", "Part of the", final: true, turn: "t2", delivery: "a1"))
+        socket.deliver(#"{"type":"status","state":"ready","detail":""}"#)
+        try await waitUntil("final") { self.session.state.transcript.last?.final == true }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertFalse(session.state.awaitingReply)
+        XCTAssertTrue(session.state.textOutbox.isEmpty, "no lost answer, no failed message")
+        XCTAssertNil(session.state.textNotice)
+        // Nor when the chat closes afterwards.
+        session.debugSocketClosed(socket)
+        XCTAssertTrue(session.state.textOutbox.isEmpty)
+    }
+
+    func testAStopBeforeAnyReplyTextEndsWithReadyAndNoLostAnswer() async throws {
+        let socket = try await readyChat(replyStop: true)
+        socket.deliver(transcript("rider", "hello", final: true, turn: "t1", delivery: "r1"))
+        try await waitUntil("echo") { self.session.state.canStopReply }
+        XCTAssertTrue(session.stopTextChatReply())
+        // The relay saying it cuts the reply is not a new answer: the dots stay away.
+        socket.deliver(#"{"type":"status","state":"hearing","detail":"","cause":"relay"}"#)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertFalse(session.state.awaitingReply)
+        socket.deliver(#"{"type":"status","state":"ready","detail":""}"#)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertFalse(session.state.awaitingReply)
+        XCTAssertTrue(session.state.textOutbox.isEmpty)
+        socket.deliver(#"{"type":"error","message":"late"}"#)
+        try await waitUntil("error") { self.session.state.textNotice == "late" }
+        XCTAssertTrue(session.state.textOutbox.isEmpty, "a stopped answer is never offered as lost")
+    }
+
+    func testNoStopWithoutTheCapability() async throws {
+        let socket = try await readyChat()
+        try await streamingReply(socket)
+        XCTAssertTrue(session.state.awaitingReply)
+        XCTAssertFalse(session.state.canStopReply)
+        XCTAssertFalse(session.stopTextChatReply())
+        XCTAssertTrue(socket.sent(type: "reply.stop").isEmpty)
+        XCTAssertTrue(session.state.awaitingReply)
+    }
+
+    func testNoStopWhenNothingIsAwaitedOrNothingHasReachedTheRelay() async throws {
+        // Queued while the socket connects: not stoppable.
+        XCTAssertNil(send("hello"))
+        XCTAssertTrue(session.state.awaitingReply)
+        XCTAssertFalse(session.state.canStopReply)
+        XCTAssertFalse(session.stopTextChatReply())
+        let socket = try XCTUnwrap(sockets.last)
+        session.debugSocketOpened(socket)
+        socket.deliver(textStarted(replyStop: true))
+        try await waitUntil("ready") { self.session.state.connection == .ready }
+        // Written but not yet echoed: not yet.
+        XCTAssertFalse(session.state.canStopReply)
+        try await echo(socket, "hello", turn: "t1")
+        XCTAssertFalse(session.state.awaitingReply)
+        XCTAssertFalse(session.stopTextChatReply(), "nothing to stop")
+        XCTAssertTrue(socket.sent(type: "reply.stop").isEmpty)
+    }
+
+    func testSilenceWhileAnAnswerIsAwaitedIsADrop() async throws {
+        session.textReplySilenceLimit = 0.5
+        let first = try await readyChat()
+        // Nothing comes for "hello": the connection counts as dropped, and it gets its one reconnect.
+        try await waitUntil("dropped") { self.sockets.count == 2 }
+        XCTAssertTrue(first.cancelled)
+        let second = try XCTUnwrap(sockets.dropFirst().first)
+        session.debugSocketOpened(second)
+        second.deliver(textStarted())
+        try await waitUntil("resent") { second.sent(type: "text.input").count == 1 }
+        second.deliver(transcript("rider", "hello", final: true, turn: "t1", delivery: "r1"))
+        try await waitUntil("echo") { self.session.state.textOutbox.isEmpty }
+        // Echoed, then silence again: no second reconnect, the answer is offered as lost.
+        try await waitUntil("lost") { self.session.state.textOutbox.first?.echoed == true }
+        XCTAssertTrue(second.cancelled)
+        XCTAssertEqual(sockets.count, 2)
+        XCTAssertFalse(session.state.awaitingReply)
+        XCTAssertEqual(second.sent(type: "text.input").count, 1, "never sent twice")
+    }
+
+    func testEventsKeepTheConnectionAndNothingAwaitedNeedsNone() async throws {
+        session.textReplySilenceLimit = 0.6
+        let socket = try await readyChat()
+        socket.deliver(transcript("rider", "hello", final: true, turn: "t1", delivery: "r1"))
+        for _ in 0..<4 {
+            try await Task.sleep(nanoseconds: 150_000_000)
+            socket.deliver(#"{"type":"status","state":"thinking","detail":""}"#)
+        }
+        XCTAssertFalse(socket.cancelled, "the relay is heard from")
+        socket.deliver(transcript("agent", "Hi", final: true, turn: "t2", delivery: "a1"))
+        try await waitUntil("answered") { !self.session.state.awaitingReply }
+        try await Task.sleep(nanoseconds: 900_000_000)
+        XCTAssertFalse(socket.cancelled, "an open chat with nothing awaited stays open")
+    }
+
+    func testAnErrorWhileAnAnswerIsPendingLeavesTheNextMessageWithTheRelay() async throws {
+        let socket = try await readyChat()
+        socket.deliver(transcript("rider", "hello", final: true, turn: "t1", delivery: "r1"))
+        try await waitUntil("echo") { self.session.state.textOutbox.isEmpty }
+        XCTAssertNil(send("second"))
+        socket.deliver(#"{"type":"error","message":"model failed"}"#)
+        try await waitUntil("error") { self.session.state.textNotice == "model failed" }
+        // The error was the first answer's: "second" is still with the relay, never offered to send twice.
+        XCTAssertEqual(session.state.textOutbox.map(\.text), ["second", "hello"])
+        XCTAssertEqual(session.state.textOutbox.map(\.status), [.sent, .failed])
+        XCTAssertTrue(session.state.awaitingReply, "an answer to \"second\" is still to come")
+        socket.deliver(transcript("rider", "second", final: true, turn: "t3", delivery: "r3"))
+        try await waitUntil("echo of second") { !self.session.state.textOutbox.contains { $0.text == "second" } }
+        XCTAssertEqual(socket.sent(type: "text.input").count, 2)
+    }
+
+    func testAnErrorInPlaceOfAnEchoFailsOnlyTheOldestMessage() async throws {
+        let socket = try await readyChat()
+        XCTAssertNil(send("second"))
+        socket.deliver(#"{"type":"error","message":"refused"}"#)
+        try await waitUntil("error") { self.session.state.textNotice == "refused" }
+        XCTAssertEqual(session.state.textOutbox.map(\.status), [.failed, .sent])
+        XCTAssertTrue(session.state.awaitingReply)
+        socket.deliver(#"{"type":"error","message":"refused"}"#)
+        try await waitUntil("both") { self.session.state.textOutbox.allSatisfy { $0.status == .failed } }
+        XCTAssertFalse(session.state.awaitingReply)
+    }
+
+    func testSessionEndedNeverResendsWhatItDidNotEcho() async throws {
+        let socket = try await readyChat()
+        socket.deliver(#"{"type":"session.ended","reason":"guardrail"}"#)
+        try await waitUntil("ended") { self.session.debugTextResumeId == nil }
+        socket.closeCode = .init(rawValue: 4001)!
+        session.debugSocketClosed(socket)
+        XCTAssertEqual(sockets.count, 1, "no reconnect into a new conversation by itself")
+        XCTAssertEqual(session.state.textOutbox.map(\.status), [.failed], "left for the rider to tap")
+        XCTAssertFalse(session.state.awaitingReply)
+        // The rider's tap starts a fresh conversation.
+        let failed = try XCTUnwrap(session.state.textOutbox.first)
+        _ = session.retryTextChatMessage(id: failed.id, url: url, authToken: "tok", allowSelfSignedTls: false)
+        let second = try XCTUnwrap(sockets.dropFirst().first)
+        session.debugSocketOpened(second)
+        XCTAssertFalse(try XCTUnwrap(second.sent(type: "session.start").first).contains("\"resume\""))
+    }
+
+    func testAMessageAfterSessionEndedStartsANewConversation() async throws {
+        let socket = try await readyChat()
+        try await echo(socket, "hello", turn: "t1")
+        socket.deliver(#"{"type":"session.ended","reason":"agent"}"#)
+        try await waitUntil("ended") { self.session.debugTextResumeId == nil }
+        XCTAssertNil(send("one more thing"))
+        XCTAssertTrue(socket.cancelled, "not written into the conversation that is closing")
+        XCTAssertEqual(socket.sent(type: "text.input").count, 1)
+        let second = try XCTUnwrap(sockets.dropFirst().first)
+        session.debugSocketOpened(second)
+        second.deliver(textStarted(resume: "rsm_new"))
+        try await waitUntil("sent") { second.sent(type: "text.input").count == 1 }
+        XCTAssertFalse(try XCTUnwrap(second.sent(type: "session.start").first).contains("\"resume\""))
     }
 
     // MARK: reading aloud

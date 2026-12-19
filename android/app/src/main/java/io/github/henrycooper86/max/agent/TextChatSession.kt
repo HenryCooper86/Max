@@ -43,11 +43,15 @@ class TextChatSession(
     /** Where the grace period before an idle socket closes comes from (a test shortens it). */
     private val graceMs: Long = 30_000,
     private val reconnectDelayMs: Long = 400,
+    /** How long a relay may say nothing while an answer is awaited before the link counts as dropped. */
+    private val silenceMs: Long = 90_000,
 ) {
     /** What the text chat needs from the session that owns the transcript and the phone. */
     interface Host {
         /** A chat turn, into the log voice turns use. */
         fun pushTranscript(speaker: Speaker, text: String, final: Boolean, turnId: String, deliveryId: String)
+        /** A reply the relay left partial (the link ended, or the turn ended without its final) is kept as it was shown. */
+        fun finishTurn(turnId: String)
         /** Hands-free (a voice session) is on or starting: no text socket may be open. */
         fun voiceActive(): Boolean
         /** Typing is locked: moving at walking pace or faster, or a crash check-in. */
@@ -103,8 +107,15 @@ class TextChatSession(
         /** Something to say in the chat itself: a relay error, or why it cannot be reached. */
         val notice: String? = null,
         /** The last rider turn the relay took but never answered before the link dropped: tap to ask again. */
-        val unanswered: String? = null
-    )
+        val unanswered: String? = null,
+        /** A turn is on the wire and its answer has not ended (its final, `ready`, an error or the link's end). */
+        val answering: Boolean = false,
+        /** This connection's relay takes `reply.stop`, and no stop is under way. */
+        val stoppable: Boolean = false
+    ) {
+        /** The answer under way can be stopped now: the Stop button shows in place of Send. */
+        val canStop: Boolean get() = stoppable && answering
+    }
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
@@ -134,6 +145,14 @@ class TextChatSession(
     private var fixRequest: Any? = null
     private var cancelFix: (() -> Unit)? = null
     private val commandIds = linkedSetOf<String>()
+    /** This connection's relay takes `reply.stop`. */
+    private var replyStop = false
+    /** A `reply.stop` was sent and its `ready` has not come; [stopped] are the messages on the wire then. */
+    private var stopping = false
+    private var stopped = emptySet<Long>()
+    /** The reply shown partial (`final: false`) and not yet ended. */
+    private var partialTurn: String? = null
+    private var watchdogJob: Job? = null
 
     /** Whether a text socket is open or opening. */
     val connected: Boolean get() = synchronized(lock) { socket != null }
@@ -147,6 +166,8 @@ class TextChatSession(
         if (host.voiceActive() || host.typingLocked()) return false
         val clean = cleanTypedText(text) ?: return false
         synchronized(lock) {
+            // Again under the lock: hands-free may have started since, and its stop() found no socket to close.
+            if (host.voiceActive()) return false
             reconnected = false
             useRelay(relay, allowSelfSignedTls)
             val message = Outgoing(++sequence, clean, Delivery.SENDING)
@@ -161,6 +182,7 @@ class TextChatSession(
     fun retry(id: Long, relay: RelayEndpoint, allowSelfSignedTls: Boolean) {
         if (host.voiceActive() || host.typingLocked()) return
         synchronized(lock) {
+            if (host.voiceActive()) return
             if (_state.value.outgoing.none { it.id == id && it.delivery == Delivery.FAILED }) return
             reconnected = false
             useRelay(relay, allowSelfSignedTls)
@@ -181,6 +203,22 @@ class TextChatSession(
     fun discard(id: Long) = synchronized(lock) { _state.update { s -> s.copy(outgoing = s.outgoing.filterNot { it.id == id }) } }
 
     /**
+     * Stops the answer under way ([State.canStop]): sends `reply.stop` once, and the chat is quiet again at once. The
+     * relay sends what was shown as the reply's final, then `ready`; neither makes the stopped turn unanswered or failed.
+     */
+    fun stopReply(): Boolean = synchronized(lock) {
+        val current = socket ?: return false
+        if (!_state.value.canStop || !started) return false
+        if (!current.send(buildReplyStop())) return false
+        stopping = true
+        stopped = _state.value.outgoing.filter { it.delivery == Delivery.SENT }.map { it.id }.toSet()
+        // A stopped turn is not one to ask again.
+        awaitingAnswer = null
+        _state.update { it.copy(waiting = false, answering = false, stoppable = false) }
+        true
+    }
+
+    /**
      * The Chat card is open and the app in front ([present]) or not. An open socket is kept only while it is;
      * leaving or backgrounding closes it after a short grace, later if an answer is still on its way.
      */
@@ -192,8 +230,8 @@ class TextChatSession(
         graceJob = scope.launch {
             delay(graceMs)
             // A reply being written is let finish, for a little longer.
-            if (_state.value.waiting) delay(graceMs * 2)
-            synchronized(lock) { if (!this@TextChatSession.present) closeSocket() }
+            if (_state.value.waiting || _state.value.answering) delay(graceMs * 2)
+            synchronized(lock) { if (!this@TextChatSession.present) closeOwing(failUnsent = true) }
         }
     }
 
@@ -250,7 +288,8 @@ class TextChatSession(
         if (relay != endpoint || selfSigned != allowSelfSigned) {
             // Another relay or credential is another conversation.
             if (relay.url != endpoint.url || relay.token != endpoint.token) { resumeId = null; memory = null }
-            if (socket != null) closeSocket()
+            // What has not gone yet goes on the new connection; what is on the wire stays with the old one.
+            if (socket != null) closeOwing(failUnsent = false)
         }
         endpoint = relay
         allowSelfSigned = selfSigned
@@ -290,6 +329,8 @@ class TextChatSession(
         val created = clientFor(allowSelfSigned).newWebSocket(request, listener())
         socket = created
         latest = created
+        stopping = false; stopped = emptySet(); replyStop = false
+        heard(created)
     }
 
     private fun listener() = object : WebSocketListener() {
@@ -348,6 +389,8 @@ class TextChatSession(
     internal fun handleEvent(event: AgentEvent, source: WebSocket) {
         synchronized(lock) {
             if (source !== socket) return
+            // Any word from the relay shows the link is alive.
+            heard(source)
             when (event) {
                 is AgentEvent.SessionStarted -> {
                     // A relay that did not honor the modality has started a voice session: never leave one running.
@@ -358,29 +401,54 @@ class TextChatSession(
                     }
                     resumeId = event.resume
                     started = true
+                    replyStop = event.capabilities.replyStop
                     sendLateFix(source)
-                    _state.update { it.copy(link = Link.READY) }
+                    _state.update { it.copy(link = Link.READY, stoppable = replyStop) }
                     transmitWaiting(source)
                 }
                 is AgentEvent.Status -> when (event.state) {
-                    "thinking", "hearing" -> _state.update { it.copy(waiting = true) }
-                    // The turn is over without reply text. A ready at the start of the session, or before the echo of
-                    // a message just sent, is not that: the dots stay while something is still on its way.
-                    "ready" -> if (_state.value.outgoing.none { it.delivery == Delivery.SENDING || it.delivery == Delivery.SENT }) {
-                        _state.update { it.copy(waiting = false) }
+                    // What the relay says before it has the stop does not bring the dots back.
+                    "thinking", "hearing" -> if (!stopping) _state.update { it.copy(waiting = true, answering = true) }
+                    "ready" -> {
+                        // The turn is over: a reply left partial is kept as it was shown.
+                        settlePartial()
+                        if (stopping) endStop()
+                        // A ready at the start of the session, or before the echo of a message just sent, is not the
+                        // end of that message's turn: the dots stay while something is still on its way.
+                        if (_state.value.outgoing.none { it.delivery == Delivery.SENDING || it.delivery == Delivery.SENT }) {
+                            _state.update { it.copy(waiting = false, answering = false) }
+                        }
                     }
                 }
                 is AgentEvent.Transcript -> {
+                    // Another reply ends one left partial, as the log does for the turn before a new one.
+                    if (event.speaker == Speaker.AGENT && partialTurn != null && partialTurn != event.turnId) settlePartial()
                     host.pushTranscript(event.speaker, event.text, event.final, event.turnId, event.deliveryId)
                     when {
                         event.speaker == Speaker.RIDER && event.final -> {
                             reconnected = false
-                            awaitingAnswer = event.text
-                            _state.update { s -> s.copy(outgoing = withoutEchoed(s.outgoing, event.text), waiting = true) }
+                            val echoed = echoOf(_state.value.outgoing, event.text)
+                            // The echo of a message that was on the wire when the rider stopped: its answer is not awaited.
+                            val wasStopped = stopping && echoed != null && echoed.id in stopped
+                            if (!wasStopped) awaitingAnswer = event.text
+                            _state.update { s ->
+                                s.copy(
+                                    outgoing = if (echoed == null) s.outgoing else s.outgoing.filterNot { it.id == echoed.id },
+                                    waiting = s.waiting || !wasStopped, answering = s.answering || !wasStopped
+                                )
+                            }
                         }
                         event.speaker == Speaker.AGENT -> {
                             if (event.final) awaitingAnswer = null
-                            _state.update { it.copy(waiting = false, unanswered = null) }
+                            // A relay marks partials `final: false` and ends the reply with one final; an older one leaves
+                            // `final` out, so each part reads as final. The dots go once reply text shows either way.
+                            if (!event.final) partialTurn = event.turnId else if (partialTurn == event.turnId) partialTurn = null
+                            _state.update { s ->
+                                s.copy(
+                                    waiting = false, unanswered = null,
+                                    answering = if (event.final) s.outgoing.any { it.delivery == Delivery.SENT } else s.answering || !stopping
+                                )
+                            }
                         }
                     }
                 }
@@ -388,11 +456,16 @@ class TextChatSession(
                     // An echoed turn that got an error instead of an answer is offered to ask again; it is no longer awaited.
                     val echoed = awaitingAnswer
                     awaitingAnswer = null
-                    // A refused turn never gets an echo: what was sent for it is given back, to try again.
+                    settlePartial()
+                    // A refused turn never gets an echo: what was sent for it is given back, to try again. The relay takes
+                    // typed turns in order, so it is the oldest on the wire; a newer one may still be taken. Should the
+                    // refused one be echoed after all, the echo takes it out of the failed ones (see [echoOf]).
+                    val refused = _state.value.outgoing.firstOrNull { it.delivery == Delivery.SENT }?.id
                     _state.update { s ->
+                        val outgoing = s.outgoing.map { if (it.id == refused) it.copy(delivery = Delivery.FAILED, reason = FailureReason.REFUSED) else it }
                         s.copy(
-                            notice = event.message, waiting = false, unanswered = echoed ?: s.unanswered,
-                            outgoing = s.outgoing.map { if (it.delivery == Delivery.SENT) it.copy(delivery = Delivery.FAILED, reason = FailureReason.REFUSED) else it }
+                            notice = event.message, waiting = false, unanswered = echoed ?: s.unanswered, outgoing = outgoing,
+                            answering = outgoing.any { it.delivery == Delivery.SENT }
                         )
                     }
                 }
@@ -408,8 +481,9 @@ class TextChatSession(
                 is AgentEvent.SessionEnded -> {
                     // The relay ended this conversation on purpose: the next message starts a new one.
                     resumeId = null; memory = null; awaitingAnswer = null
-                    // The relay ends the conversation and closes with 4001 next: back to "not connected", quietly.
-                    if (_state.value.outgoing.none { it.delivery != Delivery.FAILED }) closeSocket()
+                    // It closes with 4001 next, after which nothing reconnects on its own (docs/protocol.md, session.ended):
+                    // back to "not connected" now, quietly, and a message it never echoed is given back to retry by tap.
+                    closeOwing(failUnsent = true)
                 }
                 else -> Unit
             }
@@ -417,12 +491,14 @@ class TextChatSession(
         }
     }
 
-    /** The outgoing messages with the one this echo is of removed (by its words, else the oldest sent). */
-    private fun withoutEchoed(outgoing: List<Outgoing>, echo: String): List<Outgoing> {
-        val index = outgoing.indexOfFirst { it.delivery == Delivery.SENT && it.text == echo }
-            .takeIf { it >= 0 } ?: outgoing.indexOfFirst { it.delivery == Delivery.SENT }
-        return if (index < 0) outgoing else outgoing.filterIndexed { i, _ -> i != index }
-    }
+    /**
+     * The outgoing message this echo is of: a sent one with its words, else a failed one with its words (marked failed
+     * by an error, then taken after all: it must not be sent again), else the oldest sent.
+     */
+    private fun echoOf(outgoing: List<Outgoing>, echo: String): Outgoing? =
+        outgoing.firstOrNull { it.delivery == Delivery.SENT && it.text == echo }
+            ?: outgoing.firstOrNull { it.delivery == Delivery.FAILED && it.text == echo }
+            ?: outgoing.firstOrNull { it.delivery == Delivery.SENT }
 
     /** Puts each waiting message on the wire, oldest first. Under [lock]. */
     private fun transmitWaiting(target: WebSocket) {
@@ -435,10 +511,11 @@ class TextChatSession(
                     outgoing = s.outgoing.map {
                         if (it.id == message.id) it.copy(delivery = if (sent) Delivery.SENT else Delivery.FAILED, reason = if (sent) null else FailureReason.NETWORK, attempts = it.attempts + 1) else it
                     },
-                    waiting = s.waiting || sent
+                    waiting = s.waiting || sent, answering = s.answering || sent
                 )
             }
             if (!sent) return
+            heard(target)
         }
     }
 
@@ -450,9 +527,12 @@ class TextChatSession(
             if (ended === closedSocket) return
             closedSocket = ended
             dropFix()
+            settlePartial()
+            watchdogJob?.cancel()
+            stopping = false
             socket = null
             latest = null
-            _state.update { it.copy(link = Link.IDLE, waiting = false) }
+            _state.update { it.copy(link = Link.IDLE, waiting = false, answering = false, stoppable = false) }
             val refused = CrashRoute(endpoint.url, endpoint.token)
             when {
                 code == AgentSession.UNAUTHORIZED_CLOSE_CODE || httpStatus == 401 -> {
@@ -543,11 +623,75 @@ class TextChatSession(
     private fun closeSocket() {
         dropFix()
         val current = socket ?: return
+        settlePartial()
+        watchdogJob?.cancel()
+        stopping = false
         socket = null
         latest = null
         closedSocket = current
         runCatching { current.close(1000, "chat closed") }
-        _state.update { it.copy(link = Link.IDLE, waiting = false) }
+        _state.update { it.copy(link = Link.IDLE, waiting = false, answering = false, stoppable = false) }
+    }
+
+    /**
+     * Closes the socket on purpose while something may be owed on it, and leaves nothing waiting on a socket that is
+     * gone. A message on the wire and not echoed is given back to retry by tap: the relay may have taken it, so it
+     * never goes again on its own. With [failUnsent] so is one not sent yet; without, it goes on the next connection.
+     * An echoed turn still awaiting its answer is offered to ask again. Under [lock].
+     */
+    private fun closeOwing(failUnsent: Boolean) {
+        val echoed = awaitingAnswer
+        awaitingAnswer = null
+        closeSocket()
+        _state.update { s ->
+            s.copy(
+                unanswered = echoed ?: s.unanswered,
+                outgoing = s.outgoing.map {
+                    if (it.delivery == Delivery.SENT || (failUnsent && it.delivery == Delivery.SENDING)) it.copy(delivery = Delivery.FAILED, reason = FailureReason.NETWORK) else it
+                }
+            )
+        }
+    }
+
+    /** The relay has the stop: a message that was on the wire then and was never taken is given back to retry. Under [lock]. */
+    private fun endStop() {
+        stopping = false
+        awaitingAnswer = null
+        val left = stopped
+        stopped = emptySet()
+        _state.update { s ->
+            s.copy(
+                stoppable = replyStop,
+                outgoing = s.outgoing.map { if (it.id in left && it.delivery == Delivery.SENT) it.copy(delivery = Delivery.FAILED, reason = FailureReason.NETWORK) else it }
+            )
+        }
+    }
+
+    /** A reply left partial is ended in the log as it was shown. Under [lock]. */
+    private fun settlePartial() {
+        val turn = partialTurn ?: return
+        partialTurn = null
+        host.finishTurn(turn)
+    }
+
+    /**
+     * The relay was heard from on [target]: the silence starts over. No event at all for [silenceMs] while an answer is
+     * awaited is taken for a dropped link (a relay that stays connected and says nothing) and goes the way of a drop.
+     * Under [lock].
+     */
+    private fun heard(target: WebSocket) {
+        watchdogJob?.cancel()
+        watchdogJob = scope.launch {
+            delay(silenceMs)
+            synchronized(lock) {
+                if (target !== socket) return@synchronized
+                val s = _state.value
+                if (!s.waiting && !s.answering && s.outgoing.none { it.delivery == Delivery.SENDING || it.delivery == Delivery.SENT }) return@synchronized
+                Log.w(TAG, "No word from the relay for ${silenceMs}ms while an answer is awaited")
+                closeSocket()
+                dropped()
+            }
+        }
     }
 
     private companion object {

@@ -114,6 +114,7 @@ export function validateAgentEvent(value: unknown): AgentEvent | null {
         emergencyMode: raw.emergencyMode === true,
         tools: booleanOrUndefined(raw.tools),
         textInput: booleanOrUndefined(raw.textInput),
+        replyStop: booleanOrUndefined(raw.replyStop),
         imageInput: booleanOrUndefined(raw.imageInput),
         videoInput: booleanOrUndefined(raw.videoInput)
       };

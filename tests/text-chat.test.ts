@@ -3,6 +3,7 @@ import type { WebSocket } from "ws";
 import { assistantProfileFrom, setAssistantProfileForTests } from "../server/assistant";
 import { createLogger } from "../server/logger";
 import type { ChatStage } from "../server/providers/live/chat-loop";
+import { createSelectableProvider } from "../server/providers/factory";
 import { createLiveProvider } from "../server/providers/live/session";
 import {
   createTextChatEngine,
@@ -60,6 +61,35 @@ const START: SessionStartEvent = {
 function stream(...deltas: string[]): Response {
   const lines = deltas.map((content) => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
   return new Response([...lines, "data: [DONE]\n\n"].join(""), { status: 200 });
+}
+
+/** A reply that has begun and does not go on until `more` is called: one to cut. */
+function begun(first: string): { response: Response; more: (...deltas: string[]) => void } {
+  const encoder = new TextEncoder();
+  const line = (content: string) =>
+    encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
+  let body!: ReadableStreamDefaultController<Uint8Array>;
+  const response = new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        body = controller;
+        controller.enqueue(line(first));
+      }
+    }),
+    { status: 200 }
+  );
+  return {
+    response,
+    more(...deltas) {
+      try {
+        for (const delta of deltas) body.enqueue(line(delta));
+        body.enqueue(encoder.encode("data: [DONE]\n\n"));
+        body.close();
+      } catch {
+        // The reply was let go of: there is nobody to write to.
+      }
+    }
+  };
 }
 
 /** The model asking for the weather. */
@@ -178,6 +208,160 @@ describe("a text chat", () => {
       });
       expect(there).toMatch(/where the user is.*"temperatureC":31/);
       expect(await ask({})).toContain("which city");
+    });
+  });
+
+  it("marks every piece of a reply but the last as not all of it", async () => {
+    const { client, provider } = chat({ replies: () => stream("One", " two", " three.") });
+    await provider.start(START);
+    await provider.textInput?.("count");
+    await vi.waitFor(() => expect(client.said("agent").at(-1)).toMatchObject({ text: "One two three.", final: true }));
+    const pieces = client.said("agent").slice(0, -1);
+    expect(pieces.length).toBeGreaterThan(0);
+    // Said, not left out: a client reads a piece without the mark as a whole reply.
+    for (const piece of pieces) expect(piece.final).toBe(false);
+    await provider.close();
+  });
+
+  it("keeps the words it had shown of a reply the next message cut", async () => {
+    const first = begun("Well,");
+    let asked = 0;
+    const { client, provider } = chat({ replies: () => (++asked === 1 ? first.response : stream("Second.")) });
+    await provider.start(START);
+    await provider.textInput?.("one");
+    await vi.waitFor(() => expect(client.said("agent").at(-1)).toMatchObject({ text: "Well,", final: false }));
+    await provider.textInput?.("two");
+    await vi.waitFor(() => expect(client.said("agent").at(-1)).toMatchObject({ text: "Second.", final: true }));
+    first.more(" this is the rest.");
+    await settle();
+    const cut = client.said("agent").filter((event) => event.text === "Well,");
+    // Told once that it is all there is, on the turn it was shown under, and not to be spoken.
+    expect(cut.at(-1)).toMatchObject({ final: true, useBrowserSpeech: false, turnId: cut[0]!.turnId });
+    expect(cut.filter((event) => event.final)).toHaveLength(1);
+    // Before the message that cut it is shown back.
+    const order = client.of("transcript");
+    expect(order.indexOf(cut.at(-1)!)).toBeLessThan(order.findIndex((event) => event.text === "two"));
+    expect(JSON.stringify(client.json)).not.toContain("this is the rest");
+    await provider.close();
+  });
+
+  describe("asked to stop", () => {
+    it("says it can be", async () => {
+      const { client, provider } = chat();
+      await provider.start(START);
+      expect(client.of("session.started")[0]).toMatchObject({ capabilities: { replyStop: true } });
+      expect(parseClientEvent(Buffer.from(JSON.stringify({ type: "reply.stop" })))).toEqual({ type: "reply.stop" });
+      await provider.close();
+    });
+
+    it("is asked through the provider the controller holds, which leaves out nothing a session can do", async () => {
+      const first = begun("Let me think.");
+      const { client, provider } = chat({ replies: () => first.response });
+      // The controller's provider stands in for the backend until session.start chooses it.
+      const held = createSelectableProvider(() => provider);
+      const session = provider as unknown as Record<string, unknown>;
+      const can = Object.keys(session).filter((name) => typeof session[name] === "function");
+      expect(can.filter((name) => !(name in held))).toEqual([]);
+      await held.start(START);
+      await held.textInput?.("tell me everything");
+      await vi.waitFor(() =>
+        expect(client.said("agent").at(-1)).toMatchObject({ text: "Let me think.", final: false })
+      );
+      await held.stopReply?.();
+      expect(client.said("agent").at(-1)).toMatchObject({ text: "Let me think.", final: true });
+      await held.close();
+    });
+
+    it("writes no more of the answer, keeps what was shown, and takes the next message", async () => {
+      const first = begun("Let me think.");
+      let asked = 0;
+      const { client, provider } = chat({ replies: () => (++asked === 1 ? first.response : stream("Short.")) });
+      await provider.start(START);
+      await provider.textInput?.("tell me everything");
+      await vi.waitFor(() =>
+        expect(client.said("agent").at(-1)).toMatchObject({ text: "Let me think.", final: false })
+      );
+      await provider.stopReply?.();
+      expect(client.said("agent").at(-1)).toMatchObject({
+        text: "Let me think.",
+        final: true,
+        useBrowserSpeech: false
+      });
+      expect(client.of("status").at(-1)?.state).toBe("ready");
+      const events = client.json.length;
+      first.more(" And here is everything.");
+      await settle();
+      // Nothing of the rest, and no complaint that the message went unanswered.
+      expect(client.json).toHaveLength(events);
+      expect(client.of("error")).toEqual([]);
+      await provider.textInput?.("just the short one");
+      await vi.waitFor(() => expect(client.said("agent").at(-1)).toMatchObject({ text: "Short.", final: true }));
+      await provider.close();
+    });
+
+    it("stops an answer that has shown nothing yet", async () => {
+      // The model is asked, and takes its time.
+      let answer!: (response: Response) => void;
+      const requests: unknown[] = [];
+      const client = new FakeClient();
+      const provider = createLiveProvider(
+        client as unknown as WebSocket,
+        {
+          id: "text",
+          label: "Text chat",
+          capabilities: textChatCapabilities(STAGE),
+          createEngine: (log) =>
+            createTextChatEngine(log, STAGE, ((_url: unknown, init?: RequestInit) => {
+              requests.push(init?.body);
+              return new Promise<Response>((resolve) => (answer = resolve));
+            }) as unknown as typeof fetch)
+        },
+        createLogger("test"),
+        undefined,
+        { textChat: true, serverTools: () => [] }
+      );
+      await provider.start(START);
+      await provider.textInput?.("hello?");
+      await vi.waitFor(() => expect(requests).toHaveLength(1));
+      await provider.stopReply?.();
+      expect(client.of("status").at(-1)?.state).toBe("ready");
+      answer(stream("Too late."));
+      await settle();
+      expect(client.said("agent")).toEqual([]);
+      expect(client.of("error")).toEqual([]);
+      await provider.close();
+    });
+
+    it("stops one that is waiting for a tool, whose result starts no new answer", async () => {
+      let asked = 0;
+      const { client, provider, requests } = chat({
+        replies: () => (++asked === 1 ? weatherCall({}) : stream("It is sunny."))
+      });
+      await provider.start(START);
+      await provider.textInput?.("weather?");
+      // The tool waits for the phone's position (locationWaitMs).
+      await vi.waitFor(() => expect(requests).toHaveLength(1));
+      await settle();
+      await provider.stopReply?.();
+      expect(client.of("status").at(-1)?.state).toBe("ready");
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(requests).toHaveLength(1);
+      expect(client.said("agent")).toEqual([]);
+      expect(client.of("error")).toEqual([]);
+      expect(client.of("status").at(-1)?.state).toBe("ready");
+      await provider.close();
+    });
+
+    it("does nothing when the answer is already over", async () => {
+      const { client, provider } = chat();
+      await provider.start(START);
+      await provider.textInput?.("hi");
+      await vi.waitFor(() => expect(client.said("agent").at(-1)).toMatchObject({ final: true }));
+      await settle();
+      const events = client.json.length;
+      await provider.stopReply?.();
+      expect(client.json).toHaveLength(events);
+      await provider.close();
     });
   });
 

@@ -64,6 +64,19 @@ final class MainViewModelAccountTests: XCTestCase {
         super.tearDown()
     }
 
+    /// What was typed in Chat and not sent is kept across closing the card, but never goes to another account.
+    func testChatDraftIsClearedWhenTheAccountChanges() {
+        let model = makeModel()
+        model.chatDraft.text = "typed while signed out"
+        model.authUserId = "11111111-1111-4111-8111-111111111111"
+        XCTAssertEqual(model.chatDraft.text, "typed while signed out", "the first sign-in keeps what was typed")
+        model.authUserId = "22222222-2222-4222-8222-222222222222"
+        XCTAssertEqual(model.chatDraft.text, "", "another account does not read it")
+        model.chatDraft.text = "again"
+        model.authUserId = ""
+        XCTAssertEqual(model.chatDraft.text, "", "signing out clears it")
+    }
+
     private func makeModel(initialSessionToken: String = "") -> MainViewModel {
         MainViewModel(
             defaults: defaults,

@@ -32,6 +32,21 @@ class AgentProtocolTest {
     }
 
     @Test
+    fun `replyStop is read from the capabilities and is off when a relay leaves it out`() {
+        fun caps(json: String) = (parseAgentEvent("""{"type":"session.started","provider":"live","mode":"live","capabilities":$json}""") as AgentEvent.SessionStarted).capabilities
+        assertTrue(caps("""{"replyStop":true}""").replyStop)
+        assertFalse(caps("""{"textInput":true}""").replyStop)
+        assertEquals("""{"type":"reply.stop"}""", buildReplyStop())
+    }
+
+    @Test
+    fun `an assistant transcript without final reads as final, and final false as partial`() {
+        fun final(json: String) = (parseAgentEvent("""{"type":"transcript","turnId":"t","deliveryId":"d","speaker":"agent","text":"Hi"$json}""") as AgentEvent.Transcript).final
+        assertTrue(final(""))
+        assertFalse(final(""","final":false"""))
+    }
+
+    @Test
     fun `no credential anywhere sends no header`() {
         val endpoint = relayEndpoint("ws://10.0.2.2:8787/agent?tokenish=1", "")
         assertEquals("ws://10.0.2.2:8787/agent?tokenish=1", endpoint.url)

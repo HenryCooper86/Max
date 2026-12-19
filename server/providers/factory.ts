@@ -176,6 +176,7 @@ export function createSelectableProvider(create: (start: SessionStartEvent) => A
     speakNavLine: (text, options) => chosen?.speakNavLine?.(text, options),
     speakNavPrompt: (speech) => chosen?.speakNavPrompt?.(speech),
     textInput: async (text) => (chosen?.textInput ? chosen.textInput(text) : false),
+    stopReply: async () => chosen?.stopReply?.(),
     imageInput: async (image, text) => (chosen?.imageInput ? chosen.imageInput(image, text) : false),
     videoFrame: async (image) => (chosen?.videoFrame ? chosen.videoFrame(image) : false),
     videoStop: async () => chosen?.videoStop?.(),

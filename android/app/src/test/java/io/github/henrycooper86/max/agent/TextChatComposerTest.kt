@@ -93,5 +93,8 @@ class TextChatComposerTest {
         assertEquals("https://en.wikipedia.org/wiki/A_(b)", chatLinks("(https://en.wikipedia.org/wiki/A_(b))").single().url)
         assertEquals(listOf("http://a.example", "https://b.example/x?y=1"), chatLinks("http://a.example and https://b.example/x?y=1.").map { it.url })
         assertTrue(chatLinks("no links, just www.example.com and https://").isEmpty())
+        // Chinese goes on after a link without a space.
+        assertEquals("https://example.com/a", chatLinks("见 https://example.com/a，然后继续。").single().url)
+        assertEquals("https://example.com/b", chatLinks("打开https://example.com/b看看").single().url)
     }
 }

@@ -362,8 +362,15 @@ final class MainViewModel: ObservableObject {
     // The signed-in account (empty when signed out). Persisted so the identity
     // row survives relaunches, like the web HUD's stored session.
     @Published var authUserId: String {
-        didSet { defaults.set(authUserId, forKey: Keys.authUserId) }
+        didSet {
+            defaults.set(authUserId, forKey: Keys.authUserId)
+            // Words typed and not sent never go to another account: signing out or in as someone else clears them.
+            // (The first sign-in after typing while signed out keeps them, like the text chat's own words.)
+            if !oldValue.isEmpty, oldValue != authUserId { chatDraft.text = "" }
+        }
     }
+    /// The Chat composer's unsent words. Kept here so closing the Chat card does not lose them.
+    let chatDraft = ChatDraft()
     @Published var authUsername: String {
         didSet { defaults.set(authUsername, forKey: Keys.authUsername) }
     }

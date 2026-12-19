@@ -30,6 +30,13 @@ struct MaxHelmetApp: App {
                         viewModel.setGuidedDemo(true)
                         viewModel.toggleHandsFree()
                     }
+                    // Screenshot aid: `--debug-chat` opens Chat, and `--debug-chat-sample` opens it on a
+                    // short conversation, so a simulator shows the card without taps.
+                    let arguments = ProcessInfo.processInfo.arguments
+                    if arguments.contains("--debug-chat") || arguments.contains("--debug-chat-sample") {
+                        viewModel.showCaptions = true
+                    }
+                    if arguments.contains("--debug-chat-sample") { session.installChatSample() }
                     #endif
                     // A crash cancel owed when the app last stopped (suspended
                     // or killed): its notice comes back, and it is tried again.

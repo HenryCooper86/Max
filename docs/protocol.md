@@ -175,23 +175,23 @@ below are measured in characters unless a field says bytes.
 
 First message. The fields that matter for an app or a website:
 
-| Field              | Type              | Rules                                                                                          |
-| ------------------ | ----------------- | ---------------------------------------------------------------------------------------------- |
-| `type`             | `"session.start"` |                                                                                                |
-| `sampleRate`       | number            | Required. Must be `16000`.                                                                     |
-| `channels`         | number            | Required. Must be `1`.                                                                         |
-| `voiceGender`      | string            | `"female"` or `"male"`. Picks the backend's voice.                                             |
-| `voicePersonality` | string            | `"concise"`, `"friendly"`, `"technical"` or `"rally"`.                                         |
-| `voiceProvider`    | string            | A backend id such as `openai`. Honored only if the relay allows switching and has its keys.    |
-| `language`         | string            | A language tag such as `en` or `zh-CN`. Used when it is one the assistant speaks.              |
-| `equalizer`        | object            | Voice equaliser. Out-of-range values are clamped, junk is dropped. Honored only if adjustable. |
-| `audio`            | object            | What the device's hardware already does. See the [audio contract](audio/contract.md).          |
-| `tools`            | array             | Up to 32 client tools. See [Tools](#tools).                                                    |
-| `context`          | string            | Up to 2000 characters of facts from your app. See [Context](#context).                         |
-| `memory`           | object            | The last `session.memory` event, echoed back when you restart a session.                       |
-| `protocol`         | integer           | The protocol version your client speaks. See [Versions](#versions).                            |
-| `resume`           | string            | The `resume` of an earlier `session.started`, when reconnecting. See [Resuming](#resuming).    |
-| `modality`         | string            | `"text"` for a [text chat](#text-chats). Absent or `"voice"`: a voice session.                 |
+| Field              | Type              | Rules                                                                                                  |
+| ------------------ | ----------------- | ------------------------------------------------------------------------------------------------------ |
+| `type`             | `"session.start"` |                                                                                                        |
+| `sampleRate`       | number            | Required. Must be `16000`.                                                                             |
+| `channels`         | number            | Required. Must be `1`.                                                                                 |
+| `voiceGender`      | string            | `"female"` or `"male"`. Picks the backend's voice.                                                     |
+| `voicePersonality` | string            | `"concise"`, `"friendly"`, `"technical"` or `"rally"`.                                                 |
+| `voiceProvider`    | string            | A backend id such as `openai`. Honored only if the relay allows switching and has its keys.            |
+| `language`         | string            | A language tag such as `en` or `zh-CN`. When the assistant speaks it, the only language it answers in. |
+| `equalizer`        | object            | Voice equaliser. Out-of-range values are clamped, junk is dropped. Honored only if adjustable.         |
+| `audio`            | object            | What the device's hardware already does. See the [audio contract](audio/contract.md).                  |
+| `tools`            | array             | Up to 32 client tools. See [Tools](#tools).                                                            |
+| `context`          | string            | Up to 2000 characters of facts from your app. See [Context](#context).                                 |
+| `memory`           | object            | The last `session.memory` event, echoed back when you restart a session.                               |
+| `protocol`         | integer           | The protocol version your client speaks. See [Versions](#versions).                                    |
+| `resume`           | string            | The `resume` of an earlier `session.started`, when reconnecting. See [Resuming](#resuming).            |
+| `modality`         | string            | `"text"` for a [text chat](#text-chats). Absent or `"voice"`: a voice session.                         |
 
 Fields for QA and telemetry, all optional strings of at most 40 to 160 bytes without control characters: `testerId`,
 `testerRegion`, `testingCampaignId`, `testingTestCaseId`, `testingRunId`, `testingAssignmentId`, `appVersion`,
@@ -279,6 +279,28 @@ no voice backend is opened, so it works on a relay whose voice backend takes no 
 - At most 20 typed turns a minute for one user (or one address, without sign-in), over all their connections; more are answered with an `error` event. A text chat uses no voice minutes, but a user
   whose minutes are used up is still refused at connect.
 - Phone calls, the public demo and Max Cloud projects do not have text chats.
+
+### reply.stop
+
+The user wants no more of the answer that is being made. Send it only where `session.started.capabilities.replyStop`
+is true: a relay older than it answers with an `error`, as it does any type it does not know.
+
+```json
+{ "type": "reply.stop" }
+```
+
+The relay stops the reply, and abandons the tools it was waiting for. It then sends, in this order:
+
+- `status` `hearing` with `cause: "relay"`, the cue to drop speech that has not been played yet.
+- If any of the reply was shown, one more `transcript` for the same `turnId` with `final: true` and the text shown so
+  far, so the caption does not wait for more. It carries `useBrowserSpeech: false`.
+- `status` `ready` (or `listening` while the microphone is on).
+
+No `error` follows: a reply that was stopped is not one that failed. A `reply.stop` with nothing to stop changes
+nothing and is not answered, so a client stops waiting when it sends one, not when the relay confirms it. A goodbye
+that ends the conversation, and a line the relay says itself, are let finish. The live backends other than Doubao
+stop replies, and so does a text chat; one that answers on its own may still say a reply it had not begun when the
+request came.
 
 ### image.input
 
@@ -393,13 +415,13 @@ The answer to a `tool.call`. Send exactly one per call, within 15 seconds.
 
 `session.started` fields:
 
-| Field          | Meaning                                                                                                                                                                                                                                                                                                                                                                  |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `provider`     | The backend id actually used: `mock`, `openai`, and so on.                                                                                                                                                                                                                                                                                                               |
-| `mode`         | `mock` or `live`.                                                                                                                                                                                                                                                                                                                                                        |
-| `capabilities` | `serverVad`, `synthesizedAudio`, `transcriptEvents`, `bargeIn`, `voiceSelection`, `weatherContext`, `sessionMemory`, `emergencyMode`, `tools`, `textInput`, `imageInput`, `videoInput`. `tools` and `textInput` are absent on relays older than tool support; `imageInput` is absent on relays older than image input, and `videoInput` on relays older than live video. |
-| `audio`        | The audio plan: `wakeGate`, `silenceFill`, `bargeIn`. See the audio contract.                                                                                                                                                                                                                                                                                            |
-| `resume`       | An id to send back as `session.start.resume` when you reconnect, so the conversation carries on. Absent from relays older than resumption. See [Resuming](#resuming).                                                                                                                                                                                                    |
+| Field          | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider`     | The backend id actually used: `mock`, `openai`, and so on.                                                                                                                                                                                                                                                                                                                                                                                         |
+| `mode`         | `mock` or `live`.                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `capabilities` | `serverVad`, `synthesizedAudio`, `transcriptEvents`, `bargeIn`, `voiceSelection`, `weatherContext`, `sessionMemory`, `emergencyMode`, `tools`, `textInput`, `replyStop`, `imageInput`, `videoInput`. `tools` and `textInput` are absent on relays older than tool support; `replyStop` on relays older than [`reply.stop`](#replystop); `imageInput` is absent on relays older than image input, and `videoInput` on relays older than live video. |
+| `audio`        | The audio plan: `wakeGate`, `silenceFill`, `bargeIn`. See the audio contract.                                                                                                                                                                                                                                                                                                                                                                      |
+| `resume`       | An id to send back as `session.start.resume` when you reconnect, so the conversation carries on. Absent from relays older than resumption. See [Resuming](#resuming).                                                                                                                                                                                                                                                                              |
 
 `synthesizedAudio: false` means the backend sends text only (the mock). The page should speak the text itself. See
 [`useBrowserSpeech`](#usebrowserspeech).
@@ -422,14 +444,18 @@ more) and arrive only from a relay configured for such a device. A generic app c
 }
 ```
 
-| Field              | Meaning                                                                                                          |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `turnId`           | Identity of one logical turn. Every partial and final update of that turn shares it.                             |
-| `deliveryId`       | Identity of the matching speech delivery.                                                                        |
-| `speaker`          | `rider` for the user (a historical name, it applies to every app) or `agent` for the assistant.                  |
-| `text`             | The text so far for this turn. Partial updates are cumulative: each replaces the previous one.                   |
-| `final`            | `true` on the last update of the turn. May be absent on partials, so a turn that came without it can still grow. |
-| `useBrowserSpeech` | `true` when the relay sent text only and the client should speak it with its own text-to-speech.                 |
+| Field              | Meaning                                                                                                                                                                                                                                          |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `turnId`           | Identity of one logical turn. Every partial and final update of that turn shares it.                                                                                                                                                             |
+| `deliveryId`       | Identity of the matching speech delivery.                                                                                                                                                                                                        |
+| `speaker`          | `rider` for the user (a historical name, it applies to every app) or `agent` for the assistant.                                                                                                                                                  |
+| `text`             | The text so far for this turn. Partial updates are cumulative: each replaces the previous one.                                                                                                                                                   |
+| `final`            | `true` on the last update of the turn, `false` on the pieces of a reply that is still being written. It may be absent on a partial of the user's words, and on every partial from an older relay, so a turn that came without it can still grow. |
+| `useBrowserSpeech` | `true` when the relay sent text only and the client should speak it with its own text-to-speech.                                                                                                                                                 |
+
+A reply that showed any text always ends with a `final: true` update of its turn, also when it was cut short: by the
+user speaking or typing over it, or by [`reply.stop`](#replystop). That update then carries the text shown so far.
+The one exception is a reply a guardrail took back, whose caption becomes the owner's line.
 
 To render a transcript, keep a map keyed by `turnId` and replace the entry's text on every event. Do not append.
 Use `deliveryId` to match a transcript with the audio of the same reply when you need to.

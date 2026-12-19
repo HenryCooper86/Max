@@ -473,6 +473,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun clearMemoryState() {
         memoryRequest++
         memory = null; memoryLoading = false; memoryError = null
+        // Another account (or none) is not given the last one's unsent words.
+        chatDraft = ""
     }
 
     /** Best-effort GET /health: applies optional assistant branding and the voice backend list. */
@@ -762,6 +764,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (showCaptions) refreshHealth()
     }
 
+    /** What is typed in the Chat composer and not yet sent; kept here so it outlives the card being closed. */
+    var chatDraft by mutableStateOf("")
+        private set
+
+    fun updateChatDraft(text: String) { chatDraft = text }
+
     /** What the Chat composer does now (see [composerMode]). */
     fun composerMode(state: AgentSession.State, crashActive: Boolean): ComposerMode =
         composerMode(state, textChatAvailable && !relaySetupRequired(relayUrl), crashActive)
@@ -779,6 +787,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Asks again for a turn the relay took but never answered. */
     fun retryUnansweredChat() { session.textChat.retryUnanswered(chatRelay(), allowSelfSigned) }
+
+    /** Stops the chat answer under way (the Stop button in place of Send). */
+    fun stopChatAnswer() { session.textChat.stopReply() }
 
     /** Reads one chat message aloud (or stops it); only on request. */
     fun speakMessage(item: TranscriptItem) { session.speakMessage(item, chatRelay(), allowSelfSigned) }

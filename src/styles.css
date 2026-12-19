@@ -987,6 +987,10 @@ time,
   background: var(--surface-1);
 }
 
+/* ---- Chat ---------------------------------------------------------------
+   The conversation, spoken and typed, as the phone apps show it: the wearer's
+   words on the right in their colour, the assistant's on the left, each with
+   its name and time under it; then the composer. */
 .voiceTranscript {
   display: flex;
   min-height: 120px;
@@ -994,14 +998,27 @@ time,
   overflow: hidden;
 }
 
+/* The chat card takes the room the Visor leaves and scrolls inside, so the composer is always on screen. */
+.voiceRidePanels > .voiceTranscript {
+  /* Room to read in, but never more than the panels have, nor less than a short screen can show. */
+  min-height: clamp(120px, 100%, 220px);
+  flex: 1 1 auto;
+}
+
+/* With Chat open the panels have one height whatever has been said, so the first message, or the hundredth,
+   moves nothing above or below the card. */
+.voiceFace.captionsVisible .voiceRidePanels {
+  flex: 0 1 640px;
+}
+
 .voiceTranscriptHead {
   display: flex;
-  min-height: 44px;
+  min-height: 48px;
   flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 16px;
+  padding: 0 8px 0 16px;
   border-bottom: var(--line-w) solid var(--line);
 }
 
@@ -1010,77 +1027,136 @@ time,
   font-weight: 600;
 }
 
-.voiceTranscriptHead small {
-  color: var(--text-2);
-  font-size: var(--fs-12);
+.chatListFrame {
+  position: relative;
+  display: flex;
+  min-height: 72px;
+  flex: 1 1 auto;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .voiceTranscriptList {
   display: flex;
-  max-height: min(300px, 34dvh);
   min-height: 0;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 14px;
-  padding: 14px 16px 16px;
+  gap: 12px;
+  padding: 16px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-color: var(--scrollbar) transparent;
   scrollbar-width: thin;
 }
 
-.voiceMessage > div:first-child {
+.chatEntry {
   display: flex;
-  min-height: 24px;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 12px;
 }
 
-.voiceMessage > div:first-child strong {
+/* The day a run of messages is from, where it changes. */
+.chatDay {
+  align-self: center;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.voiceMessage {
+  display: flex;
+  max-width: min(calc(100% - 40px), 64ch);
+  flex-direction: column;
+  align-items: flex-start;
+  align-self: flex-start;
+  gap: 2px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.voiceMessage.rider {
+  align-items: flex-end;
+  align-self: flex-end;
+}
+
+.voiceMessage p {
+  margin: 0;
+  padding: 9px 13px;
+  border-radius: var(--radius-card);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--fs-15);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.voiceMessage.rider p {
+  background: var(--user-soft);
+}
+
+.voiceMessage p a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Under the bubble: who said it and when, then what can be done with it. */
+.chatMeta {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+}
+
+.chatMeta strong {
   color: var(--text-2);
   font-size: var(--fs-12);
   font-weight: 600;
 }
 
-.voiceMessage.rider > div:first-child strong {
+.voiceMessage.rider .chatMeta strong {
   color: var(--user);
 }
 
-.voiceMessage time {
-  color: var(--text-2);
+.chatMeta time {
+  color: var(--text-3);
+  font: var(--fs-12) / 1 var(--font-mono);
+}
+
+.chatMeta small {
+  color: var(--text-3);
   font-size: var(--fs-12);
 }
 
-.voiceMessage small {
-  padding: 0 6px;
-  border-radius: var(--radius-pill);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: var(--fs-12);
-}
-
-.voiceMessage p {
-  margin: 2px 0 0;
-  color: var(--text);
-  font-size: var(--fs-15);
-  line-height: 1.5;
-}
-
-.voiceMessage.rider p {
-  color: var(--user);
-}
-
+.chatSpeakButton,
+.chatCopyButton,
 .voiceFlagButton {
   display: grid;
-  width: 40px;
-  height: 32px;
-  margin: -4px -10px -4px auto;
+  width: 28px;
+  height: 28px;
   place-items: center;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
-  color: var(--text-3);
+  /* As strong as the name beside them: the speaker is how a reply is heard, and must not be missed. */
+  color: var(--text-2);
   cursor: pointer;
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+
+.chatMeta time + button,
+.chatMeta small + button {
+  margin-left: 2px;
+}
+
+.chatSpeakButton:hover,
+.chatSpeakButton[aria-pressed="true"],
+.chatCopyButton:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .voiceFlagButton:hover,
@@ -1089,9 +1165,12 @@ time,
   color: var(--danger);
 }
 
+.chatSpeakLoading {
+  animation: spin 0.9s linear infinite;
+}
+
 .voiceFeedback {
-  display: inline-block;
-  margin-top: 6px;
+  padding: 0 4px;
   color: var(--danger);
   font-size: var(--fs-12);
 }
@@ -1100,7 +1179,7 @@ time,
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 8px;
+  margin-top: 4px;
 }
 
 .voiceFlagReasons button {
@@ -1118,63 +1197,21 @@ time,
   background: var(--danger-soft);
 }
 
-.voiceTranscriptEmpty {
-  margin: auto;
-  padding: 12px;
-  text-align: center;
+/* A message on its way is faint; one that did not go is whole again, with its way to try once more. */
+.voiceMessage.pending:not(.failed) p {
+  opacity: 0.6;
 }
 
-.voiceTranscriptEmpty strong {
-  font-size: var(--fs-15);
-  font-weight: 600;
-}
-
-.voiceTranscriptEmpty p {
-  max-width: 44ch;
-  margin: 4px auto 0;
-  color: var(--text-2);
-  font-size: var(--fs-13);
-  line-height: 1.5;
-}
-
-/* Chat: composer, pending and failed turns, the typing indicator */
-/* The chat card gives way to the Visor and scrolls inside, so the composer is always on screen. */
-.voiceRidePanels > .voiceTranscript {
-  flex: 1 1 auto;
-}
-
-.voiceRidePanels > .voiceTranscript .voiceTranscriptList {
-  max-height: none;
-  min-height: 72px;
-}
-
-.voiceMessage {
-  user-select: text;
-  -webkit-user-select: text;
-}
-
-.voiceMessage p {
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.voiceMessage p a {
-  color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.voiceTranscriptHead {
-  flex-wrap: wrap;
-}
-
-.voiceTranscriptHead small {
-  margin-right: auto;
+.chatSending {
+  padding: 0 4px;
+  color: var(--text-3);
+  font-size: var(--fs-12);
 }
 
 .chatClearButton,
 .chatClearConfirm button,
-.chatRetry {
+.chatRetry,
+.chatEarlier {
   display: inline-flex;
   min-height: 32px;
   align-items: center;
@@ -1187,17 +1224,47 @@ time,
   cursor: pointer;
   font: inherit;
   font-size: var(--fs-12);
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
 }
 
 .chatClearButton:hover,
 .chatClearConfirm button:hover,
-.chatRetry:hover {
+.chatRetry:hover,
+.chatEarlier:hover {
   border-color: var(--line-hover);
   color: var(--text);
 }
 
+.chatClearButton {
+  border-color: transparent;
+}
+
+.chatEarlier {
+  flex-shrink: 0;
+  align-self: center;
+}
+
+.chatRetry {
+  margin-top: 2px;
+  border-color: color-mix(in srgb, var(--danger) 50%, transparent);
+  color: var(--danger);
+}
+
+.chatRetry:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.chatRetry.interrupted {
+  flex-shrink: 0;
+  align-self: flex-start;
+}
+
 .chatClearConfirm {
   display: flex;
+  flex-shrink: 0;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
@@ -1216,53 +1283,15 @@ time,
   color: var(--danger);
 }
 
-.chatSpeakButton {
-  display: grid;
-  width: 32px;
-  height: 32px;
-  margin: -4px 0;
-  place-items: center;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--text-3);
-  cursor: pointer;
-}
-
-.chatSpeakButton:hover,
-.chatSpeakButton[aria-pressed="true"] {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.voiceMessage.pending p {
-  opacity: 0.7;
-}
-
-.chatSending {
-  color: var(--text-2);
-  font-size: var(--fs-12);
-}
-
-.chatRetry {
-  margin-top: 6px;
-  border-color: color-mix(in srgb, var(--danger) 50%, transparent);
-  color: var(--danger);
-}
-
-.chatRetry.interrupted {
-  align-self: flex-start;
-}
-
-.voiceMessage.thinking {
-  min-height: 52px;
-}
-
+/* The assistant is answering: three dots in a bubble of its own. */
 .chatDots {
   display: inline-flex;
-  height: 24px;
+  height: 40px;
   align-items: center;
   gap: 5px;
+  padding: 0 14px;
+  border-radius: var(--radius-card);
+  background: var(--surface-2);
 }
 
 .chatDots i {
@@ -1299,9 +1328,83 @@ time,
     animation: none;
     opacity: 0.7;
   }
+
+  .chatSpeakLoading {
+    animation: none;
+  }
+}
+
+/* Back to the newest message, once the reader has scrolled away from it. */
+.chatJump {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: var(--line-w) solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--surface-3);
+  color: var(--text);
+  cursor: pointer;
+  transform: translateX(-50%);
+}
+
+.chatJump:hover {
+  border-color: var(--line-hover);
+}
+
+.voiceTranscriptEmpty {
+  margin: auto;
+  padding: 12px;
+  text-align: center;
+}
+
+.voiceTranscriptEmpty strong {
+  font-size: var(--fs-15);
+  font-weight: 600;
+}
+
+.voiceTranscriptEmpty p {
+  max-width: 44ch;
+  margin: 4px auto 0;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+
+/* Questions to begin with, one tap each. */
+.chatSuggestions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.chatSuggestions button {
+  min-height: 36px;
+  padding: 0 14px;
+  border: var(--line-w) solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--fs-13);
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.chatSuggestions button:hover {
+  border-color: var(--line-hover);
+  background: var(--surface-2);
 }
 
 .chatNotice {
+  flex-shrink: 0;
   margin: 0;
   padding: 10px 16px;
   border-top: var(--line-w) solid var(--line);
@@ -1317,85 +1420,182 @@ time,
   border-top: var(--line-w) solid var(--line);
 }
 
+/* The field: the words and the send button share one outline, and the focus ring goes round both. */
 .chatComposerRow {
   display: flex;
   align-items: flex-end;
-  gap: 8px;
+  gap: 4px;
+  padding: 3px;
+  border: var(--line-w) solid var(--line-strong);
+  border-radius: calc(var(--radius-control) + 4px);
+  background: var(--surface-2);
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.chatComposerRow:hover:not(.disabled) {
+  border-color: var(--line-hover);
+}
+
+.chatComposerRow:has(.chatComposerInput:focus-visible) {
+  outline: var(--focus-w) solid var(--accent);
+  outline-offset: 2px;
+}
+
+.chatComposerRow.disabled {
+  cursor: not-allowed;
+  opacity: var(--disabled-opacity);
 }
 
 .chatComposerInput {
   min-width: 0;
-  min-height: 44px;
+  min-height: 40px;
   flex: 1 1 auto;
-  padding: 10px 12px;
-  border: var(--line-w) solid var(--line-strong);
-  border-radius: var(--radius-control);
-  background: var(--surface-2);
+  padding: 9px 9px 9px 11px;
+  border: 0;
+  background: transparent;
   color: var(--text);
   font: inherit;
   /* 16px keeps iOS from zooming the page when the field is focused. */
   font-size: 1rem;
   line-height: 1.4;
   resize: none;
+  scrollbar-color: var(--scrollbar) transparent;
+  scrollbar-width: thin;
+}
+
+.chatComposerInput:focus-visible {
+  outline: none;
 }
 
 .chatComposerInput::placeholder {
   color: var(--text-3);
 }
 
-.chatComposerInput:focus-visible,
-.chatSend:focus-visible,
-.chatClearButton:focus-visible,
-.chatRetry:focus-visible,
-.chatSpeakButton:focus-visible,
-.chatClearConfirm button:focus-visible {
-  outline: var(--focus-w) solid var(--accent);
-  outline-offset: 2px;
-}
-
-.chatComposerInput:disabled,
-.chatSend:disabled {
+.chatComposerInput:disabled {
   cursor: not-allowed;
-  opacity: var(--disabled-opacity);
 }
 
-/* Max's hummingbird sends the message. */
+/* Max's hummingbird sends the message: lit when there is something to send. */
 .chatSend {
   display: grid;
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   flex-shrink: 0;
   place-items: center;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: var(--radius-control);
-  background: transparent;
+  background: var(--surface-3);
   cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out);
 }
 
 .chatSend:not(:disabled):hover {
   background: var(--accent-soft);
 }
 
+.chatSend:disabled {
+  background: transparent;
+}
+
+/* The same button while Max answers: a square that stops it. */
+.chatStop {
+  color: var(--text);
+}
+
+.chatStop:not(:disabled):hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* The row is dimmed as a whole: its button is not dimmed a second time. */
+.chatComposerRow.disabled .chatSend:disabled {
+  opacity: 1;
+}
+
 .chatSendLogo {
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   object-fit: contain;
 }
 
-.chatSpeakLoading {
-  animation: spin 0.9s linear infinite;
+.chatComposerHint {
+  margin: 6px 4px 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .chatSpeakLoading {
-    animation: none;
+.chatComposerHint.count {
+  font-family: var(--font-mono);
+  text-align: right;
+}
+
+/* Fingers get full-size targets. */
+@media (pointer: coarse) {
+  .chatSpeakButton,
+  .chatCopyButton,
+  .voiceFlagButton {
+    width: 40px;
+    height: 36px;
+  }
+
+  .chatClearButton,
+  .chatClearConfirm button,
+  .chatRetry,
+  .chatEarlier,
+  .voiceFlagReasons button {
+    min-height: 40px;
+  }
+
+  .chatSuggestions button,
+  .chatJump {
+    min-height: 44px;
+  }
+
+  .chatJump {
+    width: 44px;
+  }
+
+  .chatComposerInput {
+    min-height: 44px;
+    padding-top: 11px;
+    padding-bottom: 11px;
+  }
+
+  .chatSend {
+    width: 44px;
+    height: 44px;
   }
 }
 
-.chatComposerHint {
-  margin: 6px 2px 0;
-  color: var(--text-2);
-  font-size: var(--fs-12);
+/* A phone held sideways has little height for the card: its head and composer give some back to the messages. */
+@media (orientation: landscape) and (max-height: 560px) {
+  .voiceTranscriptHead {
+    min-height: 36px;
+  }
+
+  .chatListFrame {
+    min-height: 40px;
+  }
+
+  .voiceTranscriptList {
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  .chatComposer {
+    padding: 6px 8px 8px;
+  }
+}
+
+/* Narrow phones: the bubbles may run closer to the far edge. */
+@media (max-width: 440px) {
+  .voiceTranscriptList {
+    padding: 12px;
+  }
+
+  .voiceMessage {
+    max-width: calc(100% - 24px);
+  }
 }
 
 /* Navigation guidance */

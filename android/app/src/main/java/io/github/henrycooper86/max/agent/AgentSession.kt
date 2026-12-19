@@ -416,6 +416,7 @@ class AgentSession(
         TextChatSession(scope, object : TextChatSession.Host {
             override fun pushTranscript(speaker: Speaker, text: String, final: Boolean, turnId: String, deliveryId: String) =
                 this@AgentSession.pushTranscript(speaker, text, final, turnId, deliveryId)
+            override fun finishTurn(turnId: String) = finishPartialTurns(turnId)
             override fun voiceActive() = _state.value.handsFree || lifecycle.current() != null
             override fun typingLocked() = crash.controller.active || (currentSpeedKmh() ?: 0.0) >= io.github.henrycooper86.max.actions.WALKING_PACE_KMH
             override fun memory() = _state.value.sessionMemory
@@ -1374,6 +1375,8 @@ class AgentSession(
         closedSocket = socket
         socketOpen = false
         webSocket = null
+        // A reply cut off with the link stays as it was shown, not partial for ever.
+        finishPartialTurns()
         if (_state.value.overWebRtc) _state.update { it.copy(overWebRtc = false) }
         // The socket is gone, so there is no one to show: the camera goes off, and is not left on unseen.
         stopVideo()
@@ -1751,6 +1754,17 @@ class AgentSession(
                 )
             )
         }
+        persistTranscript()
+    }
+
+    /**
+     * Ends the assistant's partial turn [turnId] (every partial one when null) as it was shown: a relay that marks
+     * partials sends no final for a reply its link lost, and a partial turn is neither kept on disk nor read aloud.
+     */
+    private fun finishPartialTurns(turnId: String? = null) {
+        val open = { item: TranscriptItem -> !item.final && item.speaker == Speaker.AGENT && (turnId == null || item.turnId == turnId) }
+        if (_state.value.transcript.none(open)) return
+        _state.update { state -> state.copy(transcript = state.transcript.map { if (open(it)) it.copy(final = true) else it }) }
         persistTranscript()
     }
 

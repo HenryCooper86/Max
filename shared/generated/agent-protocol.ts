@@ -20,7 +20,8 @@ export const CLIENT_EVENT_TYPES = [
   "text.input",
   "image.input",
   "video.frame",
-  "video.stop"
+  "video.stop",
+  "reply.stop"
 ] as const;
 
 export const SERVER_EVENT_TYPES = [

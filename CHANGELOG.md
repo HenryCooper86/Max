@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- **Chat looks and works the same on the website and the phones.** The website's chat was a caption log (orange text,
+  times to the second, a card that grew with every message and pushed the Visor about); it now shows what the iOS and
+  Android apps show: your words in a bubble on the right, Max's on the left, the name and the time under each, in a
+  card of one steady height. In all three apps:
+  - A line names the day ("Yesterday", "Dec 17") where the kept history crosses one.
+  - A round arrow brings you back to the newest message once you have scrolled up.
+  - An empty chat offers a few questions to begin with, one tap each.
+  - What you have typed is still there after you close Chat and open it again (it was lost on the phones), and a
+    count appears as a message nears the 2000-character limit (the phones cut it without a word).
+  - A copy button under each reply puts the whole reply on the clipboard, and shows a tick when it has.
+  - The website also gets "Show earlier messages" (it kept 200 and showed 60), and links now end where the sentence
+    does, in Chinese text and after a closing bracket.
+  - On Android a flagged turn is labelled in the app's language (it showed the stored Chinese reason), a message on
+    its way is the faint one (it was the failed one), and the list no longer has one fixed height on every screen.
+  - The speaker that reads a reply aloud is where it was on iOS and the web, under the reply, and Android now has it
+    there too.
+- **An answer can be stopped, and is no longer taken for finished while it is still being written.** While Max
+  answers in Chat, the send button becomes a stop button on the website and in both phone apps: Max writes no more,
+  what it had written stays, and the next message can go out at once. For this the relay takes a new event,
+  `reply.stop`, and says so with `capabilities.replyStop` (see [the protocol](docs/protocol.md#replystop)); against
+  an older relay the button is not shown. The relay also marks every piece of a reply but the last as
+  `"final": false`. It used to leave the mark out, and the apps read a piece without it as the whole reply: the
+  speaker and copy buttons appeared under the first words, and the website took the next message while the last was
+  still being answered. A reply cut short (stopped, or typed or spoken over) now ends with its words as shown,
+  marked final, so no caption is left waiting for more.
 - **Updates over the air are easy to find.** The homepage has its own "Updates over the air" section (linked from the
   footer) with an animated diagram of how the Android app, the helmet board and the iPhone app get new builds. The
   same diagram is on the architecture page, in the README and in its own section of

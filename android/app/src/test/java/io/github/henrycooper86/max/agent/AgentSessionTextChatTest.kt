@@ -115,4 +115,41 @@ class AgentSessionTextChatTest {
             reopened.stop()
         }
     }
+
+    @Test
+    fun `a reply marked partial that the link loses is kept as it was shown, on screen and on the device`() {
+        val owner = "1f0e0d0c-0b0a-4908-8706-050403020100"
+        session.selectTranscriptOwner(owner)
+        session.clearTranscript()
+        assertTrue(session.textChat.send("tell me more", relayEndpoint(relay.agentUrl, ""), false))
+        await("session.start") { relay.sessionStarts().isNotEmpty() }
+        relay.current!!.send(textStarted())
+        await("text.input") { relay.events("text.input").isNotEmpty() }
+        relay.current!!.send("""{"type":"transcript","turnId":"t1","deliveryId":"d1","speaker":"rider","text":"tell me more","final":true}""")
+        relay.current!!.send("""{"type":"transcript","turnId":"t2","deliveryId":"d2","speaker":"agent","text":"Well, the","final":false}""")
+        await("the partial") { session.state.value.transcript.lastOrNull()?.text == "Well, the" }
+        assertFalse(session.state.value.transcript.last().final)
+        relay.current!!.drop()
+        await("kept as shown") { session.state.value.transcript.lastOrNull()?.final == true }
+
+        val reopened = AgentSession(ApplicationProvider.getApplicationContext<Context>(), scope, captureFactory = { _, _, _ -> NoCapture() }, crashWithInjectedCapture = true)
+        try {
+            reopened.selectTranscriptOwner(owner)
+            await("the kept reply") { reopened.state.value.transcript.lastOrNull()?.text == "Well, the" }
+        } finally {
+            reopened.stop()
+        }
+    }
+
+    @Test
+    fun `a hands-free reply marked partial that the link loses is not left partial`() {
+        session.start(relay.agentUrl, allowSelfSignedTls = false)
+        await("the voice session.start") { relay.sessionStarts().isNotEmpty() }
+        relay.current!!.send(LoopbackRelay.sessionStarted(resume = "rsm_v"))
+        relay.current!!.send("""{"type":"transcript","turnId":"v2","deliveryId":"dv2","speaker":"agent","text":"Turn left in","final":false,"useBrowserSpeech":false}""")
+        await("the partial") { session.state.value.transcript.lastOrNull()?.text == "Turn left in" }
+        assertFalse(session.state.value.transcript.last().final)
+        relay.current!!.drop()
+        await("not partial") { session.state.value.transcript.lastOrNull()?.final == true }
+    }
 }

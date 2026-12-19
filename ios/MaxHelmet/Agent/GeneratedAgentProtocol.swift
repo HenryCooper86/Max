@@ -22,7 +22,8 @@ enum ClientEventTypes {
     static let imageInput = "image.input"
     static let videoFrame = "video.frame"
     static let videoStop = "video.stop"
-    static let all: Set<String> = [sessionStart, audioStart, audioStop, demoGuided, locationUpdate, testingMetric, turnFeedback, deviceResult, hazardReport, cameraFrame, crashAlert, crashCancel, navRequest, navPrompt, visionFrames, toolResult, textInput, imageInput, videoFrame, videoStop]
+    static let replyStop = "reply.stop"
+    static let all: Set<String> = [sessionStart, audioStart, audioStop, demoGuided, locationUpdate, testingMetric, turnFeedback, deviceResult, hazardReport, cameraFrame, crashAlert, crashCancel, navRequest, navPrompt, visionFrames, toolResult, textInput, imageInput, videoFrame, videoStop, replyStop]
 }
 
 enum ServerEventTypes {

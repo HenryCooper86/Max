@@ -317,6 +317,13 @@ export function useHelmetAgent() {
     chatTurnRef.current = next;
     setChatTurnState(next);
   }, []);
+  // The relay of the session that carries the chat stops an answer when asked (`capabilities.replyStop`).
+  const [replyStop, setReplyStopState] = useState(false);
+  const replyStopRef = useRef(false);
+  const setReplyStop = useCallback((next: boolean) => {
+    replyStopRef.current = next;
+    setReplyStopState(next);
+  }, []);
 
   const socketRef = useRef<AgentSocket | null>(null);
   const transmittingRef = useRef(false);
@@ -747,16 +754,24 @@ export function useHelmetAgent() {
     };
   }, [attachMicrophone, sendAudioStart, stopMic]);
 
+  /** No more is coming of a reply still marked as being written: what is shown of it is all there is. */
+  const settleTranscript = useCallback(() => {
+    setTranscript((items) =>
+      items.some((item) => !item.final) ? items.map((item) => (item.final ? item : { ...item, final: true })) : items
+    );
+  }, []);
+
   /** A waiting chat turn that cannot go on: shown as failed, with a tap to retry. */
   const failChatTurn = useCallback(() => {
     const turn = chatTurnRef.current;
     if (!turn) return;
+    settleTranscript();
     setChatTurn(null);
     setChatFailed([
       ...chatFailedRef.current,
       { ...turn, phase: "failed", failure: turn.phase === "echoed" ? "interrupted" : "notSent" }
     ]);
-  }, [setChatFailed, setChatTurn]);
+  }, [setChatFailed, setChatTurn, settleTranscript]);
 
   /** Gives a turn the relay never took back to the composer, so nothing the rider typed is lost. */
   const restoreChatDraft = useCallback(() => {
@@ -1115,6 +1130,7 @@ export function useHelmetAgent() {
               return;
             }
             textReadyRef.current = true;
+            setReplyStop(event.capabilities?.replyStop === true);
             shareTextChatLocation(socket);
             if (textOpenTimerRef.current !== null) window.clearTimeout(textOpenTimerRef.current);
             textOpenTimerRef.current = null;
@@ -1136,6 +1152,7 @@ export function useHelmetAgent() {
             setSessionProvider(event.provider);
             setCapabilities(event.capabilities);
             setSessionCaps(event.capabilities);
+            setReplyStop(event.capabilities?.replyStop === true);
             // Over WebRTC the relay drops the rest of the reply as it says `hearing`: nothing is left to confirm.
             bargeInModeRef.current = socketTransport(socket) === "webrtc" ? "relay" : (event.audio?.bargeIn ?? "relay");
             isLiveRef.current = event.mode !== "mock";
@@ -1153,6 +1170,8 @@ export function useHelmetAgent() {
             const waiting = chatTurnRef.current;
             if (waiting?.phase === "echoed") {
               if (replyTextRef.current) {
+                // A relay older than the mark on a reply's last piece ends one this way.
+                settleTranscript();
                 setChatTurn(null);
               } else {
                 readyFailedKeyRef.current = waiting.key;
@@ -1193,7 +1212,9 @@ export function useHelmetAgent() {
                 readyFailedKeyRef.current = null;
                 setChatTurn({ ...waiting, phase: "echoed" });
               }
-              if (event.speaker === "agent") setChatTurn(null);
+              // Only of the turn the relay has shown back: the end of an answer the rider stopped
+              // can still arrive after the next message has gone out.
+              if (event.speaker === "agent" && waiting.phase === "echoed") setChatTurn(null);
             }
             // Nothing is spoken on its own in a text chat; the rider taps a message to hear it.
             if (!isText && event.speaker === "agent" && (event.useBrowserSpeech ?? event.final !== false)) {
@@ -1457,7 +1478,9 @@ export function useHelmetAgent() {
       restoreChatDraft,
       setChatTurn,
       setChatFailed,
-      setSessionCaps
+      setSessionCaps,
+      setReplyStop,
+      settleTranscript
     ]
   );
 
@@ -1887,6 +1910,22 @@ export function useHelmetAgent() {
     [connect, dropWarmVoiceSocket, setChatFailed, setChatTurn, shareTextChatLocation]
   );
 
+  /**
+   * Stops the answer being waited for or written. The relay writes no more of it and keeps what it had shown;
+   * the composer takes the next message at once. Nothing happens where the relay cannot stop one, or before the
+   * turn has gone out.
+   */
+  const stopChat = useCallback(() => {
+    const turn = chatTurnRef.current;
+    const socket = socketRef.current;
+    if (!turn || (turn.phase !== "sent" && turn.phase !== "echoed")) return;
+    if (!replyStopRef.current || !socket || socket.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({ type: "reply.stop" }));
+    // Not failed, and nothing to ask again: the rider chose to hear no more.
+    setChatTurn(null);
+    settleTranscript();
+  }, [setChatTurn, settleTranscript]);
+
   /** Sends a failed turn's words again, as a new turn the rider asked for. The others stay as they are. */
   const retryChat = useCallback(
     (key: number) => {
@@ -2313,6 +2352,8 @@ export function useHelmetAgent() {
     textConnected,
     /** The one typed turn waiting for its answer, or failed. */
     chatTurn,
+    /** The answer being waited for can be stopped (`stopChat`). */
+    chatCanStop: replyStop && (chatTurn?.phase === "sent" || chatTurn?.phase === "echoed"),
     chatFailed,
     chatNotice,
     unsentSeq,
@@ -2323,6 +2364,7 @@ export function useHelmetAgent() {
     speakingId,
     speechLoadingId,
     sendChat,
+    stopChat,
     retryChat,
     setChatOpen,
     toggleReadAloud,

@@ -125,6 +125,13 @@ final class AgentSession: NSObject, ObservableObject {
         /// The reply whose speech is being fetched.
         var loadingAloudId: Int? = nil
 
+        /// The text chat's answer can be stopped now: the relay takes `reply.stop`, its session has started, and
+        /// everything typed has reached it (echoed). A message still queued or not yet echoed is not stoppable.
+        var canStopReply: Bool {
+            textChatActive && connection == .ready && capabilities.replyStop && awaitingReply
+                && !textOutbox.contains { $0.status != .failed && !$0.echoed }
+        }
+
         /// Whether the flag control should show for a transcript item at all
         /// (mirrors canFlagTurn in useHelmetAgent.ts). The connection check
         /// covers every disconnect path without each one resetting the floor.
@@ -161,6 +168,25 @@ final class AgentSession: NSObject, ObservableObject {
     #if DEBUG
     func installAMapDeviceValidationGuidance(_ guidance: GuidanceState) {
         update { $0.guidance = guidance }
+    }
+
+    /// Screenshot aid (`--debug-chat-sample`): a short conversation, yesterday's and today's, in the Chat card.
+    func installChatSample(now: Date = Date()) {
+        let lines: [(Speaker, String, TimeInterval)] = [
+            (.rider, "What's the weather like today?", -86_400 - 300),
+            (.agent, "Clear and 20 degrees, with a light wind from the north. A good day for a ride.", -86_400 - 290),
+            (.rider, "Any tips for today's ride?", -240),
+            (.agent, "Check the tyre pressure before you set off, and plan a fuel stop every 150 km. More at https://example.com/riding/checklist.", -230),
+            (.rider, "今天骑行有什么建议？", -60),
+            (.agent, "出发前检查胎压，路上每 150 公里加一次油。", -50),
+        ]
+        let items = lines.enumerated().map { index, line in
+            TranscriptItem(
+                id: index + 1, turnId: "sample-\(index)", deliveryId: "sample-\(index)",
+                at: now.addingTimeInterval(line.2), speaker: line.0, text: line.1, final: true, language: "en"
+            )
+        }
+        update { $0.transcript = items }
     }
 
     /// XCTest-only synthetic capture source. Transport, event parsing, published
@@ -303,6 +329,14 @@ final class AgentSession: NSObject, ObservableObject {
     private var lastEchoedText = ""
     /// The relay echoed a message and no reply text has come since.
     private var replyPending = false
+    /// The rider stopped the answer: until the relay's `ready`, its `hearing` or `thinking` does not bring the dots back.
+    private var textReplyStopped = false
+    /// The relay ended the text conversation (`session.ended`): its 4001 close is not reconnected past.
+    private var textConversationEnded = false
+    /// Drops the text chat's connection when the relay stays silent while an answer is awaited.
+    private var textSilenceWork: DispatchWorkItem?
+    /// How long the relay may send nothing at all while an answer is awaited before the connection counts as dropped.
+    var textReplySilenceLimit: TimeInterval = 90
     /// The text chat's own one-shot position (weather), and where it stands for the current socket.
     private lazy var textLocator: TextChatLocating = TextChatLocator()
     private var textLocation: CLLocationCoordinate2D?
@@ -1850,6 +1884,9 @@ final class AgentSession: NSObject, ObservableObject {
     // MARK: - event handling
 
     private func handleEvent(_ event: AgentEvent) {
+        // Anything from the relay shows the text chat's connection is alive: the silence clock starts again.
+        let heardOnTextChat = textMode
+        defer { if heardOnTextChat { watchTextSilence() } }
         switch event {
         case let .sessionStarted(provider, mode, capabilities, resume, relayProtocol, modality):
             if textMode {
@@ -1896,10 +1933,14 @@ final class AgentSession: NSObject, ObservableObject {
 
         case let .status(connState, _) where textMode:
             // Only the typing indicator: a text chat has no listening, no barge-in and no connection to show.
-            if connState == "hearing" || connState == "thinking" { update { $0.awaitingReply = true } }
-            // The relay is ready again and no reply text came for a message it echoed: nothing is coming.
-            if connState == "ready", replyPending {
+            // After a stop the relay may still say it is cutting the reply: that is not a new answer.
+            if connState == "hearing" || connState == "thinking", !textReplyStopped { update { $0.awaitingReply = true } }
+            // The relay is ready again: the answer is over, whether it came whole, was cut or stopped, or never came.
+            // What showed of it stays, as final. Only a message it has not echoed yet still waits.
+            if connState == "ready" {
                 replyPending = false
+                textReplyStopped = false
+                settleTextReply()
                 update { $0.awaitingReply = $0.textOutbox.contains { $0.status != .failed && !$0.echoed } }
             }
 
@@ -2072,8 +2113,10 @@ final class AgentSession: NSObject, ObservableObject {
 
         case .sessionEnded where textMode:
             // The relay ended this conversation on purpose (4001 follows): the next chat starts fresh,
-            // while a bare 4001 (idle) keeps the resume id.
+            // while a bare 4001 (idle) keeps the resume id. A message it had not echoed is not sent again into a new
+            // conversation by itself: it is left as not sent, for the rider to tap.
             textResumeId = nil
+            textConversationEnded = true
 
         case let .sessionEnded(reason):
             // The relay ends the conversation itself (docs/protocol.md, session.ended) and
@@ -3359,7 +3402,10 @@ extension AgentSession {
             closeTextChat()
             textResumeId = nil
         }
+        // The relay ended this conversation and is closing: the message starts a new one instead of going into it.
+        if textConversationEnded { closeTextChat() }
         textChatKey = key
+        textReplyStopped = false
         update {
             // An answer that was cut off is let go with the next message: below the newest answer its line
             // would read as that answer's. Its words are in the transcript.
@@ -3377,6 +3423,7 @@ extension AgentSession {
             openTextChat(url: url, authToken: authToken, allowSelfSignedTls: allowSelfSignedTls)
         }
         // Otherwise the socket is still connecting: the message goes out when the session starts.
+        watchTextSilence()
     }
 
     private func openTextChat(url: String, authToken: String, allowSelfSignedTls: Bool) {
@@ -3390,6 +3437,7 @@ extension AgentSession {
         signInDeferred = nil
         preferWebRTC = false
         textMode = true
+        textConversationEnded = false
         intentionalClose = false
         reconnectWorkItem?.cancel()
         reconnectWorkItem = nil
@@ -3520,14 +3568,58 @@ extension AgentSession {
     fileprivate func textChatError(_ message: String) {
         // The rider's own message was echoed but never answered: it can be tapped to send again.
         let lost = replyPending && !lastEchoedText.isEmpty ? lastEchoedText : nil
+        let answering = replyPending || state.transcript.last.map { $0.speaker == .agent && !$0.final } == true
         replyPending = false
+        textReplyStopped = false
+        settleTextReply()
         update {
             if let lost { $0.textOutbox.append(TextOutboxItem(id: UUID(), text: lost, status: .failed, echoed: true)) }
+            if !answering, let index = $0.textOutbox.firstIndex(where: { $0.status == .sent }) {
+                // The relay answered with an error where the echo of the oldest message should have come (it
+                // refuses one message per error). With an answer pending the error is that answer's: the messages
+                // after it are still with the relay, which echoes them, so they are not offered to send twice.
+                $0.textOutbox[index].status = .failed
+            }
             $0.textNotice = message
-            $0.awaitingReply = false
-            // The relay answered with an error where the echo should have come.
-            for index in $0.textOutbox.indices where $0.textOutbox[index].status == .sent { $0.textOutbox[index].status = .failed }
+            $0.awaitingReply = $0.textOutbox.contains { $0.status != .failed && !$0.echoed }
         }
+    }
+
+    /// Stops the text chat's answer: `reply.stop` goes out once, and the dots go at once. The relay then sends the
+    /// final of what showed and `ready`; neither is a lost answer. Nothing is sent to a relay without `replyStop`.
+    @discardableResult
+    func stopTextChatReply() -> Bool {
+        guard state.canStopReply, textSocketReady, let socket = webSocket else { return false }
+        socket.send(.string(replyStopEvent)) { _ in }
+        replyPending = false
+        textReplyStopped = true
+        update { $0.awaitingReply = false }
+        return true
+    }
+
+    /// A reply that will not grow any more (the relay is ready, it failed, or the connection ended) stays as it
+    /// stands: final, so it loses its "…", can be read aloud, and is stored with the history.
+    private func settleTextReply() {
+        update {
+            for index in $0.transcript.indices where !$0.transcript[index].final { $0.transcript[index].final = true }
+        }
+    }
+
+    /// While an answer is awaited the relay must be heard from: after `textReplySilenceLimit` of nothing at all the
+    /// connection is taken as dropped and goes the way of any drop (one reconnect for what was not echoed, else a
+    /// lost answer to tap). The socket is pinged, but an unanswered ping is not noticed by itself.
+    private func watchTextSilence() {
+        textSilenceWork?.cancel()
+        textSilenceWork = nil
+        guard textMode, state.awaitingReply, let socket = webSocket else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.textMode, self.state.awaitingReply, socket === self.webSocket else { return }
+            self.textSilenceWork = nil
+            socket.cancel(with: .goingAway, reason: nil)
+            self.handleSocketClosed(socket)
+        }
+        textSilenceWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + textReplySilenceLimit, execute: work)
     }
 
     /// The text chat cannot go on (the relay did not honor it): the socket is closed, never left as a voice session.
@@ -3561,6 +3653,11 @@ extension AgentSession {
     /// Back to "not connected": nothing connects until the next send.
     private func finishTextChatOffline(failing: Bool, notice: String? = nil, keepWaiting: Bool = false) {
         replyPending = false
+        textReplyStopped = false
+        textSilenceWork?.cancel()
+        textSilenceWork = nil
+        // The connection is gone, so a reply that was streaming ends here.
+        settleTextReply()
         update {
             $0.textChatActive = false
             $0.connection = .offline
@@ -3608,7 +3705,8 @@ extension AgentSession {
         switch close {
         case .idleEnded?, .conversationEnded?:
             // The relay closes an idle text chat: normal, with no error. The next send reconnects and resumes.
-            if unechoed && !textReconnectUsed { reconnectTextChat() } else { offline() }
+            // After session.ended the conversation is over: what it did not echo is left to tap, never resent.
+            if unechoed && !textReconnectUsed && !textConversationEnded { reconnectTextChat() } else { offline() }
         case .minutesUsedUp?:
             offline(notice: close?.statusText)
         case .credentialsRejected?:
@@ -3626,6 +3724,9 @@ extension AgentSession {
     /// again. Anything the relay did echo is never sent a second time.
     private func reconnectTextChat() {
         textReconnectUsed = true
+        textReplyStopped = false
+        // Nothing more comes on the socket that dropped: a reply it was streaming ends as it stands.
+        settleTextReply()
         update {
             for index in $0.textOutbox.indices where $0.textOutbox[index].status == .sent { $0.textOutbox[index].status = .queued }
             $0.connection = .connecting
@@ -3635,6 +3736,7 @@ extension AgentSession {
         intentionalClose = false
         if connect() {
             startTextLocation()
+            watchTextSilence()
         } else {
             textMode = false
             finishTextChatOffline(failing: true)

@@ -33,7 +33,8 @@ few lines of JavaScript, and the agent can call your own code and APIs while it 
   instead of a WebSocket, which holds up better on poor networks (see [WebRTC](docs/webrtc.md)).
 - **Text when talking is inconvenient.** Type to the same assistant in the web, iOS and Android apps and read its
   replies: no microphone and no sound, with your tools and its memory still there. A chat model answers, so it works
-  with every voice backend (see [text chats](docs/protocol.md#text-chats)).
+  with every voice backend (see [text chats](docs/protocol.md#text-chats)). An answer that runs long can be
+  [stopped](docs/protocol.md#replystop).
 - **Apps that update over the air.** Your relay hosts new builds of the Android app and the helmet board's software, and
   each device checks the signature before it installs one. iPhone updates go through TestFlight (see
   [app updates](docs/updates.md)).

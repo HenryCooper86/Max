@@ -52,11 +52,19 @@ class TextChatSessionTest {
             return { cancelled.incrementAndGet(); deliver = null }
         }
         val turns = CopyOnWriteArrayList<Triple<Speaker, String, Boolean>>()
+        val finished = CopyOnWriteArrayList<String>()
         val refused = CopyOnWriteArrayList<CrashRoute>()
         override fun pushTranscript(speaker: Speaker, text: String, final: Boolean, turnId: String, deliveryId: String) {
             turns.add(Triple(speaker, text, final))
         }
-        override fun voiceActive() = voice
+        override fun finishTurn(turnId: String) { finished.add(turnId) }
+        /** Runs once on the next voice check, after the answer is read: hands-free starting in between. */
+        @Volatile var onVoiceCheck: (() -> Unit)? = null
+        override fun voiceActive(): Boolean {
+            val answer = voice
+            onVoiceCheck?.let { onVoiceCheck = null; it() }
+            return answer
+        }
         override fun typingLocked() = locked
         override fun memory() = SessionMemory()
         override fun voiceProvider() = provider
@@ -71,6 +79,12 @@ class TextChatSessionTest {
         relay = LoopbackRelay()
         host = FakeHost()
         chat = TextChatSession(scope, host, { TextChatSession.ClientInfo("1.0", "abc", "Test phone") }, graceMs = 300, reconnectDelayMs = 50)
+    }
+
+    /** The chat again, with the relay's silence allowed for [silenceMs]. */
+    private fun withSilence(silenceMs: Long) {
+        chat.stop()
+        chat = TextChatSession(scope, host, { TextChatSession.ClientInfo("1.0", "abc", "Test phone") }, graceMs = 300, reconnectDelayMs = 50, silenceMs = silenceMs)
     }
 
     @After
@@ -88,9 +102,9 @@ class TextChatSessionTest {
         if (!condition()) throw AssertionError("timed out waiting for $what: ${chat.state.value} events=${relay.eventTypes()}")
     }
 
-    private fun started(resume: String? = "rsm_1", modality: String? = "text") = JSONObject()
+    private fun started(resume: String? = "rsm_1", modality: String? = "text", replyStop: Boolean = false) = JSONObject()
         .put("type", "session.started").put("provider", "live").put("mode", "live")
-        .put("capabilities", JSONObject().put("textInput", true).put("synthesizedAudio", false)).apply {
+        .put("capabilities", JSONObject().put("textInput", true).put("synthesizedAudio", false).apply { if (replyStop) put("replyStop", true) }).apply {
             modality?.let { put("modality", it) }; resume?.let { put("resume", it) }
         }.toString()
 
@@ -589,5 +603,303 @@ class TextChatSessionTest {
         send("pending"); await("session.start") { relay.sessionStarts().isNotEmpty() }
         chat.languageChanged()
         assertEquals(listOf("pending"), chat.state.value.outgoing.map { it.text })
+    }
+
+    // ---- partial replies ---------------------------------------------------------------------------
+
+    private fun ready() = """{"type":"status","state":"ready","detail":""}"""
+
+    @Test
+    fun `a reply marked partial hides the dots and keeps the chat answering until its final`() {
+        send("hello"); answerStart()
+        await("sent") { textInputs().isNotEmpty() }
+        val c = relay.current!!
+        c.send(transcript("rider", "hello"))
+        await("echo") { chat.state.value.outgoing.isEmpty() && chat.state.value.waiting }
+        c.send(transcript("agent", "Hi", final = false, turn = "t2"))
+        await("reply text shows") { !chat.state.value.waiting }
+        assertTrue("still answering until the final", chat.state.value.answering)
+        c.send(transcript("agent", "Hi there", turn = "t2"))
+        await("answered") { !chat.state.value.answering }
+        assertTrue("a final reply needs no finishing", host.finished.isEmpty())
+    }
+
+    @Test
+    fun `an older relay's unmarked parts read as final, and the chat is not left answering`() {
+        send("hello"); answerStart()
+        await("sent") { textInputs().isNotEmpty() }
+        val c = relay.current!!
+        c.send(transcript("rider", "hello"))
+        c.send("""{"type":"transcript","turnId":"t2","deliveryId":"d2","speaker":"agent","text":"Hi"}""")
+        await("reply") { host.turns.size == 2 }
+        assertEquals(Triple(Speaker.AGENT, "Hi", true), host.turns[1])
+        assertFalse(chat.state.value.waiting)
+        assertFalse(chat.state.value.answering)
+        c.send(ready())
+        Thread.sleep(100)
+        assertTrue(host.finished.isEmpty())
+    }
+
+    @Test
+    fun `a partial reply left by a drop is ended as it was shown`() {
+        send("hello"); answerStart()
+        await("sent") { textInputs().isNotEmpty() }
+        relay.current!!.send(transcript("rider", "hello"))
+        relay.current!!.send(transcript("agent", "Half a", final = false, turn = "t2"))
+        await("partial") { host.turns.size == 2 }
+        relay.current!!.drop()
+        await("ended in the log") { host.finished.toList() == listOf("t2") }
+        assertFalse(chat.state.value.answering)
+    }
+
+    @Test
+    fun `a partial reply that the relay ends with ready and no final is ended as it was shown`() {
+        send("hello"); answerStart()
+        await("sent") { textInputs().isNotEmpty() }
+        relay.current!!.send(transcript("rider", "hello"))
+        relay.current!!.send(transcript("agent", "Half a", final = false, turn = "t2"))
+        relay.current!!.send(ready())
+        await("ended in the log") { host.finished.toList() == listOf("t2") }
+        assertFalse(chat.state.value.answering)
+        assertTrue(chat.connected)
+    }
+
+    // ---- stopping a reply --------------------------------------------------------------------------
+
+    @Test
+    fun `stop sends reply stop once, quiets the chat at once, and its final and ready leave nothing to ask again`() {
+        send("tell me a story"); answerStart(event = started(replyStop = true))
+        await("sent") { textInputs().isNotEmpty() }
+        val c = relay.current!!
+        c.send(transcript("rider", "tell me a story"))
+        await("can stop") { chat.state.value.canStop }
+        c.send(transcript("agent", "Once upon", final = false, turn = "t2"))
+        await("partial") { host.turns.size == 2 }
+        assertTrue(chat.state.value.canStop)
+        assertTrue(chat.stopReply())
+        assertFalse("the dots go at once", chat.state.value.waiting)
+        assertFalse(chat.state.value.canStop)
+        assertFalse("once is enough", chat.stopReply())
+        await("reply.stop") { relay.events("reply.stop").size == 1 }
+        // The relay sends what was shown as the final, then ready.
+        c.send(transcript("agent", "Once upon", turn = "t2"))
+        c.send(ready())
+        await("final") { host.turns.size == 3 }
+        Thread.sleep(150)
+        val state = chat.state.value
+        assertNull(state.unanswered); assertNull(state.notice)
+        assertTrue(state.outgoing.isEmpty())
+        assertFalse(state.waiting); assertFalse(state.canStop)
+        assertEquals(1, relay.events("reply.stop").size)
+        // A drop afterwards does not offer the stopped turn again.
+        c.drop()
+        await("closed") { !chat.connected }
+        Thread.sleep(150)
+        assertNull(chat.state.value.unanswered)
+        // The next message can be stopped again.
+        send("another"); answerStart(2, started(replyStop = true))
+        await("another sent") { textInputs().size == 2 }
+        relay.current!!.send(transcript("rider", "another", turn = "t3"))
+        await("can stop again") { chat.state.value.canStop }
+    }
+
+    @Test
+    fun `stopping while thinking ends in ready without an answer, and nothing is unanswered or failed`() {
+        send("q"); answerStart(event = started(replyStop = true))
+        await("sent") { textInputs().isNotEmpty() }
+        val c = relay.current!!
+        c.send(transcript("rider", "q"))
+        c.send("""{"type":"status","state":"thinking","detail":""}""")
+        await("can stop") { chat.state.value.canStop }
+        assertTrue(chat.stopReply())
+        c.send(ready())
+        Thread.sleep(150)
+        assertNull(chat.state.value.unanswered)
+        assertTrue(chat.state.value.outgoing.isEmpty())
+        assertFalse(chat.state.value.waiting)
+        assertTrue(chat.connected)
+    }
+
+    @Test
+    fun `a message on the wire when stopped is echoed without bringing the dots back`() {
+        send("q"); answerStart(event = started(replyStop = true))
+        await("sent") { textInputs().isNotEmpty() }
+        await("can stop") { chat.state.value.canStop }
+        assertTrue(chat.stopReply())
+        val c = relay.current!!
+        c.send(transcript("rider", "q"))
+        c.send(ready())
+        await("echoed") { chat.state.value.outgoing.isEmpty() }
+        Thread.sleep(150)
+        assertFalse(chat.state.value.waiting)
+        assertFalse(chat.state.value.answering)
+        assertNull(chat.state.value.unanswered)
+    }
+
+    @Test
+    fun `no stop is offered or sent to a relay without the capability`() {
+        send("q"); answerStart()
+        await("sent") { textInputs().isNotEmpty() }
+        relay.current!!.send(transcript("rider", "q"))
+        await("answering") { chat.state.value.answering }
+        assertFalse(chat.state.value.canStop)
+        assertFalse(chat.stopReply())
+        Thread.sleep(100)
+        assertTrue(relay.events("reply.stop").isEmpty())
+        assertTrue(chat.state.value.waiting)
+    }
+
+    @Test
+    fun `nothing is stopped when no answer is awaited, nor a message not yet on the wire`() {
+        send("q")
+        await("session.start") { relay.sessionStarts().isNotEmpty() }
+        assertFalse("still sending", chat.state.value.canStop)
+        assertFalse(chat.stopReply())
+        relay.current!!.send(started(replyStop = true))
+        await("sent") { textInputs().isNotEmpty() }
+        val c = relay.current!!
+        c.send(transcript("rider", "q")); c.send(transcript("agent", "a", turn = "t2")); c.send(ready())
+        await("answered") { !chat.state.value.answering }
+        assertFalse(chat.state.value.canStop)
+        assertFalse(chat.stopReply())
+        Thread.sleep(100)
+        assertTrue(relay.events("reply.stop").isEmpty())
+    }
+
+    // ---- nothing left waiting on a socket that is gone ------------------------------------------------
+
+    @Test
+    fun `a new credential while a message is on the wire gives it back to retry, and what is unsent goes on the new socket`() {
+        send("one"); answerStart(1)
+        await("sent") { textInputs() == listOf("one") }
+        assertTrue(chat.send("two", relayEndpoint(relay.agentUrl, "tok2"), allowSelfSignedTls = false))
+        answerStart(2)
+        await("two sent") { textInputs() == listOf("one", "two") }
+        val one = chat.state.value.outgoing.first { it.text == "one" }
+        assertEquals("never left sending with no socket", TextChatSession.Delivery.FAILED, one.delivery)
+        assertEquals(TextChatSession.FailureReason.NETWORK, one.reason)
+        Thread.sleep(150)
+        assertEquals("not sent again on its own", listOf("one", "two"), textInputs())
+    }
+
+    @Test
+    fun `the grace close gives back what was never echoed`() {
+        send("lost"); answerStart()
+        await("sent") { textInputs().isNotEmpty() }
+        chat.setPresent(true); chat.setPresent(false)
+        await("closed after the grace") { !chat.connected }
+        assertEquals(TextChatSession.Delivery.FAILED, chat.state.value.outgoing.single().delivery)
+        assertFalse(chat.state.value.waiting)
+        Thread.sleep(150)
+        assertEquals(1, relay.connectionCount)
+    }
+
+    @Test
+    fun `the grace close offers an echoed turn still awaiting its answer to ask again`() {
+        send("q"); answerStart()
+        await("sent") { textInputs().isNotEmpty() }
+        relay.current!!.send(transcript("rider", "q"))
+        await("echo") { chat.state.value.outgoing.isEmpty() }
+        chat.setPresent(true); chat.setPresent(false)
+        await("closed after the grace") { !chat.connected }
+        assertEquals("q", chat.state.value.unanswered)
+    }
+
+    @Test
+    fun `an error fails only the oldest message on the wire`() {
+        send("a"); answerStart()
+        await("a sent") { textInputs() == listOf("a") }
+        send("b")
+        await("b sent") { textInputs() == listOf("a", "b") }
+        relay.current!!.send("""{"type":"error","message":"refused"}""")
+        await("notice") { chat.state.value.notice == "refused" }
+        assertEquals(
+            listOf("a" to TextChatSession.Delivery.FAILED, "b" to TextChatSession.Delivery.SENT),
+            chat.state.value.outgoing.map { it.text to it.delivery }
+        )
+        relay.current!!.send(transcript("rider", "b"))
+        await("b echoed") { chat.state.value.outgoing.map { it.text } == listOf("a") }
+    }
+
+    @Test
+    fun `an echo of a message an error failed takes it out, so a retry cannot send it twice`() {
+        send("x"); answerStart()
+        await("sent") { textInputs() == listOf("x") }
+        relay.current!!.send("""{"type":"error","message":"busy"}""")
+        await("failed") { chat.state.value.outgoing.singleOrNull()?.delivery == TextChatSession.Delivery.FAILED }
+        relay.current!!.send(transcript("rider", "x"))
+        await("taken after all") { chat.state.value.outgoing.isEmpty() }
+        assertTrue(chat.state.value.waiting)
+    }
+
+    @Test
+    fun `session ended with a message not yet echoed closes at once and gives it back to retry`() {
+        send("one"); answerStart()
+        await("sent") { textInputs() == listOf("one") }
+        relay.current!!.send("""{"type":"session.ended","reason":"max_duration"}""")
+        await("closed") { !chat.connected }
+        assertEquals(TextChatSession.Delivery.FAILED, chat.state.value.outgoing.single().delivery)
+        // The relay's own close comes next. The app has let go already, so it may find nobody to say it to.
+        runCatching { relay.current!!.close(4001, "max_duration") }
+        Thread.sleep(300)
+        assertEquals("nothing reconnects after session.ended", 1, relay.connectionCount)
+        // Retrying is the rider's own act, and starts a new conversation.
+        chat.retry(chat.state.value.outgoing.single().id, endpoint, false)
+        answerStart(2)
+        await("sent again") { textInputs() == listOf("one", "one") }
+        assertFalse(relay.sessionStarts()[1].has("resume"))
+    }
+
+    // ---- a relay that stays connected and says nothing ----------------------------------------------
+
+    @Test
+    fun `a relay silent while an echoed turn awaits its answer counts as a drop`() {
+        withSilence(400)
+        send("q"); answerStart()
+        await("sent") { textInputs().isNotEmpty() }
+        relay.current!!.send(transcript("rider", "q"))
+        await("dots") { chat.state.value.waiting }
+        await("given up on", 5_000) { chat.state.value.unanswered == "q" && !chat.connected }
+        assertFalse(chat.state.value.waiting)
+        Thread.sleep(200)
+        assertEquals("an echoed turn is never resent on its own", 1, relay.connectionCount)
+    }
+
+    @Test
+    fun `a relay silent before the echo gets one reconnect, then the message fails`() {
+        withSilence(400)
+        send("x"); answerStart(1)
+        await("sent") { textInputs() == listOf("x") }
+        answerStart(2)
+        await("sent again") { textInputs() == listOf("x", "x") }
+        await("failed", 5_000) { chat.state.value.outgoing.single().delivery == TextChatSession.Delivery.FAILED }
+        Thread.sleep(200)
+        assertEquals(2, relay.connectionCount)
+    }
+
+    @Test
+    fun `a quiet relay with nothing awaited is left alone`() {
+        withSilence(300)
+        send("q"); answerStart()
+        await("sent") { textInputs().isNotEmpty() }
+        val c = relay.current!!
+        c.send(transcript("rider", "q")); c.send(transcript("agent", "a", turn = "t2")); c.send(ready())
+        await("answered") { !chat.state.value.answering }
+        Thread.sleep(700)
+        assertTrue(chat.connected)
+        assertNull(chat.state.value.unanswered)
+    }
+
+    // ---- hands-free starting during a send -----------------------------------------------------------
+
+    @Test
+    fun `hands-free starting between the voice check and the send opens no text socket`() {
+        // Hands-free starts right after the first check: it is on, and its stop() of the chat has run, with nothing to close.
+        host.onVoiceCheck = { host.voice = true; chat.stop() }
+        assertFalse(send("hello"))
+        Thread.sleep(200)
+        assertFalse(chat.connected)
+        assertEquals(0, relay.connectionCount)
+        assertTrue(chat.state.value.outgoing.isEmpty())
     }
 }

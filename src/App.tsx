@@ -422,6 +422,9 @@ function AppContent() {
       setDraft("");
       return true;
     },
+    onSuggest: (text) => void agent.sendChat(text),
+    canStop: agent.chatCanStop,
+    onStop: agent.stopChat,
     turn: agent.chatTurn,
     failed: agent.chatFailed,
     notice: agent.chatNotice,

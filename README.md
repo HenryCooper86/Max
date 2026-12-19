@@ -33,8 +33,8 @@ few lines of JavaScript, and the agent can call your own code and APIs while it 
   instead of a WebSocket, which holds up better on poor networks (see [WebRTC](docs/webrtc.md)).
 - **Text when talking is inconvenient.** Type to the same assistant in the web, iOS and Android apps and read its
   replies: no microphone and no sound, with your tools and its memory still there. A chat model answers, so it works
-  with every voice backend (see [text chats](docs/protocol.md#text-chats)). An answer that runs long can be
-  [stopped](docs/protocol.md#replystop).
+  with every voice backend. An answer that runs long can be stopped, a reply can be heard in the assistant's own voice
+  or copied, and it answers only in the language you chose (see [Chat](docs/chat.md)).
 - **Apps that update over the air.** Your relay hosts new builds of the Android app and the helmet board's software, and
   each device checks the signature before it installs one. iPhone updates go through TestFlight (see
   [app updates](docs/updates.md)).
@@ -343,6 +343,7 @@ minutes per user, can cap them, and can send each session to your billing system
 | [Protocol](docs/protocol.md)                             | The `/agent` WebSocket protocol, for custom clients in any language              |
 | [Security](docs/security.md)                             | Session tokens, origins, webhook signing, prompt-injection advice                |
 | [Deployment](docs/deployment.md)                         | Docker, TLS reverse proxies, scaling, health checks                              |
+| [Chat](docs/chat.md)                                     | Typing to the assistant in the web, iPhone and Android apps                      |
 | [App updates](docs/updates.md)                           | How the Android app, iOS app and helmet board update themselves                  |
 | [Usage and billing](docs/usage-and-billing.md)           | Minutes per user, monthly allowances, billing webhooks, Stripe                   |
 | [Pricing and licensing](docs/pricing.md)                 | The MIT license, Max Cloud and Enterprise                                        |

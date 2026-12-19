@@ -13535,6 +13535,65 @@ button.opsCard:disabled {
   gap: 12px;
 }
 
+/* ---- Chat on the homepage ------------------------------------------------
+   The app's own Chat card beside what it does. The card keeps one height, as
+   it does in the app, so the page does not move while the conversation plays. */
+.chatShowcase {
+  display: grid;
+  grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(28px, 5vw, 72px);
+}
+
+.chatFigure {
+  margin: 0;
+}
+
+.chatFigure figcaption {
+  margin-top: 12px;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+
+.chatPreview {
+  color: var(--text);
+  font-family: var(--font-display);
+}
+
+.chatPreview .voiceTranscript {
+  height: 460px;
+}
+
+.chatPoints {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: clamp(20px, 3vw, 36px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chatPoints p {
+  margin: 8px 0 0;
+  color: var(--text-2);
+  line-height: 1.55;
+}
+
+@media (max-width: 860px) {
+  .chatShowcase {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .chatFigure {
+    max-width: 460px;
+  }
+
+  .chatPreview .voiceTranscript {
+    height: 420px;
+  }
+}
+
 .archPoints {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));

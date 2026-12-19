@@ -27,6 +27,10 @@
   speaker and copy buttons appeared under the first words, and the website took the next message while the last was
   still being answered. A reply cut short (stopped, or typed or spoken over) now ends with its words as shown,
   marked final, so no caption is left waiting for more.
+- **Chat is easy to find.** The homepage has its own "Chat" section (linked from the footer) that plays a scripted
+  conversation in the app's own Chat card, beside what Chat does: the same on the web, iPhone and Android, an answer
+  that can be stopped, replies you can hear or copy, one language, and what happens when the network drops. The
+  write-up is [docs/chat.md](docs/chat.md).
 - **A network that comes and goes no longer looks like a broken Chat on the phones.** When the server could not be
   reached as the app opened, Chat said "This relay has no text chat", the speaker under each reply was gone, and
   neither came back until the app was restarted. The iOS and Android apps now say "Can't reach the server. Trying

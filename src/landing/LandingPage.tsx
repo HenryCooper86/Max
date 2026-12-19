@@ -15,6 +15,7 @@ import { localized } from "../lib/i18n";
 import { APP_PATH, ARCHITECTURE_PATH, BUILD_PATH, REPOSITORY_URL } from "../lib/routes";
 import { useOnScreen, useScrollReveal, useSectionMood, useTyped } from "./motion";
 import { CopyButton } from "./CopyButton";
+import { ChatSection } from "./ChatSection";
 import { demoOffer, DemoStage, type DemoOffer } from "./DemoStage";
 import { PhoneAppsSection } from "./PhoneAppsSection";
 import { StudioSection } from "./StudioSection";
@@ -469,6 +470,7 @@ export function LandingPage({ signedIn, health = null }: { signedIn: boolean; he
       )}
       <Demo offer={demoOffer(health)} />
       <PhoneAppsSection />
+      <ChatSection />
       <UpdatesSection />
       <StudioSection />
       <Devices />

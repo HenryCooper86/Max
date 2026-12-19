@@ -91,6 +91,8 @@ enum class ComposerMode {
     END_HANDS_FREE,
     /** No voice session and a relay without text chat: visible, disabled. */
     NO_TEXT_CHAT,
+    /** No voice session, nothing known about the relay and its last /health request failed: visible, disabled, being retried. */
+    UNREACHABLE,
     /** Moving at walking pace or faster. */
     STOP_TO_TYPE,
     /** A crash check-in is open. */
@@ -102,8 +104,16 @@ enum class ComposerMode {
 /**
  * The composer's mode. Typing is locked during a crash check-in and, on the walking-pace rule of [typedInputMode],
  * while the known speed is 5 km/h or more (an unknown speed fails open: no GPS runs for a text chat alone).
+ * Without text chat, [relayKnown] false (the relay never answered and nothing is remembered for it) with
+ * [lastHealthFailed] true says the server cannot be reached rather than that it lacks text chat.
  */
-fun composerMode(state: AgentSession.State, textChatAvailable: Boolean, crashActive: Boolean): ComposerMode {
+fun composerMode(
+    state: AgentSession.State,
+    textChatAvailable: Boolean,
+    crashActive: Boolean,
+    relayKnown: Boolean = true,
+    lastHealthFailed: Boolean = false
+): ComposerMode {
     if (crashActive) return ComposerMode.CRASH_LOCKED
     val moving = (state.speedKmh ?: 0.0) >= io.github.henrycooper86.max.actions.WALKING_PACE_KMH
     return if (state.handsFree) when {
@@ -111,6 +121,7 @@ fun composerMode(state: AgentSession.State, textChatAvailable: Boolean, crashAct
         moving -> ComposerMode.STOP_TO_TYPE
         else -> ComposerMode.VOICE_TYPED
     } else when {
+        !textChatAvailable && !relayKnown && lastHealthFailed -> ComposerMode.UNREACHABLE
         !textChatAvailable -> ComposerMode.NO_TEXT_CHAT
         moving -> ComposerMode.STOP_TO_TYPE
         else -> ComposerMode.TEXT_CHAT

@@ -79,6 +79,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private const val KEY_TESTING_RUN_ID = "testing_run_id"
         private const val KEY_TESTING_ASSIGNMENT_ID = "testing_assignment_id"
         private const val KEY_ASSISTANT_NAME = "assistant_name"
+        // The last good /health answer about chat, valid only for the relay address stored beside it.
+        private const val KEY_HEALTH_RELAY = "health_relay"
+        private const val KEY_HEALTH_TEXT_CHAT = "health_text_chat"
+        private const val KEY_HEALTH_READ_ALOUD = "health_read_aloud"
+        /** Waits before asking /health again after a failure; the last one repeats until an answer comes. */
+        internal val HEALTH_RETRY_DELAYS_MS = longArrayOf(2_000, 5_000, 10_000, 20_000, 30_000)
         private const val KEY_DEVICE_KIND = "assistant_device"
         private const val KEY_WAKE_PHRASE = "assistant_wake_phrase"
         private const val KEY_ACCENT_HEX = "assistant_accent_hex"
@@ -187,6 +193,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var textChatAvailable by mutableStateOf(false)
         private set
 
+    /** The relay has answered /health in this run, or an earlier answer is remembered for this address. */
+    private var healthKnown by mutableStateOf(false)
+
+    /** The last /health request failed and no answer has come since; it is being asked again. */
+    private var healthFailed by mutableStateOf(false)
+
     /** The relay's /health said it reads replies aloud in Max's voice. False until it says so, and again when the address changes. */
     var readAloudAvailable by mutableStateOf(false)
         private set
@@ -215,7 +227,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (url != relayUrl) {
             loginGeneration++; loginBusy = false; companion.disconnect(); helmetDiscovery.stop()
             session.stop(force = true); session.acknowledgeAuthRequired()
-            session.textChat.forget(); textChatAvailable = false; readAloudAvailable = false
+            session.textChat.forget()
+            healthFailed = false
+            applyRememberedHealth(url.trim())
         }
         relayUrl = url
         prefs.edit().putString(KEY_RELAY_URL, url).apply()
@@ -402,6 +416,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var healthJob: Job? = null
     private var healthRequest = 0
 
+    /** What /health last said about chat for [url], or off and unknown when nothing is remembered for that address. */
+    private fun applyRememberedHealth(url: String) {
+        val remembered = prefs.getString(KEY_HEALTH_RELAY, null) == url && prefs.contains(KEY_HEALTH_TEXT_CHAT)
+        healthKnown = remembered
+        textChatAvailable = remembered && prefs.getBoolean(KEY_HEALTH_TEXT_CHAT, false)
+        readAloudAvailable = remembered && prefs.getBoolean(KEY_HEALTH_READ_ALOUD, false)
+    }
+
     /** The wearer's language choice (follow system / 中文 / English), applied live. */
     var languagePreference by mutableStateOf(LanguagePreference.fromStored(uiPrefs.getString(KEY_LANGUAGE, null)))
         private set
@@ -428,6 +450,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         AssistantBranding.name = assistantName
         session.setVoiceProvider(voiceProviderId)
         session.selectTranscriptOwner(authUserId.takeIf { isLoggedIn && it.isNotEmpty() })
+        applyRememberedHealth(relayUrl.trim())
         refreshHealth()
     }
 
@@ -477,7 +500,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         chatDraft = ""
     }
 
-    /** Best-effort GET /health: applies optional assistant branding and the voice backend list. */
+    /**
+     * Best-effort GET /health: applies optional assistant branding and the voice backend list. A failed request is
+     * asked again after [HEALTH_RETRY_DELAYS_MS] until one answers; calling this again starts that sequence over.
+     */
     fun refreshHealth(delayMs: Long = 0) {
         healthJob?.cancel()
         healthJob = null
@@ -486,11 +512,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // that has since been replaced is told apart by the request it belongs to.
         val request = ++healthRequest
         // No relay set yet: the placeholder is nobody's server, so nothing is asked of it.
-        if (relaySetupRequired(url)) return
+        if (relaySetupRequired(url)) { healthFailed = false; return }
         healthJob = viewModelScope.launch {
             if (delayMs > 0) delay(delayMs)
-            healthClient.fetch(url, allowSelfSigned) { info -> if (request == healthRequest) applyHealth(info) }
+            fetchHealth(url, request, attempt = 0)
         }
+    }
+
+    private fun fetchHealth(url: String, request: Int, attempt: Int) {
+        healthClient.fetch(
+            url, allowSelfSigned,
+            onFailure = {
+                if (request == healthRequest) {
+                    healthFailed = true
+                    healthJob = viewModelScope.launch {
+                        delay(HEALTH_RETRY_DELAYS_MS[minOf(attempt, HEALTH_RETRY_DELAYS_MS.lastIndex)])
+                        fetchHealth(url, request, attempt + 1)
+                    }
+                }
+            }
+        ) { info -> if (request == healthRequest) applyHealth(info) }
     }
 
     private fun applyHealth(info: HealthInfo) {
@@ -526,6 +567,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         voiceBackends = info.voice
         textChatAvailable = info.textChat
         readAloudAvailable = info.readAloud
+        healthKnown = true
+        healthFailed = false
+        prefs.edit()
+            .putString(KEY_HEALTH_RELAY, relayUrl.trim())
+            .putBoolean(KEY_HEALTH_TEXT_CHAT, info.textChat)
+            .putBoolean(KEY_HEALTH_READ_ALOUD, info.readAloud)
+            .apply()
     }
 
     /** Shows the owner's PNG logo for [path] (cached in memory), or the bundled mark the relay's answer calls for. */
@@ -772,7 +820,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** What the Chat composer does now (see [composerMode]). */
     fun composerMode(state: AgentSession.State, crashActive: Boolean): ComposerMode =
-        composerMode(state, textChatAvailable && !relaySetupRequired(relayUrl), crashActive)
+        composerMode(state, textChatAvailable && !relaySetupRequired(relayUrl), crashActive, healthKnown, healthFailed)
 
     /** The Chat card is open and the app in front: the text socket is kept only while that holds. */
     fun chatPresent(present: Boolean) {

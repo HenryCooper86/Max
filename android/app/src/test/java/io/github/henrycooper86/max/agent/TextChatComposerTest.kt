@@ -21,6 +21,24 @@ class TextChatComposerTest {
         )
 
     @Test
+    fun `an unknown relay whose last health request failed is unreachable not without text chat`() {
+        assertEquals(ComposerMode.UNREACHABLE, composerMode(state(), false, false, relayKnown = false, lastHealthFailed = true))
+        assertFalse(ComposerMode.UNREACHABLE.enabled)
+        // Before the first answer, or once the relay has said so, it is the old message.
+        assertEquals(ComposerMode.NO_TEXT_CHAT, composerMode(state(), false, false, relayKnown = false, lastHealthFailed = false))
+        assertEquals(ComposerMode.NO_TEXT_CHAT, composerMode(state(), false, false, relayKnown = true, lastHealthFailed = true))
+        // A remembered yes still types, whatever the latest request did.
+        assertEquals(ComposerMode.TEXT_CHAT, composerMode(state(), true, false, relayKnown = true, lastHealthFailed = true))
+    }
+
+    @Test
+    fun `a crash check-in and hands-free still come before an unreachable relay`() {
+        assertEquals(ComposerMode.CRASH_LOCKED, composerMode(state(), false, true, relayKnown = false, lastHealthFailed = true))
+        assertEquals(ComposerMode.VOICE_TYPED, composerMode(state(handsFree = true, caps = voiceTyped), false, false, relayKnown = false, lastHealthFailed = true))
+        assertEquals(ComposerMode.END_HANDS_FREE, composerMode(state(handsFree = true), false, false, relayKnown = false, lastHealthFailed = true))
+    }
+
+    @Test
     fun `no voice session and a relay with text chat enables the composer`() {
         val mode = composerMode(state(), textChatAvailable = true, crashActive = false)
         assertEquals(ComposerMode.TEXT_CHAT, mode)

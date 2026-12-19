@@ -421,6 +421,7 @@ enum class Str(val zh: String, val en: String) {
     TYPE_STOP_FIRST("停车后才能输入", "Stop to type"),
     CHAT_END_HF_TO_TYPE("结束免提后可打字", "End hands-free to type"),
     CHAT_NO_TEXT_CHAT("此中继不支持文字聊天", "This relay has no text chat"),
+    CHAT_UNREACHABLE("无法连接服务器，正在重试…", "Can't reach the server. Trying again…"),
     CHAT_CRASH_LOCKED("安全确认进行中，暂时不能输入", "Typing is off during a safety check-in"),
     TEXT_CHAT_UNAVAILABLE("此中继暂时无法使用文字聊天", "Text chat is not available on this relay"),
     CHAT_SENDING("发送中…", "Sending…"),

@@ -27,6 +27,14 @@
   speaker and copy buttons appeared under the first words, and the website took the next message while the last was
   still being answered. A reply cut short (stopped, or typed or spoken over) now ends with its words as shown,
   marked final, so no caption is left waiting for more.
+- **A network that comes and goes no longer looks like a broken Chat on the phones.** When the server could not be
+  reached as the app opened, Chat said "This relay has no text chat", the speaker under each reply was gone, and
+  neither came back until the app was restarted. The iOS and Android apps now say "Can't reach the server. Trying
+  again…", keep asking (after 2, 5, 10 and 20 seconds, then every 30) and turn Chat back on when the server answers.
+  They also remember what the server offered the last time it answered, so Chat and the speaker are there at once
+  the next time the app opens. On iOS a chat connection that cannot be made is given up on after 15 seconds (it
+  took a minute), and reading a reply aloud no longer fails after the "trust self-signed certificates" setting has
+  replaced the app's connection.
 - **The website starts in your browser's language.** It opened in Chinese for everyone who had not used the language
   switch, so Max answered an English-speaking visitor in Chinese, in voice and in Chat. It now does what the phone
   apps do with the system language: Chinese for a Chinese browser, English for any other, until you choose one in

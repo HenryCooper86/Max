@@ -103,6 +103,18 @@ final class TextChatSessionTests: XCTestCase {
         XCTAssertEqual(composerMode(handsFree: false, connection: .offline, capabilities: caps, relayHasTextChat: false), .disabled(.noTextChat))
         XCTAssertEqual(L(ComposerDisabledReason.noTextChat.textKey, in: .en), "This relay has no text chat")
         XCTAssertEqual(L(ComposerDisabledReason.noTextChat.textKey, in: .zh), "此中继不支持文字聊天")
+        // The relay could not be asked and nothing is remembered of it: that is not a relay that said no.
+        XCTAssertEqual(
+            composerMode(handsFree: false, connection: .offline, capabilities: caps, relayHasTextChat: false, relayUnreachable: true),
+            .disabled(.unreachable)
+        )
+        XCTAssertEqual(L(ComposerDisabledReason.unreachable.textKey, in: .en), "Can't reach the server. Trying again…")
+        XCTAssertEqual(L(ComposerDisabledReason.unreachable.textKey, in: .zh), "无法连接服务器，正在重试…")
+        // What it offered last time still stands while it cannot be reached.
+        XCTAssertEqual(
+            composerMode(handsFree: false, connection: .offline, capabilities: caps, relayHasTextChat: true, relayUnreachable: true),
+            .textChat
+        )
         // Hands-free on a backend that takes typed turns: today's behaviour.
         caps.textInput = true
         XCTAssertEqual(composerMode(handsFree: true, connection: .ready, capabilities: caps, relayHasTextChat: true), .voiceSession)
@@ -988,6 +1000,30 @@ final class TextChatSessionTests: XCTestCase {
         let second = try XCTUnwrap(rig.voice.requests.last)
         let secondBody = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(second.httpBody)) as? [String: String])
         XCTAssertEqual(secondBody["voiceGender"], "male")
+    }
+
+    func testAChatConnectionIsGivenUpOnInSecondsNotAMinute() {
+        XCTAssertNil(send("hello"))
+        XCTAssertEqual(requests.last?.timeoutInterval, 15)
+        XCTAssertEqual(AgentSession.textChatConnectTimeout, 15)
+    }
+
+    func testAReplyIsStillAskedForAfterTheTrustSettingReplacedTheSession() async throws {
+        // The relay's own fetch, not a stand-in: what is under test is which URLSession it runs on. Nothing
+        // listens on the port, so each request is refused at once.
+        let socket = try await readyChat()
+        socket.deliver(transcript("agent", "Read me", final: true, turn: "t2", delivery: "a0"))
+        try await waitUntil("shown") { self.session.state.transcript.count == 1 }
+        let item = session.state.transcript[0]
+        let nowhere = ReadAloudRelay(url: "ws://127.0.0.1:9/agent", authToken: "session-token", allowSelfSignedTls: false)
+        session.toggleReadAloud(item, relay: nowhere)
+        try await waitUntil("refused") { self.session.state.loadingAloudId == nil && self.session.state.textNotice == L("chat.speak.failed") }
+        // A message with "trust self-signed" on: the session is invalidated and a new one takes its place.
+        XCTAssertNotNil(try? session.sendTextChatMessage("again", url: url, authToken: "session-token", allowSelfSignedTls: true).get())
+        XCTAssertNil(session.state.textNotice)
+        // On the old session this raised "task created in a session that has been invalidated".
+        session.toggleReadAloud(item, relay: nowhere)
+        try await waitUntil("refused again") { self.session.state.loadingAloudId == nil && self.session.state.textNotice == L("chat.speak.failed") }
     }
 
     func testLoadingThenPlayingThenIdle() async throws {

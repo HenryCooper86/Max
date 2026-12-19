@@ -337,6 +337,8 @@ final class AgentSession: NSObject, ObservableObject {
     private var textSilenceWork: DispatchWorkItem?
     /// How long the relay may send nothing at all while an answer is awaited before the connection counts as dropped.
     var textReplySilenceLimit: TimeInterval = 90
+    /// How long a text chat's connection may take to open.
+    static let textChatConnectTimeout: TimeInterval = 15
     /// The text chat's own one-shot position (weather), and where it stands for the current socket.
     private lazy var textLocator: TextChatLocating = TextChatLocator()
     private var textLocation: CLLocationCoordinate2D?
@@ -350,7 +352,12 @@ final class AgentSession: NSObject, ObservableObject {
     /// Relay address, credential, certificate rule and voice choice the open (or last) text chat used.
     private var textChatKey: String?
     /// Reading a reply aloud: the fetch, the player, and the audio already fetched (newest last).
-    private lazy var readAloudFetch: ReadAloudFetch = ReadAloudHTTP.fetch(on: urlSession)
+    /// On the session in use when the reply is asked for, never one kept from earlier: the session is replaced
+    /// when the trust setting changes (see `start` and `openTextChat`), and a request made on the one that was
+    /// invalidated raises an exception.
+    private lazy var readAloudFetch: ReadAloudFetch = { [unowned self] request, completion in
+        ReadAloudHTTP.fetch(on: self.urlSession)(request, completion)
+    }
     private lazy var readAloudPlayer: ReadAloudPlaying = AudioReadAloudPlayer()
     private var readAloudCancel: (() -> Void)?
     private var readAloudPlaying = false
@@ -1477,7 +1484,10 @@ final class AgentSession: NSObject, ObservableObject {
     @discardableResult
     private func connect() -> Bool {
         guard !intentionalClose,
-              let request = Self.relayEndpointRequest(relayURL: relayURL, authToken: authToken) else { return false }
+              var request = Self.relayEndpointRequest(relayURL: relayURL, authToken: authToken) else { return false }
+        // Someone is looking at a message that says "Sending…": a relay that cannot be reached is given up on
+        // in seconds, not the minute a request is allowed by default.
+        if textMode { request.timeoutInterval = Self.textChatConnectTimeout }
         withTransportLock { socketOpen = false }
         rideSpeed.relayConnectionLost()
         update {

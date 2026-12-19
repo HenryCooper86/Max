@@ -15,8 +15,8 @@ import java.security.MessageDigest
 
 /**
  * Best-effort GET /health against the relay (same base-URL derivation and
- * debug-only trust for device-installed CAs as [AuthClient]). Failures are silent: the
- * callback simply never fires, so branding and voice defaults stay in place.
+ * debug-only trust for device-installed CAs as [AuthClient]). A failure never reaches `onResult`, so branding
+ * and voice defaults stay in place; the optional `onFailure` tells the caller that it can ask again.
  *
  * /health and the logo are public on the relay, so neither carries a credential: a typed
  * address may be anyone's server, and it learns no token from being asked for its branding.
@@ -28,15 +28,19 @@ class HealthClient(
     private var allowSelfSigned = false
     private var httpClient = relayHttpClient(allowSelfSigned = false, debugBuild = debugBuild)
 
-    fun fetch(relayUrl: String, allowSelfSignedTls: Boolean, onResult: (HealthInfo) -> Unit) {
-        val base = AuthClient.authBaseUrl(relayUrl) ?: return
+    /**
+     * Asks /health once. [onResult] runs on the main thread with the answer; [onFailure] runs there when no usable
+     * answer came (no connection, a timeout, a non-2xx status, an unreadable body, an address that is no URL).
+     */
+    fun fetch(relayUrl: String, allowSelfSignedTls: Boolean, onFailure: () -> Unit = {}, onResult: (HealthInfo) -> Unit) {
+        val base = AuthClient.authBaseUrl(relayUrl) ?: return deliver(onFailure)
         val client = clientFor(allowSelfSignedTls)
-        val request = runCatching { Request.Builder().url("$base/health").build() }.getOrNull() ?: return
+        val request = runCatching { Request.Builder().url("$base/health").build() }.getOrNull() ?: return deliver(onFailure)
         client.newCall(request).enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) = Unit
+            override fun onFailure(call: Call, e: IOException) = deliver(onFailure)
             override fun onResponse(call: Call, response: Response) {
-                val body = response.use { if (it.isSuccessful) it.body.string() else null }
-                val info = body?.let(::parseHealth) ?: return
+                val body = runCatching { response.use { if (it.isSuccessful) it.body.string() else null } }.getOrNull()
+                val info = body?.let(::parseHealth) ?: return deliver(onFailure)
                 deliver { onResult(info) }
             }
         })

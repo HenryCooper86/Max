@@ -115,6 +115,7 @@ final class MainViewModel: ObservableObject {
 
     private enum Keys {
         static let relayURL = "relay_url"
+        static let relayOffer = "relay_offer_v1"
         static let authToken = "auth_token"
         static let sessionToken = "auth_session_token"
         /// Where an earlier build kept the session's relay; read once, then removed.
@@ -205,23 +206,81 @@ final class MainViewModel: ObservableObject {
     @Published var relayHasTextChat = false
     /// `/health.readAloud`: this relay reads replies in Max's voice; the speaker button shows only then.
     @Published var relayHasReadAloud = false
+    /// Nothing is known of this relay (no `/health` answer in this run, none remembered) and the last one asked
+    /// for did not come: Chat says the server cannot be reached, not that it has no text chat.
+    @Published private(set) var relayUnreachable = false
     private let healthClient = RelayHealthClient()
     private var healthRequestGeneration = 0
+    /// What this relay offers is known: it answered in this run, or its last answer is remembered.
+    private var relayOfferKnown = false
+    private var healthFailures = 0
+    /// Asks a relay for its `/health`: the answer, or that none came. Tests put their own in its place.
+    typealias HealthFetch = (_ relayURL: String, _ allowSelfSignedTls: Bool, _ answer: @escaping (RelayHealth) -> Void, _ failed: @escaping () -> Void) -> Void
+    lazy var healthFetch: HealthFetch = { [healthClient] url, allowSelfSigned, answer, failed in
+        healthClient.fetch(relayURL: url, allowSelfSignedTls: allowSelfSigned, completion: answer, failure: failed)
+    }
 
-    /// Best-effort fetch of the relay `/health` branding and voice backends.
-    /// Silent on failure; defaults (or the last good values) stay in effect.
+    /// Fetches the relay `/health`: branding, voice backends, and whether it takes text chats and reads replies
+    /// aloud. When no answer comes the last good values stay in effect and it is asked again by itself, sooner
+    /// at first (see `healthRetryDelay`), until one does: a phone's network comes and goes.
     func refreshRelayHealth() {
+        healthFailures = 0
+        fetchRelayHealth()
+    }
+
+    private func fetchRelayHealth() {
         healthRequestGeneration += 1
         let generation = healthRequestGeneration
         let url = relayURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        healthClient.fetch(relayURL: url, allowSelfSignedTls: allowSelfSigned) { [weak self] health in
+        healthFetch(url, allowSelfSigned, { [weak self] health in
             guard let self, generation == self.healthRequestGeneration else { return }
+            self.healthFailures = 0
+            self.relayOfferKnown = true
+            self.relayUnreachable = false
             VisorTheme.shared.apply(health.branding)
             self.voiceHealth = health.voice
             self.relayHasTextChat = health.textChat
             self.relayHasReadAloud = health.readAloud
+            self.defaults.set(
+                [RelayOfferKeys.relay: url, RelayOfferKeys.textChat: health.textChat, RelayOfferKeys.readAloud: health.readAloud],
+                forKey: Keys.relayOffer
+            )
             self.refreshLogo(path: health.branding.logoUrl, relayURL: url)
-        }
+        }, { [weak self] in
+            guard let self, generation == self.healthRequestGeneration else { return }
+            self.healthFailures += 1
+            self.relayUnreachable = !self.relayOfferKnown
+            // Asked again unless something else asked in the meantime (that one has its own turn at this).
+            self.schedule({ [weak self] in
+                guard let self, generation == self.healthRequestGeneration else { return }
+                self.fetchRelayHealth()
+            }, healthRetryDelay(afterFailures: self.healthFailures))
+        })
+    }
+
+    private enum RelayOfferKeys {
+        static let relay = "relay"
+        static let textChat = "textChat"
+        static let readAloud = "readAloud"
+    }
+
+    /// What the relay at the current address said it offers the last time it answered, in any run of the app:
+    /// Chat and the speaker are there at once, before `/health` has answered, and when it does not. Nothing is
+    /// offered for an address that never answered.
+    private func applyRememberedRelayOffer() {
+        let offer = Self.rememberedRelayOffer(in: defaults, for: relayURL)
+        relayOfferKnown = offer.known
+        relayHasTextChat = offer.textChat
+        relayHasReadAloud = offer.readAloud
+        relayUnreachable = false
+        healthFailures = 0
+    }
+
+    private static func rememberedRelayOffer(in defaults: UserDefaults, for relayURL: String) -> (known: Bool, textChat: Bool, readAloud: Bool) {
+        let url = relayURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let remembered = defaults.dictionary(forKey: Keys.relayOffer)
+        guard (remembered?[RelayOfferKeys.relay] as? String) == url else { return (false, false, false) }
+        return (true, remembered?[RelayOfferKeys.textChat] as? Bool ?? false, remembered?[RelayOfferKeys.readAloud] as? Bool ?? false)
     }
 
     /// Fetches the relay's logo: the owner's PNG, or Max's hummingbird. Another
@@ -285,10 +344,7 @@ final class MainViewModel: ObservableObject {
         didSet {
             defaults.set(relayURL, forKey: Keys.relayURL)
             // Another address, another relay: what the last one offered is not known of this one.
-            if relayURL != oldValue {
-                relayHasTextChat = false
-                relayHasReadAloud = false
-            }
+            if relayURL != oldValue { applyRememberedRelayOffer() }
             if relaySetupRequired, relaySetupProblem(relayURL: relayURL) == nil { relaySetupRequired = false }
         }
     }
@@ -672,6 +728,10 @@ final class MainViewModel: ObservableObject {
 
         let initialRelayURL = defaults.string(forKey: Keys.relayURL) ?? Self.defaultRelayURL
         relayURL = initialRelayURL
+        let offer = Self.rememberedRelayOffer(in: defaults, for: initialRelayURL)
+        relayOfferKnown = offer.known
+        relayHasTextChat = offer.textChat
+        relayHasReadAloud = offer.readAloud
         authToken = initialAuthToken
         // The token and the relay that issued it, from one Keychain record. A
         // session an earlier build kept (the token alone, its relay in

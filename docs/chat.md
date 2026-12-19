@@ -4,6 +4,12 @@ Chat is the same assistant in writing, for when talking is inconvenient. It is i
 Android apps, and it looks and works the same in all three. The homepage shows it at
 [max.bionicloud.net/#chat](https://max.bionicloud.net/#chat).
 
+<p align="center">
+  <a href="https://max.bionicloud.net/video/phone-ios-en.mp4"><img src="../public/video/phone-ios-en.jpg" width="250" alt="Chat in the iPhone app: a spoken question and the answer, each with its time, and the copy button under the reply." /></a>
+  <a href="https://max.bionicloud.net/video/phone-android-en.mp4"><img src="../public/video/phone-android-en.jpg" width="250" alt="Chat in the Android app, showing the same conversation." /></a>
+  <br /><sub>Chat in the iPhone and Android apps during the guided demo ride. Each picture opens its recording.</sub>
+</p>
+
 With hands-free off, a message typed in Chat opens a silent [text chat](protocol.md#text-chats) with the relay: no
 microphone, no sound, written replies. A chat model answers, so it works whatever the voice backend is, and it uses no
 voice minutes. Tools, memory and guardrails work as they do in a voice conversation.

@@ -1,5 +1,7 @@
 # Max: realtime voice agents for any product
 
+English · [简体中文](README.zh-CN.md)
+
 [![npm](https://img.shields.io/npm/v/max-voice-agent?label=max-voice-agent&color=C6F432&labelColor=0B0C0E)](https://www.npmjs.com/package/max-voice-agent)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2FD08A?labelColor=0B0C0E)](LICENSE)
 [![Live site](https://img.shields.io/badge/live-max.bionicloud.net-12B0A0?labelColor=0B0C0E)](https://max.bionicloud.net)
@@ -45,6 +47,59 @@ few lines of JavaScript, and the agent can call your own code and APIs while it 
   Visor) instead of writing status text; screen readers still hear every state.
 - **Try it with no keys.** The keyless demo backend runs the whole loop, tools included, before you sign up for
   anything.
+
+## See it
+
+Every picture shows the product as it runs today. The phone and Studio pictures open the recording they come from.
+
+### On the phone
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="33%">
+      <a href="https://max.bionicloud.net/video/phone-ios-en.mp4"><img src="public/video/phone-ios-en.jpg" width="230" alt="The iPhone app during a hands-free ride: the voice display, and Chat with a spoken question and its answer." /></a>
+      <br /><b>iPhone</b><br /><sub>The guided demo ride with Chat open, in the iOS Simulator</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <a href="https://max.bionicloud.net/video/phone-android-en.mp4"><img src="public/video/phone-android-en.jpg" width="230" alt="The Android app during the same ride, with Chat open." /></a>
+      <br /><b>Android</b><br /><sub>The same ride in the Android Emulator</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <a href="https://max.bionicloud.net/video/phone-templates-en.mp4"><img src="public/video/phone-templates-en.jpg" width="230" alt="The iPhone app's Settings with the list of ten design templates." /></a>
+      <br /><b>Design templates</b><br /><sub>Ten looks, switched in the app's Settings</sub>
+    </td>
+  </tr>
+</table>
+
+### In your own page
+
+[![The example shop with the voice widget open: the assistant's greeting, an order lookup and its result, and the jacket the page marked.](docs/screenshots/widget.jpg)](examples/web-embed/README.md)
+
+The example shop from the [quick start](#by-hand-with-the-example-shop) with the widget open, on the keyless demo backend,
+which takes typed tool calls. The relay asked the shop's backend about order A-1042 through a signed webhook, and a tool
+in the page marked the jacket.
+
+### The web app
+
+[![The web app: the voice display with the hummingbird, the greeting, and Chat, Settings and the hands-free button.](docs/screenshots/web-app-en.jpg)](https://max.bionicloud.net/app)
+
+The relay serves its own web app at `/app`, here with the stock helmet assistant: the voice display (the Visor), Chat,
+Settings and hands-free. It follows the same template, voice display and language as the phone apps.
+
+### Studio
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="50%">
+      <a href="https://max.bionicloud.net/video/studio-test-en.mp4"><img src="public/video/studio-test-en.jpg" width="380" alt="The Studio test page: the voice display, a visitor asking where an order is, the tool call and the agent's answer." /></a>
+      <br /><b>Test your agent</b><br /><sub>A question, an order lookup and the answer. The model and the lookup are simulated</sub>
+    </td>
+    <td align="center" valign="top" width="50%">
+      <a href="https://max.bionicloud.net/video/studio-design-en.mp4"><img src="public/video/studio-design-en.jpg" width="380" alt="The Studio voice design page: a description of the voice, sample text, and candidates to listen to." /></a>
+      <br /><b>Design a voice</b><br /><sub>Describe a voice and choose one of three candidates, with Max Speech</sub>
+    </td>
+  </tr>
+</table>
 
 ## Quick start
 

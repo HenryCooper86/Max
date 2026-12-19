@@ -6,6 +6,11 @@
 
 Android 客户端使用 Kotlin 和 Jetpack Compose，通过与网页、iOS 相同的 `/agent` WebSocket 协议连接 Node.js 中继。手机负责麦克风采集、24 kHz 语音播放、定位、原生设备操作和界面；豆包凭据、高德 Web 服务密钥和测试数据留在中继端。
 
+<p align="center">
+  <a href="https://max.bionicloud.net/video/phone-android-zh.mp4"><img src="../public/video/phone-android-zh.jpg" width="250" alt="免提骑行中的 Android 应用：语音显示，以及聊天里的一句提问和回答。" /></a>
+  <br /><sub>引导演示骑行（聊天已打开），录自 Android 模拟器。点开图片可看录屏。</sub>
+</p>
+
 ## 环境要求
 
 - Android Studio 及其自带的 JBR/JDK。Gradle 需要 JDK 17–21，不要使用 Homebrew Java 25 或更新版本。

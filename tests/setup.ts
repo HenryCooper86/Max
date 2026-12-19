@@ -14,3 +14,11 @@ process.env.DOUBAO_API_KEY ||= "vitest-doubao-api-key";
 // actually avoids blocking on it.
 process.env.ARK_API_KEY ||= "vitest-ark-api-key";
 process.env.ARK_MODEL ||= "vitest-ark-vision-model";
+
+// A visitor who has chosen no language gets their browser's (src/lib/i18n.ts, systemLanguage). The tests' browser
+// is a Chinese one, so the many assertions written against the Chinese page keep their meaning whatever language
+// the machine running them is set to. A test about another language stores the choice, or stubs `navigator`.
+if (typeof navigator !== "undefined") {
+  Object.defineProperty(navigator, "languages", { configurable: true, get: () => ["zh-CN", "zh"] });
+  Object.defineProperty(navigator, "language", { configurable: true, get: () => "zh-CN" });
+}

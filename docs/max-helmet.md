@@ -235,11 +235,14 @@ Node server :8787  (Express + ws, server/index.ts)
 
 The browser only ever talks to the Vite origin. Vite proxies `/health` (HTTP) and `/agent` (WebSocket) through to `:8787` — see `vite.config.ts` — which keeps development same-origin and CORS-free. In production there is a single Node process: the Express server serves the pre-built `dist/` client itself and still exposes `/health` and `/agent`.
 
-The web UI supports Chinese (default) and English. Use the `中文 / EN` switch
-in Settings; the choice is saved in the browser and applies to the voice HUD,
-login, Settings, and Admin surfaces. This changes interface copy only—Max's
-spoken response language remains controlled by the existing voice/provider
-configuration.
+The web UI supports Chinese and English. Until one is chosen it follows the
+browser's language, as the phone apps follow the system's: Chinese for a
+Chinese browser, English for any other. Use the `中文 / EN` switch in Settings
+to choose; the choice is saved in the browser and applies to the voice HUD,
+login, Settings, and Admin surfaces. It is also the language Max answers in,
+spoken and typed, whatever language you use yourself: the app sends it with
+every `session.start` (see [the protocol](protocol.md#sessionstart)), and
+changing it starts a new conversation.
 
 ### The provider pattern
 
@@ -294,7 +297,7 @@ Protocol behavior follows Volcengine's [Doubao realtime dialogue API](https://ww
 
 - **Hands-free** — activating the session with the main button or Space streams the mic continuously (Doubao's `keep_alive` input mode); Doubao's server-side VAD segments turns, so the rider never taps again. `turnState` (`idle`/`listening`/`hearing`/`thinking`/`speaking`) is derived from server `status` events and drives the helmet's caption and ring colour. Space toggling ignores editable controls so future form inputs are not hijacked.
 - **Wake word ("Max")** — on the live Doubao path the agent only replies when the rider addresses it by name (`shared/wake.ts`). Because Doubao runs ASR internally, the relay cannot pre-filter raw audio; it keeps cumulative ASR and early TTS in bounded private buffers until the turn is addressed. Unaddressed background speech is never emitted as a transcript, written to user memory, or logged as text; its generated audio/transcript is suppressed and the provider conversation items are deleted. Saying "Max" anywhere in the utterance addresses it. Once addressed, a 12 s follow-up window keeps the conversation open without repeating the name, but never more than 60 s past the last explicit "Max". The matcher tolerates casing, punctuation, fullwidth forms such as `Ｍａｘ`, common ASR mishearings, and Chinese renderings inside unspaced Han runs, while ignoring the name embedded in a larger word ("maximum"). Disable with `AGENT_WAKE_WORD=off`. The mock provider is unaffected.
-- **Language policy** — Max speaks Chinese by default, can answer in English, and refuses unsupported languages. Client-side language detection is used for TTS voice selection and transcript labeling; server prompt context enforces the rider-facing behavior.
+- **Language policy** — Max answers in the language chosen in the app (Chinese or English), and only in it; for a client that names none, Max speaks Chinese by default, can answer in English, and refuses unsupported languages. Client-side language detection is used for TTS voice selection and transcript labeling; server prompt context enforces the rider-facing behavior.
 - **Agent identity** — when asked who built it, Max says only that it is Max, the helmet's voice assistant: it names no company and never the underlying model vendor, consistently in Chinese and English. Enforced by `buildIdentityPrompt()` in `server/providers/doubao.ts`, which is always appended to the system role even when `DOUBAO_SYSTEM_ROLE` is overridden.
 - **Ride intelligence** — `session.start` carries the selected `rideMode` and `scenario`; `shared/ride.ts` turns that into a safety policy, response style, hazard level, and HUD focus. Doubao receives this as prompt context; the mock provider turns it into scenario-specific transcripts and telemetry. The HUD's `态势摘要` card fuses ride hazard and weather risk into immediate normal / caution / critical rider guidance.
 - **Weather** — on activation the browser requests geolocation and sends `lat`/`lon` with `session.start`. `server/weather.ts` fetches current conditions from **Open-Meteo**, classifies rider risk, and emits weather/advice to the HUD. The fetch runs concurrently with the Doubao handshake and only gates `StartSession`; clients do not transmit PCM until `session.started`, eliminating the old startup burst. Mid-ride `location.update` events refresh both the HUD and the active model context through `UpdateConfig`.

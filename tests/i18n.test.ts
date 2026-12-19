@@ -8,7 +8,8 @@ import {
   createTranslator,
   localized,
   readStoredLanguage,
-  relayLine
+  relayLine,
+  systemLanguage
 } from "../src/lib/i18n";
 
 function storage(values: Record<string, string> = {}): Storage {
@@ -26,10 +27,33 @@ function storage(values: Record<string, string> = {}): Storage {
 }
 
 describe("UI language core", () => {
-  it("defaults to Chinese and rejects unsupported persisted values", () => {
+  it("is the system's language until one is chosen: Chinese for a Chinese system, English for any other", () => {
+    expect(systemLanguage(["zh-CN", "en-US"])).toBe("zh-CN");
+    expect(systemLanguage(["zh-Hant-TW"])).toBe("zh-CN");
+    expect(systemLanguage(["zh"])).toBe("zh-CN");
+    expect(systemLanguage(["en-GB", "zh-CN"])).toBe("en-US");
+    // A language the pages are not written in gets English, as in the phone apps.
+    expect(systemLanguage(["fr-FR"])).toBe("en-US");
+    expect(systemLanguage(["zhx"])).toBe("en-US");
+    // No browser to ask (a script, a test without one): the page's own default.
     expect(DEFAULT_LANGUAGE).toBe("zh-CN");
-    expect(readStoredLanguage(storage())).toBe("zh-CN");
-    expect(readStoredLanguage(storage({ [LANGUAGE_STORAGE_KEY]: "fr-FR" }))).toBe("zh-CN");
+    expect(systemLanguage([])).toBe("zh-CN");
+
+    expect(readStoredLanguage(storage(), ["en-US"])).toBe("en-US");
+    expect(readStoredLanguage(storage(), ["zh-CN"])).toBe("zh-CN");
+    // A stored value that is not a language of the pages is no choice.
+    expect(readStoredLanguage(storage({ [LANGUAGE_STORAGE_KEY]: "fr-FR" }), ["en-US"])).toBe("en-US");
+  });
+
+  it("keeps the language that was chosen, whatever the system's is", () => {
+    expect(readStoredLanguage(storage({ [LANGUAGE_STORAGE_KEY]: "zh-CN" }), ["en-US"])).toBe("zh-CN");
+    expect(readStoredLanguage(storage({ [LANGUAGE_STORAGE_KEY]: "en-US" }), ["zh-CN"])).toBe("en-US");
+    const unreadable = {
+      getItem: () => {
+        throw new Error("blocked");
+      }
+    } as unknown as Storage;
+    expect(readStoredLanguage(unreadable, ["en-US"])).toBe("en-US");
   });
 
   it("restores English from storage", () => {

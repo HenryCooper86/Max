@@ -27,6 +27,10 @@
   speaker and copy buttons appeared under the first words, and the website took the next message while the last was
   still being answered. A reply cut short (stopped, or typed or spoken over) now ends with its words as shown,
   marked final, so no caption is left waiting for more.
+- **The website starts in your browser's language.** It opened in Chinese for everyone who had not used the language
+  switch, so Max answered an English-speaking visitor in Chinese, in voice and in Chat. It now does what the phone
+  apps do with the system language: Chinese for a Chinese browser, English for any other, until you choose one in
+  Settings. The language chosen is the only one Max answers in, whatever language you speak or type.
 - **Updates over the air are easy to find.** The homepage has its own "Updates over the air" section (linked from the
   footer) with an animated diagram of how the Android app, the helmet board and the iPhone app get new builds. The
   same diagram is on the architecture page, in the README and in its own section of

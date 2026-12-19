@@ -535,3 +535,37 @@ describe("around a text chat", () => {
     expect(usage.overLimit("u")).toBe(false);
   });
 });
+
+describe("the language of a text chat", () => {
+  /** What the model is told for a chat started in `language`, by a user who then types `typed`. */
+  async function told(language: string | undefined, typed: string): Promise<string> {
+    const { provider, requests } = chat();
+    await provider.start(language === undefined ? START : { ...START, language });
+    await provider.textInput?.(typed);
+    await settle();
+    await provider.close();
+    return requests[0]!.messages
+      .filter((message) => message.role === "system")
+      .map((message) => String(message.content))
+      .join("\n");
+  }
+
+  it("is the one chosen in the app, whatever language is typed", async () => {
+    // Typed in Chinese with the app in English: the answer is still to be in English.
+    const english = await told("en", "今天天气怎么样？");
+    expect(english).toContain("Answer only in English for this whole session");
+    expect(english).toContain("whatever language they speak to you in");
+    expect(english).not.toContain("Answer only in Chinese");
+
+    // And the other way round: Chinese chosen, English typed.
+    const chinese = await told("zh-CN", "How is the weather today?");
+    expect(chinese).toContain("本次会话只用中文回答");
+    expect(chinese).toContain("Answer only in Chinese for this whole session");
+    expect(chinese).not.toContain("Answer only in English");
+  });
+
+  it("is left to the assistant's own rules when the app names none", async () => {
+    const none = await told(undefined, "hi");
+    expect(none).not.toContain("[Session language]");
+  });
+});

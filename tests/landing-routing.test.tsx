@@ -158,6 +158,28 @@ describe("landing page", () => {
     expect(html).toContain('href="/architecture#arch-updates"');
   });
 
+  it("gives Chat a section of its own, with the app's own card and the write-up", () => {
+    const html = render(false);
+    const chat = html.indexOf('id="chat"');
+    // After the phone apps, whose chat it also is, and before the updates.
+    expect(chat).toBeGreaterThan(html.indexOf('id="apps"'));
+    expect(html.indexOf('id="updates"')).toBeGreaterThan(chat);
+    expect(html).toContain(">聊天：不方便说话时就打字</h2>");
+    expect(html).toContain("只用你选的语言回答");
+    expect(html).toContain("回答可以随时停下");
+    expect(html).toContain(`${REPOSITORY_URL}/blob/main/docs/chat.md`);
+    // The card is the app's, and it is shown, not used: nothing in it can be reached or is read out.
+    const preview = html.slice(html.indexOf('class="chatPreview"'), html.indexOf('class="chatPoints'));
+    expect(html).toMatch(/<div class="chatPreview"[^>]*inert=""[^>]*aria-hidden="true"/);
+    expect(preview).toContain('class="voiceTranscript chat"');
+    // Without motion the finished conversation is shown: both questions, both answers, each with its buttons.
+    expect(preview).toContain("长途骑行前该检查什么？");
+    expect(preview).toContain("每 90 分钟休息一次。");
+    expect(preview.match(/class="chatCopyButton"/g)).toHaveLength(2);
+    expect(preview.match(/class="chatSpeakButton"/g)).toHaveLength(2);
+    expect(preview).not.toContain("chatStop");
+  });
+
   it("plays the phone recordings in the language of the page, each with its still", () => {
     const recordings = (html: string) =>
       [...html.matchAll(/\/video\/(phone-[\w-]+\.(?:mp4|jpg))/g)].map(([, file]) => file!);

@@ -9,6 +9,11 @@ import type { MascotMood } from "../components/Mascot";
  * IntersectionObserver, everything is simply shown.
  */
 
+/** Motion is wanted and the browser can tell what is on screen. */
+export function motionAllowed(): boolean {
+  return canObserve();
+}
+
 function canObserve(): boolean {
   return (
     typeof window !== "undefined" &&
@@ -89,6 +94,7 @@ export function useOnScreen(target: RefObject<Element | null>, margin = "0px", i
 /** What the bird does beside each part of the page. */
 const SECTION_MOODS: Record<string, MascotMood> = {
   demo: "listening",
+  chat: "thinking",
   updates: "ready",
   devices: "ready",
   backends: "speaking",

@@ -309,7 +309,8 @@ struct AgentScreen: View {
     @ViewBuilder private func captionsCard() -> some View {
         let mode = composerMode(
             handsFree: state.handsFree, connection: state.connection,
-            capabilities: state.capabilities, relayHasTextChat: viewModel.relayHasTextChat
+            capabilities: state.capabilities, relayHasTextChat: viewModel.relayHasTextChat,
+            relayUnreachable: viewModel.relayUnreachable
         )
         CaptionsOverlay(
             items: state.transcript,

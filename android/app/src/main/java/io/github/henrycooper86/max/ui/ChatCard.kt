@@ -484,6 +484,7 @@ private fun ChatComposer(
         ComposerMode.TEXT_CHAT, ComposerMode.VOICE_TYPED -> tr(Str.TYPE_HINT)
         ComposerMode.END_HANDS_FREE -> tr(Str.CHAT_END_HF_TO_TYPE)
         ComposerMode.NO_TEXT_CHAT -> tr(Str.CHAT_NO_TEXT_CHAT)
+        ComposerMode.UNREACHABLE -> tr(Str.CHAT_UNREACHABLE)
         ComposerMode.STOP_TO_TYPE -> tr(Str.TYPE_STOP_FIRST)
         ComposerMode.CRASH_LOCKED -> tr(Str.CHAT_CRASH_LOCKED)
     }

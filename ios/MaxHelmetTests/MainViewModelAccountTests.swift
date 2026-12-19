@@ -579,4 +579,104 @@ extension MainViewModelAccountTests {
         XCTAssertEqual(model.crashCredential(forRelay: issuer), CrashRelayEndpoint(relayURL: issuer, authToken: "tA"))
         XCTAssertEqual(model.crashCredential(forRelay: other).authToken, "", "the session is not handed to another relay")
     }
+
+    // MARK: the relay's health, when the network comes and goes
+
+    /// The health requests a model made, each with the way to answer it and the way to fail it.
+    private final class HealthAsks {
+        var asks: [(relay: String, answer: (RelayHealth) -> Void, fail: () -> Void)] = []
+        func install(on model: MainViewModel) {
+            model.healthFetch = { [unowned self] relay, _, answer, fail in self.asks.append((relay, answer, fail)) }
+        }
+    }
+
+    private func health(textChat: Bool, readAloud: Bool = false) -> RelayHealth {
+        var health = RelayHealth()
+        health.textChat = textChat
+        health.readAloud = readAloud
+        return health
+    }
+
+    func testAHealthThatDoesNotComeIsAskedForAgainUntilItDoes() {
+        let model = makeModel()
+        let asked = HealthAsks()
+        asked.install(on: model)
+        model.relayURL = issuer
+        let before = scheduled.count
+        model.refreshRelayHealth()
+        XCTAssertEqual(asked.asks.count, 1)
+        XCTAssertFalse(model.relayUnreachable, "not said before it has failed")
+
+        asked.asks[0].fail()
+        XCTAssertTrue(model.relayUnreachable)
+        XCTAssertFalse(model.relayHasTextChat)
+        XCTAssertEqual(scheduled.count, before + 1)
+        XCTAssertEqual(scheduled.last?.delay, 2)
+        scheduled.last?.callback()
+        XCTAssertEqual(asked.asks.count, 2, "asked again by itself")
+
+        asked.asks[1].fail()
+        XCTAssertEqual(scheduled.last?.delay, 5)
+        scheduled.last?.callback()
+        asked.asks[2].answer(health(textChat: true, readAloud: true))
+        XCTAssertTrue(model.relayHasTextChat)
+        XCTAssertTrue(model.relayHasReadAloud)
+        XCTAssertFalse(model.relayUnreachable)
+        XCTAssertEqual(scheduled.count, before + 2, "an answer ends the asking")
+        XCTAssertEqual([1, 2, 3, 4, 5, 6, 40].map(healthRetryDelay(afterFailures:)), [2, 5, 10, 20, 30, 30, 30])
+    }
+
+    func testAskingAfreshLeavesTheEarlierRetryWithNothingToDo() {
+        let model = makeModel()
+        let asked = HealthAsks()
+        asked.install(on: model)
+        model.relayURL = issuer
+        model.refreshRelayHealth()
+        asked.asks[0].fail()
+        let retry = scheduled.last?.callback
+        // Chat was opened, say: asked at once, from the start of the sequence.
+        model.refreshRelayHealth()
+        XCTAssertEqual(asked.asks.count, 2)
+        retry?()
+        XCTAssertEqual(asked.asks.count, 2, "the old retry does not ask a third time")
+        asked.asks[1].fail()
+        XCTAssertEqual(scheduled.last?.delay, 2, "the sequence began again")
+        // An answer to the request that was replaced is not this relay's news.
+        asked.asks[0].answer(health(textChat: true))
+        XCTAssertFalse(model.relayHasTextChat)
+    }
+
+    func testWhatARelayOfferedIsRememberedForThatRelayOnly() {
+        let first = makeModel()
+        let asked = HealthAsks()
+        asked.install(on: first)
+        first.relayURL = issuer
+        first.refreshRelayHealth()
+        asked.asks[0].answer(health(textChat: true, readAloud: true))
+
+        // The app is opened again with no network: Chat and the speaker are there, and nothing says unreachable.
+        let second = makeModel()
+        XCTAssertTrue(second.relayHasTextChat)
+        XCTAssertTrue(second.relayHasReadAloud)
+        let again = HealthAsks()
+        again.install(on: second)
+        second.refreshRelayHealth()
+        again.asks[0].fail()
+        XCTAssertTrue(second.relayHasTextChat)
+        XCTAssertFalse(second.relayUnreachable, "what it offered is known")
+        XCTAssertEqual(scheduled.last?.delay, 2, "and it is still asked again")
+
+        // Another relay is another matter, and going back finds the first one's answer again.
+        second.relayURL = other
+        XCTAssertFalse(second.relayHasTextChat)
+        XCTAssertFalse(second.relayHasReadAloud)
+        second.relayURL = issuer
+        XCTAssertTrue(second.relayHasTextChat)
+
+        // A relay that now says no is believed, and that is what is remembered.
+        second.refreshRelayHealth()
+        again.asks.last?.answer(health(textChat: false))
+        XCTAssertFalse(second.relayHasTextChat)
+        XCTAssertFalse(makeModel().relayHasTextChat)
+    }
 }

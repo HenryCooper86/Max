@@ -6,6 +6,7 @@ extension LocalizationTable {
     static let textChatRows: [(String, String, String)] = [
         ("chat.disabled.endHandsFree", "结束免提后可打字", "End hands-free to type"),
         ("chat.disabled.noTextChat", "此中继不支持文字聊天", "This relay has no text chat"),
+        ("chat.disabled.unreachable", "无法连接服务器，正在重试…", "Can't reach the server. Trying again…"),
         ("chat.unavailableRelay", "此中继暂不能文字聊天", "Text chat is not available on this relay"),
         ("chat.day.today", "今天", "Today"),
         ("chat.day.yesterday", "昨天", "Yesterday"),

@@ -49,6 +49,13 @@ struct RelayHealth: Equatable {
     var readAloud = false
 }
 
+/// How long to wait before asking `/health` again after it failed `failures` times in a row: soon at first (a
+/// phone's network often comes back within seconds), then every half minute for as long as it stays away.
+func healthRetryDelay(afterFailures failures: Int) -> TimeInterval {
+    let first: [TimeInterval] = [2, 5, 10, 20]
+    return failures >= 1 && failures <= first.count ? first[failures - 1] : 30
+}
+
 /// Best-effort `GET /health` against the relay base URL (same ws→http
 /// derivation and self-signed opt-in as `AuthClient`). Failures are silent:
 /// the caller simply keeps its defaults.
@@ -66,14 +73,21 @@ final class RelayHealthClient: NSObject {
         sessionStorage?.finishTasksAndInvalidate()
     }
 
-    /// The completion runs on the main thread, only on success.
-    func fetch(relayURL: String, allowSelfSignedTls: Bool, completion: @escaping (RelayHealth) -> Void) {
+    /// The completion runs on the main thread, only on success. `failure` runs there too, when the request was
+    /// made and no health came of it: no answer in time, a refusal, or an answer that is not a health.
+    func fetch(
+        relayURL: String, allowSelfSignedTls: Bool,
+        completion: @escaping (RelayHealth) -> Void, failure: (() -> Void)? = nil
+    ) {
         guard let request = Self.healthRequest(relayURL: relayURL) else { return }
         allowSelfSigned = allowSelfSignedTls
         session.dataTask(with: request) { data, response, _ in
             guard let data,
                   (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false,
-                  let health = Self.parse(data: data) else { return }
+                  let health = Self.parse(data: data) else {
+                if let failure { DispatchQueue.main.async(execute: failure) }
+                return
+            }
             DispatchQueue.main.async { completion(health) }
         }.resume()
     }

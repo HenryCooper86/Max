@@ -24,23 +24,32 @@ enum ComposerDisabledReason: Equatable {
     case endHandsFree
     /// The relay does not offer text chats (`/health` has no `textChat`).
     case noTextChat
+    /// The relay has not answered `/health` and nothing is remembered of it: whether it takes text chats is
+    /// not known. The app keeps asking.
+    case unreachable
 
     var textKey: String {
         switch self {
         case .endHandsFree: return "chat.disabled.endHandsFree"
         case .noTextChat: return "chat.disabled.noTextChat"
+        case .unreachable: return "chat.disabled.unreachable"
         }
     }
 }
 
 /// The composer's state from what the app knows. Opening Chat connects nothing:
 /// with no voice session it only needs the relay to say it takes text chats.
-func composerMode(handsFree: Bool, connection: ConnectionState, capabilities: ProviderCapabilities, relayHasTextChat: Bool) -> ComposerMode {
+func composerMode(
+    handsFree: Bool, connection: ConnectionState, capabilities: ProviderCapabilities,
+    relayHasTextChat: Bool, relayUnreachable: Bool = false
+) -> ComposerMode {
     if handsFree {
         // Until the session has started its capabilities are not known: nothing can be typed into it yet.
         return connection == .ready && capabilities.textInput ? .voiceSession : .disabled(.endHandsFree)
     }
-    return relayHasTextChat ? .textChat : .disabled(.noTextChat)
+    if relayHasTextChat { return .textChat }
+    // A relay that could not be asked is not one that said no.
+    return .disabled(relayUnreachable ? .unreachable : .noTextChat)
 }
 
 /// Where a message the rider typed in a text chat stands until the relay echoes it back

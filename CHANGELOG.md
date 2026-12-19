@@ -27,6 +27,10 @@
   speaker and copy buttons appeared under the first words, and the website took the next message while the last was
   still being answered. A reply cut short (stopped, or typed or spoken over) now ends with its words as shown,
   marked final, so no caption is left waiting for more.
+- **The phone recordings on the homepage show Chat as it is now.** The iPhone and Android recordings of the guided demo
+  ride, in both languages, were made again with the current apps, so they show the copy button under each reply and
+  the hummingbird on the send button. For this the iOS recording aid (`--debug-demo-ride`, Debug builds only) now
+  declines the "Confirm destination" card by itself; it used to need a tap.
 - **Chat is easy to find.** The homepage has its own "Chat" section (linked from the footer) that plays a scripted
   conversation in the app's own Chat card, beside what Chat does: the same on the web, iPhone and Android, an answer
   that can be stopped, replies you can hear or copy, one language, and what happens when the network drops. The
